@@ -133,7 +133,7 @@ fn read_place(from: &mut In, next: &mut usize) -> Option<usize> {
 /// Where an animal is in the list. It stays there for as long as it's around.
 struct Slot {
     /// Of the animal that's there, or 0.
-    tag: u32,
+    id: u32,
     pos: Point,
     undergoes: Undergoes,
     /// As `Animal::skipped`, then.
@@ -154,7 +154,7 @@ pub(crate) struct Roll {
     expect: [Expect; ANIMAL],
     slots: Vec<Slot>,
     free: Vec<usize>,
-    /// By tag, and by where it was in `Animals::all`, as they mostly stay in the same order.
+    /// By `id`, and by where it was in `Entities::animals`, as they mostly stay in the same order.
     places: HashMap<u32, usize>,
     order: Vec<usize>,
     /// Those that there's something to tell of since the last time, by place: they did something, came, are gone, or have
@@ -183,14 +183,14 @@ impl Default for Roll {
 }
 
 impl Roll {
-    /// Bring it up to date, by how many ticks there were in the world. Those without a tag yet are in it from the next time.
+    /// Bring it up to date, by how many ticks there were in the world. Those without an `id` aren't in it.
     pub fn update(&mut self, all: &[Animal], ticks: u32) {
         self.times += 1;
         let passed = ticks.wrapping_sub(std::mem::replace(&mut self.ticks, ticks));
         let (now, mut out) = (self.times, Out::default());
         let mut order = Vec::with_capacity(all.len());
         for (i, animal) in all.iter().enumerate().filter(|(_, a)| a.id != 0) {
-            let guess = self.order.get(i).copied().filter(|&at| self.slots[at].tag == animal.id);
+            let guess = self.order.get(i).copied().filter(|&at| self.slots[at].id == animal.id);
             let Some(at) = guess.or_else(|| self.places.get(&animal.id).copied()) else {
                 order.resize(i, 0);
                 order.push(self.add(animal));
@@ -226,10 +226,10 @@ impl Roll {
         }
         self.order = order;
         self.fresh.clear();
-        for (at, slot) in self.slots.iter_mut().enumerate().filter(|(_, s)| s.tag != 0) {
+        for (at, slot) in self.slots.iter_mut().enumerate().filter(|(_, s)| s.id != 0) {
             if slot.there != now {
-                self.places.remove(&slot.tag);
-                slot.tag = 0;
+                self.places.remove(&slot.id);
+                slot.id = 0;
                 self.free.push(at);
                 self.fresh.push((at, false));
             } else if slot.changed == now || is_turn(at, now) {
@@ -242,7 +242,7 @@ impl Roll {
     fn add(&mut self, animal: &Animal) -> usize {
         let is = Believed::new(animal.row());
         let slot = Slot {
-            tag: animal.id,
+            id: animal.id,
             pos: animal.pos,
             undergoes: undergoes(animal),
             skipped: animal.skipped,
@@ -272,7 +272,7 @@ fn is_turn(at: usize, now: u64) -> bool {
 /// What a client was told of it.
 #[derive(Default)]
 pub(super) struct RollTold {
-    /// The tag of the animal at each place in the list that it sees, or 0.
+    /// The `id` of the animal at each place in the list that it sees, or 0.
     sees: Vec<u32>,
     times: u64,
     /// When all of them were last looked at.
@@ -290,8 +290,7 @@ impl RollTold {
         if self.times == 0 || roll.times != self.times + 1 {
             return;
         }
-        let seen =
-            roll.slots.iter().zip(&self.sees).enumerate().filter(|(_, (slot, tag))| **tag != 0 && slot.tag == **tag);
+        let seen = roll.slots.iter().zip(&self.sees).enumerate().filter(|(_, (slot, id))| **id != 0 && slot.id == **id);
         let was = |slot: &Slot| if slot.compared == roll.times { slot.was.clone() } else { slot.is.clone() };
         self.late = seen.map(|(at, (slot, _))| (at, was(slot))).collect();
     }
@@ -329,8 +328,8 @@ impl RollTold {
                 continue;
             }
             let slot = &roll.slots[at];
-            let is_in_sight = slot.tag != 0 && (!may_come || is_seen(slot.pos));
-            let sees = if is_in_sight { slot.tag } else { 0 };
+            let is_in_sight = slot.id != 0 && (!may_come || is_seen(slot.pos));
+            let sees = if is_in_sight { slot.id } else { 0 };
             let is_new = *seen != sees;
             if is_new && *seen != 0 {
                 news.gone.push(at);
@@ -504,9 +503,9 @@ mod tests {
         }
     }
 
-    fn animal(tag: u32, x: f32) -> Animal {
+    fn animal(id: u32, x: f32) -> Animal {
         let mut animal = Animal::at(Kind::Deer, Vec3::X * x);
-        animal.id = tag;
+        animal.id = id;
         animal
     }
 

@@ -1138,9 +1138,12 @@ impl Sim {
                     self.around.block_noise(Sound::Place, Block::Chest, self.entities.sleds[i].cell());
                 }
             }
-            SledPart::Crate(n) => {
-                self.use_stored(Holder::Sled(i, n), Block::Crate, self.entities.sleds[i].cell(), pressed)
-            }
+            SledPart::Crate(n) => self.use_stored(
+                Holder::Sled(self.entities.sleds[i].id, n),
+                Block::Crate,
+                self.entities.sleds[i].cell(),
+                pressed,
+            ),
             SledPart::Seat if pressed && self.entities.sleds[i].rider.is_none() => self.get_in_cart(i),
             SledPart::Frame | SledPart::Motor if pressed => {
                 let sled = &self.entities.sleds[i];
@@ -1249,6 +1252,28 @@ mod tests {
         let carries = load::speed(logs);
         let pulls = |friction: f32| load::speed(sled.weight() * friction);
         assert!(pulls(ON_LOOSE).min(pulls(ON_PACKED)) > 1.5 * carries && pulls(ON_GROUND) < carries);
+    }
+
+    #[test]
+    fn more_is_taken_from_the_same_crate_though_a_sled_before_it_is_gone() {
+        let mut sim = crate::made::sim(1, 1);
+        let mut sled = Sled::at(Vec3::ZERO, 0.0);
+        let mut stored = Stored::new(Item::Cone);
+        stored.pile.add(Batch { rot: 0.0, count: 200 });
+        sled.crates[0] = Some(Loaded { stored: Some(stored), ..Default::default() });
+        sim.entities.sleds = [sled.clone(), sled.clone(), sled].into();
+        let left = |sim: &Sim| {
+            sim.entities.sleds.iter().map(|sled| sim.count_in(Holder::Sled(sled.id, 0))).collect::<Vec<_>>()
+        };
+        sim.use_sled(1, SledPart::Crate(0), true);
+        let after_one = left(&sim)[1];
+        assert!(after_one < 200);
+        sim.entities.sleds.remove(0);
+        // It's not in the place of the other one that's held on to.
+        sim.use_sled(1, SledPart::Crate(0), false);
+        assert_eq!(left(&sim), [after_one, 200]);
+        sim.use_sled(0, SledPart::Crate(0), false);
+        assert!(left(&sim)[0] < after_one);
     }
 
     #[test]

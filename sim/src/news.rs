@@ -146,7 +146,7 @@ same! {
     bolts: Vec<Bolt> = entities.bolts,
     hives: Vec<Hive> = hives,
     line: Option<Line> = entities.me.line,
-    boats: Vec<Boat> = entities.boats,
+    boats: List<Boat> = entities.boats,
     drops: Vec<Drop> = entities.drops,
     falling_blocks: Vec<FallingBlock> = entities.falling_blocks,
     creaks: Vec<Creak> = creaks,

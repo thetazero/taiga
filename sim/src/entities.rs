@@ -14,7 +14,7 @@ pub struct Entities {
     /// Ice that dragons threw, while it flies.
     pub bolts: Vec<Bolt>,
     pub sleds: List<Sled>,
-    pub boats: Vec<Boat>,
+    pub boats: List<Boat>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
     /// Blocks that nothing held up anymore, until they land.
@@ -28,7 +28,7 @@ impl Entities {
             animals: List::default(),
             aside: Vec::new(),
             sleds: List::default(),
-            boats: Vec::new(),
+            boats: List::default(),
             drops: Vec::new(),
             falling_blocks: Vec::new(),
             bolts: Vec::new(),

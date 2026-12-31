@@ -50,7 +50,7 @@ pub enum Action {
     Conjure(String),
     /// Look like this from now on, and be called that.
     Become(Character),
-    /// Call the tame animal with this `tag` that, or nothing if it's empty.
+    /// Call the tame animal with this `id` that, or nothing if it's empty.
     NameAnimal(u32, String),
     /// Have a sign say that, or nothing if it's empty.
     Write(IVec3, String),
@@ -153,7 +153,7 @@ impl Sim {
                     self.with_chest(|sim| sim.throw_from(slot, all));
                 }
             }
-            Action::NameAnimal(tag, ref name) => self.name_animal(tag, name),
+            Action::NameAnimal(id, ref name) => self.name_animal(id, name),
             Action::GetOut if self.is_up() && self.entities.me.player.seated => self.leave_seat(),
             Action::PickBlock => self.pick_block(),
             Action::CloseInventory => {

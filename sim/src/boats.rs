@@ -1343,14 +1343,19 @@ impl Sim {
                 && !pressed
                 && self.entities.boats[i].loaded(s, n).is_some()
             {
-                self.use_stored(Holder::Boat(i, s, n), Block::Crate, self.entities.boats[i].room_cell((s, n)), false);
+                self.use_stored(
+                    Holder::Boat(self.entities.boats[i].id, s, n),
+                    Block::Crate,
+                    self.entities.boats[i].room_cell((s, n)),
+                    false,
+                );
             }
             return;
         }
         if let BoatPart::Fitting(s, n) = part {
             if self.entities.boats[i].loaded(s, n).is_some() {
                 let cell = self.entities.boats[i].room_cell((s, n));
-                return self.use_stored(Holder::Boat(i, s, n), Block::Crate, cell, true);
+                return self.use_stored(Holder::Boat(self.entities.boats[i].id, s, n), Block::Crate, cell, true);
             }
             if self.entities.boats[i].water < 1.0 {
                 self.let_go();

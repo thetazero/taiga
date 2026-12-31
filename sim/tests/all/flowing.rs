@@ -218,7 +218,7 @@ fn launch(sim: &mut Sim, x: i32, z: i32, yaw: f32, is_rowed: bool) {
     boat.sections[2].room[0] = Some(Fitting::Seat);
     boat.rowers = is_rowed.then_some((UNNAMED, (2, 0))).into_iter().collect();
     sim.entities.me.player.seated = is_rowed;
-    sim.entities.boats = vec![boat];
+    sim.entities.boats = vec![boat].into();
 }
 
 /// Around bends and down ledges, whichever way they're turned.

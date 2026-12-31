@@ -14,7 +14,7 @@ const NEAR: f32 = 64.0;
 /// Where everyone was after a tick.
 #[derive(Default)]
 struct Then {
-    /// By tag.
+    /// By `id`.
     animals: HashMap<u32, Point>,
     players: Vec<(PlayerId, Point)>,
 }

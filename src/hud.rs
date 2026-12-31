@@ -58,7 +58,7 @@ pub enum Screen {
 /// What a tame animal is about to be called.
 #[derive(Default)]
 pub struct Naming {
-    /// The `tag` of that.
+    /// The `id` of that.
     pub animal: u32,
     pub name: String,
 }
@@ -66,9 +66,9 @@ pub struct Naming {
 impl Naming {
     /// Of the animal that's looked at, if the button would name it. It starts with what that's called now.
     pub fn of(sim: &Sim) -> Option<Self> {
-        let tag = sim.to_name()?;
-        let animal = sim.entities.animals.iter().find(|a| a.id == tag)?;
-        Some(Self { animal: tag, name: sim.name_of(animal).unwrap_or_default().into() })
+        let id = sim.to_name()?;
+        let animal = sim.entities.animals.iter().find(|a| a.id == id)?;
+        Some(Self { animal: id, name: sim.name_of(animal).unwrap_or_default().into() })
     }
 
     fn paint(&self, ui: &mut Painter) {

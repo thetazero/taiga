@@ -8,7 +8,7 @@ use crate::places::PlaceSet;
 use crate::sleds::SledPart;
 use crate::stats::Stat;
 use crate::torus::off;
-use crate::{Block, Boat, Inventory, Item, Metal, Point, Setting, Sim, Sled, Turn, Weather, World};
+use crate::{Block, Boat, Inventory, Item, List, Metal, Point, Setting, Sim, Sled, Turn, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::food::*;
@@ -88,10 +88,10 @@ impl Inventory {
 pub(crate) enum Holder {
     /// A crate, a rack, a cast, a retort, a mill or a pot of water.
     Block(IVec3),
-    /// Which crate on which sled.
-    Sled(usize, usize),
-    /// Which boat, which section of it, and which crate there.
-    Boat(usize, usize, usize),
+    /// The `id` of a sled, and which crate on it.
+    Sled(u32, usize),
+    /// The `id` of a boat, which section of it, and which crate there.
+    Boat(u32, usize, usize),
 }
 
 /// How warm it is in something, or on it, this high up in its cell. `room` is as in `Stored`.
@@ -198,11 +198,11 @@ impl Sim {
 }
 
 impl Setting {
-    fn stored_in<'a>(&'a self, sleds: &'a [Sled], boats: &'a [Boat], holder: Holder) -> Option<&'a Stored> {
+    fn stored_in<'a>(&'a self, sleds: &'a List<Sled>, boats: &'a List<Boat>, holder: Holder) -> Option<&'a Stored> {
         match holder {
             Holder::Block(p) => self.crates.get(&p),
-            Holder::Sled(i, n) => sleds.get(i)?.crates[n].as_ref()?.stored.as_ref(),
-            Holder::Boat(i, s, n) => boats.get(i)?.loaded(s, n)?.stored.as_ref(),
+            Holder::Sled(id, n) => sleds.by_id(id)?.crates[n].as_ref()?.stored.as_ref(),
+            Holder::Boat(id, s, n) => boats.by_id(id)?.loaded(s, n)?.stored.as_ref(),
         }
     }
 }
@@ -223,8 +223,8 @@ impl Turn<'_> {
     fn take_all(&mut self, holder: Holder) -> Option<Stored> {
         match holder {
             Holder::Block(p) => self.crates.remove(&p),
-            Holder::Sled(i, n) => self.entities.sleds.get_mut(i)?.crates[n].as_mut()?.stored.take(),
-            Holder::Boat(i, s, n) => self.entities.boats.get_mut(i)?.loaded_mut(s, n)?.stored.take(),
+            Holder::Sled(id, n) => self.entities.sleds.by_id_mut(id)?.crates[n].as_mut()?.stored.take(),
+            Holder::Boat(id, s, n) => self.entities.boats.by_id_mut(id)?.loaded_mut(s, n)?.stored.take(),
         }
     }
 
@@ -242,13 +242,13 @@ impl Turn<'_> {
             Holder::Block(p) => {
                 self.crates.insert(p, stored);
             }
-            Holder::Sled(i, n) => {
-                if let Some(loaded) = &mut self.entities.sleds[i].crates[n] {
+            Holder::Sled(id, n) => {
+                if let Some(loaded) = self.entities.sleds.by_id_mut(id).and_then(|sled| sled.crates[n].as_mut()) {
                     loaded.stored = Some(stored);
                 }
             }
-            Holder::Boat(i, s, n) => {
-                if let Some(loaded) = self.entities.boats[i].loaded_mut(s, n) {
+            Holder::Boat(id, s, n) => {
+                if let Some(loaded) = self.entities.boats.by_id_mut(id).and_then(|boat| boat.loaded_mut(s, n)) {
                     loaded.stored = Some(stored);
                 }
             }
@@ -284,10 +284,10 @@ impl Sim {
             return None;
         }
         if let Some((i, SledPart::Crate(n))) = self.sled_in_reach() {
-            return Some((Block::Crate, self.stored_in(Holder::Sled(i, n))?));
+            return Some((Block::Crate, self.stored_in(Holder::Sled(self.entities.sleds[i].id, n))?));
         }
         if let Some((i, BoatPart::Fitting(s, n))) = self.boat_in_reach() {
-            return Some((Block::Crate, self.stored_in(Holder::Boat(i, s, n))?));
+            return Some((Block::Crate, self.stored_in(Holder::Boat(self.entities.boats[i].id, s, n))?));
         }
         let p = self.target()?.pos;
         let block = self.world.at(p).filter(|b| b.holds_things() && self.world.buried(p) < 8)?;
@@ -315,8 +315,8 @@ impl Setting {
 impl Turn<'_> {
     /// What's in a crate or on a rack, or some food in a chest on a sled: what `lose_stored` removes a piece of.
     pub(crate) fn held_in(&self, holder: Holder) -> Option<Item> {
-        if let Holder::Sled(i, n) = holder
-            && let Some(chest) = &self.entities.sleds.get(i)?.crates[n].as_ref()?.chest
+        if let Holder::Sled(id, n) = holder
+            && let Some(chest) = &self.entities.sleds.by_id(id)?.crates[n].as_ref()?.chest
         {
             return chest.food();
         }
@@ -325,8 +325,9 @@ impl Turn<'_> {
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
     pub(crate) fn lose_stored(&mut self, holder: Holder) {
-        if let Holder::Sled(i, n) = holder
-            && let Some(chest) = self.entities.sleds[i].crates[n].as_mut().and_then(|l| l.chest.as_mut())
+        if let Holder::Sled(id, n) = holder
+            && let Some(sled) = self.entities.sleds.by_id_mut(id)
+            && let Some(chest) = sled.crates[n].as_mut().and_then(|l| l.chest.as_mut())
         {
             return chest.lose_food();
         }

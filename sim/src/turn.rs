@@ -13,7 +13,7 @@ pub(crate) struct AllOthers<'a> {
     /// Those that doze while everyone sleeps.
     pub aside: &'a [Animal],
     pub sleds: &'a mut List<Sled>,
-    pub boats: &'a mut Vec<Boat>,
+    pub boats: &'a mut List<Boat>,
     pub drops: &'a mut Vec<Drop>,
     pub bolts: &'a mut Vec<Bolt>,
 }

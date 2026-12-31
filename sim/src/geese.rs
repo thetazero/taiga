@@ -194,7 +194,7 @@ impl World {
 /// `Flock` to go far, and that's one of these again where it lands.
 pub(crate) struct Raft {
     id: u32,
-    /// The tags of those in it.
+    /// The `id`s of those in it.
     geese: Vec<u32>,
     /// Where the middle of them is, and where it's going, or stays.
     middle: Point,
@@ -250,12 +250,12 @@ impl Raft {
     /// Otherwise what scares them would scare the rest again, wherever that is by now.
     fn leave_behind(&mut self, geese: &HashMap<u32, &Animal>, ids: &mut u32, ticks: u32) -> Option<Self> {
         self.flies_to.take()?;
-        let flies = |tag: &u32| geese.get(tag).is_some_and(|g| g.flight.is_some());
-        let (up, left): (Vec<_>, Vec<_>) = self.geese.iter().partition(|tag| flies(tag));
+        let flies = |id: &u32| geese.get(id).is_some_and(|g| g.flight.is_some());
+        let (up, left): (Vec<_>, Vec<_>) = self.geese.iter().partition(|id| flies(id));
         if up.is_empty() || left.is_empty() {
             return None;
         }
-        let middle = Point::middle_of(left.iter().filter_map(|tag| geese.get(tag)).map(|g| g.pos))?;
+        let middle = Point::middle_of(left.iter().filter_map(|id| geese.get(id)).map(|g| g.pos))?;
         self.geese = up;
         *ids += 1;
         let left = Self::new(*ids, left, middle, ticks);
@@ -264,7 +264,7 @@ impl Raft {
 
     /// Of those of it that there are.
     fn mood(&self, geese: &HashMap<u32, &Animal>, threats: &[Creature], hour: f32) -> Option<Mood> {
-        let its: Vec<&Animal> = self.geese.iter().filter_map(|tag| geese.get(tag).copied()).collect();
+        let its: Vec<&Animal> = self.geese.iter().filter_map(|id| geese.get(id).copied()).collect();
         let middle = Point::middle_of(its.iter().map(|g| g.pos))?;
         let down = || its.iter().filter(|g| g.flight.is_none());
         // One that notices something is enough. What's nearest is worse than what any of them only remembers.
@@ -333,18 +333,18 @@ fn in_ticks(seconds: f32) -> u32 {
 
 /// Let each be in a flock with those around it. They stay in that, unless they lose it.
 fn gather(rafts: &mut Vec<Raft>, geese: &[&Animal], ids: &mut u32, ticks: u32) {
-    let by_tag: HashMap<u32, &Animal> = geese.iter().map(|g| (g.id, *g)).collect();
-    let left: Vec<_> = rafts.iter_mut().filter_map(|raft| raft.leave_behind(&by_tag, ids, ticks)).collect();
+    let by_id: HashMap<u32, &Animal> = geese.iter().map(|g| (g.id, *g)).collect();
+    let left: Vec<_> = rafts.iter_mut().filter_map(|raft| raft.leave_behind(&by_id, ids, ticks)).collect();
     rafts.extend(left);
     for raft in rafts.iter_mut() {
         let middle = raft.middle.xz();
         let is_near = |g: &&Animal| g.flight.is_some() || g.pos.xz().distance(middle) < STRAYS;
-        raft.geese.retain(|tag| by_tag.get(tag).is_some_and(is_near));
+        raft.geese.retain(|id| by_id.get(id).is_some_and(is_near));
     }
     rafts.retain(|raft| !raft.geese.is_empty());
     let known: HashSet<u32> = rafts.iter().flat_map(|raft| raft.geese.iter().copied()).collect();
     // Those in the air may only be passing over others.
-    let is_up = |raft: &Raft| raft.geese.iter().any(|tag| by_tag.get(tag).is_some_and(|g| g.flight.is_some()));
+    let is_up = |raft: &Raft| raft.geese.iter().any(|id| by_id.get(id).is_some_and(|g| g.flight.is_some()));
     for goose in geese.iter().filter(|g| !known.contains(&g.id)) {
         let far = |raft: &Raft| raft.middle.xz().distance(goose.pos.xz());
         match rafts
@@ -438,13 +438,13 @@ impl Sim {
         let is_wild = |a: &&Animal| a.kind == Kind::Goose && !a.life.tame && !a.is_dead();
         let geese: Vec<&Animal> = all.iter().filter(is_wild).collect();
         gather(rafts, &geese, raft_ids, self.around.ticks);
-        let by_tag: HashMap<u32, &Animal> = geese.iter().map(|g| (g.id, *g)).collect();
+        let by_id: HashMap<u32, &Animal> = geese.iter().map(|g| (g.id, *g)).collect();
         plans.clear();
         for raft in rafts {
-            if let Some(mood) = raft.mood(&by_tag, threats, hour) {
+            if let Some(mood) = raft.mood(&by_id, threats, hour) {
                 raft.decide(&mood, &self.around.world, self.around.ticks, random);
             }
-            plans.extend(raft.geese.iter().map(|tag| (*tag, raft.plan())));
+            plans.extend(raft.geese.iter().map(|id| (*id, raft.plan())));
         }
     }
 }
@@ -570,9 +570,9 @@ impl Sim {
             }
         }
         // They're still one flock.
-        let tags = (first..self.entities.animals.len()).map(|i| self.entities.animals[i].id).collect();
+        let those = (first..self.entities.animals.len()).map(|i| self.entities.animals[i].id).collect();
         self.animals.raft_ids += 1;
-        self.around.animals.rafts.push(Raft::new(self.around.animals.raft_ids, tags, goal, self.around.ticks));
+        self.around.animals.rafts.push(Raft::new(self.around.animals.raft_ids, those, goal, self.around.ticks));
     }
 
     /// A flock that comes from somewhere and flies south, or north, or to land on some water.
@@ -652,7 +652,7 @@ impl Sim {
         let nests = self.animals.ecology.nests.iter().filter(|n| !n.eggs.is_empty()).map(|n| n.mother);
         let mut busy = self.entities.with_chicks();
         busy.extend(nests.filter(|id| *id > 0));
-        let rafts = self.animals.rafts.iter().flat_map(|raft| raft.geese.iter().map(|tag| (*tag, raft.id)));
+        let rafts = self.animals.rafts.iter().flat_map(|raft| raft.geese.iter().map(|id| (*id, raft.id)));
         let rafts: HashMap<u32, u32> = rafts.collect();
         let goes_to = |a: &Animal| {
             let is_goose = a.kind == Kind::Goose && !a.life.tame && !a.is_dead();
@@ -736,9 +736,9 @@ mod tests {
         sim.tick_rafts(&[]);
     }
 
-    fn goose_at(tag: u32, x: f32) -> Animal {
+    fn goose_at(id: u32, x: f32) -> Animal {
         let mut goose = Animal::at(Kind::Goose, Vec3::X * x);
-        goose.id = tag;
+        goose.id = id;
         goose
     }
 
@@ -746,7 +746,7 @@ mod tests {
     fn they_stay_in_their_flock_unless_they_lose_it() {
         let (mut rafts, mut ids) = (Vec::new(), 0);
         let mut gathered = |xs: &[(u32, f32)]| {
-            let geese: Vec<_> = xs.iter().map(|(tag, x)| goose_at(*tag, *x)).collect();
+            let geese: Vec<_> = xs.iter().map(|(id, x)| goose_at(*id, *x)).collect();
             gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut ids, 1);
             rafts.iter().map(|r| r.geese.clone()).collect::<Vec<_>>()
         };
@@ -844,8 +844,8 @@ mod tests {
         let mut geese = [goose_at(1, 0.0), goose_at(2, 20.0)];
         let raft = Raft::new(1, vec![1, 2], geese[0].pos, 0);
         let scared = |geese: &[Animal]| {
-            let by_tag = geese.iter().map(|g| (g.id, g)).collect();
-            raft.mood(&by_tag, &[], 12.0).unwrap().scared.map(|s| s.0)
+            let by_id = geese.iter().map(|g| (g.id, g)).collect();
+            raft.mood(&by_id, &[], 12.0).unwrap().scared.map(|s| s.0)
         };
         assert_eq!(scared(&geese), None);
         geese[1].fear = 3.0;
@@ -858,8 +858,8 @@ mod tests {
         (geese[0].fear, geese[0].warned_of) = (5.0, Some(Point::from(Vec3::X * 40.0)));
         let wolf = Animal::at(Kind::Wolf, geese[1].pos + Vec3::Z * 2.0);
         let raft = Raft::new(1, vec![1, 2], geese[0].pos, 0);
-        let by_tag = geese.iter().map(|g| (g.id, g)).collect();
-        let from = |threats: &[Creature]| raft.mood(&by_tag, threats, 12.0).unwrap().scared.unwrap().1;
+        let by_id = geese.iter().map(|g| (g.id, g)).collect();
+        let from = |threats: &[Creature]| raft.mood(&by_id, threats, 12.0).unwrap().scared.unwrap().1;
         assert!(from(&[]).distance(Point::from(Vec3::X * 40.0)) < 0.1);
         assert!(from(&[Creature::animal(&wolf)]).distance(wolf.pos) < 2.0);
     }

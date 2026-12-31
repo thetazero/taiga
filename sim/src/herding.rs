@@ -292,12 +292,12 @@ impl Sim {
     /// herd of their own from now on, which lives where it is and decides for itself. Returns whether any others go on.
     fn part_from_stuck(&mut self, tag: u32) -> bool {
         let its = self.entities.animals.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
-        let (tags, all): (Vec<_>, Vec<_>) = its.clone().map(|a| (a.id, a.pos)).unzip();
+        let (ids, all): (Vec<_>, Vec<_>) = its.clone().map(|a| (a.id, a.pos)).unzip();
         let Some(gait) = its.map(|a| Animal::at(a.kind, a.pos).gait()).next() else { return true };
         let (is_stuck, looked) = self.world.are_shut_in(&gait, &all);
         self.animals.looks.set(self.animals.looks.get() + looked);
         let stuck: HashMap<u32, Point> =
-            tags.into_iter().zip(all).zip(is_stuck).filter(|one| one.1).map(|one| one.0).collect();
+            ids.into_iter().zip(all).zip(is_stuck).filter(|one| one.1).map(|one| one.0).collect();
         let goes_on = self
             .entities
             .animals

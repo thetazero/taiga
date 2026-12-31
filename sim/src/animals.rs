@@ -978,7 +978,7 @@ impl Animal {
             return None;
         };
         let (parts, []) = row.as_chunks::<3>() else { return None };
-        let [[kind, tag, is], by, p, v, [yaw, walked, airborne], rest @ ..] = parts else { return None };
+        let [[kind, its_id, is], by, p, v, [yaw, walked, airborne], rest @ ..] = parts else { return None };
         let [[since_hit, dead_for, leap], [health, food, milk], [age, id, mother], home, rest @ ..] = rest else {
             return None;
         };
@@ -990,7 +990,7 @@ impl Animal {
         let before = [0, 1, 2].map(|i| p[i].wrapping_sub(by[i]));
         Some(Self {
             entity: Entity {
-                id: *tag as u32,
+                id: *its_id as u32,
                 pos: Vec3::from_array(p.map(fine)).into(),
                 previous_pos: Vec3::from_array(before.map(fine)).into(),
                 velocity: Vec3::from_array(v.map(fine)),
@@ -1044,7 +1044,7 @@ impl Animal {
         })
     }
 
-    /// For the rows of many, which are known by their kind and tag.
+    /// For the rows of many, which are known by their kind and `id`.
     pub(crate) fn rows() -> Rows<ANIMAL> {
         Rows::new(2, Self::expected())
     }
@@ -1519,7 +1519,7 @@ impl Animal {
     /// How it moves so that it isn't right in others of its pack. It may have been somewhere else itself when they were
     /// looked at.
     fn keeps_apart(&self, pack: &[(u32, Point)]) -> Vec3 {
-        let others = pack.iter().filter(|(tag, _)| *tag != self.id);
+        let others = pack.iter().filter(|(id, _)| *id != self.id);
         let apart = others.map(|(_, at)| (self.pos - *at).with_y(0.0)).filter(|apart| apart.length() < 0.9);
         apart.map(|apart| apart.normalize_or_zero() * 2.0).sum()
     }
@@ -1702,7 +1702,7 @@ const HUNTERS: [Kind; 7] =
 pub(crate) struct Others {
     /// How all animals were, in their order.
     were: Vec<Known>,
-    /// Where each wolf is, by its tag.
+    /// Where each wolf is, by its `id`.
     wolves: Vec<(u32, Point)>,
     /// Wolves, and bears and the like that are up.
     fighters: Vec<Creature>,
@@ -1819,7 +1819,7 @@ pub struct Animals {
     pub burrows: Burrows,
     /// Geese that fly high up.
     pub flocks: Vec<Flock>,
-    /// Those that are down, the last `id` that one was given, and what each goose has to know of its own, by its tag.
+    /// Those that are down, the last `id` that one was given, and what each goose has to know of its own, by its `id`.
     pub(crate) rafts: Vec<Raft>,
     pub(crate) raft_ids: u32,
     pub(crate) plans: HashMap<u32, Plan>,
@@ -2806,17 +2806,17 @@ impl Turn<'_> {
         let in_reach = |p: IVec3, at: Point| {
             same(p, here) || next.is_some_and(|next| same(p, next)) && (at - pos).with_y(0.0).length() < REACHES_IN
         };
-        let on_sled = |(i, s): (usize, &Sled)| {
+        let on_sled = |s: &Sled| {
             let n = s.food()?;
-            Some((Holder::Sled(i, n), s.pos)).filter(|_| in_reach(s.cell(), s.pos))
+            Some((Holder::Sled(s.id, n), s.pos)).filter(|_| in_reach(s.cell(), s.pos))
         };
-        let in_boat = |(i, b): (usize, &Boat)| {
+        let in_boat = |b: &Boat| {
             let (s, n) = b.food()?;
             let at = b.place(b.room_at(s, n));
-            Some((Holder::Boat(i, s, n), at)).filter(|_| in_reach(b.room_cell((s, n)), at))
+            Some((Holder::Boat(b.id, s, n), at)).filter(|_| in_reach(b.room_cell((s, n)), at))
         };
-        let on_sled = self.entities.sleds.iter().enumerate().find_map(on_sled);
-        if let Some((holder, at)) = on_sled.or_else(|| self.entities.boats.iter().enumerate().find_map(in_boat)) {
+        let on_sled = self.entities.sleds.iter().find_map(on_sled);
+        if let Some((holder, at)) = on_sled.or_else(|| self.entities.boats.iter().find_map(in_boat)) {
             rat.turn_to((at - rat.pos).with_y(0.0));
             if self.nibble(rat, Larder::Stored(holder)) {
                 self.block_noise(Sound::Dig, Block::Crate, here);

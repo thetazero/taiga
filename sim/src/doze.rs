@@ -138,8 +138,8 @@ mod tests {
             sim.heal();
             sim.pass();
             assert!(sim.all_sleep() && sim.entities.animals.len() == 2 && !sim.entities.are_aside());
-            for (tag, pos) in &before {
-                assert!(sim.entities.animals.iter().any(|a| a.id == *tag && a.pos == *pos));
+            for (id, pos) in &before {
+                assert!(sim.entities.animals.iter().any(|a| a.id == *id && a.pos == *pos));
             }
             dozed.push(before.len());
         }
