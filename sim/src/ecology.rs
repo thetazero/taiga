@@ -41,7 +41,7 @@ pub(crate) const HUNTS_FROM: f32 = 0.5;
 /// Once it caught something, it goes on until it has this much, or those that live on small prey would never be fat enough
 /// to have young.
 pub(crate) const PECKISH: f32 = 0.85;
-/// With less than this, it also hunts what it can't finish.
+/// With less than this, it also hunts what it can't finish, and no longer heals.
 const FAMISHED: f32 = 0.25;
 /// Animals that don't hunt only heal with more food in them than this. With less, they're glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
@@ -526,8 +526,8 @@ fn hibernate(animal: &mut Animal, time: f64) {
 fn heal(animal: &mut Animal) {
     let fed = match animal.kind {
         Kind::Bear => EMPTY,
-        // As long as they rest.
-        kind if kind.species().hunts.is_some() => HUNTS_FROM,
+        // Those that are badly hurt don't hunt, so they have to get well on what they have.
+        kind if kind.species().hunts.is_some() => FAMISHED,
         _ => HUNGRY,
     };
     let most = animal.life.health(animal.kind);
@@ -845,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn hurt_hunters_heal_until_they_hunt_again() {
+    fn hurt_hunters_heal_until_they_are_famished() {
         let heals = |kind: Kind, food: f32| {
             let mut hurt = one(kind, food, Life::default());
             hurt.health /= 2.0;
@@ -853,7 +853,7 @@ mod tests {
             heal(&mut hurt);
             hurt.health > was
         };
-        assert_eq!([0.6, 0.4].map(|food| heals(Kind::Wolf, food)), [true, false]);
+        assert_eq!([0.45, 0.2].map(|food| heals(Kind::Wolf, food)), [true, false]);
         assert!(!heals(Kind::Deer, 0.6));
     }
 

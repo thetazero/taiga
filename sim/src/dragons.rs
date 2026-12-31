@@ -24,6 +24,7 @@ pub(crate) use territory::is_lair;
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
 use crate::birds::stops_flight;
 use crate::body::{Body, InSnow, cells_between, columns_between};
+use crate::ecology::HUNTS_FROM;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::kills::{Grip, Kill};
@@ -587,7 +588,8 @@ impl Sim {
     /// The closest that it would eat, of what it notices, and gets at from the air. It doesn't wait over a roof.
     fn game_of(&self, dragon: &mut Animal, others: &[Creature], prey: &[Creature]) -> Option<Target> {
         let from = dragon.middle();
-        let players = others.iter().filter(|c| c.as_player().is_some());
+        let hungry = dragon.food < HUNTS_FROM;
+        let players = others.iter().filter(|c| hungry && c.as_player().is_some());
         let game: Vec<_> = players.chain(prey).filter(|c| dragon.has_room_for(c)).collect();
         let nearest = dragon.picks(game.into_iter(), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
         nearest.map(Target::of)
@@ -1112,6 +1114,18 @@ mod tests {
         dragon.pos.x += 2000.0;
         sim.tick(&crate::Input::default());
         assert_eq!(sim.animals.ecology.dragons.len(), 1);
+    }
+
+    #[test]
+    fn it_only_goes_for_players_when_it_is_quite_hungry() {
+        let sim = crate::made::sim(1, 1);
+        let players: Vec<_> = sim.everyone().map(Creature::player).collect();
+        let hunts = |food: f32| {
+            let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::Y * 6.0);
+            (dragon.food, dragon.unsated, dragon.life) = (food, true, Life::aged(100.0));
+            sim.game_of(&mut dragon, &players, &[]).is_some()
+        };
+        assert_eq!([0.4, 0.6].map(hunts), [true, false]);
     }
 
     #[test]
