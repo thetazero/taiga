@@ -225,6 +225,40 @@ mod tests {
     }
 
     #[test]
+    fn it_carries_what_it_killed_home_and_eats_it_there() {
+        let mut sim = crate::made::sim(1, 2);
+        crate::made::settle(&mut sim);
+        let home = sim.player.pos;
+        let mut dragon = Animal::at(Kind::IceDragon, home);
+        (dragon.life, dragon.food, dragon.tag) = (Life::aged(100.0), 0.5, 1);
+        let mut deer = Animal::at(Kind::Deer, home + Vec3::X * 20.0);
+        (deer.health, deer.tag) = (0.0, 2);
+        dragon.kill = Some(Kill::of(&deer));
+        let lair = Lair { at: home.floor().as_ivec3(), age: 0.0 };
+        let mut all = [dragon, deer];
+        let mut high = 0.0f32;
+        let ate = (0..(60.0 / TICK) as u32).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            all.iter_mut().for_each(|a| a.previous_pos = a.pos);
+            let kill = all[0].kill.expect("it still has it");
+            sim.bring_home(&mut all[0], &lair, kill);
+            sim.tend_kills(&mut all);
+            let [dragon, deer] = &all;
+            if dragon.has_in_grip(Grip::Held) {
+                assert!(deer.pos.distance(dragon.pos) < 4.0, "it isn't in its claws");
+                high = high.max(deer.pos.y - home.y);
+            }
+            assert!(deer.cut == 0.0 || dragon.is_at(home), "it eats on the way");
+            deer.eaten
+        });
+        let [dragon, deer] = &all;
+        assert!(ate && dragon.food > 0.55 && dragon.kill.is_none(), "{}", dragon.food);
+        assert!(high > 1.0, "it didn't fly with it");
+        assert!(deer.pos.distance(home) < 6.0, "it isn't eaten at home");
+    }
+
+    #[test]
     fn its_young_get_some() {
         let mut sim = Sim::empty(World::new(1, 2), Player::at(Vec3::ZERO));
         let mut mother = Animal::at(Kind::IceDragon, Vec3::ZERO);

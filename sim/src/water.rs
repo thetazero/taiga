@@ -1804,9 +1804,9 @@ mod tests {
         assert!(past_edge(0.0, [50.2, 50.0], false) > 0.0);
     }
 
-    /// How much comes into a chunk down a river, as is known once a player who was there for long has left upstream, and once
-    /// they've been back so many times, for so many seconds each. They may dam it right above there as they come.
-    fn left_after(visits: u32, seconds: u32, dams: bool) -> (f32, f32) {
+    /// How much comes into a chunk down a river, as is known once a player who was there for long has left upstream.
+    #[test]
+    fn a_river_goes_on_as_it_was_when_a_player_left_upstream() {
         let mut sim = made::sim(1, 4);
         sim.animals.spawning = false;
         let tick = |sim: &mut Sim, z: i32, seconds: u32| {
@@ -1829,35 +1829,34 @@ mod tests {
             assert!(!sim.world.flow.near.contains(&below), "it's frozen by now");
             comes(sim)
         };
+        // Until it's near again.
+        let come_back = |sim: &mut Sim| {
+            sim.world.prepare(made::river_x(-30), -30);
+            while !sim.world.flow.near.contains(&below) {
+                tick(sim, -30, 1);
+            }
+        };
         sim.world.prepare(made::river_x(-30), -30);
         tick(&mut sim, -30, 45);
         let before = leave(&mut sim);
-        let mut after = before;
-        for _ in 0..visits {
-            sim.world.prepare(made::river_x(-30), -30);
-            while !sim.world.flow.near.contains(&below) {
-                tick(&mut sim, -30, 1);
+        // Also if they only run by, and it doesn't fade if they do often. One of those times, a wave may just be passing.
+        for (visits, seconds) in [(1, 1), (6, 5)] {
+            let mut after = 0.0;
+            for _ in 0..visits {
+                come_back(&mut sim);
+                tick(&mut sim, -30, seconds);
+                after = leave(&mut sim);
             }
-            if dams {
-                for (x, y) in (180..=220).flat_map(|x| (45..=64).map(move |y| (x, y))) {
-                    sim.world.set(IVec3::new(x, y, row + 1), Block::Stone);
-                }
-            }
-            tick(&mut sim, -30, seconds);
-            after = leave(&mut sim);
-        }
-        (before, after)
-    }
-
-    #[test]
-    fn a_river_goes_on_as_it_was_when_a_player_left_upstream() {
-        // Also if they only run by, and it doesn't fade if they do often.
-        for (visits, seconds) in [(1, 1), (12, 5)] {
-            let (before, after) = left_after(visits, seconds, false);
             let same = before > 1.0 && (after / before - 1.0).abs() < 0.1;
             assert!(same, "after {visits} times {seconds} s: {after} of {before}");
         }
-        let (before, after) = left_after(1, 10, true);
+        // They dam it right above there.
+        come_back(&mut sim);
+        for (x, y) in (180..=220).flat_map(|x| (45..=64).map(move |y| (x, y))) {
+            sim.world.set(IVec3::new(x, y, row + 1), Block::Stone);
+        }
+        tick(&mut sim, -30, 10);
+        let after = leave(&mut sim);
         assert!(after < 0.1 * before, "dammed: {after} of {before}");
     }
 

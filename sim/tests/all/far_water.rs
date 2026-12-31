@@ -29,7 +29,7 @@ fn settle(sim: &mut Sim) {
 }
 
 fn start(x: i32, z: i32) -> Sim {
-    let mut sim = common::new(6);
+    let mut sim = common::new(4);
     sim.time = 1.4 * DAY;
     sim.animals.spawning = false;
     sim.animals.all.clear();

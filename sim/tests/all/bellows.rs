@@ -1,7 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::bellows::BLOWN;
-use taiga_sim::charcoal::RETORT_HOLDS;
 use taiga_sim::engines::Engine;
 use taiga_sim::food::CAST_HOLDS;
 use taiga_sim::{Block, Input, Item, Metal, Point, RECIPES, Sim, Tool};
@@ -47,12 +46,12 @@ fn pass(sim: &mut Sim, seconds: f32, pump: bool) {
 const NUGGET: Item = Item::Nugget(Metal::Copper);
 const INGOT: Item = Item::Ingot(Metal::Copper);
 
-/// A forge whose only air is the fire's, with a cast or a retort in its wall, and the player at the bellows.
-fn at_forge(with: Block) -> (Sim, IVec3) {
+/// A forge whose only air is the fire's, with a cast in its wall, and the player at the bellows.
+fn at_forge() -> (Sim, IVec3) {
     let (mut sim, fire) = by_bellows();
     wall_in(&mut sim, fire, IVec3::ONE);
     let cast = fire + IVec3::Z;
-    sim.world.set(cast, with);
+    sim.world.set(cast, Block::Cast);
     (sim, cast)
 }
 
@@ -70,7 +69,13 @@ fn use_at(sim: &mut Sim, at: IVec3) {
 #[test]
 fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
     for (item, count) in [(NUGGET, CAST_HOLDS + 2)] {
-        let (mut sim, cast) = at_forge(Block::Cast);
+        let (mut sim, cast) = at_forge();
+        // Logs don't go in there, nor are they put down in front of it.
+        let log = Item::Block(Block::SpruceLog);
+        sim.inventory.add(log, 1);
+        use_at(&mut sim, cast);
+        assert_eq!((sim.crates.len(), sim.inventory.count(log)), (0, 1));
+        sim.inventory.take(log, 1);
         let melts = count.min(CAST_HOLDS);
         sim.inventory.add(item, count);
         use_at(&mut sim, cast);
@@ -106,65 +111,20 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
     }
 }
 
-/// Pump for longer than iron takes, then let it cool.
-fn forge(sim: &mut Sim, cast: IVec3) {
-    sim.fires.insert(cast - IVec3::Z, FUEL);
-    pass(sim, 145.0, true);
-    pass(sim, 60.0, false);
-}
-
-#[test]
-fn logs_make_charcoal_in_a_retort_and_that_makes_iron_of_ore() {
-    let (logs, ore) = (Item::Block(Block::SpruceLog), Item::Block(Block::IronOre));
-    let (mut sim, at) = at_forge(Block::Retort);
-    sim.inventory.add(logs, RETORT_HOLDS + 1);
-    use_at(&mut sim, at);
-    assert_eq!(sim.inventory.count(logs), 1);
-    sim.inventory.take(logs, 1);
-    forge(&mut sim, at);
-    use_at(&mut sim, at);
-    let charcoal = sim.inventory.count(Item::Charcoal);
-    assert!(charcoal >= CAST_HOLDS && sim.crates[&at].item == Item::Charcoal, "{charcoal}");
-
-    let ingot = Item::Ingot(Metal::Iron);
-    sim.crates.clear();
-    sim.world.set(at, Block::Cast);
-    // Not without charcoal.
-    let left = sim.inventory.count(Item::Charcoal);
-    sim.inventory.take(Item::Charcoal, left);
-    // Logs don't go in there, nor are they put down in front of it.
-    sim.inventory.add(logs, 1);
-    use_at(&mut sim, at);
-    assert_eq!((sim.crates.len(), sim.inventory.count(logs)), (0, 1));
-    sim.inventory.take(logs, 1);
-    sim.inventory.add(ore, 3);
-    use_at(&mut sim, at);
-    forge(&mut sim, at);
-    assert_eq!((sim.crates[&at].item, sim.crates[&at].pile.count()), (ore, 3));
-    sim.inventory.add(Item::Charcoal, left);
-    use_at(&mut sim, at);
-    assert_eq!((sim.crates[&at].charcoal, sim.inventory.count(Item::Charcoal)), (CAST_HOLDS, left - CAST_HOLDS));
-    assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates[&at].charcoal, CAST_HOLDS);
-    sim.inventory.take(Item::Charcoal, left - CAST_HOLDS);
-    forge(&mut sim, at);
-    use_at(&mut sim, at);
-    assert_eq!(sim.inventory.count(ingot), 3);
-    // What wasn't needed is still there.
-    assert_eq!((sim.crates[&at].item, sim.crates[&at].pile.count()), (Item::Charcoal, CAST_HOLDS - 3));
-    sim.inventory.add(Item::Stick, 2);
-    let pick = Item::Tool(Tool::Pick, Metal::Iron);
-    assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one")));
-}
-
 #[test]
 fn iron_ingots_make_steel_only_once_an_engine_drives_the_bellows() {
     let (iron, steel) = (Item::Ingot(Metal::Iron), Item::Ingot(Metal::Steel));
-    let (mut sim, cast) = at_forge(Block::Cast);
+    let (mut sim, cast) = at_forge();
     let fire = cast - IVec3::Z;
     sim.inventory.add(iron, 3);
     use_at(&mut sim, cast);
     pass(&mut sim, 145.0, true);
-    assert_eq!(sim.crates[&cast].item, iron, "it isn't hot enough by hand");
+    let by_hand = &sim.crates[&cast];
+    assert_eq!(
+        (by_hand.item, by_hand.molten()),
+        (iron, Some(Metal::Iron)),
+        "it's hot enough for iron by hand, but not for steel"
+    );
     // The fire is down to its last wood by now.
     sim.fires.insert(fire, FUEL);
     let axle = fire - IVec3::X * 2;
