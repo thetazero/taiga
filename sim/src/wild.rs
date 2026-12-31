@@ -16,6 +16,7 @@ use crate::jobs::Job;
 use crate::noise::place_hash01;
 use crate::plants::{self, Canopy, Needs};
 use crate::ranks::Sorts;
+use crate::shape::fills_cell;
 use crate::snow::Past;
 use crate::{Berry, Block, Bush, DAY, Sim, World, crops, flowers, grass};
 use glam::IVec3;
@@ -78,6 +79,15 @@ struct Top {
 fn is_over(block: Block) -> bool {
     let is_loose_snow = block.lying_snow().is_some_and(|(_, packed)| !packed);
     block == Block::Air || block.is_leaves() || block.is_plant() || block.is_thin_log() || is_loose_snow
+}
+
+/// Whether what covers the ground spreads under it when it's right on top: all that isn't a full block, or snow, water or ice.
+fn lets_spread_under(block: Block) -> bool {
+    // It's asked all the time.
+    static LETS: LazyLock<Table<bool>> = LazyLock::new(|| {
+        Block::table(|b| !fills_cell(b) && b.lying_snow().is_none() && !b.is_water() && !b.is_any_ice())
+    });
+    LETS[block as usize]
 }
 
 impl World {
@@ -383,6 +393,14 @@ impl World {
         if chance >= by(warm.1, grass::STAGE_DAYS) {
             return false;
         }
+        // Slabs, stairs and the like keep daylight from what's further below, but not from the ground they're on.
+        let (ground, on, here) = if lets_spread_under(on) {
+            let below = ground - IVec3::Y;
+            let Some(earth) = self.at(below) else { return false };
+            (below, earth, on)
+        } else {
+            (ground, on, here)
+        };
         let Some(spreads) = self.spreads_onto(ground, on, here) else { return false };
         let grown = if spreads.is_grassy() {
             grows(grass::STAGE_DAYS, &plants::GRASS)
@@ -401,8 +419,8 @@ impl World {
         if !is_earth && !matches!(on, Block::Needles | Block::Peat) {
             return None;
         }
-        let free = above == Block::Air || (above.is_plant() && above.snowy_grass().is_none());
-        if !free || self.buried(p + IVec3::Y) > 0 {
+        let over = p + IVec3::Y;
+        if !lets_spread_under(above) || self.buried(over) > 0 || self.has_water_with(over, above) {
             return None;
         }
         let around = (0..27).map(|i| p + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
@@ -640,6 +658,47 @@ mod tests {
             left_of(&mut world, &all, earth, 300);
             assert!(all.iter().all(|&p| world.at(p) == Some(cover)), "{cover:?} doesn't spread");
         }
+    }
+
+    #[test]
+    fn grass_spreads_under_all_that_is_not_a_full_block() {
+        use Block::*;
+        let not_full = [
+            Air,
+            Fence,
+            Gate,
+            Door,
+            Slab,
+            TopSlab,
+            Stairs,
+            Trapdoor,
+            Table,
+            Chair,
+            Rug,
+            Rails,
+            Torch,
+            StoneWall,
+            Shrub,
+            ThinBirchLog,
+        ];
+        assert!(not_full.into_iter().all(lets_spread_under));
+        let others =
+            [Planks, Stone, Glass, SpruceLeaves, Water, ThinIce, IceLayer2, Snow1, Snow, PackedSnow, SnowyGrass3];
+        assert!(!others.into_iter().any(lets_spread_under));
+
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let mut left_under = |over: Block, higher: Block| {
+            let dirt = bare(&mut world, Grass, Dirt, 1);
+            for &p in &dirt {
+                world.set(p + IVec3::Y, over);
+                world.set(p + IVec3::Y * 4, higher);
+            }
+            left_of(&mut world, &dirt, Dirt, 50)[49]
+        };
+        assert_eq!([Fence, Slab, Stairs].map(|over| left_under(over, Air)), [0; 3]);
+        assert_eq!(left_under(Planks, Air), 9);
+        assert_eq!([Fence, Slab].map(|over| left_under(over, Planks)), [9; 2], "there's a roof over it");
     }
 
     #[test]
