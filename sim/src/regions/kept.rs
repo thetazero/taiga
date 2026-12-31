@@ -482,16 +482,15 @@ mod tests {
 
     #[test]
     fn salmon_only_come_back_to_water_that_they_can_get_to() {
-        let mut ways = Ways::all_land();
-        // Two rivers, each through several squares.
-        for z in [5, 5 + 2 * SIDE] {
-            (0..3 * SIDE).for_each(|x| ways.set(ChunkPos { x, z }, true, true));
-        }
-        // A dam in the middle of a chunk of the first one.
+        let mut world = GOOD_LAND.clone();
+        // Two rivers, each through several squares, and a dam in the middle of a chunk of the first one.
         let dam = ChunkPos { x: 3 * SIDE - 5, z: 5 };
-        ways.see(dam, &river(Some(7)));
-        assert_eq!(ways.waters(dam), 2);
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        for z in [5, 5 + 2 * SIDE] {
+            for pos in (0..3 * SIDE).map(|x| ChunkPos { x, z }) {
+                world.see(pos, &river((pos == dam).then_some(7)));
+            }
+        }
+        assert_eq!(world.ways.waters(dam), 2);
         world.fill_up(SALMON, 0.0);
         assert_eq!(world.count(SALMON), 0.0);
         let in_river = |x: i32, z: i32| ChunkPos { x: x * SIDE, z };
