@@ -59,7 +59,7 @@ use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{BEAVER, FOOD, Food, GETS, Goes, HUNTERS, SALMON, layer_of};
+use kinds::{BEAVER, FOOD, Food, Goes, HUNTERS, SALMON, layer_of};
 use lie::{Fits, Survey};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -915,7 +915,7 @@ impl Region {
         // Hunters live where their prey does, if there's enough of it for them.
         let prey = kind.hunts.iter().map(|h| kind.lives_on(h) * self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.wide();
-        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * GETS).sum();
+        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * kind.gets).sum();
         // How many times what it needs it finds when nothing is eaten.
         let times = kind.keeps * finds / (kind.kcal * kind.dies);
         let best = |food: Food| there(food) / most(food as usize);
@@ -954,7 +954,7 @@ impl Region {
         if hibernates(kind, winter) {
             return 0.0;
         }
-        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * gets(what)).sum()
+        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * gets(kind, what)).sum()
     }
 
     /// How many of a kind die in a day here if there's no food, of all.
@@ -1008,7 +1008,7 @@ impl Region {
                 // There's no more than that.
                 let eaten = (well * there / self.spread() * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
-                ate += eaten * gets(what);
+                ate += eaten * gets(k, what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
             }
             if k == BEAVER {
@@ -1081,9 +1081,9 @@ fn kcal(what: usize) -> f32 {
     if what < FOOD { 1.0 } else { KINDS[what - FOOD].kcal }
 }
 
-/// How many kcal whatever eats it gets out of one.
-fn gets(what: usize) -> f32 {
-    if what < FOOD { GETS } else { kcal(what) }
+/// How many kcal a kind gets out of one.
+fn gets(kind: usize, what: usize) -> f32 {
+    if what < FOOD { KINDS[kind].gets } else { kcal(what) }
 }
 
 /// How much warmer it usually is in a row of squares than at the start.
@@ -1177,7 +1177,7 @@ mod tests {
         let stay = |kind: usize| before[FOOD + kind] * (1.0 - KINDS[kind].dies * STEP);
         let grew = (here.count(WOLF) - stay(WOLF)) * KINDS[WOLF].kcal;
         let ate: f32 = (0..FOOD).map(|food| before[food] - here.has[food]).sum();
-        let lost = stay(DEER) + KINDS[DEER].keeps * GETS * ate / KINDS[DEER].kcal - here.count(DEER);
+        let lost = stay(DEER) + KINDS[DEER].keeps * KINDS[DEER].gets * ate / KINDS[DEER].kcal - here.count(DEER);
         assert!(grew > 0.0 && (grew / (lost * KINDS[DEER].kcal) - KINDS[WOLF].keeps).abs() < 0.01, "{grew} {lost}");
     }
 
@@ -1295,7 +1295,7 @@ mod tests {
         assert!((grew - KINDS[DEER].grows).abs() < 0.001, "{grew}");
         // The rest is still there.
         let ate = food - here.has[GRASS];
-        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(1.0) / GETS, "{ate}");
+        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(1.0) / KINDS[DEER].gets, "{ate}");
     }
 
     #[test]

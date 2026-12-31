@@ -8,7 +8,7 @@ use crate::{dragons, friends, hand};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
 use taiga_sim::fires::Burns;
-use taiga_sim::heat::{Room, lets_air_by, spread};
+use taiga_sim::heat::{Room, lets_air_by};
 use taiga_sim::noise::hash01;
 use taiga_sim::water::Surface;
 use taiga_sim::{FADES, Point, Sim, TICK};
@@ -35,10 +35,6 @@ const HELD_CANDLE: Plume = Plume { speed: 0.25, size: 0.13, unseen: 0.04 };
 /// How far a candle's goes before it's gone, in blocks, and how far off it's drawn.
 const CANDLE_RISE: usize = 2;
 const CANDLE_SEEN: f32 = 48.0;
-/// How far they go outdoors before they're gone, in blocks.
-const RISE: i32 = 12;
-/// How many cells outdoors are searched for a way up.
-const SEARCHED: usize = 600;
 /// How far from the end of their way they start to fade, in blocks.
 const FADE: f32 = 7.0;
 /// How far off smoke is drawn, in blocks.
@@ -215,15 +211,9 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
 fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let middle = |p: IVec3| p.as_vec3() + 0.5;
     let is_free = |p: IVec3| sim.world.at(p).is_some_and(lets_air_by);
-    let (mut way, gets_out) = sim.heat.smoke_way(fire).unwrap_or((vec![fire], true));
+    let (way, gets_out) = sim.heat.smoke_path(&sim.world, fire);
     if !gets_out {
         return way.into_iter().map(middle).collect();
-    }
-    let out = way.pop().unwrap_or(fire);
-    let outdoors = spread(out, is_free, |p| p.y >= out.y + RISE, SEARCHED);
-    match outdoors.out {
-        Some(top) => way.extend(outdoors.way_to(top)),
-        None => way.extend((0..=RISE).map(|y| out + IVec3::Y * y).take_while(|&p| p == out || is_free(p))),
     }
     // The wind takes it once nothing's in the way any more, and it's above what's around.
     let rises = way.windows(2).rev().take_while(|w| w[1] - w[0] == IVec3::Y).count();

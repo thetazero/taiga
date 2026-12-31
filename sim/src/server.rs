@@ -736,7 +736,10 @@ impl Server {
                     _ => self.hear(heard),
                 }
             }
-            self.pass(start.elapsed());
+            self.sim.world.pace.begin(start + self.next + Duration::from_secs_f32(TICK));
+            if self.pass(start.elapsed()) {
+                self.sim.world.pace.end();
+            }
         }
     }
 

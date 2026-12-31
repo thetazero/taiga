@@ -282,6 +282,8 @@ taiga_chunks::saved! {
         looks: Vec<u32>,
         /// Whether the land only feeds half as many as it did in older versions of the game: see `Sim::halve_animals`.
         halved: bool,
+        /// The same of the kinds in `populations::NOW_HALF`, which it feeds half as many of again.
+        halved_small: bool,
     }
     /// The regions in one of the squares that the world is split into, and where animals can go there. Chunks are by their
     /// place in it: in rows from the north.
@@ -339,7 +341,11 @@ taiga_chunks::saved! {
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
-    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32, }
+    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32,
+        /// The player who owns it. Older saves don't say.
+        owner: Option<u128>,
+        /// Saves from before animals had to wait until they have young again don't have it.
+        rested: Option<f32>, }
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }
@@ -359,7 +365,9 @@ taiga_chunks::saved! {
         built: bool,
         clutch: Vec<Egg>,
     }
-    Egg { warmed: f64, cold: f64, tame: bool, }
+    Egg { warmed: f64, cold: f64, tame: bool,
+        /// Like `Life::owner`.
+        owner: Option<u128>, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }

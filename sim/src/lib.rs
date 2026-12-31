@@ -74,6 +74,7 @@ pub mod inventory;
 mod jobs;
 pub mod kept;
 mod key;
+mod kicks;
 pub mod kills;
 pub mod ladders;
 pub mod land;
@@ -92,6 +93,7 @@ pub(crate) mod net;
 pub mod news;
 pub mod opening;
 mod overland;
+mod pace;
 mod paths;
 pub mod plants;
 pub mod player;
@@ -113,6 +115,7 @@ mod seats;
 mod senses;
 pub mod server;
 pub mod shape;
+mod shields;
 pub mod signs;
 pub mod skeletons;
 mod skies;
@@ -188,7 +191,7 @@ pub const FAR_VIEW: i32 = 2048;
 pub use nearby::{Lookout, Nearby};
 pub use net::{Guard, LONGEST_PASSWORD, NOT_LISTED, PORT, Refusal, fits_password};
 pub use opening::{Crowd as Waiting, Opening, countdown};
-pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
+pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED, Whereabouts};
 pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Schematic, Snapshot};
@@ -776,6 +779,7 @@ impl Sim {
         self.player.load = self.inventory.load();
         self.player.skis = self.inventory.wears(Item::Skis);
         self.player.picks = self.inventory.climbing_picks().map(faces::speed);
+        self.player.guards = self.is_guarding();
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.

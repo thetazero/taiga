@@ -11,7 +11,7 @@ use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::torches::TorchKind;
-use taiga_sim::{Item, Point, Sim};
+use taiga_sim::{Item, OFF_HAND, Point, Sim};
 
 /// Where the hand and the elbow are, as seen from the eye: right, up and back, in blocks.
 const HAND: Vec3 = Vec3::new(0.64, -0.47, -0.95);
@@ -37,6 +37,12 @@ const BOW_RAISED: f32 = 0.3;
 const MOUTH: Vec3 = Vec3::new(0.06, -0.42, -0.68);
 const BITE: Vec3 = Vec3::new(-0.01, 0.035, 0.03);
 const TO_MOUTH: (f32, f32) = (30.0, 20.0);
+
+/// How far a shield is turned aside at rest, in degrees, and how far the hand is moved then, or it'd hide much of the view. And
+/// where the hand is with one that's held up.
+const SHIELD_ASIDE: f32 = -105.0;
+const SHIELD_DOWN: Vec3 = Vec3::new(0.08, -0.16, 0.0);
+const GUARDS: Vec3 = Vec3::new(0.24, -0.48, -0.85);
 
 /// Which way a fishing rod points.
 const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
@@ -88,6 +94,11 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     let off_hand = sim.inventory.off_hand();
     let eaten = eats(true, off_hand);
     let climbs = grip(sim, true, wider, t);
+    // It's the one in the main hand that's held up, if there's one in each.
+    let guards = |off_hand: bool| {
+        let is_it = sim.inventory.shield().is_some_and(|(slot, _)| (slot == OFF_HAND) == off_hand);
+        if is_it { sim.hands.guard(t) } else { 0.0 }
+    };
     if off_hand.is_some() || eaten.0 > 0.0 || climbs.is_some() {
         let (sways, rests) = (sways(sim, true, t), if off_hand.is_some() { Vec3::ZERO } else { DOWN });
         paint_arm(
@@ -95,7 +106,14 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
             off_hand,
             sleeve,
             lit,
-            Moves { swing: sim.hands.off_hand_swing(t), eats: eaten, climbs, sways: sways + rests, ..Moves::default() },
+            Moves {
+                swing: sim.hands.off_hand_swing(t),
+                eats: eaten,
+                climbs,
+                sways: sways + rests,
+                guards: guards(true),
+                ..Moves::default()
+            },
         );
         // It's a mirror image, so the corners of faces go around the other way.
         for face in out.chunks_exact_mut(4) {
@@ -106,7 +124,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     let held = sim.inventory.held();
     let aim = if held == Some(Item::Bow) { sim.hands.draw(t) } else { sim.hands.aim(t) };
     let (climbs, sways) = (grip(sim, false, wider, t), sways(sim, false, t));
-    let moves = Moves { swing: sim.hands.swing(t), aim, eats: eats(false, held), climbs, sways };
+    let moves = Moves { swing: sim.hands.swing(t), aim, eats: eats(false, held), guards: guards(false), climbs, sways };
     paint_arm(&mut out, held, sleeve, lit, moves);
     out
 }
@@ -225,6 +243,8 @@ struct Moves {
     aim: f32,
     /// How far it's raised to the mouth, and how far that bites.
     eats: (f32, f32),
+    /// How far it holds up a shield.
+    guards: f32,
     /// Where it holds on to a ladder, as seen from the eye, and how far it does.
     climbs: Option<(Vec3, f32)>,
     /// How far it's moved, in blocks.
@@ -233,7 +253,7 @@ struct Moves {
 
 /// The right arm, in a sleeve this wide and of this, and what's in its hand.
 fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit: Lit, moves: Moves) {
-    let Moves { swing, aim, eats: (at_mouth, bite), climbs, sways } = moves;
+    let Moves { swing, aim, eats: (at_mouth, bite), guards, climbs, sways } = moves;
     let (hand, turn) = swung(swing);
     // Slowly at first and at last.
     let at_mouth = climbing::smooth(at_mouth);
@@ -245,7 +265,9 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     let hand = if spear.is_some() { HAND + STAB.normalize() * STAB_REACH * stab } else { hand };
     let raised = (aim / BOW_RAISED).min(1.0);
     let hand = hand + if held == Some(Item::Bow) { SHOOTS * raised } else { RAISED * aim };
-    let hand = hand + sways;
+    let guards = climbing::smooth(guards);
+    let hand = if held.is_some_and(Item::is_shield) { hand + SHIELD_DOWN } else { hand };
+    let hand = hand.lerp(GUARDS, guards) + sways;
     // It lets go to hit something.
     let busy = at_mouth.max(struck(swing));
     let hand = climbs.map_or(hand, |(at, firm)| hand.lerp(at, firm * (1.0 - busy)));
@@ -279,6 +301,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
             let pose = rotate_y(angles.z) * rotate_x(angles.y) * Mat3::from_rotation_z(angles.x.to_radians());
             Pose::turned(turn * pose)
         }
+        Held::Shield(_) => Pose::turned(turn * rotate_y(SHIELD_ASIDE * (1.0 - guards))),
         Held::Rod => Pose::turned(turn * rod_pose()),
         Held::Thick(model) => {
             let scale = 0.26 / model.longest;

@@ -12,7 +12,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::heading::{self, angle};
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
-use taiga_sim::{Block, Item, Point, Sim, Sled, Someone, TICK};
+use taiga_sim::{Block, Item, OFF_HAND, Point, Sim, Sled, Someone, TICK};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
@@ -56,6 +56,9 @@ const HOLDS: f32 = 0.6;
 const HOLDS_UP: f32 = 1.25;
 const STRIKES: f32 = 1.4;
 const THROWS: f32 = 2.6;
+/// How far the arm is raised to hold up a shield, and how far to the middle.
+const GUARDS: f32 = 1.3;
+const GUARDS_INWARDS: f32 = 0.45;
 /// How far arms are raised to hold the reins of what they ride, and legs forward and to the sides, around it.
 const REINS: f32 = 0.75;
 const RIDES: f32 = 0.35;
@@ -146,6 +149,13 @@ impl Pose {
         let (eats, mut inwards) = (usize::from(hands.eats_from_off_hand), [0.0; 2]);
         arms[eats] = mix(arms[eats], up + BITES * hands.chew(t), at_mouth);
         inwards[eats] = inward * at_mouth;
+        let mut guards = [0.0; 2];
+        if let Some((slot, _)) = who.inventory.shield() {
+            let (i, up) = (usize::from(slot == OFF_HAND), climbing::smooth(hands.guard(t)));
+            guards[i] = up;
+            arms[i] = mix(arms[i], GUARDS, up);
+            inwards[i] = mix(inwards[i], GUARDS_INWARDS, up);
+        }
         let mut pos = player.previous_pos.lerp(player.pos, t).raw();
         let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
         if on_skis {
@@ -200,6 +210,7 @@ impl Pose {
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
+            (0..2).for_each(|i| busy[i] = busy[i].max(guards[i]));
             let yet = (player.pos - player.previous_pos) * (1.0 - t);
             pose.climb(hold, player.facing(t), yet, busy);
         }
@@ -436,6 +447,13 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
             let ahead = aim.max(hand::struck(swing));
             let way = (turn * Vec3::Y).lerp(pose.turn * Vec3::Z, ahead);
             held::Pose::turned(Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y))))
+        }
+        Held::Shield(_) => {
+            // To the side at rest, and ahead as it's held up.
+            let is_it = who.inventory.shield().is_some_and(|(slot, _)| (slot == OFF_HAND) == is_left);
+            let up = if is_it { climbing::smooth(who.hands.guard(t)) } else { 0.0 };
+            let side = if is_left { FRAC_PI_2 } else { -FRAC_PI_2 };
+            held::Pose::turned(pose.turn * Mat3::from_rotation_y(PI + side * (1.0 - up)))
         }
         Held::Bow => held::Pose::turned(pose.turn * Mat3::from_rotation_y(PI)),
         Held::Thick(model) => {

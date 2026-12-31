@@ -271,6 +271,11 @@ blocks! {
     /// The same, when it's too cold for crops: see `Block::when`.
     FrozenSoil = "frozen soil",
     FrozenDarkSoil = "frozen dark earth",
+    /// The same four, once a bone was used on them: see `Block::fertilized`.
+    FertileSoil = "fertilized soil",
+    FertileDarkSoil = "fertilized dark earth",
+    FrozenFertileSoil = "frozen fertilized soil",
+    FrozenFertileDarkSoil = "frozen fertilized dark earth",
     /// What animals dug out of a burrow: the heap, and what's strewn around it.
     Mound = "mound of dirt",
     LooseDirt = "loose dirt",
@@ -881,6 +886,43 @@ blocks! {
     DragonToothOnEast = "dragon tooth on an eastern wall",
     DragonToothOnSouth = "dragon tooth on a southern wall",
     DragonToothOnWest = "dragon tooth on a western wall",
+    /// Ingots that were put down, by how many there are. In order: see `ingots`.
+    CopperIngots1 = "stack of 1 copper ingot",
+    CopperIngots2 = "stack of 2 copper ingots",
+    CopperIngots3 = "stack of 3 copper ingots",
+    CopperIngots4 = "stack of 4 copper ingots",
+    CopperIngots5 = "stack of 5 copper ingots",
+    CopperIngots6 = "stack of 6 copper ingots",
+    CopperIngots7 = "stack of 7 copper ingots",
+    CopperIngots8 = "stack of 8 copper ingots",
+    CopperIngots9 = "stack of 9 copper ingots",
+    CopperIngots10 = "stack of 10 copper ingots",
+    CopperIngots11 = "stack of 11 copper ingots",
+    CopperIngots12 = "stack of 12 copper ingots",
+    IronIngots1 = "stack of 1 iron ingot",
+    IronIngots2 = "stack of 2 iron ingots",
+    IronIngots3 = "stack of 3 iron ingots",
+    IronIngots4 = "stack of 4 iron ingots",
+    IronIngots5 = "stack of 5 iron ingots",
+    IronIngots6 = "stack of 6 iron ingots",
+    IronIngots7 = "stack of 7 iron ingots",
+    IronIngots8 = "stack of 8 iron ingots",
+    IronIngots9 = "stack of 9 iron ingots",
+    IronIngots10 = "stack of 10 iron ingots",
+    IronIngots11 = "stack of 11 iron ingots",
+    IronIngots12 = "stack of 12 iron ingots",
+    SteelIngots1 = "stack of 1 steel ingot",
+    SteelIngots2 = "stack of 2 steel ingots",
+    SteelIngots3 = "stack of 3 steel ingots",
+    SteelIngots4 = "stack of 4 steel ingots",
+    SteelIngots5 = "stack of 5 steel ingots",
+    SteelIngots6 = "stack of 6 steel ingots",
+    SteelIngots7 = "stack of 7 steel ingots",
+    SteelIngots8 = "stack of 8 steel ingots",
+    SteelIngots9 = "stack of 9 steel ingots",
+    SteelIngots10 = "stack of 10 steel ingots",
+    SteelIngots11 = "stack of 11 steel ingots",
+    SteelIngots12 = "stack of 12 steel ingots",
     /// What's left of a miner, who rises from it: see `skeletons`.
     BoneHeap = "heap of bones",
     /// The same, of one of the few that still have their helmet.
@@ -889,9 +931,6 @@ blocks! {
     PaleHeart = "pale heart",
     /// The same, while it's too hot for that.
     DarkHeart = "dark heart",
-    /// What miners smelted long ago, and nobody came back for.
-    CopperIngots = "stack of copper ingots",
-    IronIngots = "stack of iron ingots",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1280,6 +1319,8 @@ impl Block {
             && !self.is_shut_trapdoor()
             // What stood on one would float once it's open.
             && self.forge_door().is_none()
+            // Only a full stack is.
+            && self.ingots().is_none_or(|(_, count)| count == crate::ingots::MOST_INGOTS)
             && self.standing_height() >= 1.0
     }
 
@@ -1372,9 +1413,8 @@ impl Block {
     /// `shape`.
     pub fn height(self) -> f32 {
         match self {
-            // Not level with snow around it, which would flicker.
-            _ if self.bed().is_some() => 0.53,
-            _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0 - 0.01,
+            _ if self.bed().is_some() => 9.0 / 16.0,
+            _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0,
             _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),
         }
     }
@@ -1396,9 +1436,10 @@ impl Block {
             None if self.is_roots() => 0.5,
             None if matches!(self, Block::Mound | Block::Stump | Block::Mill) => 0.5,
             // Too high to walk onto without jumping.
-            None if self.bed().is_some() => 0.53,
+            None if self.bed().is_some() => self.height(),
             None if self.is_chair() => SEAT,
             None if self == Block::PaleLantern => 13.0 / 16.0,
+            None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None if self.turner().is_some() => 0.5 + AXLE / 2.0,
@@ -1698,15 +1739,6 @@ impl Block {
         matches!(self, Block::LitCampfire | Block::LowCampfire | Block::DyingCampfire)
     }
 
-    /// Of what metal a stack of ingots is.
-    pub const fn ingots(self) -> Option<Metal> {
-        match self {
-            Block::CopperIngots => Some(Metal::Copper),
-            Block::IronIngots => Some(Metal::Iron),
-            _ => None,
-        }
-    }
-
     /// Whether it only lies on a floor, or stands there, which has to be level, and comes off when that's gone.
     pub fn needs_floor(self) -> bool {
         self.is_campfire()
@@ -1765,8 +1797,10 @@ impl Block {
     pub fn earth(self) -> Option<Self> {
         use Block::*;
         match self {
-            Dirt | Grass | Needles | Moss | Lichen | Soil | FrozenSoil => Some(Dirt),
-            DarkEarth | LushGrass | DarkSoil | FrozenDarkSoil => Some(DarkEarth),
+            Dirt | Grass | Needles | Moss | Lichen | Soil | FrozenSoil | FertileSoil | FrozenFertileSoil => Some(Dirt),
+            DarkEarth | LushGrass | DarkSoil | FrozenDarkSoil | FertileDarkSoil | FrozenFertileDarkSoil => {
+                Some(DarkEarth)
+            }
             Sand | SandyLichen => Some(Sand),
             _ => None,
         }
@@ -1783,7 +1817,7 @@ impl Block {
     }
 
     pub fn is_tilled(self) -> bool {
-        matches!(self, Block::Soil | Block::DarkSoil) || self.is_frozen_soil()
+        matches!(self, Block::Soil | Block::DarkSoil) || self.is_frozen_soil() || self.is_fertilized()
     }
 
     /// Whether tall grass and flowers grow on it.
@@ -1888,6 +1922,7 @@ impl Block {
             && (!self.holds_things() || self.heats_through())
             && !matches!(self, Block::Pot | Block::PaleLantern)
             && !self.is_heart()
+            && self.ingots().is_none()
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()

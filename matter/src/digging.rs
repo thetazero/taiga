@@ -6,9 +6,6 @@ use crate::noise::place_hash;
 use crate::{Block, Bush, Item, Metal, Tool};
 use glam::IVec3;
 
-/// How many ingots are in a stack of them.
-pub const INGOTS: u32 = 12;
-
 /// How hard it is to get through something, the softest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Tier {
@@ -129,7 +126,6 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::TallGrass4 | Block::TallGrassTop4 | Block::SpiderEggs => vec![(Item::Fiber, 2)],
         // That of shrubs and sedge is of their bark.
         Block::TallGrass3 | Block::Web | Block::Shrub | Block::Sedge => vec![(Item::Fiber, 1)],
-        _ if let Some(metal) = block.ingots() => vec![(Item::Ingot(metal), INGOTS)],
         Block::WildTurnip => vec![(Item::TurnipSeeds, 1)],
         Block::WildCabbage => vec![(Item::CabbageSeeds, 1)],
         Block::WildFlax => vec![(Item::FlaxSeeds, 1), (Item::Fiber, 2)],
@@ -169,6 +165,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
         _ if let Some(item) = block.lone() => vec![(item, 1)],
+        _ if let Some((metal, count)) = block.ingots() => vec![(Item::Ingot(metal), count.into())],
         _ => vec![(Item::Block(block.as_carried().upright()), 1)],
     }
 }
@@ -189,6 +186,7 @@ impl Block {
                 return ICE;
             }
             _ if let Some(item) = self.lone() => return item,
+            _ if let Some((metal, _)) = self.ingots() => return Item::Ingot(metal),
             Block::ReedsTop => Block::Reeds,
             _ if self.is_tall_grass() || self.snowy_grass().is_some() => Block::TallGrass3,
             _ if self.is_snow() && self != Block::PackedSnow => Block::Snow1,

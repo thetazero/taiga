@@ -481,9 +481,9 @@ fn fill_smelter(blocks: &mut Blocks, room: &Room) {
     blocks.forge(at + size(2, 0, 2), -1, Block::Cast);
     blocks.forge(at + size(-2, 0, -2), 1, Block::Retort);
     blocks.light(at + size(-2, 0, 3));
-    blocks.put_near(at + size(-2, 0, 2), Block::IronIngots);
-    blocks.put_near(at + size(-3, 0, 2), Block::CopperIngots);
-    blocks.put_near(at + size(3, 0, -2), Block::IronIngots);
+    blocks.put_near(at + size(-2, 0, 2), Block::IronIngots12);
+    blocks.put_near(at + size(-3, 0, 2), Block::CopperIngots12);
+    blocks.put_near(at + size(3, 0, -2), Block::IronIngots12);
     blocks.pile(at + size(3, 0, -3), Block::Clay);
     for i in 0..NUGGETS {
         let off = size(blocks.pick(-3, 3), 0, blocks.pick(-3, 3));
