@@ -123,7 +123,8 @@ pub struct Head {
     pub at: Flat,
     /// The `Herd::tag` of its herd, if it's in one.
     pub herd: Option<u32>,
-    /// How much of a grown one it is, 0 to 1. Otherwise, being born would make a grown one out of nothing.
+    /// How many grown ones it is. Otherwise, being born would make a grown one out of nothing. While it's real, that goes by
+    /// how much it has grown, and once it's a number by all calories in it, so one that's very well fed is more than one.
     pub grown: f32,
 }
 

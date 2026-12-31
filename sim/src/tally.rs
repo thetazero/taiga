@@ -32,7 +32,7 @@ pub enum Why {
     Laid,
     /// They were on land that loaded.
     Found,
-    /// Their land isn't loaded anymore, so they're gone: nothing has grown in them that would count.
+    /// Their land isn't loaded anymore, so they're only numbers, by the calories in them.
     Counted,
     /// They got too cold.
     Spoiled,

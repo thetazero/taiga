@@ -121,7 +121,7 @@ pub enum Site {
 /// How it has young: one grown animal, if it's fat enough, becomes one and a baby.
 pub struct Young {
     /// How many days it takes until it can have another. 0 if it never has any. Near players, about as long as makes as many
-    /// in a year as numbers become far away, if they have enough to eat.
+    /// in a year as numbers become far away, if they have enough to eat, but fewer birds.
     pub every: f32,
     /// How fat it must be, and how much of that being born takes.
     pub fat: f32,
@@ -326,7 +326,7 @@ const SQUIRREL: Species = Species {
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     efficiency: 0.36,
-    young: hatched(Site::Ground, 3.0),
+    young: hatched(Site::Ground, 6.0),
     ..USUAL
 };
 
@@ -335,7 +335,7 @@ const JAY: Species = Species {
     efficiency: 0.059,
     // It hid some in trees.
     digs: 10.0,
-    young: hatched(Site::Branch, 3.0),
+    young: hatched(Site::Branch, 6.0),
     lives: 8.0,
     stands: -35.0,
     ..USUAL
@@ -410,7 +410,7 @@ const OWL: Species = Species {
     ],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::Night, pack: false }),
-    young: hatched(Site::Treetop, 5.0),
+    young: hatched(Site::Treetop, 10.0),
     lives: 12.0,
     stands: -35.0,
     ..USUAL
@@ -431,14 +431,14 @@ const EAGLE: Species = Species {
     ],
     endures: 6.0,
     hunts: Some(Hunt { hours: Hours::Day, pack: false }),
-    young: hatched(Site::Treetop, 11.0),
+    young: hatched(Site::Treetop, 23.0),
     lives: 20.0,
     stands: -35.0,
     ..USUAL
 };
 
 /// What's different about them is where they live, and their songs: see `birds`.
-const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young: hatched(Site::Branch, 3.0), ..USUAL };
+const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young: hatched(Site::Branch, 6.0), ..USUAL };
 
 /// It finds as much as the others, but gets less out of it: see `regions::kinds::Kind::gets`.
 const ROBIN: Species = Species { efficiency: 2.0, ..SONGBIRD };
@@ -446,7 +446,7 @@ const ROBIN: Species = Species { efficiency: 2.0, ..SONGBIRD };
 const GOOSE: Species = Species {
     eats: &[Food::ShorePlants, Food::Greens],
     efficiency: 1.78,
-    young: hatched(Site::Shore, 5.0),
+    young: hatched(Site::Shore, 10.0),
     lives: 12.0,
     ..USUAL
 };

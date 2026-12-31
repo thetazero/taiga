@@ -532,7 +532,7 @@ impl Sim {
                 None if off && flock.lives_here => {
                     for goose in &flock.geese {
                         self.animals.ecology.tally.note(goose.kind, Why::Left);
-                        self.populations.leave(goose);
+                        self.populations.leave(goose, self.time);
                     }
                 }
                 None if off => {}

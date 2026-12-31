@@ -59,6 +59,16 @@ impl Kind {
         real::kcal_in(self) * self.grown(life)
     }
 
+    /// How many kcal are in one's body and in its stomach, if it's this full.
+    pub(crate) fn kcal_with(self, life: &Life, food: f32) -> f32 {
+        self.worth(life) + food * self.takes_to_fill()
+    }
+
+    /// How many are in one of its eggs: some of what that took of its mother.
+    pub(crate) fn kcal_in_egg(self) -> f32 {
+        self.species().young.costs * self.species().yields.young * self.takes_to_fill()
+    }
+
     /// How much of a grown one it is. Of a dragon, which starts out as big as a bear, how many times one that has just hatched.
     pub(crate) fn grown(self, life: &Life) -> f32 {
         if self == Kind::IceDragon { life.size(self).powi(3) } else { life.grown_up() }

@@ -110,23 +110,46 @@ pub(crate) fn feast<'a>(hunter: Kind, eaten: Mouthful, eaters: impl Iterator<Ite
     }
 }
 
-/// A grown one that turns up somewhere, as fed as they usually are at that time of year. Those that hunt in caves live
-/// off what they caught at some time: see `Kind::holds`.
-pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> Animal {
-    let winter = kind.hibernates() && season(time) == Season::Winter;
-    let hibernating = winter && random.next() < USUALLY_FAT;
+/// How much food those that turn up at a time of year have in them, and how much more or less some have. Those that hunt in
+/// caves live off what they caught at some time: see `Kind::holds`.
+fn usually_fed(kind: Kind, time: f64, hibernating: bool) -> (f32, f32) {
+    if kind.lives_in_caves() && kind.species().hunts.is_some() {
+        return ((PECKISH + kind.holds()) / 2.0, (kind.holds() - PECKISH) / 2.0);
+    }
+    let winter = season(time) == Season::Winter;
     let food = match kind {
         Kind::Bear if hibernating || !winter => usual_fat(time),
         _ if hibernating => kind.species().hibernates.as_ref().map_or(1.0, |h| h.fat),
         _ => USUALLY_FED,
     };
-    let mut new = Animal::at(kind, at.with_y(0.0));
     let soon = kind.hibernates() && season(time) == Season::Autumn;
-    let differs = if hibernating || soon { SLEEPERS_DIFFER } else { MORE_OR_LESS };
-    new.food = (food + random.between(-differs, differs)).clamp(0.1, 1.0);
-    if kind.lives_in_caves() && kind.species().hunts.is_some() {
-        new.food = random.between(PECKISH, kind.holds());
-    }
+    (food, if hibernating || soon { SLEEPERS_DIFFER } else { MORE_OR_LESS })
+}
+
+/// How many grown ones an animal is once it's only a number: as many as have as many kcal in their bodies and their
+/// stomachs as it has, if they're as well fed as those that turn up. So 10 starved deer are 7.
+pub(crate) fn makes(animal: &Animal, time: f64) -> f32 {
+    let kind = animal.kind;
+    kind.kcal_with(&animal.life, animal.food) / usual_kcal(kind, time, animal.hibernating)
+}
+
+/// The same for an egg.
+pub(crate) fn egg_makes(kind: Kind, time: f64) -> f32 {
+    kind.kcal_in_egg() / usual_kcal(kind, time, false)
+}
+
+/// How many kcal a grown one has in it that turns up.
+fn usual_kcal(kind: Kind, time: f64, hibernating: bool) -> f32 {
+    kind.kcal_with(&Life::default(), usually_fed(kind, time, hibernating).0)
+}
+
+/// A grown one that turns up somewhere, as fed as they usually are at that time of year.
+pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> Animal {
+    let winter = kind.hibernates() && season(time) == Season::Winter;
+    let hibernating = winter && random.next() < USUALLY_FAT;
+    let (food, differs) = usually_fed(kind, time, hibernating);
+    let mut new = Animal::at(kind, at.with_y(0.0));
+    new.food = (food + random.between(-differs, differs)).clamp(0.1, kind.holds());
     (new.hibernating, new.life) = (hibernating, Life::grown(kind, at));
     new
 }
@@ -890,8 +913,8 @@ mod tests {
     #[test]
     fn there_are_as_many_eggs_as_were_laid_in_the_time_those_take_to_hatch() {
         let most = real::grows_at_most(Kind::Jay);
-        assert!((unhatched(Kind::Jay, most) - 1.25 / 3.0).abs() < 1e-6);
-        assert!((unhatched(Kind::Jay, most / 2.0) - 1.25 / 6.0).abs() < 1e-6);
+        assert!((unhatched(Kind::Jay, most) - 1.25 / 6.0).abs() < 1e-6);
+        assert!((unhatched(Kind::Jay, most / 2.0) - 1.25 / 12.0).abs() < 1e-6);
         assert_eq!(unhatched(Kind::Jay, -0.06), 0.0, "they starve");
         assert_eq!(unhatched(Kind::Hare, 0.07), 0.0);
     }
@@ -922,6 +945,31 @@ mod tests {
         assert_eq!((laid, e.nests.len(), e.nests[0].birds()), (clutch, 1, clutch));
         assert!(jay[0].life.id > 0 && e.nests[0].mother == jay[0].life.id);
         assert!(e.nests[0].eggs.iter().all(|egg| (0.0..HATCHES).contains(&egg.warmed)));
+    }
+
+    #[test]
+    fn animals_become_numbers_by_the_calories_in_them() {
+        let year = Life::aged(1.0).age;
+        let deer = |age: f32, food: f32| makes(&one(Kind::Deer, food, Life { age, ..Life::default() }), SUMMER);
+        assert!((deer(year, USUALLY_FED) - 1.0).abs() < 1e-6);
+        assert!((deer(year, 0.0) - 0.7).abs() < 0.02, "it starves");
+        assert!((deer(year / 2.0, 0.0) - 0.35).abs() < 0.01, "it's half grown");
+        // Going away and back changes nothing, on average.
+        let mut random = Random(1);
+        for kind in Kind::ALL.into_iter().filter(|k| real::number(*k).is_some()) {
+            for time in [SUMMER, climate::AUTUMN + DAY, WINTER + DAY] {
+                let each = (0..500).map(|_| makes(&newcomer(kind, Flat::new(0.0, 0.0), time, &mut random), time));
+                let usual = each.sum::<f32>() / 500.0;
+                assert!((usual - 1.0).abs() < 0.03, "{kind:?} at {time}: {usual}");
+            }
+        }
+        // Laying makes nothing.
+        for kind in Kind::ALL.into_iter().filter(|k| unhatched(*k, 1.0) > 0.0) {
+            let costs = kind.species().young.costs;
+            let [before, after] = [1.0, 1.0 - costs].map(|food| makes(&one(kind, food, Life::default()), SUMMER));
+            let egg = egg_makes(kind, SUMMER);
+            assert!(egg > 0.0 && after + egg < before, "{kind:?}: {before} {after} {egg}");
+        }
     }
 
     #[test]

@@ -3292,8 +3292,9 @@ impl Sim {
         } else {
             let Some(at) = self.world.place_to_stand(pos.with_y(0.0)) else {
                 if !life.tame {
-                    // It's still one of them, as its egg was.
-                    self.populations.leave(&Animal { life, ..Animal::at(kind, pos.with_y(0.0)) });
+                    // It still counts, as its egg did.
+                    let young = Animal { life, food: kind.born_with(), ..Animal::at(kind, pos.with_y(0.0)) };
+                    self.populations.leave(&young, self.time);
                     let tally = &mut self.animals.ecology.tally;
                     [Why::Hatched, Why::Left].into_iter().for_each(|why| tally.note(kind, why));
                 }

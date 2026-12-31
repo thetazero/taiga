@@ -391,7 +391,7 @@ mod tests {
     /// How many times as many there are after a year, if all had enough to eat: near players, where those that were born
     /// then don't have young yet, and as numbers.
     #[test]
-    fn a_year_makes_about_as_many_near_players_as_far_away() {
+    fn a_year_makes_about_as_many_near_players_as_far_away_but_fewer_birds() {
         // Perch would need more than one a day, and they can't eat that much. Dragons are no numbers.
         let kinds = Kind::ALL.into_iter().filter(|k| k.multiplies() && !matches!(k, Kind::Perch | Kind::IceDragon));
         for kind in kinds {
@@ -400,7 +400,9 @@ mod tests {
             let near: f32 =
                 1.0 + born.map(|day| kind.grown(&Life { age: YEAR_DAYS - day, ..Life::default() })).sum::<f32>();
             let far = (grows_at_most(kind) * YEAR_DAYS).exp();
-            assert!((0.8..1.25).contains(&(near / far)), "{kind:?}: {near} near, {far} far");
+            // Chicks count as little as other young, but birds don't lay more often for that.
+            let least = if kind.nests().is_some() { 0.5 } else { 0.8 };
+            assert!((least..1.25).contains(&(near / far)), "{kind:?}: {near} near, {far} far");
         }
     }
 
@@ -435,8 +437,7 @@ mod tests {
         }
         for (kind, egg) in Kind::ALL.into_iter().filter_map(|k| Some((k, k.egg()?))) {
             let roast = egg.roasted().unwrap().feeds();
-            let young = &kind.species().young;
-            let went_into_it = young.costs * kind.species().yields.young * kind.takes_to_fill();
+            let went_into_it = kind.kcal_in_egg();
             assert!(roast <= went_into_it, "{kind:?}: {roast} of {went_into_it}");
         }
     }
