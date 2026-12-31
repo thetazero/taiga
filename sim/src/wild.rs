@@ -40,8 +40,11 @@ const BUSH_REACH: i32 = 3;
 const BUSH_SHARE: f32 = 0.06;
 const LONE_BUSH_SHARE: f32 = 0.0002;
 /// The same for clover, where grass grows. On tilled soil nothing else comes up, so there it takes every spot near another.
-const CLOVER_SHARE: f32 = 0.005;
-const LONE_CLOVER_SHARE: f32 = 0.00001;
+const CLOVER_SHARE: f32 = 0.01;
+const LONE_CLOVER_SHARE: f32 = 0.0001;
+/// How likely grown clover in grass dies in a hard frost, rather than being small again. That's what keeps it as sparse as
+/// bushes, however long a world is played: see `report_bushes`.
+const CLOVER_DIES: f32 = 0.3;
 
 /// What spreads onto bare ground beside it: the first of these that can. Grass is quicker than the others.
 const SPREADING: [Block; 6] =
@@ -159,11 +162,11 @@ impl World {
         let mut frozen = false;
         let mut changed = false;
         for step in self.parts_of_turns(pos, from, to) {
+            let seed = self.seed() ^ (step.turn as u32).wrapping_mul(0x9E37_79B1);
             if step.froze && !frozen {
-                changed |= self.freeze_wild(pos);
+                changed |= self.freeze_wild(pos, seed);
                 frozen = true;
             }
-            let seed = self.seed() ^ (step.turn as u32).wrapping_mul(0x9E37_79B1);
             if step.warm.0 < step.warm.1 {
                 frozen = false;
                 let canopy = canopy.get_or_insert_with(|| Canopy::over_chunk(self, pos));
@@ -464,14 +467,18 @@ impl World {
         (liked.when_grazed() == Some(on) && is_beside(&liked)).then_some(liked)
     }
 
-    /// A hard frost takes what isn't under snow or a roof, but only the berries of bushes, and it cuts clover short.
-    fn freeze_wild(&mut self, pos: ChunkPos) -> bool {
+    /// A hard frost takes what isn't under snow or a roof, but only the berries of bushes, and it cuts clover short, or kills it in grass.
+    fn freeze_wild(&mut self, pos: ChunkPos, seed: u32) -> bool {
         let mut changed = false;
         for (x, z) in pos.columns() {
             let Some(Top { p, roofed: false }) = self.wild_top(x, z) else { continue };
             let p = p + IVec3::Y;
             let Some(here) = self.at(p) else { continue };
+            let dies = || place_hash01(seed ^ 0xC1D, x, z) < CLOVER_DIES;
             match here.once_picked().filter(|_| here.regrows()) {
+                Some(_) if here == Block::Clover && self.at(p - IVec3::Y).is_some_and(Block::is_grassy) && dies() => {
+                    self.put(p, self.left_without(p));
+                }
                 Some(left) => self.put(p, left),
                 _ if here.is_tall_grass() || here == Block::Mushroom => {
                     self.put(p, self.left_without(p));
@@ -962,9 +969,28 @@ mod tests {
         assert_eq!(to(Block::Clover, Some(1.0)), None);
         let mut world = settled();
         let p = all(&world, Block::is_grassy)[0] + IVec3::Y;
+        world.set(p - IVec3::Y, Block::Soil);
         world.set(p, Block::Clover);
-        world.freeze_wild(ChunkPos::of_block(p.x, p.z));
+        world.freeze_wild(ChunkPos::of_block(p.x, p.z), 1);
         assert_eq!(world.at(p), Some(Block::SmallClover), "frost cuts it");
+    }
+
+    #[test]
+    fn frost_kills_some_clover_in_grass_but_none_on_tilled_soil_or_that_was_cut() {
+        let left = |ground: Block, clover: Block| {
+            let mut world = made::world(1, 1);
+            world.prepare(0, 0);
+            let pos = ChunkPos::new(0, 0);
+            for (x, z) in pos.columns() {
+                world.set(IVec3::new(x, 200, z), ground);
+                world.set(IVec3::new(x, 201, z), clover);
+            }
+            world.freeze_wild(pos, 1);
+            pos.columns().filter(|&(x, z)| world.at(IVec3::new(x, 201, z)) == Some(Block::SmallClover)).count()
+        };
+        assert!((150..210).contains(&left(Block::Grass, Block::Clover)), "of 256");
+        assert_eq!(left(Block::Soil, Block::Clover), 256);
+        assert_eq!(left(Block::Grass, Block::SmallClover), 256);
     }
 
     #[test]

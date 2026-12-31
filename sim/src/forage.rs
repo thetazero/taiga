@@ -204,12 +204,13 @@ fn tall_grass_on(seed: u32, (x, z): (i32, i32), on: Block, shaded: f32) -> f32 {
     if on.is_grassy() { grass::density(seed, x, z) * light } else { 0.0 }
 }
 
-/// How much tall grass is in a column of new land, and how much of all that counts as grass, as in `borne_on_new_land`.
+/// How much tall grass and clover is in a column of new land, which frost takes, and how much of all that counts as grass, as in `borne_on_new_land`.
 pub(crate) fn grass_on_new_land(seed: u32, x: i32, z: i32) -> Option<(f32, f32)> {
     let all = borne_on_new_land(seed, x, z)?[Food::Grass as usize];
     let Lie { ground: (on, _), trees, .. } = lie_for_plants(seed, x, z);
-    let tall = tall_grass_on(seed, (x, z), on, trees) * (1.0 - berries(seed, x, z, on) - clover(seed, x, z, on));
-    Some((tall * Plant::Grass.feeds(), all))
+    let clovers = clover(seed, x, z, on);
+    let tall = tall_grass_on(seed, (x, z), on, trees) * (1.0 - berries(seed, x, z, on) - clovers);
+    Some((tall * Plant::Grass.feeds() + clovers * Block::Clover.worth(), all))
 }
 
 /// What world generation puts in a column of new land, on average.
