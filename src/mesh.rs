@@ -1839,6 +1839,7 @@ pub fn wave(time: f64, quickness: f32, start: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::flicker;
+    use std::cell::RefCell;
     use std::sync::LazyLock;
     use taiga_sim::block::Stairs;
     use taiga_sim::chunk::all_columns;
@@ -1870,24 +1871,30 @@ mod tests {
 
     /// What's drawn of a block that's at `P`.
     fn drawn(block: Block, around: &[(IVec3, Block)], buried: u8) -> Vec<Vertex> {
-        let mut blocks = Padded::of_column(P, [Block::Air, block, Block::Air]);
-        for &(to, block) in around {
-            blocks.blocks[(Padded::column(P + to) * HEIGHT + P.y + to.y) as usize] = block;
+        thread_local! {
+            // As high as the world, so it takes long to make.
+            static EMPTY: RefCell<Padded> = RefCell::new(Padded::of_column(P, [Block::Air; 3]));
         }
-        let mut light = Light::default();
-        for (to, block) in around.iter().copied().chain([(IVec3::ZERO, block)]).filter(|b| light::is_cut(b.1)) {
-            light.cut_at(P + to, block, |next| blocks.get(P + to + next));
-        }
-        blocks.light = light;
-        let pos = ChunkPos::new(0, 0);
-        let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: ChunkLight::default() };
-        add_block(&mut mesh, &blocks, pos, P, block, buried);
-        mesh.solid
+        EMPTY.with_borrow_mut(|blocks| {
+            let all = || around.iter().copied().chain([(IVec3::ZERO, block)]);
+            let index = |to: IVec3| (Padded::column(P + to) * HEIGHT + P.y + to.y) as usize;
+            all().for_each(|(to, block)| blocks.blocks[index(to)] = block);
+            let mut light = Light::default();
+            for (to, block) in all().filter(|b| light::is_cut(b.1)) {
+                light.cut_at(P + to, block, |next| blocks.get(P + to + next));
+            }
+            blocks.light = light;
+            let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: ChunkLight::default() };
+            add_block(&mut mesh, blocks, ChunkPos::new(0, 0), P, block, buried);
+            all().for_each(|(to, _)| blocks.blocks[index(to)] = Block::Air);
+            mesh.solid
+        })
     }
 
     /// What's seen of the faces of a block, from its corner: the corners of every filled pixel.
     fn seen(faces: &[Vertex]) -> Vec<Vec3> {
-        let mut points = Vec::new();
+        // No room for them all at first makes it copy them many times.
+        let mut points = Vec::with_capacity(faces.len() / 4 * 17 * 17);
         for face in faces.chunks_exact(4) {
             let picture = |i: usize| textures::from_corner([face[i].tex[0], face[i].tex[1], face[i].tex[2]]);
             let corner = |i: usize| {
