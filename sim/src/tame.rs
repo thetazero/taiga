@@ -46,9 +46,10 @@ use crate::young::Life;
 use crate::{Block, Cure, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
-/// Someone who holds out something to eat is followed from this near, and how fast, in blocks. How near it then comes is in
-/// `Animal::comes_to`.
+/// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks. A moose
+/// stops earlier: see `Animal::comes_to`.
 pub(crate) const COMES_FROM: f32 = 14.0;
+const COMES_TO: f32 = 2.2;
 const COMES: f32 = 3.2;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
@@ -102,11 +103,11 @@ impl Animal {
         wants && !self.is_dead()
     }
 
-    /// How far from the middle of who holds out something to eat its own middle stays, in blocks: its nose, which sticks
-    /// out far ahead of a moose, mustn't touch them, but they have to reach it.
+    /// How near it comes to who holds out something to eat, from its middle to theirs, in blocks. It still slides on a bit
+    /// from there, and then its nose, which a moose has far ahead of it, mustn't touch them. They have to reach it, too.
     pub fn comes_to(&self) -> f32 {
-        let nose = if self.kind == Kind::Moose { 2.2 } else { 1.2 };
-        (nose * self.life.size(self.kind) + 0.75).max(2.2)
+        let nose = if self.kind == Kind::Moose { 2.2 * self.life.size(self.kind) } else { 0.0 };
+        COMES_TO.max(nose + 1.0)
     }
 
     /// Whether it keeps away from fires and torches. Tame ones live with people who have those.

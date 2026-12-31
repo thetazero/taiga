@@ -1760,7 +1760,8 @@ mod tests {
                 (animal.life.age, animal.life.tame) = (age, true);
                 let ahead = outline(&sim, &animal, 1.0).1.into_iter().map(|p| -(p - animal.pos).z).fold(0.0, f32::max);
                 let gap = animal.comes_to() - ahead - taiga_sim::player::WIDTH / 2.0;
-                assert!(gap > 0.3, "{kind:?}, {age} days old, stops {gap} from them");
+                // It slides on by 0.3.
+                assert!(gap > 0.5, "{kind:?}, {age} days old, stops {gap} from them");
             }
         }
     }
