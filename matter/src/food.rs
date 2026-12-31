@@ -42,7 +42,7 @@ fn spoiling(temperature: f32) -> f32 {
 }
 
 impl Item {
-    /// How long it keeps where it's warm, in seconds, if it's food.
+    /// How long it keeps where it's warm, in seconds, if it's food. Forever, if it never goes bad.
     pub fn keeps(self) -> Option<f32> {
         let days = match self {
             Item::Meat(_, Cure::Raw) | Item::Mushroom | Item::Dough | Item::Milk(_) => 1.0,
@@ -57,12 +57,18 @@ impl Item {
             Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 12.0,
             Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries(_) => 12.0,
             // Longer than a year.
-            Item::DriedGrain | Item::Flatbread | Item::Honey => 30.0,
+            Item::DriedGrain | Item::Flatbread => 30.0,
+            Item::Honey => f32::INFINITY,
             // Longer than a winter.
             Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut | Item::Cheese | Item::Cone => 15.0,
             _ => return None,
         };
         Some(days * DAY as f32)
+    }
+
+    /// Whether it's food that goes bad.
+    pub fn goes_bad(self) -> bool {
+        self.keeps().is_some_and(f32::is_finite)
     }
 
     /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't
@@ -171,7 +177,9 @@ impl Batch {
     /// Let it lie for a while.
     pub fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
         if let Some(keeps) = item.keeps() {
-            self.rot = (self.rot + spoiling(temperature) * dt / keeps).min(1.0);
+            // In older worlds, honey went bad.
+            let rot = if item.goes_bad() { self.rot } else { 0.0 };
+            self.rot = (rot + spoiling(temperature) * dt / keeps).min(1.0);
         }
     }
 }
@@ -704,5 +712,15 @@ mod tests {
     fn food_keeps_in_the_cold_and_rots_where_its_warm() {
         let rotten = |temperature: f32| left(RAW, Around { temperature, ..CRATE }, DAY as f32 + 2.0).pile.rotten();
         assert_eq!((rotten(-5.0), rotten(WARM)), (0, 5));
+    }
+
+    #[test]
+    fn honey_never_goes_bad() {
+        // It had been going bad in older worlds.
+        for rot in [0.0, 0.5, 1.0] {
+            let mut honey = Batch { rot, count: 1 };
+            honey.spoil(Item::Honey, 30.0, 1000.0 * DAY as f32);
+            assert_eq!(honey.rot, 0.0);
+        }
     }
 }
