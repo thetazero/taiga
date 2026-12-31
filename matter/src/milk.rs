@@ -25,6 +25,14 @@ impl Vessel {
         }
     }
 
+    /// What it's called with milk in it.
+    pub(crate) fn of_milk(self) -> &'static str {
+        match self {
+            Vessel::Pot => "pot of milk",
+            Vessel::Bucket => "bucket of milk",
+        }
+    }
+
     /// How many potfuls fit in it. A deer has two at most.
     pub fn potfuls(self) -> u32 {
         match self {

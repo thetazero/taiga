@@ -942,7 +942,7 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
 pub fn fills(item: Item) -> Option<String> {
     match item {
         Item::Block(block) if block.is_chest() || block.is_crate() => Some(format!("holds {}", block.capacity())),
-        _ => item.food().map(|kcal| format!("{kcal} kcal")),
+        _ => item.kcal().map(|kcal| format!("{kcal} kcal")),
     }
 }
 

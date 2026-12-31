@@ -235,7 +235,7 @@ impl Hands {
             vitals.health = (vitals.health + heals).min(100.0);
             // More, by the same rule as food.
             self.eating = (vitals.health + heals <= 100.0).then_some((item, 0.0));
-        } else if let Some(kcal) = item.food() {
+        } else if let Some(kcal) = item.kcal() {
             let count = mouthful(kcal).min(inventory.count(item));
             if count == 0 || !inventory.take(item, count) {
                 return None;
@@ -1758,14 +1758,14 @@ mod tests {
     fn small_things_are_eaten_by_the_handful() {
         let small = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
         let few = [Item::Berries(crate::Berry::Blueberry), small, Item::Turnip, Item::Honey];
-        assert_eq!(few.map(|item| mouthful(item.food().unwrap())), [3, 5, 1, 1]);
+        assert_eq!(few.map(|item| mouthful(item.kcal().unwrap())), [3, 5, 1, 1]);
         let (mut hands, mut inventory, mut vitals) =
             (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
         inventory.add(small, 7);
         hands.eating = Some((small, EAT_TIME));
         hands.eat(Some(small), &mut inventory, &mut vitals, &mut Stats::default());
         assert_eq!(inventory.count(small), 2);
-        assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.food().unwrap()));
+        assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.kcal().unwrap()));
     }
 
     #[test]
@@ -1788,7 +1788,7 @@ mod tests {
             assert_eq!(inventory.count(from), 0, "{from:?}");
             assert!(makes.iter().all(|&(item, count)| inventory.count(item) == count), "{from:?}");
         }
-        assert!(Item::RoastTurnip.food() > Item::Turnip.food());
+        assert!(Item::RoastTurnip.kcal() > Item::Turnip.kcal());
     }
 
     #[test]

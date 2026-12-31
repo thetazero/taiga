@@ -6,24 +6,12 @@ use crate::torches::BARK;
 use crate::{Berry, Block, Bush, Item};
 
 /// How much hay feeds, and grain, which is like the straw it grew on.
-const HAY: f32 = 54.0;
+pub(crate) const HAY: f32 = 54.0;
 /// Grass, reeds, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
 const LEAVES: f32 = 2.0 * HAY;
-const BIRCH_BARK: f32 = 810.0;
+pub(crate) const BIRCH_BARK: f32 = 810.0;
 /// The bark and twigs of a tree.
 pub const TREE: f32 = BARK as f32 * BIRCH_BARK;
-
-impl Item {
-    /// How many kcal are in it, also if only animals eat it.
-    pub fn feeds(self) -> f32 {
-        self.food().unwrap_or(match self {
-            Item::Fiber | Item::Grain | Item::DriedGrain | Item::Flour => HAY,
-            Item::Dough => FLOUR_PER_DOUGH as f32 * HAY,
-            Item::BirchBark => BIRCH_BARK,
-            _ => 0.0,
-        })
-    }
-}
 
 impl Plant {
     /// How many kcal are in one: what's harvested from it.

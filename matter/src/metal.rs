@@ -70,6 +70,34 @@ impl Tool {
     }
 }
 
+/// What a tool is like.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ToolStats {
+    pub kind: Tool,
+    /// How many steps better than stone it is.
+    pub tier: u32,
+    /// How many times as long it lasts as others of its kind and tier.
+    longer: u32,
+}
+
+impl ToolStats {
+    /// A spear with the tooth of an ice dragon.
+    pub(crate) const OF_TOOTH: Self = Self { kind: Tool::Spear, tier: Metal::Iron.tier(), longer: TOOTH_LASTS };
+
+    pub(crate) fn of_stone(kind: Tool) -> Self {
+        Self { kind, tier: 0, longer: 1 }
+    }
+
+    pub(crate) fn of_metal(kind: Tool, metal: Metal) -> Self {
+        Self { kind, tier: metal.tier(), longer: 1 }
+    }
+
+    /// How often it can be used before it's worn out.
+    pub(crate) fn lasts(self) -> u32 {
+        (self.kind.lasts() << self.tier) * self.longer
+    }
+}
+
 /// Each metal, the worst first, and what it's called.
 macro_rules! metals {
     ($($(#[$doc:meta])* $metal:ident = $name:literal,)*) => {
@@ -134,7 +162,7 @@ metals! {
 
 impl Metal {
     /// How many steps better than stone it is.
-    fn tier(self) -> u32 {
+    pub(crate) const fn tier(self) -> u32 {
         match self {
             Metal::Copper => 1,
             Metal::Iron => 2,
@@ -142,6 +170,11 @@ impl Metal {
             Metal::Titanium => 4,
             Metal::Mystery => 5,
         }
+    }
+
+    /// How much damage armor of it takes, in tenths, before it's worn out: 600 bites of a wolf if it's of copper.
+    pub(crate) fn armor_lasts(self) -> u32 {
+        48_000 << self.tier()
     }
 
     /// At how many degrees, if it can be melted yet.
@@ -204,11 +237,7 @@ impl Item {
 
     /// What tool it is, of stone or metal.
     pub fn tool(self) -> Option<Tool> {
-        match self {
-            Item::Tool(tool, _) => Some(tool),
-            Item::ToothSpear => Some(Tool::Spear),
-            _ => Tool::ALL.into_iter().find(|tool| tool.of_stone() == Some(self)),
-        }
+        self.about().tool.map(|stats| stats.kind)
     }
 
     pub fn is_spear(self) -> bool {
@@ -218,9 +247,8 @@ impl Item {
     /// How many steps better than stone it is.
     pub(crate) fn tier(self) -> u32 {
         match self {
-            Item::Tool(_, metal) | Item::Armor(metal) | Item::RimmedShield(metal) => metal.tier(),
-            Item::ToothSpear => Metal::Iron.tier(),
-            _ => 0,
+            Item::Armor(metal) | Item::RimmedShield(metal) => metal.tier(),
+            _ => self.about().tool.map_or(0, |stats| stats.tier),
         }
     }
 
@@ -238,17 +266,6 @@ impl Item {
     /// are.
     pub fn lets_through(self) -> f32 {
         1.0 / self.sharpness()
-    }
-
-    /// How much damage armor takes, in tenths, before it takes any off: 600 bites of a wolf if it's of copper.
-    pub fn armor_lasts(self) -> u32 {
-        48_000 << self.tier()
-    }
-
-    /// How often it can be used before it's worn out, if it's a tool.
-    pub fn tool_lasts(self) -> Option<u32> {
-        let longer = if self == Item::ToothSpear { TOOTH_LASTS } else { 1 };
-        Some((self.tool()?.lasts() << self.tier()) * longer)
     }
 
     /// The metal that it melts into in a cast, if anything gets hot enough for that.

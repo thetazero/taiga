@@ -1,6 +1,6 @@
 //! Meat and fish: animals are cut up into pieces of one of four sizes, by how many calories are in them.
 
-use crate::Item;
+use crate::{Item, Keeps};
 use serde::{Deserialize, Serialize};
 
 /// How much of its kcal a player gets from raw meat, and from what's smoked, dried or salted, which keeps. Roast, it's all of
@@ -37,6 +37,17 @@ pub enum Cure {
 
 impl Cure {
     pub const ALL: [Self; 5] = [Cure::Raw, Cure::Roast, Cure::Smoked, Cure::Dried, Cure::Salted];
+
+    /// How long meat keeps that's prepared like this.
+    pub(crate) fn keeps(self) -> Keeps {
+        Keeps::Days(match self {
+            Cure::Raw => 1.0,
+            Cure::Roast => 2.0,
+            Cure::Smoked | Cure::Dried => 12.0,
+            // Longer than a winter.
+            Cure::Salted => 15.0,
+        })
+    }
 }
 
 impl Piece {

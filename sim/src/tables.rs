@@ -42,7 +42,7 @@ impl Thing {
     /// What it looks like: it may have gone bad.
     pub fn item(&self) -> Item {
         let item = self.stored.item;
-        if item.keeps().is_some() && self.stored.pile.rotten() > 0 { item.gone_bad() } else { item }
+        if item.is_food() && self.stored.pile.rotten() > 0 { item.gone_bad() } else { item }
     }
 
     /// The block that it stands there as, if it isn't a candle, and doesn't lie there.
@@ -88,7 +88,7 @@ impl Laid {
 
     /// The first food on it.
     pub(crate) fn food(&self) -> Option<Item> {
-        self.0.iter().flatten().map(|thing| thing.stored.item).find(|item| item.keeps().is_some())
+        self.0.iter().flatten().map(|thing| thing.stored.item).find(|item| item.is_food())
     }
 
     /// The candles on it, and in which slots they are.
@@ -243,7 +243,7 @@ impl Sim {
 
     /// A piece of food is eaten off a table.
     pub(crate) fn lose_from_table(&mut self, p: IVec3) {
-        let is_food = |thing: &Option<Thing>| thing.as_ref().is_some_and(|t| t.stored.item.keeps().is_some());
+        let is_food = |thing: &Option<Thing>| thing.as_ref().is_some_and(|t| t.stored.item.is_food());
         if let Some(slot) = self.tables.get(&p).and_then(|laid| laid.0.iter().position(is_food)) {
             self.remove_thing(p, slot);
         }

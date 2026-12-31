@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn cave_fungi_give_something_to_eat() {
         let given = drops(Block::CaveFungus, IVec3::ZERO, 0);
-        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
+        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.kcal().is_some() && *count > 0));
     }
 
     #[test]

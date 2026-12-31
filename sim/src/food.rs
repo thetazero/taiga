@@ -259,7 +259,7 @@ impl Sim {
 
     /// Some food in a crate or on a rack that rats can get at.
     pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
-        let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.keeps().is_some())?;
+        let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.is_food())?;
         (!self.world.at(p).is_some_and(Block::is_sturdy_store)).then_some(food)
     }
 
@@ -302,7 +302,7 @@ impl Sim {
         self.stats.add_of(Stat::Smelted, item.name(), smelted.into());
         self.put_stored(holder, stored);
         for batch in taken {
-            let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { item.gone_bad() } else { item };
+            let becomes = if item.is_food() && batch.rot >= 1.0 { item.gone_bad() } else { item };
             if !self.inventory.pick_up(becomes, batch, worn) {
                 self.drop_worn(item, batch, worn, self.player.pos + Vec3::Y * 0.5);
             }
