@@ -1,6 +1,6 @@
 use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::ladders::Hold;
-use crate::news::VITALS_STEPS;
+use crate::news::{VITALS_STEPS, part};
 use crate::spiders::{HELD, SAGS};
 use crate::{Block, Entity, Point, TICK, World, chunk, eases, faces, heading, is_entity, ladders, load, skis, vitals};
 use glam::{IVec3, Vec2, Vec3};
@@ -177,7 +177,7 @@ impl Player {
 
     /// Leave out of their health what doesn't matter to clients elsewhere. It's only 0 if they're dead.
     pub(crate) fn thin(&mut self) {
-        self.health = (self.health * VITALS_STEPS).ceil() / VITALS_STEPS;
+        self.health = part(self.health, VITALS_STEPS);
     }
 
     /// Whether they're more down in a crouch than up.

@@ -741,13 +741,13 @@ impl Sim {
             _ if self.is_carried() => 0.0,
             _ => load::effort(self.player.load + self.player.pull) + if self.is_running() { 0.8 } else { 0.0 },
         };
-        if self.player.health > 0.0 {
+        if !self.player.is_dead() {
             let warming = self.warming();
             for (hurts, by) in self.vitals.tick(&mut self.player.health, warming, burning, smoke, smothered, exertion) {
                 self.damage_player(Damage::Pure, hurts, by);
             }
         }
-        self.death = (self.player.health <= 0.0).then_some(self.hurt_by);
+        self.death = self.player.is_dead().then_some(self.hurt_by);
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
