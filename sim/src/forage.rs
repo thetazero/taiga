@@ -6,8 +6,8 @@ use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::feeding::TREE;
 use crate::generate::{
-    Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL, berries, lie_for_plants, reed_share, sedge_share,
-    shrub_share,
+    Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL, berries, clover, lie_for_plants, reed_share,
+    sedge_share, shrub_share,
 };
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
@@ -83,7 +83,7 @@ pub(crate) struct Forage {
     trees: HashMap<ChunkPos, Vec<Growth>>,
     /// Trees without bark. Kept like `World::buried`.
     pub stripped: ByChunk<PlaceSet<IVec3>>,
-    /// Bushes under roofs.
+    /// Bushes and clover under roofs.
     pub roofed: HashMap<ChunkPos, Vec<IVec3>>,
 }
 
@@ -158,7 +158,7 @@ fn is_over_plants(block: Block) -> bool {
 fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut [f32; FOOD]) {
     let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else { return };
     // Only what stands on the ground.
-    let is_plant = |b: Block| b.is_browsed() || b.is_bush() || b.is_plant();
+    let is_plant = |b: Block| b.is_browsed() || b.is_plant();
     let y = if y > 0 && is_plant(column[y]) { y - 1 } else { y };
     let (on, over) = (column[y], column.get(y + 1).copied().unwrap_or(Block::Air));
     if let Some((berry, bush)) = over.bush() {
@@ -167,6 +167,9 @@ fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut 
             add_plants(all, [(Plant::Berries, berry.bush(Bush::Ripe).worth())], 1.0);
         }
         return;
+    }
+    if over.is_clover() {
+        return add_plants(all, [(Plant::Grass, Block::Clover.worth())], 1.0);
     }
     let shaded = column[y + 1..].iter().any(|b| b.is_leaves());
     add_plants(all, borne_on(seed, (x, z), (on, y as i32), level, if shaded { 1.0 } else { 0.0 }), 1.0);
@@ -177,7 +180,7 @@ fn add_plants(all: &mut [f32; FOOD], plants: impl IntoIterator<Item = (Plant, f3
     plants.into_iter().for_each(|(plant, worth)| all[grows_as(Some(plant)) as usize] += worth * share);
 }
 
-/// What grows on the ground of a column without a bush, on average, in kcal. That's given by its top and the y of
+/// What grows on the ground of a column without a bush or clover, on average, in kcal. That's given by its top and the y of
 /// that, the level of the water, and how much of it is under leaves.
 fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, shaded: f32) -> [(Plant, f32); 4] {
     let over_water = y - level;
@@ -205,7 +208,7 @@ fn tall_grass_on(seed: u32, (x, z): (i32, i32), on: Block, shaded: f32) -> f32 {
 pub(crate) fn grass_on_new_land(seed: u32, x: i32, z: i32) -> Option<(f32, f32)> {
     let all = borne_on_new_land(seed, x, z)?[Food::Grass as usize];
     let Lie { ground: (on, _), trees, .. } = lie_for_plants(seed, x, z);
-    let tall = tall_grass_on(seed, (x, z), on, trees) * (1.0 - berries(seed, x, z, on));
+    let tall = tall_grass_on(seed, (x, z), on, trees) * (1.0 - berries(seed, x, z, on) - clover(seed, x, z, on));
     Some((tall * Plant::Grass.feeds(), all))
 }
 
@@ -230,9 +233,10 @@ pub(crate) fn new_land(seed: u32, x: i32, z: i32) -> Option<NewLand> {
         return None;
     }
     let mut all = [0.0; FOOD];
-    let bushes = berries(seed, x, z, on);
+    let (bushes, clovers) = (berries(seed, x, z, on), clover(seed, x, z, on));
     add_plants(&mut all, [(Plant::Berries, Plant::Berries.feeds())], bushes);
-    add_plants(&mut all, borne_on(seed, (x, z), (on, y), WATER_LEVEL, trees), 1.0 - bushes);
+    add_plants(&mut all, [(Plant::Grass, Block::Clover.worth())], clovers);
+    add_plants(&mut all, borne_on(seed, (x, z), (on, y), WATER_LEVEL, trees), 1.0 - bushes - clovers);
     let [living, barked, cones] = [living, barked, cones].map(|trees| trees / (TREE_CELL * TREE_CELL) as f32);
     add_plants(&mut all, [(Plant::Cones, Plant::Cones.feeds())], cones);
     add_trees(&mut all, living, barked);
@@ -405,28 +409,28 @@ impl World {
         self.forage.stripped.get(&pos).into_iter().flatten().flat_map(|&p| [p, p + IVec3::Y]).collect()
     }
 
-    /// Remove a plant that was eaten, if it's still there. The bush is left of one with berries.
+    /// Remove a plant that was eaten, if it's still there. The bush is left of one with berries, and clover is small again.
     fn remove_plant(&mut self, &Growth { p, block, .. }: &Growth) {
         let Some(here) = self.at(p) else { return };
         if block.cone_count().is_some() {
             return self.take_cones(p, u8::MAX);
         }
         let is_grass = block.is_tall_grass();
-        match here.bush() {
+        match here {
             _ if is_grass && here.snowy_grass().is_some() => {
                 self.set_snow(p, Block::of_snow(here.snowy_grass().unwrap_or(0)));
             }
             _ if is_grass && here.is_tall_grass() => self.set_snow(p, Block::Air),
             _ if here != block => return,
-            Some((berry, _)) => self.put(p, berry.bush(Bush::Bare)),
-            None if let Some(left) = here.when_grazed() => {
+            _ if let Some(left) = here.once_picked() => self.put(p, left),
+            _ if let Some(left) = here.when_grazed() => {
                 // What grows on it stays, and so does that.
                 if self.at(p + IVec3::Y).is_some_and(Block::is_plant) {
                     return;
                 }
                 self.put(p, left);
             }
-            None => self.set_snow(p, self.left_without(p)),
+            _ => self.set_snow(p, self.left_without(p)),
         }
         self.log_change(p, false);
     }
@@ -630,6 +634,20 @@ mod tests {
         }
         before.iter().for_each(|&p| sim.world.put(p, Block::Snow2));
         assert!(grass(&sim).is_empty());
+    }
+
+    #[test]
+    fn clover_is_eaten_down_to_small() {
+        let mut sim = settled();
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        let pos = ChunkPos::of_block(p.x, p.z);
+        sim.world.set(p - IVec3::Y, Block::Grass);
+        for (clover, kcal) in [(Block::Clover, Block::Clover.worth()), (Block::SmallClover, 0.0)] {
+            sim.world.set(p, clover);
+            sim.world.find_plants(pos);
+            assert_eq!(sim.world.eat_plant(p, true).kcal(), kcal);
+            assert_eq!(sim.world.at(p), Some(Block::SmallClover));
+        }
     }
 
     #[test]

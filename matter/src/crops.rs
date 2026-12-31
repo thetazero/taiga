@@ -3,6 +3,10 @@
 use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
 
+/// How much hay a grown clover gives each time that it's cut. With how fast it grows back, that's more fodder than from any
+/// other crop, even cabbage in the best soil.
+const CLOVER_HAY: u32 = 10;
+
 /// How many blocks there are of each crop that's sown: its stages, and frozen.
 pub const STATES: usize = 5;
 
@@ -203,6 +207,20 @@ impl Block {
         self.bush().is_some()
     }
 
+    pub fn is_clover(self) -> bool {
+        matches!(self, Block::SmallClover | Block::Clover)
+    }
+
+    /// Whether it stays when it's picked, eaten or frozen, and bears again: a bush, or clover.
+    pub fn regrows(self) -> bool {
+        self.is_bush() || self.is_clover()
+    }
+
+    /// Whether it's such a plant, and there's something on it.
+    pub fn is_ripe_again(self) -> bool {
+        self.is_ripe_bush() || self == Block::Clover
+    }
+
     /// Whether it's a bush or a shrub that's so thick that its leaves are seen from above, too.
     pub fn is_leafy(self) -> bool {
         self == Block::Shrub || matches!(self.bush(), Some((_, Bush::Bare | Bush::Ripe)))
@@ -212,7 +230,7 @@ impl Block {
         self.bush().is_some_and(|b| b.1 == Bush::Ripe)
     }
 
-    /// What it gives when it's harvested, or dug up before that, if it's a crop or a bush.
+    /// What it gives when it's harvested, or dug up before that, if it's a crop, a bush or clover.
     pub fn harvest(self) -> Option<Vec<(Item, u32)>> {
         if let Some((berry, bush)) = self.bush() {
             return Some(vec![match bush {
@@ -220,6 +238,11 @@ impl Block {
                 Bush::Dead => (Item::Stick, 1),
                 _ => (Item::Block(berry.bush(Bush::Young)), 1),
             }]);
+        }
+        match self {
+            Block::SmallClover => return Some(vec![(Item::Block(self), 1)]),
+            Block::Clover => return Some(vec![(Item::Fiber, CLOVER_HAY)]),
+            _ => {}
         }
         let sown = self.crop()?;
         Some(if self.is_ripe_crop() { sown.harvest() } else { vec![(sown.seed(), 1)] })

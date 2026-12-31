@@ -1,5 +1,5 @@
 //! Crops, which are sown on tilled soil. How they grow, and what frost does to them, is up to `plants`. All other plants are
-//! up to `wild`, also bushes that someone planted.
+//! up to `wild`, also bushes and clover that someone planted.
 //! They go by the kind of ground they're on, and nothing else about the soil: they ripen twice as fast in dark earth as in dirt,
 //! and faster still where a bone was used on it, until one that's ripe is harvested there.
 //! Tilled soil that's too cold for crops is another block, so that everyone sees it. That's the only place that goes by how warm
@@ -40,6 +40,15 @@ pub(crate) fn next(bush: Bush, sky: Option<f32>) -> Option<(Option<Bush>, f32)> 
         Bush::Bare => (Some(Bush::Ripe), plants::BERRIES.days / light),
         Bush::Ripe => return None,
     })
+}
+
+/// The same for any block that stays when it's picked: bushes and clover. Clover only waits in the dark.
+pub(crate) fn regrows_to(block: Block, sky: Option<f32>) -> Option<(Option<Block>, f32)> {
+    if let Some((berry, bush)) = block.bush() {
+        return next(bush, sky).map(|(next, days)| (next.map(|bush| berry.bush(bush)), days));
+    }
+    let light = plants::CLOVER.light.of(sky);
+    (block == Block::SmallClover && light > 0.0).then(|| (Some(Block::Clover), plants::CLOVER_GROWS / light))
 }
 
 pub(crate) fn needs(sown: Sown) -> &'static Needs {

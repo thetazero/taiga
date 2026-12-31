@@ -48,9 +48,9 @@ impl Block {
         if harvested > 0.0 { harvested } else { Plant::of(self).feeds() }
     }
 
-    /// How many kcal are in what's harvested from a crop or a bush that's ripe.
+    /// How many kcal are in what's harvested from a crop, a bush or clover that's ripe.
     fn harvested(self) -> f32 {
-        let ripe = self.harvest().filter(|_| self.is_ripe_crop() || self.is_ripe_bush());
+        let ripe = self.harvest().filter(|_| self.is_ripe_crop() || self.is_ripe_again());
         ripe.iter().flatten().map(|(item, count)| item.feeds() * *count as f32).sum()
     }
 }
@@ -85,6 +85,9 @@ mod tests {
         assert_eq!(Sown::Turnip.stage(3).worth(), Item::Turnip.feeds());
         assert_eq!(Sown::Cabbage.stage(3).worth(), Item::Cabbage.feeds());
         assert_eq!(Sown::Barley.stage(3).worth(), 3.0 * Item::Grain.feeds() + 2.0 * Item::Fiber.feeds());
+        // Nothing gives more fodder: cabbage takes over twice as long.
+        assert_eq!(Block::Clover.worth(), 10.0 * Item::Fiber.feeds());
+        assert!(Item::Fiber.food().is_none());
         // Before it's ripe, or if that's no food, it's like any other plant.
         for block in [Sown::Cabbage.stage(0), Sown::Flax.stage(3)] {
             assert_eq!(block.worth(), 2.0 * Item::Fiber.feeds());

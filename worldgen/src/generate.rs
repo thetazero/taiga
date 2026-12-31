@@ -862,7 +862,17 @@ pub fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
     if Berry::on(ground).is_none() {
         return 0.0;
     }
-    let patch = smoothstep(0.67, 0.75, noise_over(seed ^ 0xBE, x as f32, z as f32, 40.0));
+    in_patches(seed ^ 0xBE, x, z)
+}
+
+/// The same for clover, which is as sparse, but elsewhere.
+pub fn clover(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
+    if ground.is_grassy() { in_patches(seed ^ 0xC10, x, z) } else { 0.0 }
+}
+
+/// How likely a column has something that grows in rare, rich patches.
+fn in_patches(seed: u32, x: i32, z: i32) -> f32 {
+    let patch = smoothstep(0.67, 0.75, noise_over(seed, x as f32, z as f32, 40.0));
     BERRIES_SPARSE + (BERRIES_RICH - BERRIES_SPARSE) * patch
 }
 
@@ -921,6 +931,7 @@ pub fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool)
     let shrub = || (0.1..0.1 + shrub_share(seed, x, z, ground, slopes)).contains(&chance);
     match ground {
         _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(Bush::Ripe)),
+        _ if place_hash01(seed ^ 0xC10E, x, z) < clover(seed, x, z, ground) => Some(Block::Clover),
         _ if is_dry(ground) && place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) => {
             Some(Block::CopperNugget)
         }
