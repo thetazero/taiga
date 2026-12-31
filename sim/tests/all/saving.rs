@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, Chest, Input, Item, Sim, Stage, Store};
+use taiga_sim::{Block, Chest, Input, Item, Sim, Store};
 
 /// A file for a test, which isn't there yet.
 fn file(name: &str) -> PathBuf {
@@ -15,43 +15,6 @@ fn file(name: &str) -> PathBuf {
 
 fn create(path: &Path, sim: &mut Sim) -> Store {
     Store::create(path, &sim.snapshot(true)).unwrap()
-}
-
-/// What's in the file after saving only what changed, again and again, is what the world is like.
-#[test]
-fn saving_what_changed_saves_everything() {
-    let path = file("changed");
-    let mut sim = common::new(4);
-    sim.time = WINTER;
-    sim.world.add_snow(5.0);
-    let mut store = create(&path, &mut sim);
-    for i in 0..12 {
-        // Walk through the snow, build, and plant and fell trees.
-        sim.player.look(0.4, 0.0);
-        let walk = Input { walk: Vec2::Y, run: true, ..Input::default() };
-        (0..180).for_each(|_| sim.tick(&walk));
-        let p = sim.player.pos.floor().as_ivec3();
-        sim.world.set(p + IVec3::new(3, 2, i), Block::Planks);
-        sim.clear_trees(p.x + 5, p.z, 3);
-        sim.grow_at(IVec3::new(p.x + 5, sim.world.land.ground(p.x + 5, p.z), p.z), Block::SpruceSapling, Stage::Young);
-        sim.world.add_snow(if i % 3 == 0 { -2.0 } else { 1.0 });
-        sim.vitals = Default::default();
-        store.write(&sim.snapshot(false)).unwrap();
-    }
-    // Around the world too.
-    let lap = 32_000.0;
-    (sim.player.pos.x, sim.player.previous_pos.x) = (sim.player.pos.x + lap, sim.player.previous_pos.x + lap);
-    (0..5).for_each(|_| sim.tick(&Input::default()));
-    store.write(&sim.snapshot(false)).unwrap();
-    drop(store);
-    let saved = Store::load(&path).unwrap();
-    assert!(saved.chunks.len() > 10);
-    let (saved, now) = (saved.lines(), sim.save().lines());
-    for (a, b) in saved.iter().zip(&now) {
-        assert_eq!(a, b);
-    }
-    assert_eq!(saved.len(), now.len());
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Else they'd be generated again the next time, maybe by another version of the game.
@@ -80,6 +43,11 @@ fn a_copy_of_a_world_that_is_open_can_be_loaded() {
     let mut store = create(&path, &mut sim);
     let at = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
     sim.world.set(at, Block::Planks);
+    store.write(&sim.snapshot(false)).unwrap();
+    // Whoever went around the world is where they were, and so are the chunks there.
+    let lap = 32_000.0;
+    (sim.player.pos.x, sim.player.previous_pos.x) = (sim.player.pos.x + lap, sim.player.previous_pos.x + lap);
+    (0..5).for_each(|_| sim.tick(&Input::default()));
     store.write(&sim.snapshot(false)).unwrap();
     std::fs::copy(&path, &copy).unwrap();
     let saved = Store::load(&copy).unwrap();

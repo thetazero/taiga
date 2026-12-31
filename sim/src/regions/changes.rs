@@ -522,17 +522,25 @@ mod tests {
         }
     }
 
-    fn on(ways: &Ways) -> Regions {
-        Regions::of(ways.clone(), Fits::by(|i| [0.5 + (i / 5 % 7) as f32 / 14.0; FOOD]))
+    /// How good the land is differs from chunk to chunk in the squares that have the lakes.
+    fn fits() -> Fits {
+        let lakes = [0, SIDE].map(|x| square_of(index(x, 0)));
+        Fits::by(move |i| [if lakes.contains(&square_of(i)) { 0.5 + (i / 5 % 7) as f32 / 14.0 } else { 1.0 }; FOOD])
     }
 
-    /// Two lakes in the first two squares, with land in between. It takes a while to set up, so it's done once.
+    /// Two lakes in the first two squares, with land in between.
     static LAKES: LazyLock<Regions> = LazyLock::new(|| {
         let mut ways = Ways::all_land();
         for x in (2..8).chain(14..26) {
             (2..12).for_each(|z| ways.see(pos(x, z), &lake(0)));
         }
-        on(&ways)
+        // All of the world takes a while to split, and other tests need this one too.
+        let mut world = GOOD_LAND.clone();
+        world.fits = fits();
+        world.change(ways);
+        // As in a new world, all that can grow there does.
+        world.all.iter_mut().for_each(|r| r.has[..FOOD].copy_from_slice(&r.full));
+        world
     });
 
     #[test]
@@ -550,7 +558,7 @@ mod tests {
             ways.see(*pos, chunk);
             world.see(*pos, chunk);
         }
-        assert_same(&world, &on(&ways));
+        assert_same(&world, &Regions::with_caves(ways, fits(), GOOD_LAND.holes.clone()));
         // And back.
         world.change(LAKES.ways.clone());
         assert_same(&world, &LAKES);
