@@ -102,6 +102,10 @@ impl World {
             let above = p + IVec3::Y;
             if block.is_frozen() && world.at(above) == Some(Block::Water) {
                 set(world, above, Block::Air);
+                // It was full, with more on top.
+                if world.has_fill(above) && !world.has_fill(p) {
+                    world.set_fill(p, Some(16));
+                }
             } else if block == Block::Water && world.has_fill(above) && world.at(above) == Some(Block::Air) {
                 set(world, above, Block::Water);
             }

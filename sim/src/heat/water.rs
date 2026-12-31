@@ -297,6 +297,10 @@ impl World {
                 *water = Water { top: water.top.max(UNFROZEN), ice: 0.0, ..*water };
             }
             if water.ice != was.ice {
+                // Its ice may hide some of it. Where it moves, that's noted as it does.
+                if self.flow.pool_at(p).is_none() && self.has_fill(p) {
+                    water.holds = self.held(p, was);
+                }
                 water.ice = self.trade_ice(p, was, water.ice);
             }
             let water = *water;
@@ -507,6 +511,25 @@ mod tests {
             freeze_to(&mut sim, 0.75);
             assert_eq!(sim.world.water_in(p).ice, 0.75, "{moves}");
         }
+    }
+
+    #[test]
+    fn ice_that_forms_under_the_surface_before_anything_moves_uses_up_no_more_than_it_is() {
+        let (mut sim, p) = pit();
+        for p in [p, p + IVec3::X] {
+            let i = sim.world.flow.pool_at(p).unwrap();
+            sim.world.flow.pools[i as usize].water = 1.3;
+            sim.world.set_fill(p - IVec3::Y, None);
+        }
+        flow(&mut sim);
+        let (before, _) = held(&sim, p);
+        reload(&mut sim);
+        freeze_to(&mut sim, 0.75);
+        assert!(sim.world.ice_in(p - IVec3::Y).is_some());
+        flow(&mut sim);
+        freeze_to(&mut sim, 0.75);
+        let (after, frozen) = held(&sim, p);
+        assert!((before - after).abs() < 0.15 && frozen == 1.5, "{before}, {after}, {frozen}");
     }
 
     #[test]

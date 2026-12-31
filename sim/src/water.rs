@@ -1475,7 +1475,7 @@ impl World {
     }
 
     /// How much there is in a column of water that doesn't move now, frozen or not, by its topmost cell.
-    fn held(&self, p: IVec3, water: Water) -> f32 {
+    pub(crate) fn held(&self, p: IVec3, water: Water) -> f32 {
         let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
         if water.holds > 0.0 { water.holds } else { (deep - 1).max(0) as f32 + self.stood(p) }
     }
@@ -1587,11 +1587,6 @@ impl World {
             }
             for y in (top + 1..pool.floor + pool.cells).rev() {
                 self.dry(at(y));
-            }
-            // There was more on top of the ice's cell when that froze.
-            if cells > 0 && pool.ice == Some(top) && !self.has_fill(at(top)) {
-                let stood = (pool.froze_at - top as f32) * 16.0;
-                self.set_fill(at(top), Some(stood.round().clamp(1.0, 16.0) as u8));
             }
             pool.cells = cells;
             pool.fill = 0;
