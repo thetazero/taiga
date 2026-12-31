@@ -3,7 +3,7 @@
 use crate::bees::out_of_combs;
 use crate::item::ICE;
 use crate::noise::place_hash;
-use crate::{Block, Bush, Item, Metal, Tool};
+use crate::{Block, Bush, EggOf, Item, Metal, Tool};
 use glam::IVec3;
 
 /// How hard it is to get through something, the softest first.
@@ -147,10 +147,10 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         // Never both, or putting them back and breaking them again would give sticks without end.
         _ if block.is_leaves() => vec![(Item::Block(block), 1 - twig()), (Item::Stick, twig())],
         _ if block.is_small_bed() => {
-            vec![(Item::Block(Block::SmallBed), 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
+            vec![(Item::Block(Block::SmallBed), 1), (Item::Egg(EggOf::Goose), block.eggs().unwrap_or(0).into())]
         }
         _ if block.is_nest() => {
-            let twigs = (block.laid() == Some(Item::Egg)).then_some((Item::Stick, 1));
+            let twigs = (!block.is_dragon_nest()).then_some((Item::Stick, 1));
             twigs.into_iter().chain(block.laid().map(|egg| (egg, block.eggs().unwrap_or(0).into()))).collect()
         }
         _ if let Some(combs) = block.combs() => {

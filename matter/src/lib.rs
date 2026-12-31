@@ -77,6 +77,7 @@ pub use item::{
 pub use meat::{Cure, Meat, Piece};
 pub use metal::{Metal, Tool};
 pub use milk::Vessel;
+pub use nests::EggOf;
 pub use point::{Flat, Point};
 
 use glam::IVec3;

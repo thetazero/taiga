@@ -186,6 +186,10 @@ impl Species {
     }
 }
 
+const YIELDS: Yields = Yields { body: 0.5, young: 0.5, milk: 0.8 };
+/// Of those that lay eggs.
+const LAYS: Yields = Yields { young: 0.8, ..YIELDS };
+
 const BORN: Young = Young { every: 0.0, fat: 0.7, costs: 0.35, eggs: Eggs::None, hatches: HATCHES };
 const SPAWNED: Young = Young { eggs: Eggs::Faked, ..BORN };
 
@@ -210,7 +214,7 @@ const USUAL: Species = Species {
     lean: false,
     hunts: None,
     young: BORN,
-    yields: Yields { body: 0.5, young: 0.5, milk: 0.8 },
+    yields: YIELDS,
     lives: 6.0,
     hibernates: None,
     fakes: &[],
@@ -326,7 +330,8 @@ const SQUIRREL: Species = Species {
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     efficiency: 0.36,
-    young: hatched(Site::Ground, 6.0),
+    young: hatched(Site::Ground, 3.0),
+    yields: LAYS,
     ..USUAL
 };
 
@@ -335,7 +340,8 @@ const JAY: Species = Species {
     efficiency: 0.059,
     // It hid some in trees.
     digs: 10.0,
-    young: hatched(Site::Branch, 6.0),
+    young: hatched(Site::Branch, 3.0),
+    yields: LAYS,
     lives: 8.0,
     stands: -35.0,
     ..USUAL
@@ -410,7 +416,8 @@ const OWL: Species = Species {
     ],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::Night, pack: false }),
-    young: hatched(Site::Treetop, 10.0),
+    young: hatched(Site::Treetop, 5.0),
+    yields: LAYS,
     lives: 12.0,
     stands: -35.0,
     ..USUAL
@@ -431,14 +438,16 @@ const EAGLE: Species = Species {
     ],
     endures: 6.0,
     hunts: Some(Hunt { hours: Hours::Day, pack: false }),
-    young: hatched(Site::Treetop, 23.0),
+    young: hatched(Site::Treetop, 11.5),
+    yields: LAYS,
     lives: 20.0,
     stands: -35.0,
     ..USUAL
 };
 
 /// What's different about them is where they live, and their songs: see `birds`.
-const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young: hatched(Site::Branch, 6.0), ..USUAL };
+const SONGBIRD: Species =
+    Species { eats: &[Food::Tidbits], stands: -35.0, young: hatched(Site::Branch, 3.0), yields: LAYS, ..USUAL };
 
 /// It finds as much as the others, but gets less out of it: see `regions::kinds::Kind::gets`.
 const ROBIN: Species = Species { efficiency: 2.0, ..SONGBIRD };
@@ -446,7 +455,8 @@ const ROBIN: Species = Species { efficiency: 2.0, ..SONGBIRD };
 const GOOSE: Species = Species {
     eats: &[Food::ShorePlants, Food::Greens],
     efficiency: 1.78,
-    young: hatched(Site::Shore, 10.0),
+    young: hatched(Site::Shore, 5.0),
+    yields: LAYS,
     lives: 12.0,
     ..USUAL
 };
@@ -478,6 +488,7 @@ const ICE_DRAGON: Species = Species {
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // This is from egg to egg: a year until it hatches, five that the young lives with it, and about six more.
     young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 287.0) },
+    yields: LAYS,
     lives: dragons::LIVES,
     // It's made of ice.
     stands: f32::NEG_INFINITY,

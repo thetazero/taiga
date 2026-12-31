@@ -7,7 +7,7 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::nests::{Egg, HATCHES, Nest};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::{Placed, TorchKind};
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Player, Point, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, EggOf, Input, Item, Meat, Piece, Player, Point, Sim};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;
@@ -293,7 +293,7 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     wait(&mut sim, 1.0);
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert_eq!(sim.world.at(nest), Some(Block::Nest));
-    assert_eq!([Item::Egg, Item::Feather].map(|item| sim.inventory.count(item)), [eggs; 2]);
+    assert_eq!([Item::Egg(EggOf::Goose), Item::Feather].map(|item| sim.inventory.count(item)), [eggs; 2]);
 }
 
 #[test]

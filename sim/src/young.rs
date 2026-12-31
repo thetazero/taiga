@@ -7,8 +7,7 @@ use crate::ecology::{HUNGRY, TURNS_IN};
 use crate::hash::HashMap;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::species::Site;
-use crate::{Animal, DAY, Flat, Item, PlayerId, Point, Sim};
+use crate::{Animal, DAY, EggOf, Flat, Item, PlayerId, Point, Sim};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -161,11 +160,16 @@ impl Kind {
 
     /// What players get out of its nests, if it has any.
     pub(crate) fn egg(self) -> Option<Item> {
-        self.nests().map(|site| match site {
-            Site::Lair => Item::DragonEgg,
-            Site::Branch => Item::SmallEgg,
-            _ => Item::Egg,
-        })
+        let of = match self {
+            Kind::Jay => EggOf::Jay,
+            Kind::Grouse => EggOf::Grouse,
+            Kind::Goose => EggOf::Goose,
+            Kind::Owl => EggOf::Owl,
+            Kind::Eagle => EggOf::Eagle,
+            Kind::IceDragon => EggOf::Dragon,
+            _ => EggOf::Songbird,
+        };
+        self.nests().map(|_| Item::Egg(of))
     }
 
     /// With how much food in it one is sure to be fat enough once winter starts, if it hibernates.
@@ -258,8 +262,9 @@ impl Animal {
     /// it too.
     pub(crate) fn may_have_young(&self) -> bool {
         let young = &self.kind.species().young;
-        let is_ready = self.food >= young.fat && self.life.rested >= young.every;
-        is_ready && self.life.may_breed(self.kind) && !self.hibernating && !self.is_dead()
+        // Only food limits how many eggs tame geese lay.
+        let has_rested = self.life.rested >= young.every || (self.life.tame && self.kind == Kind::Goose);
+        self.food >= young.fat && has_rested && self.life.may_breed(self.kind) && !self.hibernating && !self.is_dead()
     }
 
     /// It just had one.
@@ -439,7 +444,9 @@ mod tests {
         for (kind, egg) in Kind::ALL.into_iter().filter_map(|k| Some((k, k.egg()?))) {
             let roast = egg.roasted().unwrap().feeds();
             let went_into_it = kind.kcal_in_egg();
-            assert!(roast <= went_into_it, "{kind:?}: {roast} of {went_into_it}");
+            // Of songbirds, a robin's has the least.
+            let least = if egg == Item::Egg(EggOf::Songbird) { 0.7 } else { 0.95 };
+            assert!((least..=1.0).contains(&(roast / went_into_it)), "{kind:?}: {roast} of {went_into_it}");
         }
     }
 

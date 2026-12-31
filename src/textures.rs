@@ -8,7 +8,7 @@ use taiga_sim::character::{Dye, HairColor, Skin};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Piece, Tool, Vessel};
+use taiga_sim::{Berry, Block, Cure, EggOf, Item, Meat, Metal, Piece, Tool, Vessel};
 
 pub const SIZE: usize = 16;
 
@@ -886,10 +886,10 @@ pub fn icon(item: Item) -> u16 {
         Item::FurCoat => FurCoatIcon,
         Item::FurTrousers => FurTrousersIcon,
         Item::FurBoots => FurBootsIcon,
-        Item::Egg => Egg,
-        Item::RoastEgg => RoastEgg,
-        Item::DragonEgg => DragonEgg,
-        Item::RoastDragonEgg => RoastDragonEgg,
+        Item::Egg(EggOf::Goose) => Egg,
+        Item::RoastEgg(EggOf::Goose) => RoastEgg,
+        Item::Egg(EggOf::Dragon) => DragonEgg,
+        Item::RoastEgg(EggOf::Dragon) => RoastDragonEgg,
         Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
@@ -1048,8 +1048,22 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
-    (Item::SmallEgg, ["", "", "   WW   ", "  WWWc  ", "  WcWc  ", "  WWcc  ", "   cc   ", ""]),
-    (Item::RoastSmallEgg, ["", "", "   tt   ", "  ttth  ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Songbird), ["", "", "", "   KK   ", "  KKKk  ", "  KKkk  ", "   kk   ", ""]),
+    (Item::RoastEgg(EggOf::Songbird), ["", "", "", "   tt   ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Jay), ["", "", "   cc   ", "  cGct  ", "  cctG  ", "  Gctt  ", "   tt   ", ""]),
+    (Item::RoastEgg(EggOf::Jay), ["", "", "   tt   ", "  ttth  ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Grouse), ["", "   tt   ", "  tBtt  ", "  tttB  ", " tBttth ", " ttthBh ", "  Bthh  ", ""]),
+    (Item::RoastEgg(EggOf::Grouse), ["", "   tt   ", "  tHtt  ", "  tttH  ", " tHttth ", " ttthHh ", "  Hthh  ", ""]),
+    (Item::Egg(EggOf::Owl), ["", "", "  WWWc  ", " WWWWWc ", " WWWWcc ", " WWWccc ", "  cccc  ", ""]),
+    (Item::RoastEgg(EggOf::Owl), ["", "", "  ttth  ", " tttHth ", " tHtthh ", " ttthhh ", "  hhhh  ", ""]),
+    (
+        Item::Egg(EggOf::Eagle),
+        ["   WW   ", "  WWtc  ", " WWWWWc ", " WtWWtc ", "WWWWWWcc", "WWtWWccc", " WWcctc ", "  cccc  "],
+    ),
+    (
+        Item::RoastEgg(EggOf::Eagle),
+        ["   tt   ", "  tttH  ", " ttHtth ", " tttttH ", "tHttttHh", "tttHtthh", " ttthhh ", "  hhhh  "],
+    ),
     (Item::Shield, ["BBBBBBBB", "BMMbMMbB", "BMMbMMbB", "BMMBBMbB", "BMMBBMbB", "BMMbMMbB", " BMbMbB ", "  BBBB  "]),
     (
         Item::Block(Block::Antlers),

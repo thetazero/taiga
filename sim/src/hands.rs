@@ -20,7 +20,7 @@ use crate::sound::Material;
 use crate::stats::{Stat, Stats};
 use crate::tame::AnimalClick;
 use crate::vitals::Vitals;
-use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, EggOf, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -1219,7 +1219,7 @@ impl Sim {
             Click::Write(_) => {}
             Click::TakeEggs(pos, block) => {
                 self.block_noise(Sound::PickUp, block, pos);
-                let egg = self.egg_in(pos, block).unwrap_or(Item::Egg);
+                let egg = self.egg_in(pos, block).unwrap_or(Item::Egg(EggOf::Goose));
                 let (eggs, feathers) = self.take_eggs(pos);
                 self.inventory.add(egg, eggs);
                 self.inventory.add(Item::Feather, feathers);

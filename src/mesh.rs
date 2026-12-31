@@ -17,7 +17,7 @@ use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, MillPart, PIXEL, Part, Ste
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
-use taiga_sim::{Block, Chunk, ChunkPos, Item, Metal, World};
+use taiga_sim::{Block, Chunk, ChunkPos, Metal, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -646,7 +646,7 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         let twigs = shape::nest().into_iter().map(|part| (part, textures::layer(block, 0)));
         let shells = shape::eggs(eggs, shape::NEST_FLOOR).map(|part| (part, textures::EGGSHELL));
-        let parts: Vec<_> = if block.laid() == Some(Item::DragonEgg) {
+        let parts: Vec<_> = if block.is_dragon_nest() {
             let ice = shape::dragon_nest().into_iter().map(|part| (part, textures::layer(block, 0)));
             ice.chain(shape::dragon_eggs(eggs).map(|part| (part, textures::DRAGON_EGGSHELL))).collect()
         } else {

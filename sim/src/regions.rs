@@ -77,7 +77,7 @@ const STEP: f32 = 1.0 / STEPS as f32;
 /// about: see `grows_back`.
 pub(crate) const GROWS_BACK: f32 = 8.0;
 /// The same for grass.
-const GRASS_GROWS_BACK: f32 = GROWS_BACK / 1.5;
+const GRASS_GROWS_BACK: f32 = GROWS_BACK / 2.25;
 /// The same in caves, where it's always as warm. It takes long, so that few animals live there, but big ones.
 pub(crate) const GROWS_BACK_BELOW: f32 = 12.0;
 const SUMMER: f32 = 13.0;

@@ -51,9 +51,8 @@ impl Item {
             Item::Turnip => 10.0,
             Item::Cabbage => 5.0,
             Item::RoastTurnip => 2.0,
-            Item::RoastEgg | Item::RoastSmallEgg | Item::RoastDragonEgg => 2.0,
-            Item::Berries(_) | Item::Meat(_, Cure::Roast) => 2.0,
-            Item::Egg | Item::SmallEgg | Item::DragonEgg => 3.0,
+            Item::Berries(_) | Item::RoastEgg(_) | Item::Meat(_, Cure::Roast) => 2.0,
+            Item::Egg(_) => 3.0,
             Item::Grain | Item::Flour => 6.0,
             Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 12.0,
             Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries(_) => 12.0,
@@ -101,9 +100,7 @@ impl Item {
     pub fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
-            Item::Egg => Some(Item::RoastEgg),
-            Item::SmallEgg => Some(Item::RoastSmallEgg),
-            Item::DragonEgg => Some(Item::RoastDragonEgg),
+            Item::Egg(of) => Some(Item::RoastEgg(of)),
             Item::Turnip => Some(Item::RoastTurnip),
             Item::Milk(_) => Some(Item::Cheese),
             Item::UnfiredPot => Some(Vessel::Pot.empty()),

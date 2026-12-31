@@ -913,8 +913,8 @@ mod tests {
     #[test]
     fn there_are_as_many_eggs_as_were_laid_in_the_time_those_take_to_hatch() {
         let most = real::grows_at_most(Kind::Jay);
-        assert!((unhatched(Kind::Jay, most) - 1.25 / 6.0).abs() < 1e-6);
-        assert!((unhatched(Kind::Jay, most / 2.0) - 1.25 / 12.0).abs() < 1e-6);
+        assert!((unhatched(Kind::Jay, most) - 1.25 / 3.0).abs() < 1e-6);
+        assert!((unhatched(Kind::Jay, most / 2.0) - 1.25 / 6.0).abs() < 1e-6);
         assert_eq!(unhatched(Kind::Jay, -0.06), 0.0, "they starve");
         assert_eq!(unhatched(Kind::Hare, 0.07), 0.0);
     }
