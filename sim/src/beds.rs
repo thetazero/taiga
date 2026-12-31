@@ -197,7 +197,7 @@ impl Sim {
         match self.finds_way(animal, Aim::Home, (Through::Nothing, true), || cells) {
             Some(true) => {
                 animal.asleep = false;
-                Some(animal.walk(&self.world, animal.kind.heads_on()))
+                Some(animal.walk(&self.world, animal.heads_on(&self.world)))
             }
             // It can't tell yet.
             None => Some(Vec3::ZERO),

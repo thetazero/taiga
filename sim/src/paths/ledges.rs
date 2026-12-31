@@ -96,7 +96,7 @@ impl Sim {
             // Or it would stroll on along that.
             animal.route.take_if(|r| r.aim == Aim::Ledge);
         }
-        goes_on.then(|| animal.walk(&self.world, animal.kind.strolls()))
+        goes_on.then(|| animal.walk(&self.world, animal.strolls(&self.world)))
     }
 
     /// The same for one that finds nothing to eat right now, but doesn't look for that with `find_meal`: now and then, it finds

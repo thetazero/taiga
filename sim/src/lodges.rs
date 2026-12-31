@@ -1157,7 +1157,7 @@ impl Sim {
         }
         let speed = match () {
             _ if flees => animal.speed(),
-            _ => animal.kind.heads_on(),
+            _ => animal.heads_on(&self.world),
         };
         let goals = || paths::columns([surface], 2, 2);
         if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
@@ -1206,7 +1206,7 @@ impl Sim {
                 animal.felling = None;
                 return None;
             }
-            return Some(animal.walk(&self.world, animal.kind.heads_on()));
+            return Some(animal.walk(&self.world, animal.heads_on(&self.world)));
         }
         let Some(log) = self.world.at(tree).filter(|b| b.is_log()) else {
             animal.felling = None;
@@ -1253,7 +1253,7 @@ impl Sim {
         if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
-        Some(animal.walk(&self.world, animal.kind.heads_on()))
+        Some(animal.walk(&self.world, animal.heads_on(&self.world)))
     }
 }
 

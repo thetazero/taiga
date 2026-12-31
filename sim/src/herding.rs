@@ -379,7 +379,7 @@ impl Sim {
         if !self.gets_to(animal, Aim::Flock, to) {
             return None;
         }
-        let speed = if far > 2.0 * room { HURRIES * animal.speed() } else { animal.kind.heads_on() };
+        let speed = if far > 2.0 * room { HURRIES * animal.speed() } else { animal.heads_on(&self.world) };
         Some(animal.walk(&self.world, speed))
     }
 }

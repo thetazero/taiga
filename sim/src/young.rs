@@ -353,7 +353,7 @@ impl Sim {
             return None;
         }
         let far = mother.xz().distance(animal.pos.xz()) > STAYS_CLOSE + LAGS;
-        let speed = if far { 0.6 * animal.speed() } else { kind.heads_on() };
+        let speed = if far { 0.6 * animal.speed() } else { animal.heads_on(&self.world) };
         Some(animal.walk(&self.world, speed))
     }
 }
