@@ -124,14 +124,15 @@ impl Sim {
         let (world, heat, pots) = (&self.world, &self.heat, &self.pots);
         self.crates.retain(|&p, stored| {
             let block = world.at(p).map(Block::in_spruce);
+            let air = temperature(&mut stored.room, p, None, world, heat, &fires, &weather);
             let around = Around {
                 block,
-                temperature: temperature(&mut stored.room, p, None, world, heat, &fires, &weather),
+                temperature: air,
                 smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, &fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
                 open: block.is_some() && !world.is_covered(p),
                 flooded: world.is_flooded(p, HANGS),
-                water: pots.get(&p).copied(),
+                water: (block == Some(Block::PotOfWater)).then(|| pots.get(&p).copied().unwrap_or(air)),
             };
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
@@ -432,6 +433,12 @@ mod tests {
         sim.world.set(over_fire - IVec3::Y, Block::Air);
         sim.spoil_food(1000.0);
         assert!(sim.pots.is_empty());
+        let warm = |sim: &Sim| sim.crates[&over_fire].temperature;
+        assert!(warm(&sim) < BOILS / 2.0, "{}", warm(&sim));
+        // Also if it was forgotten while it was hot, as when its land unloads.
+        sim.crates.get_mut(&over_fire).unwrap().temperature = 60.0;
+        sim.spoil_food(1.0);
+        assert!(warm(&sim) < BOILS / 2.0, "{}", warm(&sim));
     }
 
     #[test]
