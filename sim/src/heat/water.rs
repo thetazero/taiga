@@ -302,6 +302,7 @@ impl World {
             water.sunk = self.sunk(p).unwrap_or(water.sunk);
             let water = *water;
             self.show_ice(p, water);
+            self.drip(p, was - water.ice);
         }
         if any || !waters.is_empty() {
             self.waters.insert(pos, waters);

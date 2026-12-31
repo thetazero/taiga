@@ -1395,13 +1395,10 @@ impl World {
             return thick;
         }
         // It doesn't move here now, and will be told apart from its ice once it does: see `make_column`.
-        let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
-        let under = p - IVec3::Y * deep;
-        if deep > 0 && self.at(under) == Some(Block::Air) {
-            let thick = thick.min(was);
-            self.pour_down(under, was - thick);
-            return thick;
+        if self.under_hanging_ice(p).is_some() {
+            return thick.min(was);
         }
+        let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
         let is_usual = !self.has_fill(p);
         let deep = (deep - 1).max(0) as f32 + if is_usual { STANDS } else { self.fill(p) };
         freezes(was, thick, deep, deep)
@@ -1438,6 +1435,25 @@ impl World {
     fn free_pool(&mut self, p: IVec3) -> Option<&mut Pool> {
         let i = self.flow.pool_at(p)?;
         Some(&mut self.flow.pools[i as usize]).filter(|pool| pool.kind == Kind::Free)
+    }
+
+    /// The cell of air right under the ice whose top is in a cell, if water has sunk away from it.
+    fn under_hanging_ice(&self, p: IVec3) -> Option<IVec3> {
+        self.ice_in(p)?;
+        let under = (1..).map(|y| p - IVec3::Y * y).find(|&p| self.ice_in(p).is_none())?;
+        (self.at(under) == Some(Block::Air)).then_some(under)
+    }
+
+    /// Have what melted of the ice in a cell fall, if it hung over water that doesn't move now. In a pool it's there already.
+    /// Call it once the ice is shown as it's now.
+    pub(crate) fn drip(&mut self, p: IVec3, melted: f32) {
+        if melted <= 0.0 || self.in_big_lake(IVec2::new(p.x, p.z)) || self.free_pool(p).is_some() {
+            return;
+        }
+        let from = if self.is_wet_at(p) { self.under_hanging_ice(p) } else { Some(p - IVec3::Y) };
+        if let Some(from) = from.filter(|&p| self.at(p) == Some(Block::Air)) {
+            self.pour_down(from, melted);
+        }
     }
 
     /// Let some water fall from a cell where it doesn't move now.
