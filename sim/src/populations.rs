@@ -772,7 +772,12 @@ impl Sim {
             let all: Vec<_> = in_caves.iter().map(|a| (a.kind, a.pos.xz())).collect();
             in_caves.into_iter().zip(regions.leave_caves(&all)).for_each(|(animal, to)| animal.bound = to);
         }
+        let with_chicks = self.animals.with_chicks();
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a) && !a.kind.lives_in_caves()) {
+            if animal.is_chick() || with_chicks.contains(&animal.life.id) {
+                animal.bound = None;
+                continue;
+            }
             let at = animal.pos.xz();
             let stays = stays_in(animal.kind, self.time, weather.outdoors(at.with_y(WATER_LEVEL as f32)));
             animal.bound = match animal.bound {
@@ -1170,6 +1175,21 @@ mod tests {
         sim.player.pos = Point::from(p.as_vec3() + 3.0);
         assert_eq!(sim.nest_for_chick(kind, id, at), None);
         assert_eq!((sim.animals.ecology.nests.len(), sim.animals.ecology.nests[0].place), (1, Some(p)));
+    }
+
+    #[test]
+    fn birds_with_chicks_do_not_leave_for_other_regions() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        // Those that are asleep would go on in the morning.
+        sim.time = 20.95 * DAY;
+        let away = sim.player.pos.xz() + glam::Vec2::X * 300.0;
+        let mut birds = [(); 3].map(|_| Animal::at(Kind::Robin, sim.player.pos));
+        birds.iter_mut().zip([1, 2, 0]).for_each(|(bird, id)| (bird.life.id, bird.bound) = (id, Some(away)));
+        birds[2].life = Life::born(1, false, None);
+        sim.animals.all = birds.into();
+        sim.fare(false);
+        assert_eq!([0, 1, 2].map(|i| sim.animals.all[i].bound.is_some()), [false, true, false]);
     }
 
     #[test]

@@ -255,6 +255,13 @@ impl Animal {
     }
 }
 
+impl Animals {
+    /// The `Life::id` of each that has chicks. Those don't leave them.
+    pub(crate) fn with_chicks(&self) -> HashSet<u32> {
+        self.living().filter(|a| a.is_chick()).map(|a| a.life.mother).filter(|&id| id > 0).collect()
+    }
+}
+
 /// One that hatched in a lair lies where its nest was, beside its mother.
 pub(crate) fn lair_of_young(nests: &[Nest], life: &Life, lair: Lair) -> Lair {
     let is_its = |n: &&Nest| life.mother > 0 && n.mother == life.mother;

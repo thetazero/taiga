@@ -645,8 +645,8 @@ impl Sim {
         self.join_herds();
         let Some(regions) = self.populations.regions() else { return };
         let nests = self.animals.ecology.nests.iter().filter(|n| !n.eggs.is_empty()).map(|n| n.mother);
-        let chicks = self.animals.living().filter(|a| a.is_chick()).map(|a| a.life.mother);
-        let busy: HashSet<u32> = nests.chain(chicks).filter(|id| *id > 0).collect();
+        let mut busy = self.animals.with_chicks();
+        busy.extend(nests.filter(|id| *id > 0));
         let rafts = self.animals.rafts.iter().flat_map(|raft| raft.geese.iter().map(|tag| (*tag, raft.id)));
         let rafts: HashMap<u32, u32> = rafts.collect();
         let goes_to = |a: &Animal| {
