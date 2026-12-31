@@ -118,7 +118,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::{Block, made};
+    use crate::food::{Batch, Stored};
+    use crate::{Block, ChunkPos, Item, made};
     use std::ops::RangeInclusive;
 
     /// A floor of stone in the sky, so many blocks to each side of the cell that's returned. Nothing grows there.
@@ -213,5 +214,28 @@ mod tests {
             stuck.extend((!gets_off).then_some((kind, snow, animal.pos - center(middle), animal.doing)));
         }
         assert!(stuck.is_empty(), "{stuck:?}");
+    }
+
+    #[test]
+    fn a_tame_one_with_hay_stays_though_it_does_not_get_to_what_grows_nearer() {
+        let (mut sim, middle) = floor(6);
+        let (shrub, hay) = (middle + IVec3::X * 3, middle - IVec3::X * 4);
+        sim.world.set(shrub, Block::Shrub);
+        let around = crate::paths::columns(FLAT_SIDES.map(|side| shrub + side), 0, 2);
+        around.into_iter().for_each(|p| sim.world.set(p, Block::Stone));
+        sim.world.find_plants(ChunkPos::of_block(shrub.x, shrub.z));
+        sim.world.set(hay, Block::Crate);
+        let mut stored = Stored::new(Item::Fiber);
+        stored.pile.add(Batch { rot: 0.0, count: 60 });
+        sim.crates.insert(hay, stored);
+        let mut deer = hungry(Kind::Deer, middle);
+        deer.life.tame = true;
+        for _ in 0..15 * TICK_RATE as u32 {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_prey(&mut deer, &[]);
+            assert!(deer.route.as_ref().is_none_or(|r| r.aim != Aim::Ledge), "it sets off");
+        }
+        assert!(sim.crates[&hay].pile.count() < 60);
     }
 }
