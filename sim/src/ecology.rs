@@ -59,7 +59,7 @@ const MORE_OR_LESS: f32 = 0.2;
 const SLEEPERS_DIFFER: f32 = 0.1;
 /// Animals that hibernate do if they're fat enough as winter starts, which takes this many days; and how many of them do
 /// that turn up in winter.
-const TURNS_IN: f64 = 1.0;
+pub(crate) const TURNS_IN: f64 = 1.0;
 const USUALLY_FAT: f32 = 0.9;
 /// How near a grown bird is that a chick without a mother follows, in blocks.
 const TAKES_TO: f32 = 16.0;
@@ -661,6 +661,18 @@ mod tests {
             assert!(pass(&mut e, &mut all, time, 0.0).is_empty());
         }
         assert!(all[0].hibernating, "{}", all[0].food);
+    }
+
+    #[test]
+    fn a_cub_that_grows_until_winter_hibernates() {
+        let mut e = Ecology::on(made::land(1));
+        let mut all = vec![one(Kind::Bear, 0.97, Life { age: 3.0, ..Life::default() })];
+        let mut time = WINTER - DAY;
+        while time < WINTER + DAY / 2.0 {
+            time += STEP;
+            pass(&mut e, &mut all, time, 0.0);
+        }
+        assert!(all[0].hibernating && all[0].life.grew_for() > 3.0, "{}", all[0].food);
     }
 
     #[test]

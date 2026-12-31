@@ -1,8 +1,9 @@
 //! How animals grow up and get old. Their bodies are made of food: those that don't get enough stay small for longer.
 
 use crate::animals::Kind;
-use crate::climate::{self, Season, WINTER, YEAR, season};
+use crate::climate::{self, AUTUMN, WINTER, YEAR};
 use crate::dragons;
+use crate::ecology::TURNS_IN;
 use crate::hash::HashMap;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
@@ -167,16 +168,22 @@ impl Kind {
         })
     }
 
-    /// How much food one that hibernates keeps when it's nearly winter, whatever its young need: what it takes to sleep through winter.
-    pub(crate) fn keeps(self, time: f64) -> f32 {
-        let soon = (WINTER - FATTENS * DAY..WINTER).contains(&time.rem_euclid(YEAR));
-        self.species().hibernates.as_ref().filter(|_| soon).map_or(0.0, |h| h.fat + SPARE)
+    /// With how much food in it one is sure to be fat enough once winter starts, if it hibernates.
+    fn sleeps_on(self) -> Option<f32> {
+        self.species().hibernates.as_ref().map(|h| h.fat + SPARE)
     }
 
-    /// With how much food in them the young grow. In autumn, those that hibernate stay fat enough for that.
+    /// How much food one that hibernates keeps when it's nearly winter, whatever its young need.
+    pub(crate) fn keeps(self, time: f64) -> f32 {
+        let soon = (WINTER - FATTENS * DAY..WINTER).contains(&time.rem_euclid(YEAR));
+        self.sleeps_on().filter(|_| soon).unwrap_or(0.0)
+    }
+
+    /// With how much food in them the young grow. From autumn until all have turned in, those that hibernate stay fat
+    /// enough for that.
     fn grows_from(self, time: f64) -> f32 {
-        let hibernates = self.species().hibernates.as_ref().filter(|_| season(time) == Season::Autumn);
-        hibernates.map_or(GROWS_FROM, |h| h.fat)
+        let soon = (AUTUMN..WINTER + TURNS_IN * DAY).contains(&time.rem_euclid(YEAR));
+        self.sleeps_on().filter(|_| soon).unwrap_or(GROWS_FROM)
     }
 
     /// How much food, 0 to 1, it takes to grow for so many days.
