@@ -461,7 +461,8 @@ impl Sim {
         let nest_of: HashMap<_, _> = nests.iter().rev().filter(|n| n.mother > 0).map(|n| (n.mother, n)).collect();
         for bird in self.animals.all.iter_mut().filter(|a| a.kind.nests().is_some()) {
             let (id, chick) = (bird.life.id, bird.is_chick());
-            let has_chicks = id > 0 && (in_nest.contains(&id) || on_ground.contains(&id));
+            // An empty nest is nothing to those whose chicks walk.
+            let has_chicks = id > 0 && in_nest.contains(&id);
             let mother = if chick { bird.life.mother } else { id };
             let nest = nest_of.get(&mother).copied();
             let busy = |n: &&Nest| !n.built || !n.eggs.is_empty() || has_chicks;
@@ -865,15 +866,20 @@ mod tests {
     }
 
     #[test]
-    fn a_grouse_stays_on_the_ground_with_chicks_that_have_no_nest() {
+    fn a_grouse_stays_with_chicks_on_the_ground_and_only_goes_to_a_nest_with_some_in_it() {
         for (in_nest, leads) in [(true, false), (false, true)] {
             let mut sim = made::sim(1, 1);
             let mut both = [(); 2].map(|_| Animal::at(Kind::Grouse, Vec3::ZERO));
             both[0].life.id = 1;
             (both[1].life, both[1].in_nest) = (Life::born(1, false, None), in_nest);
             sim.animals.all = both.into();
+            sim.world.prepare(0, 0);
+            let p = IVec3::Y * (made::GROUND + 20);
+            sim.world.set(p - IVec3::Y, Block::Planks);
+            sim.animals.ecology.nests = vec![Nest { built: true, ..Nest::at(Kind::Grouse, 1, p) }];
             sim.tick_nests();
-            assert_eq!(sim.animals.all[0].leads_chicks, leads);
+            let mother = &sim.animals.all[0];
+            assert_eq!((mother.leads_chicks, mother.nest), (leads, in_nest.then_some(p)));
         }
     }
 
