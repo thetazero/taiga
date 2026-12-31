@@ -624,7 +624,7 @@ impl Sim {
     /// Something may have been built where they are since they left, or a tree stands at the start. They duck if that's
     /// enough, as they may have before, or else they're put on top.
     fn get_unstuck(&mut self) {
-        let is_stuck = |sim: &Self| !sim.player.body().touched(&sim.world).is_empty();
+        let is_stuck = |sim: &Self| !sim.player.body().touched(&sim.world.chunks).is_empty();
         if is_stuck(self) {
             self.player.crouched = 1.0;
         }

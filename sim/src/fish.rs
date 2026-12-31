@@ -258,7 +258,7 @@ impl Animal {
         let mut blocked = false;
         for axis in [1, 0, 2] {
             let moving = self.velocity[axis] * TICK;
-            let free = self.body().free_distance(world, axis, moving);
+            let free = self.body().free_distance(&world.chunks, axis, moving);
             self.pos.go(axis, free);
             if free != moving {
                 self.velocity[axis] = 0.0;

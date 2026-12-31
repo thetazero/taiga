@@ -207,7 +207,7 @@ impl Material {
     fn under(world: &World, body: &Body) -> Option<Self> {
         let (pos, half) = (body.pos, body.width / 2.0);
         let corners = [-half, half].into_iter().flat_map(|x| [-half, half].map(|z| pos + Vec3::new(x, 0.0, z)));
-        let is_held = |&pos: &Point| Body { pos, width: 0.0, ..*body }.free_distance(world, 1, -0.1) > -0.1;
+        let is_held = |&pos: &Point| Body { pos, width: 0.0, ..*body }.free_distance(&world.chunks, 1, -0.1) > -0.1;
         // Nothing does in water.
         Self::underfoot(world, std::iter::once(pos).chain(corners).find(is_held).unwrap_or(pos))
     }

@@ -137,7 +137,7 @@ impl World {
     /// Whether a point of someone with this body is inside of something solid. There's air between leaves.
     pub(crate) fn has_no_air(&self, pos: Point, body: &Body) -> bool {
         let there = Body { pos, width: 0.0, height: 0.0, ..*body };
-        there.touched(self).into_iter().any(|p| self.at(p).is_some_and(|b| !b.is_leaves()))
+        there.touched(&self.chunks).into_iter().any(|p| self.at(p).is_some_and(|b| !b.is_leaves()))
     }
 
     /// The fire that a body is in, if it is.
@@ -353,7 +353,7 @@ impl Player {
         };
         // Loose snow is slow going.
         self.dives = crouches && !tucks && !hangs && !self.aboard;
-        let under = if self.aboard { 0.0 } else { self.body().under_snow(world) };
+        let under = if self.aboard { 0.0 } else { self.body().under_snow(&world.chunks) };
         let on_snow = self.on_ground || under > 0.0;
         let deep = if on_snow { self.snow_underfoot(world).map_or(0, |s| s.1) } else { 0 };
         // Skis only leave this for when they're down in it.
@@ -532,7 +532,7 @@ impl Player {
     /// Stay on the snow on skis, over steps up and down, as if it were smooth. Only where it ends do they fly on.
     fn ride(&mut self, world: &World) {
         let y = self.pos.y;
-        let under = self.body().under_snow(world);
+        let under = self.body().under_snow(&world.chunks);
         if under > 0.0 && under < skis::RIDES_OVER {
             self.pos.y += self.free_distance(world, 1, under);
             self.on_ground = true;
@@ -579,7 +579,7 @@ impl Player {
     /// Try to get further along an axis than `moved` by stepping up this high at most. Returns how far they get then.
     fn step_up(&mut self, world: &World, axis: usize, wanted: f32, moved: f32, high: f32) -> f32 {
         let (body, y) = (self.body(), self.pos.y);
-        let free = |pos, axis, distance| Body { pos, ..body }.free_distance(world, axis, distance);
+        let free = |pos, axis, distance| Body { pos, ..body }.free_distance(&world.chunks, axis, distance);
         let further = step_up(&mut self.pos, (axis, wanted), moved, high, free);
         self.rise += self.pos.y - y;
         further
@@ -620,7 +620,7 @@ impl Player {
         // In eighths of a block, as snow comes in those. Fences are higher than their cell.
         let fence = touched.iter().any(|at| world.at(*at).is_some_and(Block::is_fence));
         let up = ((top as f32 - start) * 8.0).ceil() as i32 + if fence { 4 } else { 0 };
-        let down = if touched.iter().any(|at| world.steps(*at).is_some()) { -4 } else { 1 };
+        let down = if touched.iter().any(|at| world.chunks.steps(*at).is_some()) { -4 } else { 1 };
         for i in (1..=up.max(16)).chain((down..=0).rev()) {
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
             if !self.is_stuck(world) {
@@ -646,13 +646,13 @@ impl Player {
     fn sunk(&self, world: &World) -> f32 {
         // Skis float higher than what `Dives` goes by.
         let in_snow = if self.skis { InSnow::Skis(skis::sinks(self.load)) } else { self.body().in_snow };
-        Body { in_snow, ..self.body() }.under_snow(world)
+        Body { in_snow, ..self.body() }.under_snow(&world.chunks)
     }
 
     /// Whether something is where their head would be if they stood up, so that they can't.
     fn is_under_something(&self, world: &World) -> bool {
         let pos = self.pos + Vec3::Y * (HEIGHT - CROUCHES);
-        !Body { pos, height: CROUCHES, ..self.body() }.touched(world).is_empty()
+        !Body { pos, height: CROUCHES, ..self.body() }.touched(&world.chunks).is_empty()
     }
 
     /// Nobody runs crouched, also where they can't stand up.
@@ -670,7 +670,7 @@ impl Player {
     }
 
     pub(crate) fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
-        self.body().free_distance(world, axis, distance)
+        self.body().free_distance(&world.chunks, axis, distance)
     }
 
     /// Where their body is, also while they look around elsewhere.
@@ -685,7 +685,7 @@ impl Player {
 
     /// The cells with something solid in them that the player is inside of.
     fn touched(&self, world: &World) -> Vec<IVec3> {
-        self.body().touched(world)
+        self.body().touched(&world.chunks)
     }
 
     /// Whether their head is in a block that they aren't about to be pushed out of. Their own computer does that, and may

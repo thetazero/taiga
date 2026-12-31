@@ -75,10 +75,10 @@ impl World {
     pub(crate) fn top_of_item_holder(&self, pos: Point) -> Option<f32> {
         let cell = pos.floor().as_ivec3();
         // Fences are higher than their block.
-        let height = |p: IVec3| match self.is_lower_step(p, pos) {
+        let height = |p: IVec3| match self.chunks.is_lower_step(p, pos) {
             true => (f32::from(self.buried(p)) / 8.0).max(0.5),
             // Under it.
-            false if self.is_under_step(p, pos) => 0.0,
+            false if self.chunks.is_under_step(p, pos) => 0.0,
             false => self.holds_items(p),
         };
         let ice = |p: IVec3| if self.at(p).is_some_and(|b| self.is_iced_with(p, b)) { FULL } else { 0.0 };

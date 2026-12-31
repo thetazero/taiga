@@ -344,7 +344,7 @@ impl Sim {
             new.pos = new.hung_in(cell) + Vec3::Y * GAP;
             new.previous_pos = new.pos;
         }
-        let fits = is_open && new.body().touched(&self.world).is_empty();
+        let fits = is_open && new.body().touched(&self.world.chunks).is_empty();
         (fits && !self.would_see(new.middle())).then_some(new)
     }
 }

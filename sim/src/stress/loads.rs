@@ -138,7 +138,9 @@ impl Load {
             Footing::Under(bodies) => {
                 let mut on = Vec::new();
                 for body in &bodies {
-                    on.extend(body.rests_on(world).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))));
+                    on.extend(
+                        body.rests_on(&world.chunks).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))),
+                    );
                 }
                 on
             }

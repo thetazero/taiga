@@ -499,7 +499,7 @@ impl Sled {
             in_snow: InSnow::Solid,
             fits_flaps: false,
         };
-        head.touched(world).is_empty()
+        head.touched(&world.chunks).is_empty()
     }
 
     /// The first crate with food in it.
@@ -630,12 +630,12 @@ impl Sled {
 
     /// Get out of snow that fell where it is, or anything else.
     fn rise_out(&mut self, world: &World) {
-        if self.body().touched(world).is_empty() {
+        if self.body().touched(&world.chunks).is_empty() {
             return;
         }
         let body = self.body();
-        let touched = |y| Body { pos: body.pos.with_y(y), ..body }.touched(world);
-        self.pos.y = risen(world, body.pos.y, touched).unwrap_or(body.pos.y);
+        let touched = |y| Body { pos: body.pos.with_y(y), ..body }.touched(&world.chunks);
+        self.pos.y = risen(&world.chunks, body.pos.y, touched).unwrap_or(body.pos.y);
     }
 
     /// What it does by itself where it isn't on rails.
@@ -660,7 +660,7 @@ impl Sled {
             self.falling = (self.falling + GRAVITY * TICK).min(50.0);
         }
         let wanted = -self.falling * TICK;
-        let moved = self.body().free_distance(world, 1, wanted);
+        let moved = self.body().free_distance(&world.chunks, 1, wanted);
         self.pos.y += moved;
         self.on_ground = floats.is_some() || moved != wanted;
         if moved != wanted {
@@ -830,14 +830,14 @@ impl Sled {
     fn slid(&self, world: &World, by: Vec3) -> Point {
         let mut body = self.body();
         for axis in [0, 2] {
-            let moved = body.free_distance(world, axis, by[axis]);
+            let moved = body.free_distance(&world.chunks, axis, by[axis]);
             if moved != by[axis] && self.on_ground {
                 let mut raised = body;
-                raised.pos.y += body.free_distance(world, 1, CLIMBS);
-                let further = raised.free_distance(world, axis, by[axis]);
+                raised.pos.y += body.free_distance(&world.chunks, 1, CLIMBS);
+                let further = raised.free_distance(&world.chunks, axis, by[axis]);
                 if further.abs() > moved.abs() {
                     raised.pos.go(axis, further);
-                    raised.pos.y += raised.free_distance(world, 1, body.pos.y - raised.pos.y);
+                    raised.pos.y += raised.free_distance(&world.chunks, 1, body.pos.y - raised.pos.y);
                     body = raised;
                     continue;
                 }
@@ -1001,7 +1001,7 @@ impl Sim {
         } else {
             // It's higher with someone on it, and would rise out of a low roof, through it.
             let ridden = Sled { rider: Some(self.id), ..sled.clone() };
-            sled.has_room_for_driver(&self.world) && ridden.body().touched(&self.world).is_empty()
+            sled.has_room_for_driver(&self.world) && ridden.body().touched(&self.world.chunks).is_empty()
         };
         if !has_room || sled.is_wet(&self.world) {
             return;
@@ -1081,12 +1081,13 @@ impl Sim {
             // The ends of a long one may be over higher ground.
             let is_free = |up: &f32| {
                 let mut bodies = sled.bodies().map(|body| Body { pos: body.pos + Vec3::Y * *up, ..body });
-                bodies.all(|body| body.touched(&self.world).is_empty())
+                bodies.all(|body| body.touched(&self.world.chunks).is_empty())
             };
             let up = (0..=8).map(|i| i as f32 / 8.0).find(is_free).unwrap_or(0.0);
             sled.pos.y += up;
             sled.hold_still();
-            sled.bodies().all(|body| body.touched(&self.world).is_empty()) && !self.someone_overlaps(target.front)
+            sled.bodies().all(|body| body.touched(&self.world.chunks).is_empty())
+                && !self.someone_overlaps(target.front)
         };
         if is_free && self.inventory.take(sled.item(), 1) {
             self.block_noise(Sound::Place, Block::Planks, sled.cell());

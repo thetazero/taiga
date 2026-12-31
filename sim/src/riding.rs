@@ -111,7 +111,7 @@ impl Sim {
     /// What's in the way of who rides it: which cells. They brush past leaves.
     fn in_way(&self, animal: &Animal) -> Vec<IVec3> {
         let is_hard = |p: &IVec3| self.world.at(*p).is_some_and(|b| b.is_solid() && !b.is_leaves());
-        animal.rider().touched(&self.world).into_iter().filter(is_hard).collect()
+        animal.rider().touched(&self.world.chunks).into_iter().filter(is_hard).collect()
     }
 
     /// Whether who rides it would have their head in something.
@@ -193,7 +193,7 @@ impl Sim {
             let slides = tries.find_map(|(moved, velocity)| {
                 let mut slid = went.clone();
                 (slid.pos, slid.velocity) = (before + moved, velocity);
-                (!gets_in_way(self, &slid) && slid.body().touched(&self.world).is_empty()).then_some(slid)
+                (!gets_in_way(self, &slid) && slid.body().touched(&self.world.chunks).is_empty()).then_some(slid)
             });
             let animal = &mut self.animals.all[i];
             (animal.pos, animal.velocity) = match slides {

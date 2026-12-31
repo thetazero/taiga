@@ -83,7 +83,7 @@ impl Animal {
 
     /// Stand as tall as there's room for.
     fn straighten(&mut self, world: &World) {
-        let room = STOOPS + self.body().free_distance(world, 1, TALL - STOOPS);
+        let room = STOOPS + self.body().free_distance(&world.chunks, 1, TALL - STOOPS);
         self.stands += (room - self.stands) * eases(6.0);
     }
 }

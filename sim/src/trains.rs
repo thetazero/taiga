@@ -364,7 +364,7 @@ impl Sled {
         let touched = places.flat_map(|p| {
             let body =
                 Body { pos: p + Vec3::Y * UNDER, width: AROUND, height, in_snow: InSnow::Solid, fits_flaps: false };
-            body.touched(world)
+            body.touched(&world.chunks)
         });
         touched.filter(|&p| world.at(p).is_some_and(|block| block.is_solid() && !block.is_snow())).collect()
     }

@@ -452,7 +452,7 @@ mod tests {
         sim.world.set(p + IVec3::X, Block::Planks);
         let on = |x: f32, y: f32| {
             let pos = p.as_vec3() + Vec3::new(x, y + crate::body::GAP, 0.5);
-            crate::Sled::at(pos, 0.0).body().rests_on(&sim.world).into_iter().map(|on| on.1).sum::<f32>()
+            crate::Sled::at(pos, 0.0).body().rests_on(&sim.world.chunks).into_iter().map(|on| on.1).sum::<f32>()
         };
         let (ice, planks) = (on(0.5, crate::water::FULL), on(1.5, 1.0));
         assert!(ice > 0.0 && (ice - planks).abs() < 0.01, "{ice}, {planks}");

@@ -435,7 +435,7 @@ impl Boat {
     }
 
     fn is_stuck(&self, world: &World) -> bool {
-        self.bodies().iter().any(|(_, b)| !b.touched(world).is_empty())
+        self.bodies().iter().any(|(_, b)| !b.touched(&world.chunks).is_empty())
     }
 
     /// The sections that are in ice.
@@ -450,7 +450,7 @@ impl Boat {
 
     /// How much of `distance` it can go along an axis.
     fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
-        let free = self.bodies().into_iter().map(|(_, b)| b.free_distance(world, axis, distance));
+        let free = self.bodies().into_iter().map(|(_, b)| b.free_distance(&world.chunks, axis, distance));
         free.min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(distance)
     }
 
@@ -498,9 +498,9 @@ impl Boat {
         let bodies = self.bodies();
         let touched = |y| {
             let raised = bodies.iter().map(|(_, b)| Body { pos: b.pos.with_y(y), ..*b });
-            raised.flat_map(|b| b.touched(world)).collect()
+            raised.flat_map(|b| b.touched(&world.chunks)).collect()
         };
-        self.pos.y = risen(world, self.pos.y, touched).unwrap_or(self.pos.y);
+        self.pos.y = risen(&world.chunks, self.pos.y, touched).unwrap_or(self.pos.y);
     }
 
     /// How much of its weight is felt here.
@@ -675,7 +675,7 @@ impl Boat {
                         let rock = |b: Block| b.is_rock() || b.is_any_ice() || b.is_spring();
                         world.at(*p).is_some_and(|b| rock(b) || world.is_iced_with(*p, b))
                     };
-                    if body.touched(world).iter().any(is_rock) {
+                    if body.touched(&world.chunks).iter().any(is_rock) {
                         torn |= self.tear(i);
                     }
                 }
@@ -915,7 +915,7 @@ impl Boat {
         let pos = self.next(at_bow);
         let body =
             Body { pos: pos + Vec3::Y * GAP, width: WIDTH, height: 0.4, in_snow: InSnow::Solid, fits_flaps: false };
-        if self.len() >= LONGEST || !body.touched(world).is_empty() {
+        if self.len() >= LONGEST || !body.touched(&world.chunks).is_empty() {
             return false;
         }
         let at = if at_bow { 0 } else { self.len() };

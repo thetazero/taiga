@@ -17,7 +17,6 @@ pub mod bellows;
 mod birds;
 mod blows;
 pub mod boats;
-mod body;
 mod bow;
 pub mod burrows;
 mod carcasses;
@@ -214,6 +213,9 @@ pub use taiga_chunks::{
     lairs, lakes, mountains, overview, plan, rivers, rock, veins,
 };
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
+
+// How everything that moves bumps into blocks.
+pub(crate) use taiga_entities::body;
 
 // What things are, with no world around them.
 #[cfg(debug_assertions)]

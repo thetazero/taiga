@@ -197,7 +197,7 @@ impl Sim {
         let held_up = height > 0.0 || self.world.standing_height(p.x, p.y - 1, p.z) >= 1.0;
         let pos = p.as_vec3() + Vec3::new(0.5, height, 0.5);
         let player = Player::at(pos);
-        let fits = height < 1.0 && held_up && player.body().touched(&self.world).is_empty();
+        let fits = height < 1.0 && held_up && player.body().touched(&self.world.chunks).is_empty();
         (fits && !player.in_water(&self.world) && !player.in_fire(&self.world)).then_some(pos)
     }
 }

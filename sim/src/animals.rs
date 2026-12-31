@@ -1249,7 +1249,7 @@ impl Animal {
         }
         let around = self.look_around(world, wanted);
         let level = self.level.take();
-        let deep = if around.has_loose_snow { self.body().deep_in_snow(world) } else { 0.0 };
+        let deep = if around.has_loose_snow { self.body().deep_in_snow(&world.chunks) } else { 0.0 };
         let under = (deep - self.floats_deep()).max(0.0);
         let is_held = around.has_web && self.kind != Kind::CaveSpider && world.is_webbed(&self.body());
         let (wanted, may_jump) = if is_held { (wanted * spiders::HELD, false) } else { (wanted, may_jump) };
@@ -1298,15 +1298,15 @@ impl Animal {
         self.blocked = false;
         self.hops = false;
         for axis in [1, 0, 2] {
-            let mut free = around.free_distance(world, &self.body(), axis, moving[axis]);
+            let mut free = around.free_distance(&world.chunks, &self.body(), axis, moving[axis]);
             if axis != 1 && free != moving[axis] && (self.on_ground || swimming) {
                 let body = self.body();
-                let from = |pos, axis, distance| Body { pos, ..body }.free_distance(world, axis, distance);
+                let from = |pos, axis, distance| Body { pos, ..body }.free_distance(&world.chunks, axis, distance);
                 free = step_up(&mut self.pos, (axis, moving[axis]), free, STEP, from);
             }
             self.pos.go(axis, free);
             if axis == 1 && plunges {
-                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep, false);
+                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(&world.chunks) - deep, false);
             }
             if free != moving[axis] {
                 if axis == 1 && moving.y < 0.0 {
@@ -1336,12 +1336,12 @@ impl Animal {
         let low = Vec3::ZERO.min(goes + falls).min(wanted * TICK);
         let high = (Vec3::Y * AT_FEET).max(goes).max(wanted * TICK);
         let body = self.body();
-        let around = self.around.take(world, &body, low, high);
+        let around = self.around.take(&world.chunks, &body, low, high);
         if around.touches(&self.body()) == Some(false) {
             return around;
         }
         self.climb_out(world);
-        Surroundings::new(world, &self.body(), low, high)
+        Surroundings::new(&world.chunks, &self.body(), low, high)
     }
 
     /// Whether its middle is in something without air that it can't get out of, as `Player::is_smothered`. Dens aren't made
@@ -1363,7 +1363,7 @@ impl Animal {
             if i > 0 {
                 self.pos.y = eighths_up(start, i);
             }
-            if self.body().touched(world).is_empty() {
+            if self.body().touched(&world.chunks).is_empty() {
                 return;
             }
         }
@@ -1373,10 +1373,10 @@ impl Animal {
     /// The same, and all the way out of the loose snow that it's in, at once, as when it takes off.
     pub(crate) fn get_on_top(&mut self, world: &World) {
         self.climb_out(world);
-        while let up = self.body().deep_in_snow(world)
+        while let up = self.body().deep_in_snow(&world.chunks)
             && up > GAP
         {
-            let up = self.body().free_distance(world, 1, up);
+            let up = self.body().free_distance(&world.chunks, 1, up);
             if up <= 0.0 {
                 break;
             }
@@ -3494,7 +3494,7 @@ impl Sim {
         let new = Animal::at(kind, pos);
         let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..new };
         // Big ones don't fit everywhere.
-        if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
+        if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world.chunks).is_empty() {
             return None;
         }
         // Nor do any get into a fenced garden, or out of it, that walk.
