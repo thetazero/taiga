@@ -14,6 +14,7 @@ use crate::advancements::Feats;
 use crate::air::Near;
 use crate::atlas::{SheetNews, SheetPlace};
 use crate::bees::Hive;
+use crate::changes::Change;
 use crate::changes::LogReader;
 use crate::chat::Said;
 use crate::chunk::chunks_from;
@@ -35,7 +36,6 @@ use crate::turning::Shaft;
 use crate::water::{Flowing, Surface};
 use crate::wind::Door;
 use crate::wire::{In, Out};
-use crate::world::Change;
 use crate::{
     Animal, Block, Boat, Character, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest,
     Player, Point, Rules, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables, torches, water,

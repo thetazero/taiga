@@ -12,7 +12,7 @@
 //! Those that are only seen from afar are generated too, once there's nothing nearer to do: see `see_far`. They aren't loaded.
 //!
 //! What's in memory is a cache of the world's file. A chunk that's there as it is now can be let go of at any time, and is read
-//! again when it's needed. One that has changed since, or that's still being written, can't: see `World::is_only_here`. Each
+//! again when it's needed. One that has changed since, or that's still being written, can't: see `is_only_here`. Each
 //! tick, a few of those that nobody can see at all go: see `Unseen`. So how much memory a world takes goes by where its
 //! players are, not by how much of it there is.
 //!
@@ -20,9 +20,12 @@
 //! `World::tell_of_chunks`: what's among those there is let go of along with the chunks.
 
 use crate::atlas::Atlas;
+use crate::background;
 use crate::by_chunk::ByChunk;
+use crate::changes::Log;
 use crate::chunk::{Chunk, ChunkPos, SIZE, chunks_from};
 use crate::currents::{beside, goes_on};
+use crate::generate::Tree;
 use crate::hash::{HashMap, HashSet};
 use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, runs_in, unpack};
 use crate::places::PlaceSet;
@@ -41,11 +44,14 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 use taiga_matter::swimming::matters;
 
+mod blocks;
 mod filed;
 mod generator;
+mod left;
 mod loaded;
 
 pub(crate) use filed::Filed;
+use left::Left;
 use loaded::Loaded;
 
 const GENERATOR_THREADS: usize = 3;
@@ -590,6 +596,13 @@ pub struct ChunkManager {
     noted: HashSet<ChunkPos>,
     /// Chunks that `ChunkEvent::Changed` is yet to be told of.
     changed: HashSet<ChunkPos>,
+    /// Everywhere a loaded block was changed.
+    log: Log,
+    /// Chunks that `land` is yet to be told about.
+    unsurveyed: HashSet<ChunkPos>,
+    /// Chunks that are being written to the world's file. Until that's done, it doesn't have them as they are.
+    saving: HashSet<ChunkPos>,
+    left: Left,
 }
 
 impl ChunkManager {
@@ -598,7 +611,7 @@ impl ChunkManager {
         let requests = Arc::new(Mutex::new(requests));
         for thread in 0..GENERATOR_THREADS {
             let (rx, tx, land, todo) = (requests.clone(), done.clone(), manager.land.clone(), manager.todo.clone());
-            let generator = crate::background::spawn("generator", move || {
+            let generator = background::spawn("generator", move || {
                 // This doesn't hold on to it: a tick may wait for it.
                 let next = || todo.lock().unwrap().next(thread);
                 // Until nobody's there for it.
@@ -652,6 +665,10 @@ impl ChunkManager {
             told_world: 0,
             noted: HashSet::default(),
             changed: HashSet::default(),
+            log: Log::default(),
+            unsurveyed: HashSet::default(),
+            saving: HashSet::default(),
+            left: Left::default(),
         };
         (manager, asked, does)
     }
@@ -674,6 +691,36 @@ impl ChunkManager {
         }
         self.atlas.put(pos, &surveyed.survey.cells());
         self.land.add(pos, surveyed, as_guessed);
+    }
+
+    /// A chunk looks different from afar now. `land` is told of it later: see `survey`.
+    pub fn survey_later(&mut self, pos: ChunkPos) {
+        self.unsurveyed.insert(pos);
+    }
+
+    /// Whether one changed since `land` was told what it looks like.
+    pub fn is_unsurveyed(&self, pos: &ChunkPos) -> bool {
+        self.unsurveyed.contains(pos)
+    }
+
+    pub fn has_unsurveyed(&self) -> bool {
+        !self.unsurveyed.is_empty()
+    }
+
+    /// This many of those, to `survey` them now.
+    pub fn take_unsurveyed(&mut self, most: usize) -> Vec<ChunkPos> {
+        let some: Vec<_> = self.unsurveyed.iter().copied().take(most).collect();
+        some.iter().for_each(|pos| _ = self.unsurveyed.remove(pos));
+        some
+    }
+
+    /// Tell `land` what a chunk looks like now, with these trees.
+    pub fn survey(&mut self, pos: ChunkPos, trees: Vec<Tree>) {
+        if let Some(chunk) = self.blocks(&pos)
+            && let Some(survey) = self.land.resurvey(pos, &chunk, trees)
+        {
+            self.atlas.put(pos, &survey.cells());
+        }
     }
 
     pub fn load_radius(&self) -> i32 {
@@ -752,6 +799,22 @@ impl ChunkManager {
     /// Those that have to be saved again.
     pub fn unsaved(&mut self) -> &mut HashSet<ChunkPos> {
         &mut self.dirty
+    }
+
+    /// These are being written to the world's file now, as they are.
+    pub fn save(&mut self, some: &HashSet<ChunkPos>) {
+        self.saving.extend(some);
+    }
+
+    /// All of those are in it.
+    pub fn saved(&mut self) {
+        self.saving.clear();
+    }
+
+    /// Whether memory has the only copy of a chunk's blocks as they are now: they changed since the last save, or that isn't
+    /// done.
+    pub fn is_only_here(&self, pos: &ChunkPos) -> bool {
+        self.saving.contains(pos) || self.is_unsurveyed(pos) || self.dirty.contains(pos)
     }
 
     /// One that's loaded or not, to change it.
@@ -898,6 +961,14 @@ impl ChunkManager {
         }
         self.land.let_go(&gone);
         gone.len()
+    }
+
+    /// So many chunks aren't in memory any more, or their blocks aren't: all of those of a tick, as `Left` has it.
+    pub fn give_back(&mut self, count: usize) {
+        if self.left.add(count) {
+            // Those who hold on to memory would wait for it if it gave way.
+            background::lead("memory", background::give_back_memory);
+        }
     }
 
     /// Look for what's missing in the far view again, as chunks may be gone though nobody moved.

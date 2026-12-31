@@ -566,11 +566,17 @@ mod tests {
         assert!(house(true).get(above_ground(11, 1, 7)).fire < 0.1);
     }
 
+    /// Stairs and slabs, one of each shape: light goes by nothing else.
+    fn cut_shapes() -> impl Iterator<Item = Block> {
+        let first = |b: &Block| Block::ALL.iter().copied().find(|a| a.is_cut() && filled(*a) == filled(*b));
+        Block::ALL.iter().copied().filter(move |b| b.is_cut() && first(b) == Some(*b))
+    }
+
     /// Light gets by stairs and slabs where they're open, and not through where they aren't.
     #[test]
     fn stairs_and_slabs_let_light_by() {
-        let kinds = Block::ALL.iter().copied().filter(|b| b.is_cut());
-        for block in kinds {
+        assert_eq!(cut_shapes().count(), 10);
+        for block in cut_shapes() {
             // As a roof.
             let roof = light(|c| {
                 room(c, Block::Planks);
@@ -596,7 +602,7 @@ mod tests {
     /// Straight stairs close a doorway on their high side, but ones that turn a corner are low on a part of it.
     #[test]
     fn light_gets_by_where_stairs_turn_a_corner() {
-        for block in Block::ALL.iter().copied().filter(|b| b.is_stairs()) {
+        for block in cut_shapes().filter(|b| b.is_stairs()) {
             let way = block.stairs().unwrap().way;
             // The stairs are in a doorway that's a block high, and go up to the outside.
             let door = IVec3::new(7, 1, 7) + way * 3;
@@ -619,7 +625,7 @@ mod tests {
     /// Under the sky or by a fire, they're as bright as the air on a whole block.
     #[test]
     fn stairs_and_low_slabs_are_as_bright_as_whole_blocks() {
-        for block in Block::ALL.iter().copied().filter(|b| b.has_step()) {
+        for block in cut_shapes().filter(|b| b.has_step()) {
             let light = light(|c| {
                 room(c, Block::Planks);
                 c.set(7, GROUND + 2, 7, Block::LitCampfire);

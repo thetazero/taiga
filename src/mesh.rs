@@ -2,7 +2,7 @@
 
 use crate::light::{self, ChunkLight, Level, Light, Lights, eighth};
 use crate::{crates, textures, turning};
-use glam::{IVec3, Mat3, Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use std::sync::Arc;
 use taiga_sim::Sim;
 use taiga_sim::block::{Bed, Torch};
@@ -13,11 +13,11 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
-use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, MillPart, PIXEL, Part, Steps};
+use taiga_sim::shape::{self, CROSS, FirePart, Flap, Hung, MillPart, PIXEL, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
-use taiga_sim::{Block, Chunk, ChunkPos, Item, Metal, World};
+use taiga_sim::{Block, Chunk, ChunkPos, Metal, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -646,7 +646,7 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         let twigs = shape::nest().into_iter().map(|part| (part, textures::layer(block, 0)));
         let shells = shape::eggs(eggs, shape::NEST_FLOOR).map(|part| (part, textures::EGGSHELL));
-        let parts: Vec<_> = if block.laid() == Some(Item::DragonEgg) {
+        let parts: Vec<_> = if block.is_dragon_nest() {
             let ice = shape::dragon_nest().into_iter().map(|part| (part, textures::layer(block, 0)));
             ice.chain(shape::dragon_eggs(eggs).map(|part| (part, textures::DRAGON_EGGSHELL))).collect()
         } else {
@@ -729,8 +729,16 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (middle, turn) = shape::sign_board(sign);
         let place = |p| base + middle + turn * p;
         let (board, face) = (shape::SIGN_BOARD, shape::SIGN_FACE);
-        add_box(&mut mesh.solid, -board, board, textures::trim(wood), light, place);
-        add_box(&mut mesh.solid, -face.with_z(0.0), face, textures::sign_face(wood), light, place);
+        add_box(&mut mesh.solid, -face, face, textures::sign_face(wood), light, place);
+        // Its frame: on both sides, and between those above and below.
+        for (min, max) in [
+            (-board, Vec3::new(-face.x, board.y, board.z)),
+            (Vec3::new(face.x, -board.y, -board.z), board),
+            (Vec3::new(-face.x, face.y, -board.z), Vec3::new(face.x, board.y, board.z)),
+            (Vec3::new(-face.x, -board.y, -board.z), Vec3::new(face.x, -face.y, board.z)),
+        ] {
+            add_box(&mut mesh.solid, min, max, textures::trim(wood), light, place);
+        }
         if let Some(post) = shape::sign_post(sign) {
             add_box(&mut mesh.solid, post.min, post.max, textures::trim(wood), light, |p| base + p);
         }
@@ -1110,9 +1118,9 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let [rails, wood] = [block, Block::SpruceLog].map(|block| textures::layer(block, 0));
-    for Beam { middle, half, turn, is_rail } in shape::beams(track) {
+    for (part, is_rail) in shape::rail_boxes(track) {
         let layer = if is_rail { rails } else { wood };
-        add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
 
@@ -1213,45 +1221,34 @@ fn add_animal_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, blo
     }
 }
 
-/// A ring of stones, with logs that lean together in it. The flames are drawn by `flames.rs`.
+/// A ring of stones, with logs in it. The flames are drawn by `flames.rs`.
 fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let light = plain_light(blocks, p);
     let at = origin + p;
-    let middle = at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-    let (stone, bark) = (textures::layer(Block::Stone, 0), textures::layer(Block::SpruceLog, 0));
+    let base = at.as_vec3();
     let ash = match block {
         Block::Campfire => textures::CHAR,
         Block::DyingCoals => textures::COALS,
         _ => textures::EMBERS,
     };
-    let mut bed = |wide: f32, high: f32, turn: f32| {
-        let turn = Mat3::from_rotation_y(turn);
-        let (min, max) = (Vec3::new(-wide, high / 4.0, -wide), Vec3::new(wide, high, wide));
-        add_box(&mut mesh.solid, min, max, ash, light, |p| middle + turn * p);
+    let burnt = match block {
+        Block::Coals => textures::COALS,
+        _ if block.has_flames() => textures::EMBERS,
+        _ => textures::CHAR,
     };
-    bed(0.27, 0.03, 0.4);
-    bed(0.16, 0.08, 1.1);
-    for (i, piece) in shape::fire_pieces(at).iter().enumerate() {
-        let mut add = |from: f32, to: f32, wide: f32, layer: u16, lit: Lit| {
-            let half = piece.half_width * wide;
-            let (min, max) = (Vec3::Y * from - half, Vec3::Y * to + half);
-            add_box(&mut mesh.solid, min, max, layer, lit, |p| middle + piece.place + piece.turn * p);
+    for (i, (kind, part)) in shape::fire_parts().into_iter().enumerate() {
+        let (layer, light) = match kind {
+            FirePart::Ash => (ash, light),
+            FirePart::Stone => {
+                // Those next to each other never look the same.
+                let shade =
+                    0.5 + 0.2 * (i % 2) as f32 + 0.15 * taiga_sim::noise::place_hash01(0xCA80 + i as u32, at.x, at.z);
+                (textures::layer(Block::Stone, 0), light.times(shade))
+            }
+            FirePart::Bark => (textures::layer(Block::SpruceLog, 0), light),
+            FirePart::Burnt => (burnt, light),
         };
-        let between = |seed, from, to| shape::fire_random(at, piece.seed + seed, from, to);
-        if !piece.is_log {
-            add(piece.from, piece.to, 1.0, stone, light.times(between(5, 0.5, 0.8)));
-        } else {
-            // The upper end is burnt. Even once it's out, or the wood would be whole again.
-            let burnt = piece.to * between(4, 0.35, 0.5);
-            add(piece.from, burnt, 1.0, bark, light);
-            let end = match block {
-                _ if i % 2 == 1 => textures::CHAR,
-                Block::Coals => textures::COALS,
-                _ if block.has_flames() => textures::EMBERS,
-                _ => textures::CHAR,
-            };
-            add(burnt, piece.to, 0.9, end, light);
-        }
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
 
@@ -1970,7 +1967,7 @@ mod tests {
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
-        let is_to_do = block.is_sign() || block.torch().is_some() || block.is_campfire() || block.rails().is_some();
+        let is_to_do = block.torch().is_some();
         is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 
@@ -2140,18 +2137,20 @@ mod tests {
             }
             all
         };
-        for cut in Block::ALL.iter().copied().filter(|b| b.is_top_slab() || b.is_stairs()) {
-            // Their top is at the top of the cell.
-            let room = |block: Block| {
-                move |c: &mut Chunk| {
-                    for y in 8..12 {
-                        (4..12).for_each(|x| c.set(x, y, 4, Block::Planks));
-                    }
-                    c.set(6, 8, 10, torch);
-                    c.set(8, 8, 5, block);
+        let with = |block: Block| {
+            let room = |c: &mut Chunk| {
+                for y in 8..12 {
+                    (4..12).for_each(|x| c.set(x, y, 4, Block::Planks));
                 }
+                c.set(6, 8, 10, torch);
+                c.set(8, 8, 5, block);
             };
-            let (whole, other) = (all(lit(room(Block::Stone), IVec3::Y, 9.0)), all(lit(room(cut), IVec3::Y, 9.0)));
+            all(lit(room, IVec3::Y, 9.0))
+        };
+        let whole = with(Block::Stone);
+        // Their top is at the top of the cell.
+        for cut in shapes().filter(|b| b.is_top_slab() || b.is_stairs()) {
+            let other = with(cut);
             let mut compared = 0;
             for (at, light) in &whole {
                 let Some(now) = other.get(at) else { continue };

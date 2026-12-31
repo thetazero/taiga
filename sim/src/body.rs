@@ -4,10 +4,10 @@ use crate::block::Table;
 use crate::rest::{Like, like};
 use crate::shape::{self, Part, Steps};
 use crate::water::FULL;
-use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, World};
 use glam::{IVec3, Vec3};
 use std::sync::LazyLock;
+use taiga_chunks::lookup::Lookup;
 
 /// Kept between a body and what it touches, so rounding never puts it inside.
 pub(crate) const GAP: f32 = 0.001;
@@ -245,7 +245,7 @@ impl Surroundings {
     pub fn new(world: &World, body: &Body, low: Vec3, high: Vec3) -> Self {
         debug_assert!(!matches!(body.in_snow, InSnow::Wades(_) | InSnow::Skis(_)));
         let (lo, hi) = Self::cells(body, low, high);
-        let blocks = Lookup::new(world);
+        let blocks = Lookup::new(&world.chunks);
         let mut around = Self {
             lo,
             hi,
@@ -443,7 +443,7 @@ impl Body {
         let (swept_min, swept_max) = swept((min, max), axis, distance);
         // From one lower, because fences are higher than their block.
         let (lo, hi) = (swept_min.floor().as_ivec3() - IVec3::Y, swept_max.floor().as_ivec3());
-        let (blocks, holds) = (Lookup::new(world), axis == 1 && distance < 0.0);
+        let (blocks, holds) = (Lookup::new(&world.chunks), axis == 1 && distance < 0.0);
         let parts = cells_between(lo, hi)
             .flat_map(|cell| world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self, holds));
         free_among(parts, (min, max), axis, distance)
@@ -453,7 +453,7 @@ impl Body {
     pub fn rests_on(&self, world: &World) -> Vec<(IVec3, f32)> {
         let (base, min, max) = self.local();
         let (lo, hi) = ((min - Vec3::Y * NEAR).floor().as_ivec3(), max.floor().as_ivec3());
-        let (mut found, blocks) = (Vec::new(), Lookup::new(world));
+        let (mut found, blocks) = (Vec::new(), Lookup::new(&world.chunks));
         // From one lower, because fences are higher than their block.
         for (x, y) in (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=min.y.floor() as i32).map(move |y| (x, y))) {
             for cell in (lo.z..=hi.z).map(|z| IVec3::new(x, y, z)) {
@@ -527,7 +527,7 @@ impl Body {
         let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
         let cells = (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=hi.y).map(move |y| (x, y)));
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-        let blocks = Lookup::new(world);
+        let blocks = Lookup::new(&world.chunks);
         let solid = |p: &IVec3| {
             let mut parts = world.obstacles(blocks.at(base + p), base + p, p.as_vec3(), self, false);
             parts.any(|part| overlap(min, max, &part))

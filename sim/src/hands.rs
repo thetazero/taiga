@@ -20,7 +20,7 @@ use crate::sound::Material;
 use crate::stats::{Stat, Stats};
 use crate::tame::AnimalClick;
 use crate::vitals::Vitals;
-use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, EggOf, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -45,7 +45,7 @@ const GRIND_INTERVAL: f32 = SWING;
 /// time, as it sounds.
 const EAT_TIME: f32 = 1.0;
 /// How many kcal of small things, like berries, are eaten at once, and how many of them at most.
-const MOUTHFUL: (f32, f32) = (500.0, 5.0);
+const MOUTHFUL: (f32, f32) = (600.0, 5.0);
 const CHEW_FROM: f32 = 0.25;
 const CHEW_TIME: f32 = 0.2;
 const CHEWS: f32 = 3.0;
@@ -514,7 +514,7 @@ impl Sim {
             None => [Item::Block(block.upright()); 2],
         };
         // Of what it may give, too: that's not the same everywhere.
-        let gives = drops(block, pos, self.ticks).into_iter().map(|d| d.0);
+        let gives = self.with_its_eggs(pos, block, drops(block, pos, self.ticks)).into_iter().map(|d| d.0);
         let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
     }
 
@@ -952,7 +952,7 @@ impl Sim {
             self.world.disturb_bones(pos);
             return Vec::new();
         }
-        let mut given = drops(block, pos, self.ticks);
+        let mut given = self.with_its_eggs(pos, block, drops(block, pos, self.ticks));
         if block.combs().is_some()
             && let Some(combs) = self.break_hive(pos).filter(|_| block.is_hive())
         {
@@ -991,7 +991,8 @@ impl Sim {
             if self.world.at(above) == Some(Block::BoneHeap) {
                 self.world.disturb_bones(above);
             } else if let Some(on_it) = self.world.at(above).filter(comes_off) {
-                for (item, count) in all_drops(on_it, above, self.ticks).into_iter().filter(|_| breaks(on_it)) {
+                let given = self.with_its_eggs(above, on_it, all_drops(on_it, above, self.ticks));
+                for (item, count) in given.into_iter().filter(|_| breaks(on_it)) {
                     self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
                 }
                 if on_it.is_small_bed() {
@@ -1225,8 +1226,9 @@ impl Sim {
             Click::Write(_) => {}
             Click::TakeEggs(pos, block) => {
                 self.block_noise(Sound::PickUp, block, pos);
+                let egg = self.egg_in(pos, block).unwrap_or(Item::Egg(EggOf::Goose));
                 let (eggs, feathers) = self.take_eggs(pos);
-                self.inventory.add(block.laid().unwrap_or(Item::Egg), eggs);
+                self.inventory.add(egg, eggs);
                 self.inventory.add(Item::Feather, feathers);
             }
             Click::TakeComb(pos, block) => {
@@ -1763,7 +1765,7 @@ mod tests {
     fn small_things_are_eaten_by_the_handful() {
         let small = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
         let few = [Item::Berries(crate::Berry::Blueberry), small, Item::Turnip, Item::Honey];
-        assert_eq!(few.map(|item| mouthful(item.food().unwrap())), [5, 5, 1, 1]);
+        assert_eq!(few.map(|item| mouthful(item.food().unwrap())), [3, 5, 1, 1]);
         let (mut hands, mut inventory, mut vitals) =
             (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
         inventory.add(small, 7);
@@ -2029,7 +2031,8 @@ mod tests {
         sim.animals.spawning = false;
         let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
         sim.world.set(p, block);
-        sim.player.look_at(p.as_vec3() + 0.5);
+        // Low enough for what doesn't fill its cell, like a campfire.
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.25, 0.5));
         assert_eq!(sim.target().map(|t| t.pos), Some(p));
         sim
     }

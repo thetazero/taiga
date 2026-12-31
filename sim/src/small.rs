@@ -57,6 +57,7 @@ impl Sim {
                 self.use_up_bone(p);
             }
             let given = combs.map_or_else(|| all_drops(block, p, self.ticks), |combs| out_of_combs(combs).into());
+            let given = self.with_its_eggs(p, block, given);
             for (item, count) in given {
                 self.drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
             }

@@ -113,7 +113,7 @@ impl World {
         let (x, z) = growing.column();
         self.forget_tree(x, z);
         if growing.stage != Stage::Sapling {
-            self.unsurveyed.insert(ChunkPos::of_block(x, z));
+            self.chunks.survey_later(ChunkPos::of_block(x, z));
         }
         self.growing.or_default(ChunkPos::of_block(x, z)).push(growing);
     }
@@ -123,7 +123,7 @@ impl World {
         let Some(growing) = self.growing_in(x, z).copied() else { return };
         let pos = ChunkPos::of_block(x, z);
         if growing.stage != Stage::Sapling {
-            self.unsurveyed.insert(pos);
+            self.chunks.survey_later(pos);
         }
         if let Some(all) = self.growing.get_mut(&pos) {
             all.retain(|g| !same(g.column(), (x, z)));

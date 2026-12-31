@@ -514,7 +514,7 @@ impl World {
             chunk.set(x, above.y, z, Block::Air);
             above.y += 1;
         }
-        self.unsurveyed.insert(pos);
+        self.chunks.survey_later(pos);
         self.chunks.note_change(pos, here, block);
         self.tread(p, here, block);
         self.log_change(p, here.lit_differently(block));

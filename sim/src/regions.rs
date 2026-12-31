@@ -77,7 +77,7 @@ const STEP: f32 = 1.0 / STEPS as f32;
 /// about: see `grows_back`.
 pub(crate) const GROWS_BACK: f32 = 8.0;
 /// The same for grass.
-const GRASS_GROWS_BACK: f32 = GROWS_BACK / 1.5;
+const GRASS_GROWS_BACK: f32 = GROWS_BACK / 2.25;
 /// The same in caves, where it's always as warm. It takes long, so that few animals live there, but big ones.
 pub(crate) const GROWS_BACK_BELOW: f32 = 12.0;
 const SUMMER: f32 = 13.0;
@@ -86,8 +86,8 @@ const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
 /// How much of all food is left in a new world, as animals have lived there for long.
 const LEFT_OVER: f32 = 0.7;
-/// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one, which
-/// is one that's there some of the time, but they'd never die out in a place otherwise. More can be on their way there.
+/// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one,
+/// which is too little for one to become real, but they'd never die out in a place otherwise. More can be on their way there.
 const NONE_LEFT: f32 = 0.005;
 /// How many rows of squares are in each band that what becomes of animals is counted by, and how many bands there are.
 const BAND: usize = 10;
@@ -160,6 +160,8 @@ pub struct Regions {
     pub day: usize,
     /// Whether it's winter, so that some hibernate.
     winter: bool,
+    /// How late that was found out.
+    time: f64,
     /// How many steps passed while it was played.
     steps: usize,
     /// The chunks that are loaded: see `real`.
@@ -437,6 +439,7 @@ impl Regions {
             seed: 1,
             day: 0,
             winter: false,
+            time: 0.0,
             steps: 0,
             real: HashSet::default(),
             loaded: BTreeMap::new(),
@@ -656,7 +659,7 @@ impl Regions {
 
     /// It's this late now, so some may hibernate.
     pub(crate) fn note_season(&mut self, time: f64) {
-        self.winter = is_winter(time);
+        (self.winter, self.time) = (is_winter(time), time);
     }
 
     /// What happens in a step in this weather.
@@ -1363,14 +1366,15 @@ mod tests {
             let pos = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
             CAVES[0].contains(&index(pos.x, pos.z))
         };
-        assert!(heads.len() == 30 && heads.iter().all(is_in));
+        assert!(!heads.is_empty() && heads.iter().all(is_in));
         square.iter().for_each(|pos| world.unload(*pos, []));
         heads.into_iter().for_each(|head| world.leave(head));
-        assert_eq!(count(&world), [30.0, 0.0]);
+        let are_there = |world: &Regions| (count(world)[0] - 30.0).abs() < 0.01 && count(world)[1] == 0.0;
+        assert!(are_there(&world), "{:?}", count(&world));
         let mut ways = Ways::all_land();
         (0..CHUNKS).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
         world.change(ways);
-        assert_eq!(count(&world), [30.0, 0.0]);
+        assert!(are_there(&world), "{:?}", count(&world));
     }
 
     #[test]

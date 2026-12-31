@@ -448,13 +448,10 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
             outline_litter(ui, eye, litter, view_proj);
         }
         let is_boxy = |b: Block| {
-            !b.is_campfire()
-                && b.torch().is_none()
-                && !b.is_sign()
-                && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
         };
-        if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed()) {
-            // Not each of its rows, or boards.
+        if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed() || b.rails().is_some()) {
+            // Not each of its rows, boards or steps.
             let whole = sim.world.shape(target.pos).into_iter().reduce(Part::around);
             whole.into_iter().for_each(|part| outline(ui, eye, part, view_proj));
         } else if !sim.world.at(target.pos).is_some_and(is_boxy) {
@@ -861,7 +858,7 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
     // Tools wear, and only food goes bad.
     let worn = stored.wear();
-    let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.batches() };
+    let ages = if stored.item.goes_bad() { stored.pile.batches() } else { worn.batches() };
     let becoming = match block {
         Block::Rack => stored.becoming(),
         Block::Cast | Block::Retort => stored.heating(block),
@@ -919,7 +916,7 @@ fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     }
     if count > 1 {
         // Clear of how worn a tool is, or how fresh food is.
-        let has_bar = condition.is_some() || item.keeps().is_some();
+        let has_bar = condition.is_some() || item.goes_bad();
         let y = at.y + if has_bar { 1.0 } else { 15.0 };
         amount(ui, Vec2::new(at.x, y), count, WHITE);
     }

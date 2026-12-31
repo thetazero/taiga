@@ -237,7 +237,6 @@ impl Sim {
             animal.leave_herd_if_tame();
             // One that fights is only backing off for its next bite.
             animal.fear = if animal.fights() { animal.fear } else { 0.0 };
-            animal.asleep = false;
             // So that it's seen that it's tame now, or full.
             let is_tame = animal.life.tame;
             if is_tame {
@@ -591,6 +590,28 @@ mod tests {
     }
 
     #[test]
+    fn one_that_lies_down_to_sleep_stays_down_when_its_fed() {
+        for kind in [Kind::Deer, Kind::Moose] {
+            let (mut sim, mut animal) = with(kind, 0.5);
+            sim.animals.spawning = false;
+            sim.time = 2.0 * crate::DAY;
+            (animal.asleep, animal.on_ground) = (true, true);
+            sim.animals.all = vec![animal];
+            sim.inventory.add(Item::Fiber, 60);
+            for tick in 0..TICK_RATE as u32 {
+                let food = sim.animals.all[0].food;
+                if tick % 10 == 5 {
+                    sim.feed(0, Item::Fiber, true);
+                    assert!(sim.animals.all[0].food > food, "{kind:?} ate");
+                }
+                assert!(sim.animals.all[0].asleep, "{kind:?} got up in tick {tick}");
+                sim.tick_animals();
+                sim.ticks += 1;
+            }
+        }
+    }
+
+    #[test]
     fn one_that_is_fed_leaves_its_herd() {
         let (mut sim, mut deer) = with(Kind::Deer, 0.5);
         (deer.life.tame, deer.herd) = (false, Some(3));
@@ -703,10 +724,15 @@ mod tests {
         let (mut sim, mut goose) = with(Kind::Goose, 0.6);
         let eggs = |sim: &Sim| sim.animals.ecology.nests.iter().map(|n| n.eggs.len()).collect::<Vec<_>>();
         sim.animals.ecology.nests.clear();
-        (goose.food, goose.life.rested) = (0.8, goose.kind.species().young.every);
+        (goose.food, goose.life.tame) = (0.8, true);
         assert!(goose.may_have_young());
         sim.lay(&mut goose);
-        assert!(!goose.may_have_young() && goose.life.rested == 0.0, "it has to rest");
+        assert!(!goose.may_have_young(), "it has to eat");
+        goose.food = 0.8;
+        assert!(goose.may_have_young(), "it doesn't have to rest");
+        goose.life.tame = false;
+        assert!(!goose.may_have_young(), "wild ones do");
+        (goose.life.tame, goose.food) = (true, 0.45);
         assert_eq!(eggs(&sim), [1]);
         assert!((goose.food - 0.45).abs() < 1e-3, "as much as it costs wild ones: {}", goose.food);
         goose.pos.x += NEST_LEFT / 2.0;

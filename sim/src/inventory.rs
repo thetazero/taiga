@@ -377,9 +377,9 @@ impl Inventory {
         self.spoil_bait(temperature, dt);
     }
 
-    /// How old the food of a kind is, the oldest first.
+    /// How old the food of a kind is, the oldest first, if it goes bad.
     pub fn ages(&self, item: Item) -> &[Batch] {
-        self.food.get(&item).map_or(&[], Pile::batches)
+        self.food.get(&item).filter(|_| item.goes_bad()).map_or(&[], Pile::batches)
     }
 
     /// How bad the oldest of a food is, 0 to 1.

@@ -10,7 +10,7 @@ use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush};
 use glam::{IVec3, Mat3, Vec3};
-use std::f32::consts::TAU;
+use std::f32::consts::FRAC_PI_2;
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -110,7 +110,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(back) = block.shelf() => shelf(back, next),
         _ if let Some(stairs) = block.stairs() => Steps::new(stairs, next).parts().into_iter().flatten().collect(),
         _ if block.is_slab() => vec![slab(block)],
-        _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
+        _ if block.is_dug_out() => mound(block.is_mound(), at, next),
         Block::Stump => stump(),
         _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()).into_iter().map(|(_, part)| part).collect(),
@@ -136,7 +136,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
-        _ if block.is_campfire() => campfire(at),
+        _ if block.is_campfire() => campfire(),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
         Block::Rug => rug(next),
         _ if block.is_animal_bed() => {
@@ -170,109 +170,97 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
     }
 }
 
-/// How far apart rails are, from middle to middle, and how wide one is. Then how high what they lie on is.
-const GAUGE: f32 = 0.62;
-const RAIL_WIDE: f32 = 0.08;
-const TIE: f32 = 0.06;
-
-/// A box that's turned, from the corner of its cell.
-#[derive(Clone, Copy, Debug)]
-pub struct Beam {
-    pub middle: Vec3,
-    /// Along its sides. The last is along the rails.
-    pub half: Vec3,
-    pub turn: Mat3,
-    pub is_rail: bool,
-}
+/// How far apart rails are, from middle to middle. They're a pixel wide.
+pub const GAUGE: f32 = 11.0 * PIXEL;
+/// Half of how long the ties under them are, and of how wide.
+const TIE: (f32, f32) = (7.0 * PIXEL, PIXEL);
 
 /// How far from the middle of the track the inside of wheels is, and the outside: other rails have a gap for that.
-const WHEELS: [f32; 2] = [0.2, 0.28];
-/// How close rails are to each other that are the same one.
-const SAME: f32 = 0.03;
-/// Pieces of rail that would be shorter than this are left out.
-const SHORTEST: f32 = 0.06;
-/// How many pieces a rail is made of at junctions, where some are left out.
-const PIECES: usize = 48;
+const WHEELS: [f32; 2] = [0.25, 0.3125];
 
-/// How far a place is from the middle of a route, if it's beside that.
-fn beside(route: &Route, p: Vec3) -> Option<f32> {
+/// How far a place is from the middle of a route.
+fn across(route: &Route, p: Vec3) -> f32 {
     let from = (p - 0.5).with_y(0.0);
-    if !route.is_bend() {
-        // One that only gets to the middle of others isn't beyond that.
-        let is_there = route.legs[1].to.is_some() || from.dot(route.legs[0].way.as_vec3()) > 0.0;
-        return is_there.then(|| from.cross(route.legs[0].way.as_vec3()).length());
-    }
     let [a, b] = route.legs.map(|leg| leg.way.as_vec3());
-    let from = from - (a + b) / 2.0;
-    (from.dot(a) <= 0.0 && from.dot(b) <= 0.0).then(|| (from.length() - 0.5).abs())
+    if route.is_bend() { (from.distance((a + b) / 2.0) - 0.5).abs() } else { from.cross(a).length() }
 }
 
-/// Whether a rail of one of the routes is there at a place on it.
+/// Whether a rail of one of the routes isn't left out at a place on it, for what's on the others.
 fn has_rail(p: Vec3, n: usize, routes: &[Route]) -> bool {
-    let corner = (routes[n].legs[0].way + routes[n].legs[1].way).as_vec3() / 2.0;
-    let is_outer = (p - 0.5 - corner).with_y(0.0).length() > 0.5;
-    // It's only up to the line that it meets.
-    let is_to_side = routes.len() > 1 && routes[n].legs[1].to.is_none();
-    routes.iter().enumerate().filter(|&(other, _)| other != n).all(|(other, route)| {
-        let Some(far) = beside(route, p) else { return true };
-        if is_to_side {
-            return far >= WHEELS[1];
-        }
+    routes.iter().enumerate().filter(|&(other, _)| other != n).all(|(_, route)| {
         // Two curves only cross each other at the far side, where gaps for both would leave nothing.
-        let is_gap = (WHEELS[0]..WHEELS[1]).contains(&far) && !(route.is_bend() && routes[n].is_bend());
-        // They start out as the same rail. Of two curves, the inner one's is there all the way.
-        let yields = if route.is_bend() && routes[n].is_bend() { is_outer } else { other < n };
-        let is_same = yields && (far - GAUGE / 2.0).abs() < SAME;
-        !is_gap && !is_same
+        let both_bend = route.is_bend() && routes[n].is_bend();
+        both_bend || !(WHEELS[0]..WHEELS[1]).contains(&across(route, p))
     })
 }
 
-/// Rails, and the ties under them.
-pub fn beams(track: &Track) -> Vec<Beam> {
-    let mut beams = Vec::new();
+/// Rails, and the ties under them, each with whether it's a rail. They bend and go up in steps of a pixel.
+pub fn rail_boxes(track: &Track) -> Vec<(Part, bool)> {
     let routes = track.routes();
+    let mut pixels = Pixels::default();
     for (n, route) in routes.iter().enumerate() {
-        for leg in 0..2 {
-            if routes.len() > 1 && route.legs[leg].to.is_none() {
-                continue;
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            let p = Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) * PIXEL;
+            let (leg, out) = route.nearest(p);
+            // How far up it goes from this pixel to the next, and how high the ground is there, in pixels.
+            let rise = route.slope(leg).abs();
+            let ground = |out: f32| route.place(leg, out).y / PIXEL;
+            let far = across(route, p);
+            if (far - GAUGE / 2.0).abs() < PIXEL / 2.0 && has_rail(p, n, &routes) {
+                let top = ground(out) + rise / 2.0 - rise.min(1.0) + RAIL / PIXEL;
+                // From the ties up. Each step of a slope goes down past the top of the last, or they'd only meet at an edge.
+                pixels.fill([x, z], ((top - 2.0 - rise).max(1.0), top), true);
             }
-            // Not quite at the edge, where the sides of snow are.
-            let end = if route.legs[leg].to.is_some() { 0.5 } else { 0.48 };
-            for side in [-1.0, 1.0] {
-                let out = |i: usize| i as f32 * end / PIECES as f32;
-                let at = |out: f32| route.place(leg, out) + route.way(leg, out).cross(Vec3::Y) * side * GAUGE / 2.0;
-                let is_there = |&i: &usize| has_rail(at((out(i) + out(i + 1)) / 2.0), n, &routes);
-                let there: Vec<_> = (0..PIECES).filter(is_there).collect();
-                for run in there.chunk_by(|a, b| a + 1 == *b) {
-                    let (from, to) = (run[0], run[run.len() - 1] + 1);
-                    if at(out(from)).distance(at(out(to))) < SHORTEST {
-                        continue;
-                    }
-                    // In pieces, which are short enough to look like they're bent.
-                    let longest = if route.is_bend() { PIECES / 3 } else { PIECES };
-                    for a in (from..to).step_by(longest) {
-                        beams.push(rail(at(out(a)), at(out(to.min(a + longest))), n));
-                    }
-                }
-            }
-            // Others at a junction lie on those of the line that goes through, until they go up from it.
-            let outs: &[f32] = match n {
-                0 => &[0.125, 0.375],
-                _ if route.legs[leg].goes_up() && !route.is_bend() => &[0.375],
-                _ => &[],
-            };
-            for &out in outs {
-                let way = route.way(leg, out);
-                let along = (way + Vec3::Y * route.slope(leg)).normalize();
-                let right = way.cross(Vec3::Y);
-                let turn = Mat3::from_cols(right, right.cross(along), -along);
-                let half = Vec3::new(0.46, TIE / 2.0, 0.06);
-                let middle = route.place(leg, out) + turn.y_axis * TIE / 2.0;
-                beams.push(Beam { middle, half, turn, is_rail: false });
+            // Around a bend, it's less far along the inside.
+            let corner = (route.legs[0].way + route.legs[1].way).as_vec3() / 2.0;
+            let long = if route.is_bend() { (p - 0.5).with_y(0.0).distance(corner) * FRAC_PI_2 } else { 1.0 };
+            let tie = [0.125, 0.375].into_iter().find(|tie| (out - tie).abs() * long < TIE.1 && far < TIE.0);
+            // Others at a junction lie on the ties of the line that goes through.
+            if let Some(tie) = tie.filter(|_| n == 0) {
+                let bottom = ground(tie) - 2.0 * rise;
+                pixels.fill([x, z], (bottom, bottom + 1.0), false);
             }
         }
     }
-    beams
+    pixels.boxes()
+}
+
+/// The pixels of a cell that rails and ties fill, and whether it's a rail. Slopes end a bit over the top of it.
+struct Pixels([[[Option<bool>; 16]; Self::HIGH]; 16]);
+
+impl Default for Pixels {
+    fn default() -> Self {
+        Self([[[None; 16]; Self::HIGH]; 16])
+    }
+}
+
+impl Pixels {
+    const HIGH: usize = 19;
+
+    fn fill(&mut self, [x, z]: [usize; 2], (from, to): (f32, f32), is_rail: bool) {
+        for y in from.round() as usize..to.round() as usize {
+            // Where a tie is in the way of a rail, the rail goes through.
+            let pixel = &mut self.0[x][y][z];
+            *pixel = Some(is_rail || *pixel == Some(true));
+        }
+    }
+
+    /// As few boxes as is simple, which only meet.
+    fn boxes(mut self) -> Vec<(Part, bool)> {
+        let mut boxes = Vec::new();
+        for (x, y, z) in (0..16).flat_map(|x| (0..Self::HIGH).flat_map(move |y| (0..16).map(move |z| (x, y, z)))) {
+            let Some(is_rail) = self.0[x][y][z] else { continue };
+            let is_same = |x: usize, z: usize| self.0[x][y][z] == Some(is_rail);
+            let far_x = (x..16).find(|&x| !is_same(x, z)).unwrap_or(16);
+            let far_z = (z..16).find(|&z| !(x..far_x).all(|x| is_same(x, z))).unwrap_or(16);
+            for column in &mut self.0[x..far_x] {
+                column[y][z..far_z].fill(None);
+            }
+            let [min, max] = [[x, y, z], [far_x, y + 1, far_z]].map(|p| p.map(|v| v as f32));
+            boxes.push((Part::pixels(min, max), is_rail));
+        }
+        boxes
+    }
 }
 
 /// What's pointed at of what turns, however far around it is: of a wheel, what's in the cell in its middle.
@@ -288,30 +276,10 @@ fn turner(turner: Turner, along_x: bool) -> Part {
     Part::new(0.5 - half, 0.5 + half)
 }
 
-/// A piece of rail of one of the routes, between places on the ground.
-fn rail(a: Vec3, b: Vec3, route: usize) -> Beam {
-    let along = (b - a).normalize();
-    let right = along.cross(Vec3::Y).normalize();
-    let turn = Mat3::from_cols(right, right.cross(along), -along);
-    // Those of others are a bit lower, so that they don't flicker where they cross.
-    let low = route as f32 * 0.004;
-    let half = Vec3::new(RAIL_WIDE / 2.0, (RAIL - TIE - low) / 2.0, a.distance(b) / 2.0);
-    let up = turn.y_axis * ((RAIL + TIE - low) / 2.0);
-    Beam { middle: (a + b) / 2.0 + up, half, turn, is_rail: true }
-}
-
 /// All of them, or a part of it at a time up a slope.
 fn rails(track: &Track) -> Vec<Part> {
-    let part = |beam: &Beam| {
-        let [a, b, c] = [beam.turn.x_axis, beam.turn.y_axis, beam.turn.z_axis].map(Vec3::abs);
-        let reach = a * beam.half.x + b * beam.half.y + c * beam.half.z;
-        Part::new(beam.middle - reach, beam.middle + reach)
-    };
-    let beams = beams(track);
-    if track.is_level() {
-        return beams.iter().map(part).reduce(Part::around).into_iter().collect();
-    }
-    beams.iter().map(part).collect()
+    let parts = rail_boxes(track).into_iter().map(|(part, _)| part);
+    if track.is_level() { parts.reduce(Part::around).into_iter().collect() } else { parts.collect() }
 }
 
 /// The shape of stairs: half of them is whole, and the other half only where they're as high as a block. They turn a
@@ -811,40 +779,25 @@ fn chair(back: IVec3) -> Vec<Part> {
 }
 
 /// Half of how big the board of a sign is: across, up and thick.
-pub const SIGN_BOARD: Vec3 = Vec3::new(0.46, 0.25, 0.04);
-/// The same for what's written on, inside of its frame. That's thicker, so that its front sticks out a bit.
-pub const SIGN_FACE: Vec3 = Vec3::new(0.435, 0.225, 0.05);
-/// Half of how thick its post is.
-const SIGN_POST: f32 = 0.05;
-/// How many boxes a board that's turned is pointed at as.
-const SIGN_PIECES: usize = 8;
+pub const SIGN_BOARD: Vec3 = Vec3::new(8.0 * PIXEL, 5.0 * PIXEL, PIXEL);
+/// The same for what's written on, inside of its frame.
+pub const SIGN_FACE: Vec3 = Vec3::new(7.0 * PIXEL, 4.0 * PIXEL, PIXEL);
 
 /// The middle of the board of a sign, from the corner of its cell, and how it's turned: its front is along z.
 pub fn sign_board(sign: Sign) -> (Vec3, Mat3) {
-    // Neither is level with snow around it, which would flicker.
-    let middle = sign.on.map_or(Vec3::new(0.5, 0.72, 0.5), |on| out_from(on, 0.02 + SIGN_BOARD.z, 0.52, 0.0));
+    let middle = sign.on.map_or(Vec3::new(0.5, 11.0 * PIXEL, 0.5), |on| out_from(on, SIGN_BOARD.z, 0.5, 0.0));
     (middle, Mat3::from_rotation_y(-sign.angle()))
 }
 
 /// What a sign stands on, unless it's on a wall.
 pub fn sign_post(sign: Sign) -> Option<Part> {
-    let top = sign_board(sign).0.y - SIGN_BOARD.y;
-    let (min, max) = (0.5 - SIGN_POST, 0.5 + SIGN_POST);
-    sign.on.is_none().then(|| Part::new(Vec3::new(min, 0.0, min), Vec3::new(max, top, max)))
+    sign.on.is_none().then(|| Part::pixels([7.0, 0.0, 7.0], [9.0, 6.0, 9.0]))
 }
 
 fn sign(sign: Sign) -> Vec<Part> {
     let (middle, turn) = sign_board(sign);
-    let [along, front] = [turn.x_axis, turn.z_axis].map(Vec3::abs);
-    let is_straight = along.x.min(along.z) < 0.01;
-    let pieces = if is_straight { 1 } else { SIGN_PIECES };
-    let half = SIGN_BOARD.x / pieces as f32;
-    let reach = along * half + front * SIGN_BOARD.z + Vec3::Y * SIGN_BOARD.y;
-    let board = (0..pieces).map(|i| {
-        let at = middle + turn.x_axis * ((2 * i + 1) as f32 * half - SIGN_BOARD.x);
-        Part::new(at - reach, at + reach)
-    });
-    board.chain(sign_post(sign)).collect()
+    let reach = (turn * SIGN_BOARD).abs();
+    std::iter::once(Part::new(middle - reach, middle + reach)).chain(sign_post(sign)).collect()
 }
 
 /// How high the top of a table is.
@@ -921,7 +874,7 @@ fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     };
     // A pixel less, as much, or one more.
     let random = |seed: u32| pick(seed, at, 3) - 1.0;
-    let joins = |side: IVec3| heap && next(side) == Block::Mound;
+    let joins = |side: IVec3| heap && next(side).is_mound();
     let middle = [8.0 + random(0xD0), 8.0 + random(0xD1)];
     let mut parts = Vec::new();
     // Every step is on the one below it.
@@ -1378,99 +1331,119 @@ impl Flap {
     }
 }
 
-/// A stone or a log of a campfire: a box that's turned, and then moved.
-pub struct FirePiece {
-    pub is_log: bool,
-    pub half_width: Vec3,
-    /// How far up it goes before it's turned.
-    pub from: f32,
-    pub to: f32,
-    pub turn: Mat3,
-    /// From the middle of the cell's bottom.
-    pub place: Vec3,
-    /// For anything else that's random about it: 4 and up for a log, 5 and up for a stone.
-    pub seed: u32,
+/// What a part of a campfire is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FirePart {
+    Ash,
+    Stone,
+    /// The feet of logs, and the rest of them, which is burnt.
+    Bark,
+    Burnt,
 }
 
-/// Something random about a campfire.
-pub fn fire_random(at: IVec3, seed: u32, from: f32, to: f32) -> f32 {
-    from + (to - from) * place_hash01(seed, at.x, at.z)
+/// A ring of stones that don't touch, with ash in it, and burnt logs that climb in steps to the middle.
+pub fn fire_parts() -> Vec<(FirePart, Part)> {
+    // From the corner of each stone to the other, seen from above.
+    const STONES: [[f32; 4]; 8] = [
+        [6.0, 1.0, 10.0, 3.0],
+        [11.0, 2.0, 14.0, 5.0],
+        [13.0, 6.0, 15.0, 10.0],
+        [11.0, 11.0, 14.0, 14.0],
+        [6.0, 13.0, 10.0, 15.0],
+        [2.0, 11.0, 5.0, 14.0],
+        [1.0, 6.0, 3.0, 10.0],
+        [2.0, 2.0, 5.0, 5.0],
+    ];
+    let stones = STONES.map(|[x, z, to_x, to_z]| (FirePart::Stone, Part::pixels([x, 0.0, z], [to_x, FIRE_RING, to_z])));
+    let ash = round([3.0, 0.0, 3.0], [13.0, 1.0, 13.0], [(2.0, 2.0); 2]);
+    // The steps of a log from the west, and of one from the north, which ends below it. None is level with
+    // snow, whose layers are 2 pixels high: that would flicker.
+    let west = [
+        (FirePart::Bark, [3.0, 1.0, 6.0], [5.0, 3.0, 8.0]),
+        (FirePart::Burnt, [5.0, 2.0, 6.0], [7.0, 5.0, 8.0]),
+        (FirePart::Burnt, [7.0, 2.0, 6.0], [9.0, 7.0, 8.0]),
+    ];
+    let north = [
+        (FirePart::Bark, [8.0, 1.0, 3.0], [10.0, 3.0, 5.0]),
+        (FirePart::Burnt, [8.0, 2.0, 5.0], [10.0, 5.0, 6.0]),
+        (FirePart::Burnt, [9.0, 2.0, 6.0], [10.0, 5.0, 8.0]),
+    ];
+    // And what has fallen off between them.
+    let fallen = [(FirePart::Burnt, [5.0, 1.0, 4.0], [7.0, 3.0, 6.0])];
+    // The same from the other side.
+    let logs = west.into_iter().chain(north).chain(fallen).flat_map(|(kind, min, max)| {
+        let across = Part::pixels([16.0 - max[0], min[1], 16.0 - max[2]], [16.0 - min[0], max[1], 16.0 - min[2]]);
+        [(kind, Part::pixels(min, max)), (kind, across)]
+    });
+    ash.map(|part| (FirePart::Ash, part)).into_iter().chain(stones).chain(logs).collect()
 }
 
-/// A ring of stones, with logs that lean together in it.
-pub fn fire_pieces(at: IVec3) -> Vec<FirePiece> {
-    const STONES: u32 = 10;
-    const LOGS: u32 = 6;
-    let between = |seed: u32, from: f32, to: f32| fire_random(at, seed, from, to);
-    let stones = (0..STONES).map(|i| {
-        let seed = 0xCA00 + i * 8;
-        let turn = Mat3::from_rotation_y((i as f32 + between(seed, -0.15, 0.15)) / STONES as f32 * TAU);
-        // Not as high as a layer of snow, which would flicker.
-        let half =
-            Vec3::new(between(seed + 1, 0.075, 0.11), between(seed + 2, 0.0695, 0.1), between(seed + 3, 0.06, 0.08));
-        FirePiece {
-            is_log: false,
-            half_width: half.with_y(0.0),
-            from: -half.y,
-            to: half.y,
-            turn: turn * Mat3::from_rotation_y(between(seed + 4, -0.25, 0.25)),
-            // Those next to each other aren't as deep in the ground.
-            place: turn * Vec3::new(0.0, half.y - 0.01 + 0.002 * (i % 2) as f32, 0.385),
-            seed,
-        }
-    });
-    let logs = (0..LOGS).map(|i| {
-        let seed = 0xCB00 + i * 8;
-        let around = Mat3::from_rotation_y((i as f32 + between(seed, -0.2, 0.2)) / LOGS as f32 * TAU);
-        let wide = between(seed + 2, 0.038, 0.052);
-        FirePiece {
-            is_log: true,
-            half_width: Vec3::new(wide, 0.0, wide),
-            from: 0.0,
-            to: between(seed + 3, 0.46, 0.58),
-            // They pass each other at the top.
-            turn: around * Mat3::from_rotation_z(between(seed + 1, 0.12, 0.25)) * Mat3::from_rotation_x(-0.72),
-            place: around * Vec3::new(0.0, 0.03, 0.33),
-            seed,
-        }
-    });
-    stones.chain(logs).collect()
-}
+/// How high the ring of stones is, in pixels.
+const FIRE_RING: f32 = 3.0;
 
 /// The ring, and what sticks out of it.
-fn campfire(at: IVec3) -> Vec<Part> {
-    let pieces = fire_pieces(at);
-    let corners = |piece: &FirePiece| -> Vec<Vec3> {
-        let corner = |i: usize| {
-            let side = |bit: usize| if i & bit > 0 { 1.0 } else { -1.0 };
-            let y = if i & 4 > 0 { piece.to } else { piece.from };
-            let p = piece.half_width * Vec3::new(side(1), 0.0, side(2)) + Vec3::Y * y;
-            Vec3::new(0.5, 0.0, 0.5) + piece.place + piece.turn * p
-        };
-        (0..8).map(corner).collect()
-    };
-    let bounds = |points: &[Vec3]| {
-        let of = |from: Vec3, f: fn(Vec3, Vec3) -> Vec3| points.iter().copied().fold(from, f);
-        Part::new(of(Vec3::MAX, Vec3::min), of(Vec3::MIN, Vec3::max))
-    };
-    let stones: Vec<_> = pieces.iter().filter(|p| !p.is_log).flat_map(corners).collect();
-    let mut ring = bounds(&stones);
-    ring.min.y = 0.0;
-    // The edges of the logs, from where they leave the ring.
-    let logs = pieces.iter().filter(|p| p.is_log).map(corners);
-    let above: Vec<_> = logs
-        .flat_map(|c| (0..4).map(move |i| (c[i], c[i + 4])))
-        .filter(|(_, top)| top.y > ring.max.y)
-        .flat_map(|(foot, top)| [foot.lerp(top, (ring.max.y - foot.y) / (top.y - foot.y)), top])
-        .collect();
-    let mut pile = bounds(&above);
-    pile.min.y = ring.max.y;
-    vec![ring, pile]
+fn campfire() -> Vec<Part> {
+    vec![Part::pixels([1.0, 0.0, 1.0], [15.0, FIRE_RING, 15.0]), Part::pixels([5.0, FIRE_RING, 5.0], [11.0, 7.0, 11.0])]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_of_a_campfire_is_level_with_snow() {
+        for (kind, part) in fire_parts() {
+            assert_eq!(part.max.y / PIXEL % 2.0, 1.0, "{kind:?}");
+        }
+    }
+
+    /// Each of the two rails, also where they bend or go up, and on to the ones in the next cell.
+    #[test]
+    fn rails_are_in_one_piece() {
+        let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let pairs = ways.into_iter().flat_map(|a| ways.map(|b| (a, b))).filter(|(a, b)| a != b);
+        let climbs = [(0, 0), (1, 0), (1, 1), (1, -1), (0, -1)];
+        for ((a, b), up) in pairs.flat_map(|pair| climbs.map(|up| (pair, up))) {
+            // Only straight ones climb.
+            if a != -b && up != (0, 0) {
+                continue;
+            }
+            let is_rail = |to: IVec3| to == a + IVec3::Y * up.0 || to == b + IVec3::Y * up.1;
+            let next = |to: IVec3| {
+                if is_rail(to) { Block::Rails.rails_along(to.with_y(0).abs()) } else { Block::Air }
+            };
+            let track = Track::new(a.abs(), next);
+            assert_eq!(track.legs.iter().filter(|leg| leg.to.is_some()).count(), 2);
+            let mut left: std::collections::HashSet<IVec3> = Default::default();
+            for (part, _) in rail_boxes(&track).into_iter().filter(|(_, is_rail)| *is_rail) {
+                let [min, max] = [part.min, part.max].map(|p| (p / PIXEL).round().as_ivec3());
+                left.extend(
+                    (min.x..max.x).flat_map(|x| {
+                        (min.y..max.y).flat_map(move |y| (min.z..max.z).map(move |z| IVec3::new(x, y, z)))
+                    }),
+                );
+            }
+            for (way, up) in [(a, up.0), (b, up.1)].into_iter().filter(|leg| leg.1 >= 0) {
+                let is_at_end = |p: &&IVec3| p.y == 1 + 16 * up && (**p * 2 + 1 - 16).dot(way) == 15;
+                assert_eq!(left.iter().filter(is_at_end).count(), 2, "{a} {b} {up:?} at {way}");
+            }
+            let mut pieces = 0;
+            while let Some(&first) = left.iter().next() {
+                pieces += 1;
+                left.remove(&first);
+                let mut open = vec![first];
+                while let Some(p) = open.pop() {
+                    let beside = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z)));
+                    for q in beside.chain([IVec3::Y, IVec3::NEG_Y]).map(|to| p + to) {
+                        if left.remove(&q) {
+                            open.push(q);
+                        }
+                    }
+                }
+            }
+            assert_eq!(pieces, 2, "{a} {b} {up:?}");
+        }
+    }
 
     /// Whether there's a part right under a pixel.
     fn is_held(parts: &[Part], x: i32, y: f32, z: i32) -> bool {

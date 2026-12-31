@@ -303,8 +303,7 @@ impl Kind {
         Self::ALL.into_iter().find(|k| k.name() == name)
     }
 
-    /// Its meat, by how many calories are in it. Those that aren't grown have as much less as they're smaller, also birds, which
-    /// `worth` has as whole ones.
+    /// Its meat, by how many calories are in it. Those that aren't grown have as much less as they're smaller.
     pub(crate) fn meat(self, life: &Life) -> (Item, u32) {
         let (piece, count) = Piece::cut_from(real::kcal_in(self) * self.grown(life));
         let meat = if self.swims() { Meat::Fish(piece) } else { Meat::Game(piece) };
@@ -890,6 +889,15 @@ impl Raid {
 }
 
 impl Animal {
+    /// A young one where its mother is.
+    pub(crate) fn beside(mother: &Self, life: Life) -> Self {
+        let mut young = Self { life, ..Self::at(mother.kind, mother.pos) };
+        (young.den, young.crawl, young.heading) = (mother.den, mother.crawl.clone(), mother.heading);
+        young.herd = mother.herd;
+        young.home = mother.home.filter(|_| young.shares_den());
+        young
+    }
+
     /// Only what's seen of it, and no more exactly than that, for those to whom each byte takes a while. As a row, as in
     /// `Rows`.
     pub(crate) fn row(&self) -> [i32; ANIMAL] {
@@ -919,7 +927,8 @@ impl Animal {
             [fine(self.yaw), fine(self.walked), time(self.airborne)],
             [since_hit, time(self.dead_for), time(leap.unwrap_or(0.0))],
             [health, fine(self.food), fine(life.milk)],
-            [fine(life.age), life.id as i32, life.mother as i32],
+            // They're only told how far it has grown.
+            [fine(life.grew_for()), life.id as i32, life.mother as i32],
             home_at,
             // Nobody carries air.
             [
@@ -973,6 +982,7 @@ impl Animal {
             food: fine(*food),
             life: Life {
                 age: fine(*age),
+                stunted: 0.0,
                 id: *id as u32,
                 mother: *mother as u32,
                 tame: is(3),
@@ -1416,12 +1426,12 @@ impl Animal {
         seconds / if self.is_young() { JOY.1 } else { JOY.0 }
     }
 
-    /// Leap up on the spot, if it's a hare that stands on something, and not in its burrow.
+    /// Leap up on the spot, also from sleep, if it's a hare that's on something, and not in its burrow.
     pub(crate) fn jump_for_joy(&mut self, world: &World) {
         let over = (self.pos + Vec3::Y * 1.1).floor().as_ivec3();
         let has_room = (0..2).all(|y| world.at(over + IVec3::Y * y).is_some_and(|b| !b.is_solid()));
         if self.kind == Kind::Hare && self.on_ground && has_room && !self.is_dead() {
-            (self.velocity.y, self.is_idle) = (JUMPS_FOR_JOY, false);
+            (self.velocity.y, self.is_idle, self.asleep) = (JUMPS_FOR_JOY, false, false);
         }
     }
 
@@ -2381,7 +2391,7 @@ impl Sim {
     fn does(&mut self, animal: &mut Animal, doing: Doing, scene: Scene) -> Option<Vec3> {
         let Scene { threats, felling, was_up } = scene;
         animal.asleep &= matches!(doing, Doing::GoesToBed | Doing::Sleeps);
-        let is_hungry = animal.food < appetite(animal.kind, self.time);
+        let is_hungry = animal.food < appetite(animal.kind, &animal.life, self.time);
         match doing {
             Doing::GoesToLodge => self.go_home(animal),
             Doing::FellsTree => self.fell_for(animal, felling),
@@ -2439,7 +2449,7 @@ impl Sim {
                     kind if !kind.forages() => 0.0,
                     // In harness, it doesn't go off to eat until it has to.
                     _ if animal.pull.is_some() => HUNGRY,
-                    kind => appetite(kind, self.time),
+                    kind => appetite(kind, &animal.life, self.time),
                 };
                 let meal = if animal.food < full { self.find_meal(animal) } else { None };
                 // It may have found out just now that it's stuck.
@@ -3371,16 +3381,13 @@ impl Sim {
         } else if self.animals.ecology.bear_away(new) {
             return;
         } else if let Some(mother) = mother {
-            let mut young = Animal::at(kind, mother.pos);
-            (young.den, young.crawl, young.heading) = (mother.den, mother.crawl.clone(), mother.heading);
-            young.herd = mother.herd;
-            young.home = mother.home.filter(|_| young.shares_den());
-            young
+            Animal::beside(mother, life)
         } else {
             let Some(at) = self.world.place_to_stand(pos.with_y(0.0)) else {
                 if !life.tame {
-                    // It's still one of them, as its egg was.
-                    self.populations.leave(&Animal { life, ..Animal::at(kind, pos.with_y(0.0)) });
+                    // It still counts, as its egg did.
+                    let young = Animal { life, food: kind.born_with(), ..Animal::at(kind, pos.with_y(0.0)) };
+                    self.populations.leave(&young);
                     let tally = &mut self.animals.ecology.tally;
                     [Why::Hatched, Why::Left].into_iter().for_each(|why| tally.note(kind, why));
                 }
@@ -3389,7 +3396,7 @@ impl Sim {
             Animal::at(kind, at)
         };
         (young.yaw, young.bed) = (self.animals.random.between(0.0, std::f32::consts::TAU), bed);
-        (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
+        (young.food, young.health, young.life) = (kind.born_with(), life.health(kind), life);
         young.leave_herd_if_tame();
         if !life.tame {
             let why = if kind.nests().is_some() { Why::Hatched } else { Why::Born };
@@ -3412,7 +3419,7 @@ impl Sim {
         let random = &mut self.animals.random;
         let pos = match r.kind {
             // Only where there are old trees.
-            Kind::Owl => match self.world.roost(Kind::Owl, pos, random) {
+            Kind::Owl if !r.is_chick() => match self.world.roost(Kind::Owl, pos, random) {
                 Some(roost) => roost,
                 None => return None,
             },

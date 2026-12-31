@@ -10,9 +10,9 @@ use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
-use crate::world::Lookup;
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
+use taiga_chunks::lookup::Lookup;
 pub(crate) use taiga_chunks::terrain::DEPTH;
 
 /// How near another is for them to keep together, in blocks, and how near is near enough.
@@ -120,7 +120,7 @@ impl World {
 
     /// Whether there's water in all cells from the lowest to the highest.
     fn is_all_wet(&self, (lo, hi): (IVec3, IVec3)) -> bool {
-        let blocks = Lookup::new(self);
+        let blocks = Lookup::new(&self.chunks);
         cells_between(lo, hi).all(|p| blocks.at(p).is_some_and(Block::is_water))
     }
 
