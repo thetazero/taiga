@@ -79,13 +79,14 @@ impl Kind {
 mod tests {
     use super::*;
     use crate::Item;
+    use crate::animals::Animal;
 
     use crate::eating::Mouthful;
 
     #[test]
     fn small_animals_eat_only_some_of_a_big_piece() {
         let rat = 1.0 / Kind::Rat.filled_by(1.0);
-        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 5000.0);
+        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 2000.0);
         assert!((Kind::Rat.eats_of(rat, 0.5) - 0.5).abs() < 1e-5);
         assert_eq!([(10.0, 0.0), (rat, 1.0)].map(|(kcal, full)| Kind::Rat.eats_of(kcal, full)), [1.0, 0.0]);
     }
@@ -125,9 +126,11 @@ mod tests {
     #[test]
     fn hunters_in_caves_waste_nothing_of_what_they_catch() {
         for kind in [Kind::Salamander, Kind::CaveSpider] {
-            let mut food = PECKISH;
+            let mut hunter = Animal::at(kind, glam::Vec3::ZERO);
+            hunter.food = PECKISH;
             let kcal = Kind::Beetle.worth(&Life::default());
-            crate::ecology::feast(kind, Mouthful::of(kcal), std::iter::once(&mut food));
+            crate::ecology::feast(kind, Mouthful::of(kcal), std::iter::once(&mut hunter));
+            let food = hunter.food;
             assert!((food - PECKISH - kind.filled_by_catch(kcal)).abs() < 1e-4, "{kind:?} {food}");
         }
         assert_eq!([Kind::Wolf, Kind::Owl, Kind::Bat, Kind::Beetle].map(Kind::holds), [1.0; 4]);

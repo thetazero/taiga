@@ -109,7 +109,7 @@ fn rain_ruins_food_that_hangs_in_the_open_but_does_not_put_out_fires() {
     for (roof, wet) in [(Block::Planks, false), (Block::Air, true)] {
         [feet, torch].iter().for_each(|p| sim.world.set(p + IVec3::Y * 3, roof));
         wait(&mut sim, 0.02);
-        let chill = sim.heat.air() + sim.heat.here.radiation - sim.heat.felt();
+        let chill = sim.air() + sim.heat.here.radiation - sim.felt();
         assert!(if wet { chill > 5.0 } else { chill == 0.0 }, "{roof:?}: {chill}");
         let burn = (sim.held_flame() > 0.0, sim.world.at(torch) == Some(Block::LitTorch));
         assert_eq!(burn, (!wet, !wet), "{roof:?}");
@@ -157,7 +157,7 @@ fn a_fire_walled_in_with_clay_gets_hottest() {
         sim.player.pos.y += 2.0;
         light_fire(&mut sim, fire);
         wait(&mut sim, 1.0);
-        sim.heat.room_temperature(fire)
+        sim.world.room_temperature(fire)
     };
     assert_eq!(inside(Block::Air), None, "an open fire is as cold as outdoors");
     let clay = inside(Block::Clay).expect("it's a room");
@@ -188,7 +188,7 @@ fn a_fire_warms_a_house_with_a_dirt_floor() {
     assert!(sim.heat.here.outdoors < -9.0, "{}", sim.heat.here.outdoors);
     sim.vitals.warmth = 50.0;
     wait(&mut sim, 1.0);
-    assert!(sim.heat.felt() > 7.0 && sim.vitals.warmth > 52.0, "{}: {:?}", sim.heat.felt(), sim.vitals);
+    assert!(sim.felt() > 7.0 && sim.vitals.warmth > 52.0, "{}: {:?}", sim.felt(), sim.vitals);
 }
 
 #[test]
@@ -203,14 +203,14 @@ fn a_fire_warms_a_hole() {
         assert!(top.y > feet.y as f32);
         light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 1));
         wait(&mut sim, 4.0);
-        assert!(sim.heat.felt() > 4.5, "{ground:?}: {}", sim.heat.felt());
+        assert!(sim.felt() > 4.5, "{ground:?}: {}", sim.felt());
     }
 }
 
 /// How warm what's in a cell looks in thermal vision.
 fn seen(sim: &Sim, p: IVec3) -> Option<f32> {
     let (s, c) = (p.div_euclid(IVec3::splat(16)), p.rem_euclid(IVec3::splat(16)));
-    sim.heat.seen(&sim.world, &sim.weather(), s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
+    sim.world.warmth_in(&sim.weather(), s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn thermal_vision_sees_a_warm_house() {
     light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
     wait(&mut sim, 3.0);
     let (air, wall) = (seen(&sim, feet).unwrap(), seen(&sim, feet - IVec3::X).unwrap());
-    assert_eq!(Some(air), sim.heat.room_temperature(feet));
+    assert_eq!(Some(air), sim.world.room_temperature(feet));
     assert!(wall < air && wall > sim.heat.here.outdoors, "{wall}");
     assert_eq!(seen(&sim, feet + IVec3::Y * 8), None);
     for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet - IVec3::Y * 20] {
@@ -271,7 +271,7 @@ fn windows_let_heat_out() {
         sim.world.set(fire, Block::Campfire);
         sim.fires.clear();
         wait(&mut sim, 0.5);
-        sim.heat.room().expect("it's a room").temperature
+        sim.room().expect("it's a room").temperature
     };
     let [wall, window] = [Block::SpruceLog, Block::Window].map(warmth);
     assert!(wall > window + 0.05, "{wall} {window}");
@@ -300,7 +300,7 @@ fn gaps_in_walls_keep_heat_in() {
             sim.vitals.health = 100.0;
             sim.tick(&Input::default());
         }
-        sim.heat.room_temperature(feet).expect("it's a room")
+        sim.world.room_temperature(feet).expect("it's a room")
     };
     let (thin, gap) = (warmth(&[Block::Planks]), warmth(&[Block::Planks, Block::Air, Block::Planks]));
     assert!(gap > thin + 0.5, "{thin} {gap}");
@@ -324,12 +324,12 @@ fn walls_hold_heat() {
         open_above(&mut sim, p);
     }
     wait(&mut sim, 0.1);
-    assert!(sim.heat.room().is_none() && sim.heat.felt() < -8.0);
+    assert!(sim.room().is_none() && sim.felt() < -8.0);
     for (x, y, z) in cells().filter(|&(x, y, z)| x >= -1 && opened(x, y, z)) {
         sim.world.set(feet + IVec3::new(x, y, z), Block::SpruceLog);
     }
     wait(&mut sim, 0.2);
-    let aired = sim.heat.felt();
+    let aired = sim.felt();
     assert!(aired > sim.heat.here.outdoors + 5.0, "{aired}");
 }
 
@@ -375,7 +375,7 @@ fn digging_out_and_placing_blocks_does_not_warm_a_room() {
             sim.world.set(fire, Block::Campfire);
             sim.fires.clear();
             wait(&mut sim, 0.1);
-            sim.heat.room_temperature(feet).expect("it's a room")
+            sim.world.room_temperature(feet).expect("it's a room")
         };
         let alone = warmth(None);
         for pause in [5] {
@@ -411,9 +411,9 @@ fn smoke_rises_out_of_holes() {
         sim.world.set(feet + hole, Block::Air);
         wait(&mut sim, 5.0);
         assert_eq!(sim.death.is_none(), lets_out, "{name}");
-        let room = sim.heat.room().expect(name);
+        let room = sim.room().expect(name);
         assert_eq!(room.holes.len(), 1, "{name}");
-        assert!(sim.heat.felt() > sim.heat.here.outdoors + 8.0, "{name}: {}", sim.heat.felt());
+        assert!(sim.felt() > sim.heat.here.outdoors + 8.0, "{name}: {}", sim.felt());
     }
 }
 
@@ -437,14 +437,14 @@ fn smoke_goes_out_over_a_fire_and_not_up_into_a_loft() {
         for _ in 0..60 {
             sim.tick(&Input::default());
         }
-        let room = sim.heat.room_at(fire).unwrap();
+        let room = sim.world.room_at(fire).unwrap();
         let (way, gets_out) = room.smoke_way(fire);
         assert_eq!(gets_out, has_hole);
         assert!(way.windows(2).all(|w| (w[1] - w[0]).abs().element_sum() == 1), "{way:?}");
         assert!(way[..way.len() - 1].iter().all(|p| room.cells.contains(p)), "{way:?}");
         assert_eq!(way.contains(&(feet + IVec3::new(6, 2, 1))), !has_hole, "{way:?}");
         let loft = feet + IVec3::new(5, 4, 1);
-        assert_eq!(sim.heat.smoke_at(loft) > 0.0, !has_hole);
+        assert_eq!(sim.world.smoke_at(loft) > 0.0, !has_hole);
     }
 }
 
@@ -462,16 +462,16 @@ fn smoke_stays_until_there_is_a_hole() {
     let (fire, head) = (feet + IVec3::new(2, 0, 2), feet + IVec3::Y);
     light_fire(&mut sim, fire);
     an_hour(&mut sim);
-    assert_eq!(sim.heat.smoke_at(head), 1.0);
+    assert_eq!(sim.world.smoke_at(head), 1.0);
     // Not by itself once the fire is out, however cold it gets, nor when it's saved.
     sim.world.set(fire, Block::Campfire);
     sim.fires.clear();
     let mut sim = common::load(&sim.save(), 2).expect("it loads");
     an_hour(&mut sim);
-    assert_eq!(sim.heat.smoke_at(head), 1.0);
+    assert_eq!(sim.world.smoke_at(head), 1.0);
     open_above(&mut sim, fire);
     an_hour(&mut sim);
-    assert_eq!(sim.heat.smoke_at(head), 0.0);
+    assert_eq!(sim.world.smoke_at(head), 0.0);
 }
 
 /// The more holes, the colder it is.
@@ -492,8 +492,8 @@ fn holes_let_out_heat() {
             sim.vitals = Default::default();
             sim.tick(&Input::default());
         }
-        assert_eq!(sim.heat.room().unwrap().holes.len(), holes.len());
-        sim.heat.room().unwrap().temperature - sim.heat.here.outdoors
+        assert_eq!(sim.room().unwrap().holes.len(), holes.len());
+        sim.room().unwrap().temperature - sim.heat.here.outdoors
     };
     // With one more, it's no longer a room.
     let wall: Vec<_> = (0..4).map(|i| IVec3::new(-1, i % 2, i / 2)).collect();
@@ -516,7 +516,7 @@ fn slabs_hold_heat_in_from_above() {
         sim.world.set(feet + IVec3::new(x, 2, z), if x == 1 { Block::Slab } else { Block::TopSlab });
     }
     wait(&mut sim, 0.1);
-    let size = |sim: &Sim| sim.heat.room().map(|r| (r.cells.len(), r.holes.len()));
+    let size = |sim: &Sim| sim.room().map(|r| (r.cells.len(), r.holes.len()));
     assert_eq!(size(&sim), Some((18, 0)));
     for slab in [Block::Slab, Block::TopSlab] {
         sim.world.set(feet + IVec3::new(-1, 1, 1), slab);
@@ -530,7 +530,7 @@ fn rooms_are_found() {
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
     wait(&mut sim, 0.1);
-    assert_eq!(sim.heat.room().unwrap().cells.len(), 18);
+    assert_eq!(sim.room().unwrap().cells.len(), 18);
     // A hole in the wall is part of it. Out from under the roof.
     sim.world.set(feet + IVec3::new(-1, 1, 1), Block::Air);
     for x in 2..5 {
@@ -539,7 +539,7 @@ fn rooms_are_found() {
         }
     }
     wait(&mut sim, 0.1);
-    let size = |sim: &Sim| sim.heat.room().map(|r| (r.cells.len(), r.holes.len()));
+    let size = |sim: &Sim| sim.room().map(|r| (r.cells.len(), r.holes.len()));
     assert_eq!(size(&sim), Some((19, 1)));
     // A door closes it. If that's open, the room still ends there, with a hole.
     for (door, expected) in [(Block::Door, (18, 0)), (Block::OpenDoor, (18, 1))] {
@@ -549,7 +549,7 @@ fn rooms_are_found() {
     }
     sim.player.pos.x -= 4.0;
     wait(&mut sim, 0.1);
-    assert!(sim.heat.room().is_none());
+    assert!(sim.room().is_none());
 }
 
 #[test]
@@ -752,7 +752,7 @@ fn tends_fires_and_opens_doors() {
     let lit = sim.heat.here.radiation;
     sim.fires.insert(fire, -1.0);
     (0..60).for_each(|_| sim.tick(&Input::default()));
-    assert_eq!((sim.world.at(fire), sim.heat.room().unwrap().fires.len()), (Some(Block::Coals), 0));
+    assert_eq!((sim.world.at(fire), sim.room().unwrap().fires.len()), (Some(Block::Coals), 0));
     assert!(sim.heat.here.radiation > 0.0 && sim.heat.here.radiation < lit);
     sim.inventory.add(Item::Block(Block::SpruceLog), 1);
     sim.tick(&use_held);
@@ -808,9 +808,9 @@ fn saves_and_loads() {
     // Gusts blow the same in both.
     wait(&mut sim, 0.1);
     wait(&mut loaded, 0.1);
-    assert!((loaded.heat.felt() - sim.heat.felt()).abs() < 1.0);
+    assert!((loaded.felt() - sim.felt()).abs() < 1.0);
     assert_eq!(loaded.player.pos, sim.player.pos);
-    assert_eq!(loaded.heat.room().unwrap().fires.len(), 1);
+    assert_eq!(loaded.room().unwrap().fires.len(), 1);
 }
 
 /// What the player changed is still there after they've been far away.

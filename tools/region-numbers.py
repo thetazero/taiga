@@ -41,6 +41,7 @@ GOOD = {
 # How much of what those that eat it would need it feeds, for food that's poorer than that. They find it just as easily.
 FEEDS = {"Berries": 0.25}
 
+# Players need 2,000 kcal a day, and all else is in proportion to that. So animals have about a ninth of what real ones do.
 # - `goes`, `kcal`, `keeps`, `dies`, `grows`, `flows` and `starts` are as in `Kind`.
 # - `gets` is as in `Kind` too. Of squirrels, chipmunks and robins, it's half as much as of others, so that half as many live
 #   on the same food. Hares are worth twice as much instead, as wolves live on them: half as many feed as many wolves.
@@ -50,106 +51,106 @@ FEEDS = {"Berries": 0.25}
 #   Or it's that and how many kcal there are per chunk then, for what's in patches that it goes from one to the next of.
 # - `hunts`: the same, and how many of those there are per chunk then.
 KINDS = [
-    dict(name="deer", goes="Walks", kcal=140000.0, keeps=0.5, dies=0.01, grows=0.03, flows=0,
+    dict(name="deer", goes="Walks", kcal=15600, keeps=0.5, dies=0.01, grows=0.03, flows=0,
          starts=65, supports=0.035, scarce=0.325,
          eats={"Grass": 0.9, "Twigs": 0.1}),
-    dict(name="hare", goes="Walks", kcal=9000, keeps=0.5, dies=0.04, grows=0.07, flows=1.5,
+    dict(name="hare", goes="Walks", kcal=1000, keeps=0.5, dies=0.04, grows=0.07, flows=1.5,
          starts=0.42, supports=0.2,
          eats={"Grass": 0.1, "Twigs": 0.9}),
-    dict(name="wolf", goes="Walks", kcal=58000.0, keeps=0.12, dies=0.02, grows=0.03, flows=12,
+    dict(name="wolf", goes="Walks", kcal=6440, keeps=0.12, dies=0.02, grows=0.03, flows=12,
          starts=0.008,
          hunts={"deer": (0.5, 0.05), "hare": (1, 0.09), "beaver": (0.05, 0.015), "sheep": (0.3, 0.05),
                 "moose": (0.05, 0.006)}),
     # Like brown bears in Sweden, which get about 45% of their energy from berries, 14-30% from moose, mostly calves and
     # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998), but with salmon, as in Alaska. Honey stands
     # for insects, too. They find less of each than these parts say, so those add up to over 1: `taiga regions` tells what
-    # they eat in the end. Where there are pines, bears eat a lot of their seeds, mostly out of what squirrels stored. One needs 10,000 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats
+    # they eat in the end. Where there are pines, bears eat a lot of their seeds, mostly out of what squirrels stored. One needs 1,100 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats
     # as those that only do.
-    dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.45, dies=0.015, grows=0.03, flows=5,
+    dict(name="bear", goes="Walks", kcal=33300, keeps=0.45, dies=0.015, grows=0.03, flows=5,
          starts=0.017, supports=0.0075,
-         eats={"Berries": (0.45, 37), "Honey": 0.12, "Cones": 0.15, "Grass": 0.06},
+         eats={"Berries": (0.45, 4.1), "Honey": 0.12, "Cones": 0.15, "Grass": 0.06},
          hunts={"deer": (0.5, 0.025), "salmon": (0.6, 0.05), "moose": (0.05, 0.006)}),
-    dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
+    dict(name="beaver", goes="Walks", kcal=3330, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
          starts=0.17, supports=0.025,
          eats={"Trees": 0.9, "Grass": 0.05}),
-    dict(name="rat", goes="Walks", kcal=1350, keeps=0.5, dies=0.08, grows=0.07, flows=1.5,
+    dict(name="rat", goes="Walks", kcal=150, keeps=0.5, dies=0.08, grows=0.07, flows=1.5,
          starts=0.1025, supports=0.0433,
          eats={"Roots": 0.94, "Berries": 0.06, "Grass": 0.03}),
-    dict(name="chipmunk", goes="Walks", kcal=390, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="chipmunk", goes="Walks", kcal=43.3, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.1875, supports=0.0625,
          eats={"Nuts": 0.94, "Berries": 0.06, "Grass": 0.03}),
-    dict(name="grouse", goes="Flies", kcal=2250, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="grouse", goes="Flies", kcal=250, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.082, supports=0.0267,
          eats={"Buds": 0.94, "Berries": 0.06, "Grass": 0.03}),
-    dict(name="jay", goes="Flies", kcal=110, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="jay", goes="Flies", kcal=12.2, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.3, supports=0.075,
          eats={"Acorns": 0.94, "Berries": 0.06, "Grass": 0.03}),
-    dict(name="great tit", goes="Flies", kcal=360, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="great tit", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.37, supports=0.1,
          eats={"Caterpillars": 1}),
-    dict(name="warbler", goes="Flies", kcal=360, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="warbler", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.225, supports=0.1,
          eats={"Flies": 1}),
-    dict(name="chaffinch", goes="Flies", kcal=360, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="chaffinch", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.55, supports=0.1,
          eats={"SmallSeeds": 1}),
-    dict(name="robin", goes="Flies", kcal=360, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="robin", goes="Flies", kcal=40, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.19, supports=0.05,
          eats={"Worms": 1}),
-    dict(name="owl", goes="Flies", kcal=1400, keeps=0.08, dies=0.04, grows=0.05, flows=12,
+    dict(name="owl", goes="Flies", kcal=156, keeps=0.08, dies=0.04, grows=0.05, flows=12,
          starts=0.00425,
          hunts={"rat": (0.7, 0.0173), "chipmunk": (0.15, 0.06), "hare": (0.05, 0.03), "grouse": (0.05, 0.0222),
                 "jay": (0.03, 0.05), "great tit": (0.01, 0.05), "warbler": (0.01, 0.05), "chaffinch": (0.01, 0.05), "robin": (0.01, 0.05)}),
     # Songbirds and jays are a small part of what it eats.
-    dict(name="eagle", goes="Flies", kcal=7000, keeps=0.1, dies=0.02, grows=0.03, flows=4,
+    dict(name="eagle", goes="Flies", kcal=778, keeps=0.1, dies=0.02, grows=0.03, flows=4,
          starts=0.01,
          hunts={"perch": (0.45, 0.04), "salmon": (0.3, 0.05), "goose": (0.2, 0.025), "hare": (0.3, 0.04),
                 "grouse": (0.35, 0.0244), "squirrel": (0.015, 0.0123), "chipmunk": (0.012, 0.05), "jay": (0.004, 0.05),
                 "great tit": (0.001, 0.05), "warbler": (0.001, 0.05), "chaffinch": (0.001, 0.05), "robin": (0.001, 0.05)}),
-    dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
+    dict(name="goose", goes="Flies", kcal=556, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=43, supports=0.06,
          eats={"ShorePlants": 0.97, "Grass": 0.03}),
-    dict(name="perch", goes="Swims", kcal=2250, keeps=0.5, dies=0.04, grows=0.15, flows=6,
+    dict(name="perch", goes="Swims", kcal=250, keeps=0.5, dies=0.04, grows=0.15, flows=6,
          starts=0.6, supports=0.556,
          eats={"WaterLife": 1}),
-    dict(name="pike", goes="Swims", kcal=10000, keeps=0.3, dies=0.0078, grows=0.026, flows=10,
+    dict(name="pike", goes="Swims", kcal=1110, keeps=0.3, dies=0.0078, grows=0.026, flows=10,
          starts=0.0275,
          hunts={"perch": (1, 0.144)}),
-    dict(name="salmon", goes="Swims", kcal=8000, keeps=0.5, dies=0.04, grows=0.05, flows=6,
+    dict(name="salmon", goes="Swims", kcal=889, keeps=0.5, dies=0.04, grows=0.05, flows=6,
          starts=0.2, supports=0.1475,
          eats={"Shrimp": 1}),
     # Those in caves go to others by another rule: see `sim/src/regions/caves.rs`.
-    dict(name="bat", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=0,
+    dict(name="bat", goes="Flies", kcal=4.44, keeps=0.5, dies=0.06, grows=0.07, flows=0,
          starts=1.1, supports=1.5,
          eats={"Gnats": 1}),
     # Few fungi grow in a cave, so whatever is big there has to live slowly: it needs little, and has few young.
-    dict(name="beetle", goes="Walks", kcal=10000, keeps=0.5, dies=0.002, grows=0.03, flows=0,
+    dict(name="beetle", goes="Walks", kcal=1110, keeps=0.5, dies=0.002, grows=0.03, flows=0,
          starts=1.2, supports=3,
          eats={"Fungi": 1}),
-    dict(name="salamander", goes="Walks", kcal=4000, keeps=0.4, dies=0.002, grows=0.02, flows=0,
+    dict(name="salamander", goes="Walks", kcal=444, keeps=0.4, dies=0.002, grows=0.02, flows=0,
          starts=0.45,
          hunts={"beetle": (1, 0.65), "bat": (0.02, 0.35)}),
-    dict(name="cave spider", goes="Walks", kcal=24000, keeps=0.4, dies=0.0008, grows=0.01, flows=0,
+    dict(name="cave spider", goes="Walks", kcal=2670, keeps=0.4, dies=0.0008, grows=0.01, flows=0,
          starts=0.15,
          hunts={"beetle": (1, 0.85), "bat": (0.02, 0.35), "salamander": (0.05, 0.175)}),
     # Only bears eat cones too, or squirrels and chipmunks couldn't both live in the same woods.
-    dict(name="squirrel", goes="Walks", kcal=2025, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="squirrel", goes="Walks", kcal=225, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.037, supports=0.0123,
          eats={"Cones": 1}),
     # They eat the same as deer, but only live high up: see `Habits::high` in `sim/src/regions/herds.rs`.
     # What grows there is thin, so they need more of it than deer, or there'd be more and more of them.
-    dict(name="sheep", goes="Walks", kcal=50000.0, keeps=0.5, dies=0.015, grows=0.03, flows=0,
+    dict(name="sheep", goes="Walks", kcal=5560, keeps=0.5, dies=0.015, grows=0.03, flows=0,
          starts=12, supports=0.06, scarce=0.6,
          eats={"Grass": 1}),
     # It eats what deer do, but more of it is twigs, as they grow where few deer come through. One is worth four deer.
     # These add up to less than 1, as it only does well where little else eats them: or it crowds out hares.
-    dict(name="moose", goes="Walks", kcal=560000.0, keeps=0.5, dies=0.01, grows=0.02, flows=5,
+    dict(name="moose", goes="Walks", kcal=62200, keeps=0.5, dies=0.01, grows=0.02, flows=5,
          starts=0.012, supports=0.006,
          eats={"Grass": 0.22, "Twigs": 0.41}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 630.0, "Twigs": 110.0, "Trees": 56.0, "Berries": 34.0, "Honey": 11.0, "Fungi": 17.5, "Cones": 13.0}
+COUNTED = {"Grass": 70.0, "Twigs": 12.2, "Trees": 6.2, "Berries": 3.8, "Honey": 1.2, "Fungi": 1.94, "Cones": 1.44}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and

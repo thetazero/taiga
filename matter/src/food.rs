@@ -94,7 +94,7 @@ impl Item {
     /// What it becomes in smoke, if that changes it.
     pub fn smoked(self) -> Option<Self> {
         match self {
-            Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Smoked)),
+            Item::Meat(meat, Cure::Raw | Cure::Salted) => Some(Item::Meat(meat, Cure::Smoked)),
             Item::Mushroom => Some(Item::SmokedMushroom),
             Item::Rawhide => Some(Item::Leather),
             _ => None,
@@ -104,7 +104,7 @@ impl Item {
     /// What it becomes when it's hung up for long enough, if that changes it.
     pub fn dried(self) -> Option<Self> {
         match self {
-            Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Dried)),
+            Item::Meat(meat, Cure::Raw | Cure::Salted) => Some(Item::Meat(meat, Cure::Dried)),
             Item::Mushroom => Some(Item::DriedMushroom),
             Item::Berries(berry) => Some(Item::DriedBerries(berry)),
             Item::Grain => Some(Item::DriedGrain),
@@ -127,9 +127,8 @@ impl Item {
             Item::Block(stone) if stone.is_stone() => Some(Item::Block(Block::StoneBricks)),
             Item::Block(Block::StoneBricks) => Some(Item::Block(Block::CrackedStoneBricks)),
             Item::Block(Block::Gravel) => Some(Item::Block(Block::Glass)),
-            // Drying it is final.
-            Item::Meat(_, Cure::Roast | Cure::Dried) => None,
-            Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),
+            // Drying or smoking it is final: it already feeds more than roast.
+            Item::Meat(meat, Cure::Raw | Cure::Salted) => Some(Item::Meat(meat, Cure::Roast)),
             _ => None,
         }
     }
@@ -746,6 +745,19 @@ mod tests {
         for item in [Item::Rock, ingot, Item::Nugget(Metal::Titanium), Item::Block(Block::SpruceLog)] {
             assert!(!goes_in(item), "{item:?}");
         }
+    }
+
+    #[test]
+    fn salted_meat_is_made_into_the_same_as_raw_and_ages_less_meanwhile() {
+        for meat in Meat::ALL {
+            let [raw, salted] = [Cure::Raw, Cure::Salted].map(|cure| Item::Meat(meat, cure));
+            assert_eq!([salted.roasted(), salted.dried(), salted.smoked()], [raw.roasted(), raw.dried(), raw.smoked()]);
+        }
+        let salted = RAW.salted().expect("it can be");
+        let around = Around { temperature: WARM, ..HUNG };
+        let [raw, salted] = [RAW, salted].map(|item| left(item, around, DRYING + 2.0));
+        assert_eq!(raw.item, salted.item);
+        assert!(raw.pile.rot() > 0.4 && salted.pile.rot() < 0.1, "{raw:?} {salted:?}");
     }
 
     #[test]

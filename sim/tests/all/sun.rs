@@ -60,9 +60,9 @@ fn what_grows_under_glass_is_kept_warm_with_nobody_there() {
     sim.player.pos.x += 12.0;
     sim.time = day + 10.0 / 24.0 * DAY;
     until(&mut sim, day, 10.1);
-    let before = sim.heat.room_temperature(crop).expect("it's simulated");
+    let before = sim.world.room_temperature(crop).expect("it's simulated");
     until(&mut sim, day, 13.0);
-    let after = sim.heat.room_temperature(crop).expect("it still is");
+    let after = sim.world.room_temperature(crop).expect("it still is");
     assert!(after > before + 3.0, "{before} to {after}");
     assert!(sim.crops[&crop].sky.is_some() && sim.crops[&crop].growth.grown > 0.0);
 }

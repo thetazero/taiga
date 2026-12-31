@@ -229,6 +229,7 @@ fn wolves_hunt_deer_and_hares() {
         sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
         add(&mut sim, kind, feet, 8.0, 4.0);
         add(&mut sim, Kind::Wolf, feet, 8.0, -4.0);
+        sim.animals.all[1].food = 0.4;
         let wolf = |sim: &Sim| sim.animals.all.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
         let before = wolf(&sim).unwrap();
         wait(&mut sim, 60);
@@ -933,7 +934,7 @@ fn a_bow_is_not_shot_by_accident() {
 
 #[test]
 fn bears_hunt_deer_until_they_are_fat() {
-    for (food, hunts) in [(0.3, true), (0.95, false)] {
+    for (food, hunts) in [(0.2, true), (0.6, false)] {
         let (mut sim, feet) = flat(DAYTIME, Block::Stone);
         // Out of sight, on a pillar, and farther from the bear than the deer is.
         let pillar = IVec3::new(13, 0, 13);

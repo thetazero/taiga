@@ -46,6 +46,8 @@ pub(crate) struct Creature {
     pub pos: Point,
     /// What others see of it.
     pub seen_at: Point,
+    /// What it's worth to who catches it: see `Kind::worth`. 0 for players.
+    pub kcal: f32,
     /// How far off it's heard, in blocks.
     pub noise: f32,
     /// Whether it's on its way somewhere.
@@ -86,7 +88,7 @@ impl Creature {
         let in_bed = someone.sleep.map(|sleep| sleep.halves()[0]);
         let (pos, seen_at) = in_bed.map_or((player.pos, player.eye(1.0)), |bed| (bed, bed + Vec3::Y * 1.05));
         let moves = walks || input.jump || speed > 1.0;
-        Self { who, kind: None, index: None, tame: false, pos, seen_at, noise, moves, offers, mount: None }
+        Self { who, kind: None, index: None, tame: false, pos, seen_at, kcal: 0.0, noise, moves, offers, mount: None }
     }
 
     /// Which player it is, if it's one.
@@ -112,6 +114,7 @@ impl Creature {
             tame: animal.life.tame,
             pos: animal.pos,
             seen_at: animal.middle(),
+            kcal: animal.kind.worth(&animal.life),
             noise: animal.noise(),
             moves: animal.moves(),
             offers: None,
