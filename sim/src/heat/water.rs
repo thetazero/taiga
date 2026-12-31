@@ -277,8 +277,6 @@ impl World {
                             self.trade_ice(p, *water, 0.0);
                         }
                         *water = Water { ice: 0.0, warm: 0.0, sunk: 0.0, ..becomes(self, p, 1, *water, 0.0) };
-                    } else {
-                        water.sunk = self.sunk(p).unwrap_or(water.sunk);
                     }
                 }
                 continue;
@@ -301,7 +299,6 @@ impl World {
             if water.ice != was.ice {
                 water.ice = self.trade_ice(p, was, water.ice);
             }
-            water.sunk = self.sunk(p).unwrap_or(water.sunk);
             let water = *water;
             self.show_ice(p, water);
             self.drip(p, was.ice - water.ice);
@@ -491,7 +488,6 @@ mod tests {
 
     /// As when its chunk is let go of, and comes back.
     fn reload(sim: &mut Sim) {
-        sim.world.change_water(ChunkPos::new(0, 0), |_, _, _, water, _| water);
         sim.world.flow = Default::default();
     }
 
@@ -530,6 +526,41 @@ mod tests {
         flow(&mut sim);
         let (after, _) = held(&sim, p);
         assert!((after - before).abs() < 0.15, "{before}, {after}");
+    }
+
+    #[test]
+    fn ice_that_thaws_over_sunk_water_leaves_as_much_once_it_was_away() {
+        let (mut sim, p) = pit();
+        freeze_to(&mut sim, 0.75);
+        flow(&mut sim);
+        sim.world.mine_ice(p);
+        flow(&mut sim);
+        let (before, _) = held(&sim, p);
+        assert!(sim.world.water_in(p + IVec3::X).sunk > 0.1);
+        freeze_to(&mut sim, 0.0);
+        flow(&mut sim);
+        reload(&mut sim);
+        flow(&mut sim);
+        let (after, _) = held(&sim, p);
+        assert!((after - before).abs() < 0.15, "{before}, {after}");
+    }
+
+    #[test]
+    fn a_block_put_into_water_moves_it_to_beside_that_also_under_ice() {
+        let (mut sim, p) = pit();
+        freeze_to(&mut sim, 1.0);
+        flow(&mut sim);
+        let beside = p + IVec3::X;
+        let i = sim.world.flow.pool_at(beside).unwrap() as usize;
+        sim.world.flow.pools[i].water = 0.0;
+        sim.world.break_ice(p);
+        let (before, _) = held(&sim, p);
+        sim.world.set(p - IVec3::Y, Block::Planks);
+        sim.world.set(p, Block::Planks);
+        sim.world.tick_water(&[ChunkPos::new(0, 0)], 1);
+        let pool = &sim.world.flow.pools[sim.world.flow.pool_at(beside).unwrap() as usize];
+        // A bit of it runs over the edge already.
+        assert!(pool.water + pool.frozen > before - 0.1, "{before}, {}", pool.water + pool.frozen);
     }
 
     #[test]

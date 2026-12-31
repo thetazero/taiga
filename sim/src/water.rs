@@ -95,6 +95,8 @@ pub(crate) struct Pool {
     /// How much is, and how high up the water stood when it froze.
     pub(crate) frozen: f32,
     froze_at: f32,
+    /// What was last noted of it as `Water::sunk`.
+    sunk: f32,
     /// How much warmer it is than water that's always been there, as in `Water`.
     warm: f32,
     links: Vec<u32>,
@@ -120,10 +122,14 @@ impl Pool {
         (self.ceiling - self.floor) as f32
     }
 
+    /// How far the water is under its ice.
+    fn gap(&self) -> f32 {
+        self.ice.map_or(0.0, |_| self.froze_at - self.floor as f32 - self.frozen - self.water)
+    }
+
     /// How deep the water stands, with the ice that floats in it.
     fn depth(&self) -> f32 {
-        let gap = self.ice.map_or(0.0, |_| self.froze_at - self.floor as f32 - self.frozen - self.water);
-        self.water + held_up(self.frozen, gap)
+        self.water + held_up(self.frozen, self.gap())
     }
 
     /// How high the water stands.
@@ -429,6 +435,7 @@ impl Flow {
                 water: 0.0,
                 frozen: 0.0,
                 froze_at: 0.0,
+                sunk: 0.0,
                 warm: 0.0,
                 links: Vec::new(),
                 cells: 0,
@@ -1246,6 +1253,7 @@ impl World {
                     true => y as f32 + self.stood(IVec3::new(column.x, y, column.y)),
                     false => (floor as f32 + stood).clamp(y as f32, y as f32 + 1.0),
                 }),
+                sunk: if is_topmost { sunk } else { 0.0 },
                 warm: if kind == Kind::Lake { 0.0 } else { warm },
                 links: Vec::new(),
                 cells,
@@ -1386,7 +1394,7 @@ impl World {
         let beside = SIDES.iter().flat_map(|&s| flow.pools_in(column + s).to_vec());
         let is_wet = |i: &u32| {
             let pool = &flow.pools[*i as usize];
-            pool.kind == Kind::Free && pool.water > FILM && pool.depth() < pool.room() && pool.level() > p.y as f32
+            pool.kind == Kind::Free && pool.depth() > FILM && pool.depth() < pool.room() && pool.level() > p.y as f32
         };
         let beside: Vec<_> = beside.filter(is_wet).collect();
         for &i in &beside {
@@ -1433,16 +1441,19 @@ impl World {
         if self.has_fill(p) { self.fill(p) } else { STANDS }
     }
 
-    /// How much less water there is in a cell with ice than it looks like, as in `Water::sunk`, if it moves there.
-    pub(crate) fn sunk(&self, p: IVec3) -> Option<f32> {
-        let pool = &self.flow.pools[self.flow.pool_at(p)? as usize];
-        if pool.kind != Kind::Free {
-            return None;
+    /// Note how much less water there is under ice than it looks like, as in `Water::sunk`, once that has changed.
+    fn note_sunk(&mut self, pool: &mut Pool) {
+        let ice = pool.ice.filter(|&y| y < pool.floor + pool.cells);
+        let sunk = ice.map_or(0.0, |_| pool.gap());
+        if (sunk - pool.sunk).abs() < 0.05 && (sunk == 0.0) == (pool.sunk == 0.0) {
+            return;
         }
-        let Some(ice) = pool.ice.filter(|&y| y < pool.floor + pool.cells) else { return Some(0.0) };
-        let top = p.with_y(ice);
-        let seen = (ice - pool.floor) as f32 + self.stood(top);
-        Some(((seen - pool.water - pool.frozen) * 16.0).round() / 16.0)
+        pool.sunk = sunk;
+        let at = |y: i32| IVec3::new(pool.column.x, y, pool.column.y);
+        let seen = ice.map(|y| (y - pool.floor) as f32 + self.stood(at(y)));
+        if let Some(water) = self.water_at(at(pool.floor)) {
+            water.sunk = seen.map_or(0.0, |seen| ((seen - pool.water - pool.frozen) * 16.0).round() / 16.0);
+        }
     }
 
     /// The pool that a cell is in, if its water comes and goes.
@@ -1562,6 +1573,7 @@ impl World {
                 self.log_change(at(top), false);
             }
         }
+        self.note_sunk(pool);
     }
 
     /// Whether there's no water in a cell, if it's not ice.
