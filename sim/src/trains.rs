@@ -298,7 +298,7 @@ impl Train {
             let Some(spot) = world.on_rails_towards(sleds[i].pos, way) else { return };
             let (way, slope) = spot.along(way);
             let car = &mut sleds[i];
-            (car.pos, car.falling, car.on_ground) = (spot.pos(), 0.0, true);
+            (car.pos, car.velocity.y, car.on_ground) = (spot.pos(), 0.0, true);
             let weighs = car.weight();
             moves += weighs * car.rolling.dot(way);
             ground.slows += weighs * slows(slope);
@@ -610,7 +610,7 @@ impl Sim {
             {
                 motor.fuel = 0.0;
             }
-            let went = (sled.pos - sled.previous_pos).with_y(0.0);
+            let went = sled.moved().with_y(0.0);
             let went = went.length() * sled.facing().dot(went).signum();
             if sled.motor.as_mut().is_some_and(|motor| motor.tick(went)) {
                 heard.push(sled.pos + Vec3::Y);

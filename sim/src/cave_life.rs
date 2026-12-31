@@ -67,7 +67,7 @@ impl Animal {
     pub fn hang_up(&mut self, world: &World) {
         if let Some(cell) = world.ceiling(self.middle().floor().as_ivec3()) {
             self.pos = self.hung_in(cell);
-            self.previous_pos = self.pos;
+            self.hold_still();
         }
     }
 
@@ -267,7 +267,7 @@ impl Sim {
         if !hangs {
             return bat.step(&self.world, Vec3::ZERO, false);
         }
-        bat.previous_pos = bat.pos;
+        bat.hold_still();
         bat.since_hit += TICK;
         (bat.velocity, bat.airborne) = (Vec3::ZERO, 0.0);
     }
@@ -342,7 +342,7 @@ impl Sim {
         (new.life, new.yaw, new.heading) = (like.life, yaw, yaw);
         if like.kind == Kind::Bat {
             new.pos = new.hung_in(cell) + Vec3::Y * GAP;
-            new.previous_pos = new.pos;
+            new.hold_still();
         }
         let fits = is_open && new.body().touched(&self.world.chunks).is_empty();
         (fits && !self.would_see(new.middle())).then_some(new)

@@ -1018,7 +1018,7 @@ impl Sim {
         }
         let pos = along(&way, den.far);
         let moved = pos - animal.pos;
-        animal.previous_pos = animal.pos;
+        animal.hold_still();
         (animal.pos, animal.velocity) = (pos, Vec3::ZERO);
         animal.since_hit += TICK;
         animal.walked += moved.length();

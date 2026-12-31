@@ -229,8 +229,9 @@ impl Animal {
     /// Hold on to a side of a cell at once.
     fn cling_in(&mut self, world: &World, cell: IVec3, up: Vec3) {
         self.crawl.up = world.foothold(cell, up);
-        self.pos += Point::from(self.middle_in(cell, self.crawl.up)) - self.middle();
-        self.previous_pos = self.pos;
+        let by = Point::from(self.middle_in(cell, self.crawl.up)) - self.middle();
+        self.pos += by;
+        self.hold_still();
     }
 
     fn cell(&self) -> IVec3 {
@@ -295,7 +296,7 @@ impl Sim {
         prey: &[Creature],
         crowd: &PlaceSet<IVec3>,
     ) -> Option<usize> {
-        spider.previous_pos = spider.pos;
+        spider.hold_still();
         let was_hit = spider.since_hit == 0.0;
         spider.since_hit += TICK;
         let here = spider.cell();

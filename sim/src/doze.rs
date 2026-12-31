@@ -33,7 +33,7 @@ impl Animals {
         for animal in &mut self.all {
             animal.dozes = animal.may_doze(sleepers.distance(animal.pos.xz()), time);
             if animal.dozes {
-                animal.previous_pos = animal.pos;
+                animal.hold_still();
             }
         }
         // The others stay in order.

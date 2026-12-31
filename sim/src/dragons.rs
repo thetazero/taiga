@@ -35,7 +35,7 @@ use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
+use crate::{Block, ChunkPos, DAY, Entity, Point, Sim, Sound, TICK, TICK_RATE, World, eases, is_entity};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_chunks::lairs::size;
@@ -170,11 +170,8 @@ pub enum Thrown {
 /// Ice that a dragon threw, or a web that a spider did.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bolt {
+    pub entity: Entity,
     pub what: Thrown,
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    pub velocity: Vec3,
     /// How big it is, in blocks. Of ice, that's how far from where it lands there's some then.
     pub size: f32,
     #[serde(skip)]
@@ -183,13 +180,11 @@ pub struct Bolt {
     by: Option<Biter>,
 }
 
+is_entity!(Bolt);
+
 impl Bolt {
     pub(crate) fn new(what: Thrown, from: Point, velocity: Vec3, size: f32, by: Biter) -> Self {
-        Self { what, pos: from, previous_pos: from, velocity, size, age: 0.0, by: Some(by) }
-    }
-
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
+        Self { entity: Entity { velocity, ..Entity::at(from) }, what, size, age: 0.0, by: Some(by) }
     }
 }
 
@@ -906,7 +901,7 @@ impl Sim {
                     new.gives_up_nest = dragon.gives_up_nest;
                     if let Some(mut prey) = dragon.carcass {
                         prey.pos = new.in_claws(&prey);
-                        prey.previous_pos = prey.pos;
+                        prey.hold_still();
                         self.animals.all.push(*prey);
                         let last = self.animals.all.len() - 1;
                         new.kill = Some(Kill { grip: Grip::Held, ..Kill::of(self.animals.tagged(last)) });

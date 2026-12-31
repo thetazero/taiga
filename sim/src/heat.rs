@@ -705,7 +705,7 @@ mod tests {
             for i in 0..1200 {
                 sim.ticks += Job::Heat.ticks();
                 let deer = &mut sim.animals.all[0];
-                deer.previous_pos = deer.pos;
+                deer.hold_still();
                 if walks {
                     deer.pos = at(i % 2);
                 }

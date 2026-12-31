@@ -20,7 +20,7 @@ const FALL: f32 = 5.0;
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for falling in sim.falling_blocks.iter().filter(|f| f.pos.distance(eye) < SEEN) {
-        let middle = falling.previous_pos.lerp(falling.pos, t).raw() + 0.5;
+        let middle = falling.drawn_at(t).raw() + 0.5;
         let lit = Lit { shade: 0.9, level: lights.at(middle) };
         // Not quite as big as its cell, so that its sides don't flicker against others.
         Model::in_cell(falling.block).paint(&mut out, lit, |p| middle + p * 0.98);

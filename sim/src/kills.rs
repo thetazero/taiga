@@ -163,7 +163,7 @@ impl Sim {
                 Grip::Lies => {}
                 Grip::Held => {
                     // It comes along at once, and gets into its claws from where it lay bit by bit.
-                    let along = carcass.previous_pos + (dragon.pos - dragon.previous_pos);
+                    let along = carcass.previous_pos + dragon.moved();
                     carcass.pos = along + (dragon.in_claws(carcass) - along) * eases(8.0);
                     (carcass.velocity, carcass.airborne) = (Vec3::ZERO, 0.0);
                 }
@@ -240,7 +240,7 @@ mod tests {
         let ate = (0..(60.0 / TICK) as u32).any(|_| {
             sim.ticks += 1;
             sim.animals.looks.set(0);
-            all.iter_mut().for_each(|a| a.previous_pos = a.pos);
+            all.iter_mut().for_each(|a| a.hold_still());
             let kill = all[0].kill.expect("it still has it");
             sim.bring_home(&mut all[0], &lair, kill);
             sim.tend_kills(&mut all);

@@ -1,7 +1,7 @@
 use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::ladders::Hold;
 use crate::spiders::{HELD, SAGS};
-use crate::{Block, Point, TICK, World, chunk, eases, faces, heading, ladders, load, skis};
+use crate::{Block, Entity, Point, TICK, World, chunk, eases, faces, heading, is_entity, ladders, load, skis};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -64,18 +64,11 @@ pub struct Input {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
-    /// The middle of the bottom of the player.
-    pub pos: Point,
-    /// Where they were a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    pub velocity: Vec3,
-    /// Radians; 0 looks along -z, and more turns right.
-    pub yaw: f32,
+    pub entity: Entity,
     /// Radians; more looks up.
     pub pitch: f32,
     /// How far the boat or cart that they're in turned them in the last tick, for drawing in between.
     pub(crate) turned: f32,
-    pub on_ground: bool,
     /// How much more they carry than they don't notice.
     pub(crate) load: f32,
     /// Whether they wear skis.
@@ -119,6 +112,8 @@ pub struct Player {
     pub body: Option<Point>,
 }
 
+is_entity!(Player);
+
 /// The cells that a fire burns a body from.
 fn burned_from(body: &Body) -> impl Iterator<Item = IVec3> + use<> {
     let edge = Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE);
@@ -152,13 +147,9 @@ impl Player {
         // Not exactly on the ground, which could round to inside it.
         let pos = pos + Vec3::Y * GAP;
         Self {
-            pos,
-            previous_pos: pos,
-            velocity: Vec3::ZERO,
-            yaw: 0.0,
+            entity: Entity::at(pos),
             pitch: 0.0,
             turned: 0.0,
-            on_ground: false,
             load: 0.0,
             skis: false,
             picks: None,
@@ -265,7 +256,7 @@ impl Player {
 
     /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Point {
-        self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.risen(t))
+        self.drawn_at(t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.risen(t))
     }
 
     /// How far they still have to rise as they're drawn, `t` (0 to 1) of the way from the last tick to this one.
@@ -566,7 +557,8 @@ impl Player {
         axes.filter_map(|axis| {
             let ahead = 0.1 * direction[axis].signum();
             let is_free = |rise: f32| {
-                let raised = Player { pos: self.pos + Vec3::Y * rise, ..*self };
+                let mut raised = self.clone();
+                raised.pos.y += rise;
                 raised.free_distance(world, axis, ahead) == ahead
             };
             // Snow comes in eighths of a block.
@@ -788,7 +780,8 @@ mod tests {
     fn they_plunge_into_loose_snow_the_deeper_the_faster_they_fall_and_it_hurts_less() {
         let (mut world, player, floor) = before_a_drift(Block::Snow);
         let depth = |from: f32| {
-            let mut player = Player { pos: Point::from(Vec3::new(0.5, floor + 3.0 + from, -4.5)), ..player.clone() };
+            let mut player = player.clone();
+            player.pos = Point::from(Vec3::new(0.5, floor + 3.0 + from, -4.5));
             let heights = (0..240).map(|_| {
                 player.tick(&world, &Input::default());
                 player.pos.y
@@ -851,7 +844,8 @@ mod tests {
             let is_on_top = |player: &Player| (player.pos.y - floor - height).abs() < 0.02;
             let there = Point::from(Vec3::new(0.5, floor + height, -2.5));
             // On foot, they sink into it.
-            let start = Player { pos: there, load: 200.0, ..player };
+            let mut start = Player { load: 200.0, ..player };
+            start.pos = there;
             assert!(!is_on_top(&after(start.clone(), 60, Input::default())));
             let on_skis = Player { skis: true, load: 0.0, ..start };
             let stands = after(on_skis, 60, Input::default());
@@ -859,7 +853,8 @@ mod tests {
 
             // They hardly sink as they land after a jump, but more from far up, or if they mean to go down.
             let lowest = |up: f32, input: Input| {
-                let mut player = Player { pos: stands.pos + Vec3::Y * up, load: 0.0, ..stands.clone() };
+                let mut player = Player { load: 0.0, ..stands.clone() };
+                player.pos.y += up;
                 (0..120).fold(f32::MAX, |lowest, _| {
                     player.tick(&world, &input);
                     lowest.min(player.pos.y - stands.pos.y)

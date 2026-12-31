@@ -494,7 +494,7 @@ mod tests {
         (0..120).for_each(|_| step(&mut sim));
         // Onto the stone, as ice breaks where it moves.
         for _ in 0..240 {
-            sim.player.previous_pos = sim.player.pos;
+            sim.player.hold_still();
             sim.player.pos += Vec3::NEG_Z * 0.03;
             step(&mut sim);
         }

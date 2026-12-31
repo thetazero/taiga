@@ -89,7 +89,8 @@ impl Player {
         let (axis, up) = (if way.x != 0 { 0 } else { 2 }, self.free_distance(world, 1, STEP));
         let ahead = way[axis] as f32 * REACH;
         [0.0, up].into_iter().any(|up| {
-            let raised = Player { pos: self.pos + Vec3::Y * up, ..self.clone() };
+            let mut raised = self.clone();
+            raised.pos.y += up;
             raised.free_distance(world, axis, ahead) == ahead
         })
     }

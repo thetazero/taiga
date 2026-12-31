@@ -108,7 +108,8 @@ mod tests {
         let seen = sim.player.pos + Vec3::Y * 30.0;
         let mut goose = Animal::at(Kind::Goose, seen);
         goose.velocity = Vec3::X * 12.0;
-        goose.pos += flown_since(goose.velocity, 15);
+        let flown = flown_since(goose.velocity, 15);
+        goose.pos += flown;
         sim.animals.flocks = vec![crate::geese::Flock::seen(vec![goose])];
         let middle = seen + Vec3::Y * 0.3;
         let hit = sim.hit_between(middle + Vec3::NEG_Z * 3.0, middle + Vec3::Z * 3.0, 15, |_, _| false);

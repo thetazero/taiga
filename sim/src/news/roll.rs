@@ -511,14 +511,14 @@ mod tests {
     }
 
     fn walk(animal: &mut Animal, by: f32) {
-        animal.previous_pos = animal.pos;
+        animal.hold_still();
         animal.pos += Vec3::X * by;
         animal.walked += by.abs();
         animal.skipped = 0;
     }
 
     fn idle(animal: &mut Animal) {
-        animal.previous_pos = animal.pos;
+        animal.hold_still();
         animal.skipped += 1;
     }
 

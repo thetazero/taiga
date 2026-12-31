@@ -158,7 +158,7 @@ impl Sim {
 impl Drop {
     /// How fast a spear moves that sinks, which the current pushes along.
     pub(crate) fn sink(&mut self, current: Vec3) {
-        self.velocity += (current - Vec3::Y * SINKS - self.velocity) * 0.1;
+        self.entity.velocity += (current - Vec3::Y * SINKS - self.entity.velocity) * 0.1;
     }
 
     /// Its heavy head tips down as it sinks.

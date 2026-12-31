@@ -280,19 +280,19 @@ impl Sim {
             self.drops.push(new);
         }
         for sled in from.sleds {
-            let Sled { crates, seat, kind, links, motor, .. } = sled;
+            let Sled { entity, crates, seat, kind, links, motor, .. } = sled;
             self.sleds.push(Sled {
                 crates,
                 seat,
                 kind,
                 links,
                 motor,
-                ..Sled::at(spot.place(sled.pos), spot.yaw(sled.yaw))
+                ..Sled::at(spot.place(entity.pos), spot.yaw(entity.yaw))
             });
         }
         for boat in from.boats {
-            let Boat { sections, water, .. } = boat;
-            self.boats.push(Boat { sections, water, ..Boat::at(spot.place(boat.pos), spot.yaw(boat.yaw)) });
+            let Boat { entity, sections, water, .. } = boat;
+            self.boats.push(Boat { sections, water, ..Boat::at(spot.place(entity.pos), spot.yaw(entity.yaw)) });
         }
         for animal in from.animals.all {
             let mut new = Animal::at(animal.kind, spot.place(animal.pos));

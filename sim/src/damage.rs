@@ -279,7 +279,8 @@ impl Sim {
         if was_kept && !animal.life.is_kept() {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
         }
-        animal.velocity += harm.push * budges(animal);
+        let push = harm.push * budges(animal);
+        animal.velocity += push;
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),

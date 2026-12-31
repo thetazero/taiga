@@ -63,7 +63,7 @@ impl Screen {
     /// room for its name and a sign over them.
     fn top(&self, sim: &Sim, animal: &Animal, t: f32) -> Point {
         let (top, corners) = animals::outline(sim, animal, t);
-        let back = animal.previous_pos.lerp(animal.pos, t) + Vec3::Y * animal.size().1;
+        let back = animal.drawn_at(t) + Vec3::Y * animal.size().1;
         self.clear_of(top, back, &corners)
     }
 
@@ -100,14 +100,14 @@ fn hearts(animal: &Animal) -> Option<(u8, f32)> {
 
 /// Whether the eye can see an animal, whatever hides its sign.
 fn is_seen(sim: &Sim, eye: Point, animal: &Animal, t: f32) -> bool {
-    let pos = animal.previous_pos.lerp(animal.pos, t);
+    let pos = animal.drawn_at(t);
     pos.distance(eye) < SEEN && sim.is_clear(eye, pos + Vec3::Y * animal.size().1 * 0.8)
 }
 
 /// The middle of a sign, or lower if there's a ceiling over the animal. It's for those whose names aren't shown, as behind
 /// glass, or it could cover that.
 fn under_ceiling(sim: &Sim, animal: &Animal, at: Point, t: f32) -> Point {
-    let pos = animal.previous_pos.lerp(animal.pos, t);
+    let pos = animal.drawn_at(t);
     // Not from in the snow that it's in, which would be in the way like a ceiling.
     let from = pos.with_y((pos.y + animal.size().1 * 0.8).max(sim.world.on_snow(pos) + 2.0 * ROOM));
     let up = (at - from).y + SIGN.y;
@@ -155,7 +155,7 @@ pub fn names(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, String)> {
 pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for animal in &sim.animals.all {
-        let pos = animal.previous_pos.lerp(animal.pos, t);
+        let pos = animal.drawn_at(t);
         let (item, hearts) = (need(animal), hearts(animal));
         if item.is_none() && hearts.is_none() || pos.distance(screen.eye) >= SEEN || is_under(sim, animal) {
             continue;

@@ -293,7 +293,7 @@ mod tests {
             if flies {
                 sim.player.spectate();
             }
-            sim.player.previous_pos = sim.player.pos;
+            sim.player.hold_still();
             sim.player.pos += Vec3::X;
             sim.count_tick();
             sim.stats.total(Stat::Walked, None)

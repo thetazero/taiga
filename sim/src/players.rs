@@ -19,8 +19,8 @@ use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::stats::{Stats, Trek};
 use crate::{
-    Action, Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, TICK, Vitals,
-    Waypoint, vitals,
+    Action, Character, ChunkPos, Entity, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, TICK,
+    Vitals, Waypoint, vitals,
 };
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -83,7 +83,8 @@ pub struct Motion {
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
-        let Player { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold, .. } = *player;
+        let Entity { pos, velocity, on_ground, .. } = player.entity;
+        let Player { fell, crashed, rise, stood, came_down, crouched, hold, .. } = *player;
         Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold }
     }
 
@@ -618,7 +619,7 @@ impl Sim {
         if self.walks() {
             self.get_unstuck();
         }
-        self.player.previous_pos = self.player.pos;
+        self.player.hold_still();
     }
 
     /// Something may have been built where they are since they left, or a tree stands at the start. They duck if that's
@@ -680,7 +681,7 @@ impl Sim {
         self.steps.clear();
         self.arriving = false;
         self.player.velocity = Vec3::new(0.0, self.player.velocity.y.min(0.0), 0.0);
-        self.player.previous_pos = self.player.pos;
+        self.player.hold_still();
     }
 
     /// Let go of what the player pulls.

@@ -208,7 +208,7 @@ fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Option<Mouthful
         let to = dragon.hunts_at.or(dragon.drives_out.map(|l| l.middle().xz())).unwrap_or(home);
         let way = to - here;
         dragon.pos = (here + way.clamp_length_max(FLIES * step)).with_y(dragon.pos.y);
-        dragon.previous_pos = dragon.pos;
+        dragon.hold_still();
         if way.length() > THERE {
             continue;
         }

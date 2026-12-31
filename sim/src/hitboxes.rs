@@ -40,7 +40,7 @@ impl Sim {
     pub fn hitboxes(&self, t: f32) -> Vec<Hitbox> {
         let flying = self.animals.flocks.iter().flat_map(|flock| &flock.geese);
         let animals = self.animals.living().chain(flying).flat_map(|animal| {
-            let moved = animal.previous_pos.lerp(animal.pos, t) - animal.pos;
+            let moved = animal.drawn_at(t) - animal.pos;
             animal.bodies().map(move |body| Hitbox::of(body, moved))
         });
         let players = self.others().filter(|p| p.is_up).flat_map(|p| {

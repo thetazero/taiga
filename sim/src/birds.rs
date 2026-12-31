@@ -420,7 +420,7 @@ impl Animal {
 
     /// Go to sleep under the snow, whose top this is.
     pub(crate) fn dive(&mut self, top: Point) {
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.pos = top + Vec3::NEG_Y * (UNDER - GAP);
         (self.velocity, self.airborne, self.asleep) = (Vec3::ZERO, 0.0, true);
     }
@@ -480,10 +480,10 @@ impl Animal {
 
     /// Move through the air for a tick, with the velocity it wants.
     pub(crate) fn glide(&mut self, world: &World, wanted: Vec3) {
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.since_hit += TICK;
         self.airborne += TICK;
-        self.velocity += (wanted - self.velocity) * eases(5.0);
+        self.entity.velocity += (wanted - self.entity.velocity) * eases(5.0);
         let mut body = self.body();
         let mut was = body.cells();
         for axis in [1, 0, 2] {
@@ -725,7 +725,7 @@ impl Sim {
             BirdDoes::StaysUnderSnow => {
                 if under_snow {
                     // Without getting out of it.
-                    bird.previous_pos = bird.pos;
+                    bird.hold_still();
                     bird.since_hit += TICK;
                     bird.may_sit_idly(bird.pos);
                 }

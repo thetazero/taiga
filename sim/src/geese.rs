@@ -162,9 +162,9 @@ impl Flock {
         for i in 0..self.geese.len() {
             let place = self.place(i);
             let goose = &mut self.geese[i];
-            goose.previous_pos = goose.pos;
+            goose.hold_still();
             goose.velocity = velocity + ((place - goose.pos) * 0.8).clamp_length_max(5.0);
-            goose.pos += goose.velocity * TICK;
+            goose.entity.pos += goose.entity.velocity * TICK;
             goose.airborne += TICK;
             goose.since_hit += TICK;
             goose.turn_to(goose.velocity);
@@ -172,7 +172,7 @@ impl Flock {
     }
 
     pub(crate) fn hold_still(&mut self) {
-        self.geese.iter_mut().for_each(|g| g.previous_pos = g.pos);
+        self.geese.iter_mut().for_each(|g| g.hold_still());
     }
 }
 

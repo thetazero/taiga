@@ -60,7 +60,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             match who {
                 Puller::Player(id) => {
                     if let Some(who) = sim.someone(*id).filter(|p| !p.is_dead) {
-                        let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos) + Vec3::Y * HELD;
+                        let hand = who.player.drawn_at(t).near(pos) + Vec3::Y * HELD;
                         rope(&mut out, lit, place(tied), hand);
                     }
                 }

@@ -2,3 +2,6 @@
 //! blocks, and how it falls. It does for those what `taiga-chunks` does for places.
 
 pub mod body;
+mod entity;
+
+pub use entity::Entity;

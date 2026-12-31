@@ -201,7 +201,7 @@ impl Animal {
     /// Swim for a tick. Returns whether something was in its way sideways.
     pub(crate) fn swim(&mut self, world: &World, wanted: Vec3) -> bool {
         self.goes_on = Some(GoesOn::Swims(wanted));
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.since_hit += TICK;
         // Also after a leap, or a fall.
         self.airborne = 0.0;
@@ -212,7 +212,7 @@ impl Animal {
         let current = world.current(self.pos + to_middle);
         let strength = wanted.length().max(self.kind.cruises() * HOLDS);
         let through = (wanted - current).clamp_length_max(strength);
-        self.velocity += (current + through - self.velocity) * eases(4.0);
+        self.entity.velocity += (current + through - self.entity.velocity) * eases(4.0);
         self.walked += (self.velocity - current).length() * TICK;
         let mut blocked = false;
         let mut cells = body.cells();
@@ -245,12 +245,12 @@ impl Animal {
 
     /// Go on leaping, for a tick. Returns whether it got out of the water or back in.
     fn leap(&mut self, world: &World, time: f32) -> bool {
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.since_hit += TICK;
         let was_wet = world.is_wet(self.middle());
         if was_wet {
             let wanted = ahead(self.heading) * LEAP.0 + Vec3::Y * LEAP.1;
-            self.velocity += (wanted - self.velocity) * eases(12.0);
+            self.entity.velocity += (wanted - self.entity.velocity) * eases(12.0);
         } else {
             self.airborne += TICK;
             self.velocity.y -= GRAVITY * TICK;
@@ -296,7 +296,7 @@ impl Sim {
         let middle = fish.pos + Vec3::Y * fish.size().1 / 2.0;
         let Some(block) = world.at(middle.floor().as_ivec3()) else {
             // Where it isn't loaded yet, it waits.
-            fish.previous_pos = fish.pos;
+            fish.hold_still();
             return None;
         };
         if let Some(time) = fish.leap {
@@ -364,7 +364,8 @@ impl Sim {
         let water = self.world.water_around(middle, fish.size().1);
         let does = self.fish_does(fish, &water, wanted, (scared, hunts), prey);
         let world = &self.world;
-        let up_to = |y: f32, most: f32| Vec3::Y * (y - fish.pos.y).clamp(-most, most);
+        let from = fish.pos.y;
+        let up_to = |y: f32, most: f32| Vec3::Y * (y - from).clamp(-most, most);
         match does {
             FishDoes::TakesBait(wanted) => {
                 fish.swim(world, wanted);

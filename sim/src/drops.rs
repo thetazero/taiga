@@ -7,7 +7,7 @@ use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
 use crate::players::PlayerId;
 use crate::water::FULL;
-use crate::{Block, ON_CURSOR, Player, Point, Sim, TICK, World};
+use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, TICK, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -34,17 +34,12 @@ const MAX_SPEED: f32 = 40.0;
 /// Some of an item, lying in the world.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
+    pub entity: Entity,
     pub item: Item,
     /// How many, and how bad they've gone.
     pub batch: Batch,
     /// How often it has been used, if it's a tool or a torch. Tools are never several, and of torches, only one has.
     pub(crate) worn: u32,
-    /// The middle of its bottom.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    /// Which way it's turned, in radians.
-    pub yaw: f32,
     /// Which way its tip points, if it's a spear or an arrow that's flying, sinking or stuck in the ground.
     pub points: Option<Vec3>,
     /// Whether it was thrown or shot and hasn't hit anything yet.
@@ -52,12 +47,13 @@ pub struct Drop {
     /// By whom, until it's loaded from a save.
     #[serde(skip)]
     pub(crate) thrown_by: Option<PlayerId>,
-    pub(crate) velocity: Vec3,
     /// Seconds it has been lying where it's loaded. Less than 0 is until it can be picked up, if it was thrown.
     pub(crate) age: f32,
     /// Whether it came to rest this tick.
     landed: bool,
 }
+
+is_entity!(Drop);
 
 impl World {
     /// How much of a cell items lie on top of, from the bottom. They don't sink into snow, but they do fall
@@ -94,16 +90,13 @@ impl Drop {
         let bits = pos.raw().to_array().map(|c| c.to_bits() as i32);
         let yaw = hash01(0xD09 ^ bits[1] as u32, bits[0], bits[2]) * std::f32::consts::TAU;
         Self {
+            entity: Entity { yaw, ..Entity::at(pos) },
             item,
             batch,
             worn: 0,
-            pos,
-            previous_pos: pos,
-            yaw,
             points: None,
             flying: false,
             thrown_by: None,
-            velocity: Vec3::ZERO,
             age: 0.0,
             landed: false,
         }
@@ -126,7 +119,7 @@ impl Drop {
         } else if !sinks && world.has_water(cell) {
             let deep = world.has_water(cell + IVec3::Y);
             let up = if deep { RISES } else { (cell.y as f32 + world.fill(cell) - UNDER - self.pos.y) * 4.0 };
-            self.velocity += (world.current(self.pos) - self.velocity) * 0.1;
+            self.entity.velocity += (world.current(self.entity.pos) - self.entity.velocity) * 0.1;
             self.velocity = self.velocity.with_y(up.clamp(-RISES, RISES));
         } else {
             self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_SPEED);
@@ -193,10 +186,6 @@ impl Drop {
             && self.is_at_rest()
             && other.is_at_rest()
             && self.pos.distance(other.pos) < HEAP
-    }
-
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
     }
 
     pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {

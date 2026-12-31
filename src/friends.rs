@@ -119,7 +119,7 @@ impl Pose {
             return Self::in_bed(sleep.head, sleep.way);
         }
         let (player, hands) = (who.player, who.hands);
-        let speed = (player.pos - player.previous_pos).with_y(0.0).length() / TICK;
+        let speed = player.moved().with_y(0.0).length() / TICK;
         let stride = ((sim.time + f64::from(t * TICK)) % 1000.0) as f32 * STRIDES;
         let on_skis = who.inventory.wears(Item::Skis) && !player.seated && player.hold.is_none();
         // Nobody pushes off once they're fast.
@@ -156,7 +156,7 @@ impl Pose {
             arms[i] = mix(arms[i], GUARDS, up);
             inwards[i] = mix(inwards[i], GUARDS_INWARDS, up);
         }
-        let mut pos = player.previous_pos.lerp(player.pos, t).raw();
+        let mut pos = player.drawn_at(t).raw();
         let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
         if on_skis {
             // On the slope, and not from step to step, but hardly in the snow of a step.
@@ -181,7 +181,7 @@ impl Pose {
         }
         // It's the way that legs go, even when looking straight up. Those in a chair, on an animal or on a sled only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
-        let went = (player.pos - player.previous_pos).with_y(0.0);
+        let went = player.moved().with_y(0.0);
         let driven = sim.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
         let body = match (chair, mount) {
             (Some(back), _) => heading::yaw(-back.as_vec3()),
@@ -211,7 +211,7 @@ impl Pose {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
             (0..2).for_each(|i| busy[i] = busy[i].max(guards[i]));
-            let yet = (player.pos - player.previous_pos) * (1.0 - t);
+            let yet = player.moved() * (1.0 - t);
             pose.climb(hold, player.facing(t), yet, busy);
         }
         pose

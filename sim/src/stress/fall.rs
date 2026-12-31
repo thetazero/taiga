@@ -9,7 +9,7 @@ use crate::item::Item;
 use crate::player::GRAVITY;
 use crate::torus::off;
 use crate::vitals::CRUSHED;
-use crate::{Block, Point, Sim, Sound, TICK, World};
+use crate::{Block, Entity, Point, Sim, Sound, TICK, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 /// Ticks between looking at places where something changed.
@@ -66,21 +66,16 @@ pub struct Creak {
 /// A block that's coming down.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FallingBlock {
+    /// Where its lowest corner is, unlike with others.
+    pub entity: Entity,
     pub block: Block,
-    /// Its lowest corner.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    speed: f32,
     /// What it breaks into.
     pub(crate) gives: Vec<(Item, Batch)>,
 }
 
-impl FallingBlock {
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
-    }
+is_entity!(FallingBlock);
 
+impl FallingBlock {
     pub(crate) fn middle(&self) -> Point {
         self.pos + Vec3::splat(0.5)
     }
@@ -172,7 +167,7 @@ impl Sim {
             self.world.drop_snow(snow);
         }
         let pos = p.as_vec3();
-        self.falling_blocks.push(FallingBlock { block, pos: pos.into(), previous_pos: pos.into(), speed: 0.0, gives });
+        self.falling_blocks.push(FallingBlock { entity: Entity::at(pos), block, gives });
     }
 
     #[cfg(test)]
@@ -193,11 +188,11 @@ impl Sim {
         let world = &self.world;
         for falling in &mut self.falling_blocks {
             falling.hold_still();
-            falling.speed = (falling.speed + GRAVITY * TICK).min(MAX_SPEED);
-            falling.pos.y -= falling.speed * TICK;
-            let hurts = hurts(falling.block, falling.speed);
+            falling.velocity.y = (falling.velocity.y - GRAVITY * TICK).max(-MAX_SPEED);
+            falling.pos.y += falling.velocity.y * TICK;
+            let hurts = hurts(falling.block, -falling.velocity.y);
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
-            let animals = animals.filter(|(_, a)| falling.hits(&[a.body()], a.pos - a.previous_pos));
+            let animals = animals.filter(|(_, a)| falling.hits(&[a.body()], a.moved()));
             let players = players.iter().filter(|(_, bodies, moved)| falling.hits(bodies, *moved));
             let those = animals.map(|(i, _)| Victim::Animal(i)).chain(players.map(|(who, ..)| *who));
             hit.extend(those.map(|who| (who, hurts, falling.middle())));

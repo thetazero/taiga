@@ -23,7 +23,7 @@ use crate::stress::Load;
 use crate::teams::PLAYER_PULLS;
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
-use crate::{Block, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases};
+use crate::{Block, Entity, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases, is_entity};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -227,12 +227,7 @@ impl Loaded {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Sled {
-    /// The middle of its bottom.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    /// Which way its front is, like the player's.
-    pub yaw: f32,
+    pub entity: Entity,
     pub previous_yaw: f32,
     /// How far up its front points, in radians.
     pub pitch: f32,
@@ -252,8 +247,6 @@ pub struct Sled {
     pub rider: Option<PlayerId>,
     pub(crate) bears: f32,
     pub crates: [Option<Loaded>; CRATES],
-    pub(crate) falling: f32,
-    pub(crate) on_ground: bool,
     /// How far it still has to rise after a step up, to the eye.
     pub(crate) rise: f32,
     /// How far over that the snow holds it, which feet would sink into.
@@ -273,13 +266,13 @@ pub enum SledPart {
     Link(usize),
 }
 
+is_entity!(Sled);
+
 impl Sled {
     pub fn at(pos: impl Into<Point>, yaw: f32) -> Self {
         let pos = pos.into();
         Self {
-            pos,
-            previous_pos: pos,
-            yaw,
+            entity: Entity { yaw, ..Entity::at(pos) },
             previous_yaw: yaw,
             pitch: 0.0,
             previous_pitch: 0.0,
@@ -292,8 +285,6 @@ impl Sled {
             rider: None,
             bears: 0.0,
             crates: Default::default(),
-            falling: 0.0,
-            on_ground: false,
             rise: 0.0,
             lift: 0.0,
             aside: Vec3::ZERO,
@@ -427,7 +418,7 @@ impl Sled {
     pub fn drawn(&self, t: f32) -> (Point, f32) {
         let turned = angle(self.yaw - self.previous_yaw);
         let off = self.aside + Vec3::Y * (self.lift - self.rise);
-        (self.previous_pos.lerp(self.pos, t) + off, self.previous_yaw + turned * t)
+        (self.drawn_at(t) + off, self.previous_yaw + turned * t)
     }
 
     pub(crate) fn hold_still(&mut self) {
@@ -653,18 +644,18 @@ impl Sled {
         if let Some(surface) = floats {
             let up = (surface.y as f32 + world.fill(surface) - UNDER - self.pos.y) * 4.0;
             let deep = world.has_water(surface + IVec3::Y);
-            self.falling = if deep { -FLOATS } else { -up.clamp(-FLOATS, FLOATS) };
+            self.velocity.y = if deep { FLOATS } else { up.clamp(-FLOATS, FLOATS) };
         } else if world.reaches_water(self.waterline(), self.pos.y) {
-            self.falling = SINKS;
+            self.velocity.y = -SINKS;
         } else {
-            self.falling = (self.falling + GRAVITY * TICK).min(50.0);
+            self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-50.0);
         }
-        let wanted = -self.falling * TICK;
+        let wanted = self.velocity.y * TICK;
         let moved = self.body().free_distance(&world.chunks, 1, wanted);
         self.pos.y += moved;
         self.on_ground = floats.is_some() || moved != wanted;
         if moved != wanted {
-            self.falling = 0.0;
+            self.velocity.y = 0.0;
         }
     }
 
@@ -739,7 +730,7 @@ impl Sled {
             return 0.0;
         }
         let who = Puller::Player(who);
-        if let Some(felt) = self.be_pulled(world, who, player.pos, player.pos - player.previous_pos, weight) {
+        if let Some(felt) = self.be_pulled(world, who, player.pos, player.moved(), weight) {
             return felt;
         }
         // Who sits in something only passes by.
@@ -754,7 +745,7 @@ impl Sled {
             if self.kind.couples() && world.on_rails(self.pos).is_some_and(|spot| spot.along(way).0.dot(way) < ALONG) {
                 return 0.0;
             }
-            if !self.be_rolled(world, by, (player.pos - player.previous_pos) / TICK) {
+            if !self.be_rolled(world, by, player.moved() / TICK) {
                 self.go_and_turn(world, by, 0.0, false);
             }
             return self.felt(world, weight, by);
@@ -909,7 +900,7 @@ impl Sim {
         self.tend_links();
         let trains = self.trains();
         let weights = self.weights(&trains);
-        let falling: Vec<_> = self.sleds.iter().map(|sled| sled.falling).collect();
+        let falling: Vec<_> = self.sleds.iter().map(|sled| -sled.velocity.y).collect();
         for sled in &mut self.sleds {
             sled.hold_still();
             if self.world.at(sled.cell()).is_some() {
@@ -920,7 +911,7 @@ impl Sim {
         self.roll_trains(&trains, &wanted, &weights);
         let mut landed = Vec::new();
         for (sled, falling) in self.sleds.iter().zip(falling) {
-            let fell = if sled.falling == 0.0 { falling.max(0.0).powi(2) / (2.0 * GRAVITY) } else { 0.0 };
+            let fell = if sled.velocity.y == 0.0 { falling.max(0.0).powi(2) / (2.0 * GRAVITY) } else { 0.0 };
             landed.extend(sled.rider.map(|id| (id, fell)));
         }
         for (id, fell) in landed {
@@ -954,7 +945,7 @@ impl Sim {
                     sled.lose_rope(who);
                     continue;
                 };
-                let felt = sled.be_pulled(&self.world, who, a.pos, a.pos - a.previous_pos, *weight);
+                let felt = sled.be_pulled(&self.world, who, a.pos, a.moved(), *weight);
                 a.pull = felt.map(|felt| felt * a.strength() / strengths[i]);
             }
             self.take_along(&trains, i, from);
@@ -1350,12 +1341,11 @@ mod tests {
                 (0..3).for_each(|y| world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
         }
-        let at = |yaw| Sled {
-            kind: SledKind::BigSled,
-            seat: true,
-            rider: Some(PlayerId(1)),
-            on_ground: true,
-            ..Sled::at(p.as_vec3() + Vec3::new(0.5, GAP, 0.5), yaw)
+        let at = |yaw| {
+            let sled = Sled::at(p.as_vec3() + Vec3::new(0.5, GAP, 0.5), yaw);
+            let mut sled = Sled { kind: SledKind::BigSled, seat: true, rider: Some(PlayerId(1)), ..sled };
+            sled.on_ground = true;
+            sled
         };
         assert!(at(0.0).has_room_for_driver(&world) && !at(1.57).has_room_for_driver(&world), "it's in the wall");
         for (by, turn) in [(Vec3::NEG_Z * 0.1, 0.0), (Vec3::ZERO, 0.1)] {

@@ -892,7 +892,7 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
 /// Where an animal's feet are drawn, and whether it's a goose that floats there, `t` (0 to 1) of the way from the last tick to
 /// this one.
 fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
-    let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();
+    let mut pos = animal.drawn_at(t).raw();
     // Snow would hide it, and it's light enough to stay on top.
     let stays_on_top =
         matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Beaver) || animal.kind.flies();
@@ -1023,7 +1023,7 @@ fn strap_around(animal: &Animal) -> (f32, f32, f32) {
 
 /// Where a sled is tied to an animal that pulls it, on its left and its right.
 pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
-    let mut pos = deer.previous_pos.lerp(deer.pos, t).raw();
+    let mut pos = deer.drawn_at(t).raw();
     if deer.asleep {
         pos.y = sim.world.on_snow(pos.into()) - lies(deer.kind) / 16.0;
     }
@@ -1403,7 +1403,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let start = out.len();
     let flying = is_flying(animal);
     let on_trunk = animal.is_on_trunk() && !animal.is_dead();
-    let lit_at = lit_at(animal, animal.previous_pos.lerp(animal.pos, t).raw());
+    let lit_at = lit_at(animal, animal.drawn_at(t).raw());
     let (mut pos, floats) = stands_at(sim, animal, t);
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     // It tips over faster and faster.

@@ -273,7 +273,7 @@ impl Seen {
     fn show(&mut self, step: f32, between: f32) {
         self.put_back();
         if self.sim.walks() {
-            let moved = self.sim.player.pos - self.sim.player.previous_pos;
+            let moved = self.sim.player.moved();
             let by = moved * (step - between);
             let player = &mut self.sim.player;
             self.real = Some((player.pos, player.previous_pos));
@@ -835,7 +835,7 @@ mod tests {
             let sim = &mut test.server.sim;
             let at = to.floor().as_ivec3();
             sim.player.pos = sim.world.prepare(at.x, at.z);
-            sim.player.previous_pos = sim.player.pos;
+            sim.player.hold_still();
         };
         let is_all_there = |sim: &Sim| sim.world.is_settled() && sim.world.chunks.has_far();
         play(&mut test, "the first view", 1.0, is_all_there);
@@ -1026,7 +1026,7 @@ mod tests {
         boat.sections[1].room[0] = Some(Fitting::Seat);
         let seat = boat.place(boat.room_at(1, 0)) + Vec3::Y * 0.3;
         sim.player.pos = boat.place(Vec3::new(2.0, 0.0, 0.0));
-        sim.player.previous_pos = sim.player.pos;
+        sim.player.hold_still();
         sim.boats.push(boat);
         sim.player.look_at(seat);
         let mut test = Test::new(sim);
@@ -1520,7 +1520,7 @@ mod tests {
                 let after = self.to_server.back().map_or(0.0, |r| r.0);
                 self.to_server.push_back((self.arrives(now, after), heard));
             }
-            let at = |player: &Player| player.previous_pos.lerp(player.pos, self.client.between());
+            let at = |player: &Player| player.drawn_at(self.client.between());
             self.drawn.push(at(&self.client.player));
             self.others.push(self.client.others().map(|other| at(&other.player)).collect());
         }
@@ -1678,7 +1678,7 @@ mod tests {
             let sim = &mut self.server.sim;
             sim.as_player(PlayerId(id.into()), |sim| {
                 sim.player.pos = sim.world.prepare(pos.x.floor() as i32, pos.z.floor() as i32) + Vec3::Y * 0.01;
-                sim.player.previous_pos = sim.player.pos;
+                sim.player.hold_still();
             });
         }
     }
@@ -1794,7 +1794,7 @@ mod tests {
             assert!(client.drops.len() <= 1 && client.inventory.count(Item::Spear) == 0, "there's only one");
             if let Some(drop) = client.drops.iter().find(|drop| drop.flying) {
                 flew = flew.or(Some(party.now - from));
-                at.push(drop.previous_pos.lerp(drop.pos, client.between()));
+                at.push(drop.drawn_at(client.between()));
             }
         }
         let heard = |sound: crate::Sound| party.all[1].heard.iter().filter(|s| **s == sound).count();

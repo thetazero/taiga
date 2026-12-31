@@ -216,6 +216,7 @@ pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
 // How everything that moves bumps into blocks.
 pub(crate) use taiga_entities::body;
+pub use taiga_entities::{Entity, is_entity};
 
 // What things are, with no world around them.
 #[cfg(debug_assertions)]
@@ -830,18 +831,18 @@ impl Sim {
         (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
         self.player.previous_rise = self.player.rise;
         self.hands.hold_still();
-        self.line.iter_mut().for_each(Line::hold_still);
+        self.line.iter_mut().for_each(|line| line.hold_still());
     }
 
     /// For drawing while time stands still.
     pub fn hold_still(&mut self) {
         self.each(Self::lie_still);
         self.animals.hold_still();
-        self.bolts.iter_mut().for_each(dragons::Bolt::hold_still);
+        self.bolts.iter_mut().for_each(|bolt| bolt.hold_still());
         self.sleds.iter_mut().for_each(Sled::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
-        self.drops.iter_mut().for_each(Drop::hold_still);
-        self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
+        self.drops.iter_mut().for_each(|drop| drop.hold_still());
+        self.falling_blocks.iter_mut().for_each(|falling| falling.hold_still());
         self.moved.hold_still();
         self.shafts.iter_mut().for_each(turning::Shaft::hold_still);
     }

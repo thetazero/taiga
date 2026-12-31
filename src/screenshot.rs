@@ -1126,7 +1126,7 @@ pub fn take(options: &mut Options) {
         if let Some(up) = options.animals_up {
             // Not all with their wings at the same height.
             (animal.pos.y, animal.airborne) = (animal.pos.y + up, 1.0 + x.abs());
-            animal.previous_pos = animal.pos;
+            animal.hold_still();
         }
         if kind == Kind::Bat && options.animals_up.is_none() {
             animal.hang_up(&sim.world);
@@ -1170,7 +1170,7 @@ pub fn take(options: &mut Options) {
                     Grip::Eaten => animal.at_mouth(&sim.world, &deer),
                     _ => animal.in_claws(&deer),
                 };
-                deer.previous_pos = deer.pos;
+                deer.hold_still();
                 animal.kill = Some(Kill::seen(grip));
                 sim.animals.all.push(deer);
             }
@@ -1338,7 +1338,7 @@ pub fn take(options: &mut Options) {
     if let Some(up) = options.up {
         let (x, z) = (sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
         sim.player.pos.y = sim.world.land.ground(x, z) as f32 + 1.0 + up;
-        sim.player.previous_pos = sim.player.pos;
+        sim.player.hold_still();
     }
     if let Some(eye) = options.eye {
         // From in there, all that's solid would be see-through, down to the sky under the world.
@@ -1346,7 +1346,7 @@ pub fn take(options: &mut Options) {
         let within = within.filter(|_| !sim.world.is_in_loose_snow(eye.into()));
         assert!(within.is_none(), "--eye {eye} is inside a block: {within:?}");
         sim.player.pos = (eye - glam::Vec3::Y * EYE_HEIGHT).into();
-        sim.player.previous_pos = sim.player.pos;
+        sim.player.hold_still();
     }
     if options.unnoticed {
         sim.rules.cheats = true;

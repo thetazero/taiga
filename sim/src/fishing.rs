@@ -7,7 +7,7 @@ use crate::heading;
 use crate::players::PlayerId;
 use crate::species::Food;
 use crate::stats::Stat;
-use crate::{CHEST_FROM, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, World};
+use crate::{CHEST_FROM, Entity, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -46,11 +46,8 @@ const HOOKED: f32 = 0.2;
 /// The line of a rod that's been cast, with a float on it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
-    /// Where the float is.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    velocity: Vec3,
+    /// The float.
+    pub entity: Entity,
     /// The bait, or the fish that was caught.
     pub on: Option<(Item, Batch)>,
     pub caught: bool,
@@ -83,11 +80,9 @@ impl Sound {
     }
 }
 
-impl Line {
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
-    }
+is_entity!(Line);
 
+impl Line {
     /// Where the bait is, if it's in water.
     fn bait(&self, world: &World) -> Option<(Item, Point)> {
         let (item, _) = self.on.filter(|_| self.floats && self.pulled.is_none())?;
@@ -105,7 +100,7 @@ impl Line {
         let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
         let to = at - middle;
         // A current may carry the bait along.
-        let drift = (self.pos - self.previous_pos).with_y(0.0) / TICK;
+        let drift = self.moved().with_y(0.0) / TICK;
         if fish.bites.is_some() {
             return Some(to * 3.0 + drift);
         }
@@ -306,9 +301,7 @@ impl Sim {
         let on = self.inventory.take_one_bait(self.inventory.selected());
         let (eye, look) = (self.player.eye(1.0), self.player.look_direction());
         self.line = Some(Line {
-            pos: eye,
-            previous_pos: eye,
-            velocity: look * SPEED + Vec3::Y * LOB * look.with_y(0.0).length(),
+            entity: Entity { velocity: look * SPEED + Vec3::Y * LOB * look.with_y(0.0).length(), ..Entity::at(eye) },
             on,
             caught: false,
             floats: false,
@@ -380,7 +373,8 @@ impl Sim {
             if line.caught {
                 let catch = self.animals.all.iter_mut().filter(|a| a.bites == Some(self.id) && a.is_dead());
                 for fish in catch {
-                    (fish.previous_pos, fish.velocity) = (fish.pos, Vec3::ZERO);
+                    fish.hold_still();
+                    fish.velocity = Vec3::ZERO;
                     fish.pos = line.pos + Vec3::NEG_Y * (HOOKED + fish.size().1);
                 }
             }
@@ -492,8 +486,7 @@ mod tests {
             world.set_soaked(p, Block::Slab, Some(fill));
             let pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.5, 0.5));
             let (on, bitten, pulled) = (None, None, None);
-            let mut line =
-                Line { pos, previous_pos: pos, velocity: Vec3::ZERO, on, caught: false, floats: false, bitten, pulled };
+            let mut line = Line { entity: Entity::at(pos), on, caught: false, floats: false, bitten, pulled };
             let plops = (0..200).filter(|_| line.step(&world, pos)).count();
             assert_eq!((plops, line.floats), (usize::from(floats), floats));
             let up = line.pos.y - p.y as f32;

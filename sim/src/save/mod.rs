@@ -781,7 +781,7 @@ impl Sim {
                 let p = animal.pos.floor().as_ivec3();
                 let top = self.world.land.rough_ground(p.x, p.z) + 1;
                 animal.pos.y = animal.pos.y.max(top as f32);
-                animal.previous_pos = animal.pos;
+                animal.hold_still();
             }
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             // In older saves, they were still in one.

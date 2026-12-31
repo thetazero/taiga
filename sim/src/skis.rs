@@ -395,7 +395,9 @@ mod tests {
             }
         }
         let feet = Vec3::new(0.5, high(12) as f32 + 1.0, 12.5);
-        (world, Player { skis: true, on_ground: true, ..Player::at(feet) })
+        let mut player = Player { skis: true, ..Player::at(feet) };
+        player.on_ground = true;
+        (world, player)
     }
 
     #[test]
@@ -424,7 +426,8 @@ mod tests {
         }
         let start = Player::at(Vec3::new(0.5, made::GROUND as f32 + 1.0, 12.5));
         let gets = |world: &World, start: &Player, skis: bool, load: f32| {
-            let mut player = Player { skis, load: load * CARRIES, on_ground: true, ..start.clone() };
+            let mut player = Player { skis, load: load * CARRIES, ..start.clone() };
+            player.on_ground = true;
             (0..150).for_each(|_| player.tick(world, &Input { walk: Vec2::Y, ..Input::default() }));
             ((start.pos - player.pos).z, player.pos.y)
         };

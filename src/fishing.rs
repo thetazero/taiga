@@ -51,7 +51,7 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
 pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -> Vec<Vertex> {
     const PIECES: u32 = 10;
     let mut out = Vec::new();
-    let mut pos = line.previous_pos.lerp(line.pos, t).near(from);
+    let mut pos = line.drawn_at(t).near(from);
     let lit = Lit::at(sim, lights, pos.floor().as_ivec3(), pos + Vec3::Y * 0.3);
     // Nothing weighs it down once the bait is gone, so it lies flat.
     let turn = if line.on.is_none() && !line.caught { Quat::from_rotation_z(1.45) } else { Quat::IDENTITY };

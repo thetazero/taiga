@@ -117,7 +117,7 @@ impl Player {
         let (at, picks) = at.map_or_else(|| (face(), true), |at| (Some(at), false));
         self.hold = Hold::next(self.hold, at, picks);
         if let Some(hold) = self.hold.as_mut().filter(|hold| hold.picks) {
-            hold.climbed += further(self.pos - self.previous_pos);
+            hold.climbed += further(self.entity.moved());
         }
     }
 }

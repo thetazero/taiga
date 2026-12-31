@@ -155,10 +155,11 @@ impl Sim {
                 let temperature = temperature(&mut stored.room, p, None, world, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
+            let at = sled.pos;
             for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
                 let outdoors = temperature(&mut chest.room, p, None, world, &fires, &weather);
                 chest.items.spoil(outdoors, dt);
-                spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, sled.pos)));
+                spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, at)));
             }
         }
         for boat in &mut self.boats {

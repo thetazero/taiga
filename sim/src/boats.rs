@@ -11,7 +11,7 @@ use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
 use crate::water::FULL;
-use crate::{Block, Input, Material, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases};
+use crate::{Block, Entity, Input, Material, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases, is_entity};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -178,12 +178,7 @@ pub enum Dragged {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Boat {
-    /// The middle of its bottom.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    /// Which way its bow is, like the player's.
-    pub yaw: f32,
+    pub entity: Entity,
     pub previous_yaw: f32,
     /// From bow to stern.
     pub sections: Vec<Section>,
@@ -206,20 +201,18 @@ pub struct Boat {
     /// How fast the current carries it, and turns it.
     pub(crate) drift: Vec3,
     pub(crate) drift_spin: f32,
-    pub(crate) falling: f32,
-    pub(crate) on_ground: bool,
     pub(crate) afloat: bool,
     /// The players in it, sitting or standing: where, and how heavy with what they carry.
     pub(crate) bears_players: Vec<(Vec3, f32)>,
 }
 
+is_entity!(Boat);
+
 impl Boat {
     pub fn at(pos: impl Into<Point>, yaw: f32) -> Self {
         let pos = pos.into();
         Self {
-            pos,
-            previous_pos: pos,
-            yaw,
+            entity: Entity { yaw, ..Entity::at(pos) },
             previous_yaw: yaw,
             sections: Vec::new(),
             dragged: None,
@@ -233,8 +226,6 @@ impl Boat {
             spin: 0.0,
             drift: Vec3::ZERO,
             drift_spin: 0.0,
-            falling: 0.0,
-            on_ground: false,
             afloat: false,
             bears_players: Vec::new(),
         }
@@ -285,7 +276,7 @@ impl Boat {
     /// Where it's drawn, and its yaw, `t` (0 to 1) of the way from the last tick to this one.
     pub fn drawn(&self, t: f32) -> (Point, f32) {
         let turned = angle(self.yaw - self.previous_yaw);
-        (self.previous_pos.lerp(self.pos, t) + Vec3::Y * self.lift, self.previous_yaw + turned * t)
+        (self.drawn_at(t) + Vec3::Y * self.lift, self.previous_yaw + turned * t)
     }
 
     /// Where a point on it is in the world.
@@ -522,22 +513,22 @@ impl Boat {
         self.afloat = surface.is_some_and(|(top, enough)| enough && self.water < 1.0 && self.pos.y < top + above);
         let wanted = match surface {
             Some((top, _)) if self.pos.y < top => {
-                self.falling = 0.0;
+                self.velocity.y = 0.0;
                 let draft = DEPTH * self.burden().clamp(SHALLOWEST / DEPTH, DEEPEST);
                 let sits = draft + (DEPTH - draft).max(0.0) * 0.8 * self.water;
                 let up = if self.water >= 1.0 { -SINKS } else { (top - sits - self.pos.y) * 3.0 };
                 up.clamp(-RISES, RISES) * TICK
             }
             _ => {
-                self.falling = (self.falling + GRAVITY * TICK).min(50.0);
-                -self.falling * TICK
+                self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-50.0);
+                self.velocity.y * TICK
             }
         };
         let moved = self.free_distance(world, 1, wanted);
         self.pos.y += moved;
         self.on_ground = moved != wanted && wanted < 0.0;
         if self.on_ground {
-            self.falling = 0.0;
+            self.velocity.y = 0.0;
         }
     }
 
@@ -614,7 +605,7 @@ impl Boat {
         self.lift += (self.covered(world).min(2.0) - self.lift) * ease;
         // It's stuck.
         if !self.in_ice(world).is_empty() {
-            (self.speed, self.spin, self.falling, self.afloat) = (0.0, 0.0, 0.0, false);
+            (self.speed, self.spin, self.velocity.y, self.afloat) = (0.0, 0.0, 0.0, false);
             (self.drift, self.drift_spin) = (Vec3::ZERO, 0.0);
             self.lean += -self.lean * ease;
             return (false, false);
@@ -738,7 +729,7 @@ impl Boat {
         let touches = local.x.abs() < self.sections[section].width as f32 / 2.0 + 0.3
             && local.z.abs() < self.len() as f32 / 2.0 + 0.3
             && to.y.abs() < 1.2;
-        let step = (player.pos - player.previous_pos).with_y(0.0);
+        let step = player.moved().with_y(0.0);
         // Who jumps wants to get in.
         let pushes = !player.seated && !player.aboard && !jumps && (player.on_ground || player.in_water(world));
         if touches && pushes && step.dot(across) < 0.0 {
@@ -919,7 +910,8 @@ impl Boat {
             return false;
         }
         let at = if at_bow { 0 } else { self.len() };
-        self.pos += (pos - self.pos) / (self.len() + 1) as f32;
+        let by = (pos - self.pos) / (self.len() + 1) as f32;
+        self.pos += by;
         self.sections.insert(at, Section::default());
         if at_bow {
             self.rowers.iter_mut().for_each(|(_, (s, _))| *s += 1);
@@ -1111,7 +1103,8 @@ impl Sim {
         let to = boat.pos + Vec3::Y * boat.lift + Quat::from_rotation_y(-boat.yaw) * stood;
         let (by, turned) = (to - self.player.pos, angle(boat.yaw - boat.previous_yaw));
         for axis in [1, 0, 2] {
-            self.player.pos.go(axis, self.player.free_distance(&self.world, axis, by[axis]));
+            let free = self.player.free_distance(&self.world, axis, by[axis]);
+            self.player.pos.go(axis, free);
         }
         self.player.turn_along(turned);
     }
@@ -1638,8 +1631,8 @@ mod tests {
             }
         }
         let top = p.y as f32 - 1.0 + sim.world.fill(p - IVec3::Y);
-        let pos = Vec3::new(0.5, top - 0.3, 0.5).into();
-        let mut boat = Boat { pos, bears_players: loads.to_vec(), ..built(widths, Hull::Wood) };
+        let pos = Vec3::new(0.5, top - 0.3, 0.5);
+        let mut boat = Boat { entity: Entity::at(pos), bears_players: loads.to_vec(), ..built(widths, Hull::Wood) };
         let mut lowest = f32::MAX;
         for _ in 0..30 * TICK_RATE as u32 {
             boat.tick(&sim.world, &Input::default());
@@ -1689,8 +1682,9 @@ mod tests {
             sim.world.set(p + IVec3::new(x, 0, z), Block::Water);
             sim.world.set_fill(p + IVec3::new(x, 0, z), Some(5));
         }
-        let pos = (p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)).into();
-        let mut boat = Boat { pos, bears_players: vec![(Vec3::ZERO, 200.0)], ..built(&[1; 3], Hull::Wood) };
+        let pos = p.as_vec3() + Vec3::new(0.5, 0.1, 0.5);
+        let mut boat =
+            Boat { entity: Entity::at(pos), bears_players: vec![(Vec3::ZERO, 200.0)], ..built(&[1; 3], Hull::Wood) };
         (0..20 * TICK_RATE as u32).for_each(|_| _ = boat.tick(&sim.world, &Input::default()));
         assert!(boat.burden() > 1.0 && boat.on_ground);
         assert_eq!(boat.water, 0.0);
@@ -1704,7 +1698,7 @@ mod tests {
             for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
                 sim.world.set_soaked(p + IVec3::new(x, 0, z), block, Some(fill));
             }
-            let boat = Boat { pos: (p.as_vec3() + Vec3::new(0.5, up, 0.5)).into(), ..built(&[1; 3], Hull::Wood) };
+            let boat = Boat { entity: Entity::at(p.as_vec3() + Vec3::new(0.5, up, 0.5)), ..built(&[1; 3], Hull::Wood) };
             boat.surface(&sim.world)
         };
         assert_eq!(over(Block::Slab, 14, 0.8), Some((p.y as f32 + 0.875, true)));
@@ -1713,7 +1707,8 @@ mod tests {
         // Nor is it stuck in the ice around them if it lies on that.
         over(Block::Slab, 14, 0.8);
         sim.world.freeze(p, Block::Ice);
-        let at = |up: f32| Boat { pos: (p.as_vec3() + Vec3::new(0.5, up, 0.5)).into(), ..built(&[1], Hull::Wood) };
+        let at =
+            |up: f32| Boat { entity: Entity::at(p.as_vec3() + Vec3::new(0.5, up, 0.5)), ..built(&[1], Hull::Wood) };
         assert!(at(0.875).in_ice(&sim.world).is_empty() && !at(0.4).in_ice(&sim.world).is_empty());
     }
 
@@ -1726,7 +1721,8 @@ mod tests {
             sim.world.set(p, Block::Water);
             sim.world.set(p, block);
             sim.world.freeze(p, ice);
-            let mut boat = Boat { pos: (p.as_vec3() + Vec3::new(3.0, 0.3, 0.5)).into(), ..built(&[1], Hull::Hide) };
+            let mut boat =
+                Boat { entity: Entity::at(p.as_vec3() + Vec3::new(3.0, 0.3, 0.5)), ..built(&[1], Hull::Hide) };
             (0..120).any(|_| {
                 boat.drift = Vec3::NEG_X * 3.0;
                 boat.advance(&sim.world)

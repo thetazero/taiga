@@ -343,7 +343,7 @@ mod tests {
 
     fn look_at(sim: &mut Sim, p: IVec3, slot: usize) {
         sim.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 1.8));
-        sim.player.previous_pos = sim.player.pos;
+        sim.player.hold_still();
         let way = (Point::from(p.as_vec3() + sim.world.at(p).unwrap().spot(slot)) - sim.player.eye(1.0)).normalize();
         (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
         let ahead = sim.player.look_direction();

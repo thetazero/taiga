@@ -251,7 +251,7 @@ impl Guest {
                 let to = sim.player.pos + Vec3::X * 7.0 / 4.0;
                 let y = sim.world.prepare(to.x.floor() as i32, to.z.floor() as i32).y;
                 sim.player.pos = to.with_y(y + 0.01);
-                sim.player.previous_pos = sim.player.pos;
+                sim.player.hold_still();
             });
             self.play(0.25);
         }

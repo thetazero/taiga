@@ -1058,7 +1058,8 @@ impl Animal {
     /// Go on with the way it's on: how it moves.
     pub(crate) fn walk(&mut self, world: &World, speed: f32) -> Vec3 {
         let deep = self.floats_deep();
-        let on = self.route.as_mut().and_then(|r| r.go_on(world, self.pos, deep));
+        let pos = self.pos;
+        let on = self.route.as_mut().and_then(|r| r.go_on(world, pos, deep));
         let Some((next, way)) = on else { return Vec3::ZERO };
         let is_over = (center(next) - self.pos).with_y(0.0).length() <= ARRIVES;
         // Ways are on the ground. In snow that's deep, it floats over that, and only goes down to what it wants there, or
@@ -1609,7 +1610,8 @@ mod tests {
         let (mut sim, middle) = bare();
         wall(&mut sim, middle + IVec3::X, -10..=10, 4, Block::Stone);
         let mut deer = Animal::at(Kind::Deer, center(middle));
-        deer.pos += Vec3::X * (0.5 - deer.size().0 / 2.0 - GAP);
+        let by = 0.5 - deer.size().0 / 2.0 - GAP;
+        deer.pos += Vec3::X * by;
         let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
         assert!(way.z.abs() > 5.9, "{way}");
     }

@@ -363,7 +363,7 @@ mod tests {
         }
         let deer = &mut sim.animals.all[0];
         deer.pos = deer.pos + Vec3::NEG_Y;
-        deer.previous_pos = deer.pos;
+        deer.hold_still();
         let is_dry = |sim: &Sim| {
             let pos = sim.animals.all[0].pos;
             !sim.world.reaches_water(pos.floor().as_ivec3(), pos.y)

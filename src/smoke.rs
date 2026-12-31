@@ -151,7 +151,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
         let cell = from.floor().as_ivec3();
         if eye.distance(from) < SEEN {
             // It's left behind as the train goes on.
-            let velocity = (sled.pos - sled.previous_pos) / TICK;
+            let velocity = sled.moved() / TICK;
             let from = from.near(eye.raw());
             let mut path = path(sim, cell);
             let off = from - path[0];

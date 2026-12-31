@@ -327,7 +327,7 @@ impl Parts<'_> {
 
 pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, dragon: &Animal, t: f32) {
     let start = out.len();
-    let mut pos = dragon.previous_pos.lerp(dragon.pos, t).raw();
+    let mut pos = dragon.drawn_at(t).raw();
     let size = dragon.life.size(dragon.kind);
     let time = ((sim.time + f64::from(TICK * t)) % 10_000.0) as f32;
     let pose = Pose::of(dragon, t, time);
@@ -364,7 +364,7 @@ pub fn bolts(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
             spiders::paint_web(&mut out, sim, lights, bolt, t);
             continue;
         }
-        let pos = bolt.previous_pos.lerp(bolt.pos, t).raw();
+        let pos = bolt.drawn_at(t).raw();
         let lit = Lit { shade: 1.0, level: lights.at(pos) };
         let spins = ((sim.time + f64::from(TICK * t)) % 1000.0) as f32 * 9.0;
         let way = Quat::from_rotation_arc(Vec3::NEG_Z, bolt.velocity.normalize_or(Vec3::NEG_Z));
