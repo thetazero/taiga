@@ -20,7 +20,7 @@ use crate::players::Crowd;
 use crate::regions::caves::is_dusk;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food, KINDS};
-use crate::regions::real::{Head, REAL, eats_most, goes_in_herds, grows_as, number};
+use crate::regions::real::{Head, REAL, goes_in_herds, grows_as, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers, Squares};
 use crate::store::Shelf;
@@ -354,13 +354,13 @@ impl Populations {
         let Some(regions) = &self.regions else { return 1.0 };
         // What lives in caves finds nothing outside of them.
         let nowhere = if kind.lives_in_caves() { 0.0 } else { 1.0 };
-        eats_most(kind).and_then(|food| regions.left_at(at, food)).unwrap_or(nowhere)
+        kind.unseen().and_then(|food| regions.left_at(at, food)).unwrap_or(nowhere)
     }
 
     /// A real animal eats up to so many kcal of what its kind eats that isn't really there. Returns how much it got. What's
     /// gone is what it gets from that.
     pub(crate) fn take_food(&mut self, kind: Kind, at: Flat, kcal: f32) -> f32 {
-        let (Some(regions), Some(food)) = (&mut self.regions, eats_most(kind)) else { return kcal };
+        let (Some(regions), Some(food)) = (&mut self.regions, kind.unseen()) else { return kcal };
         let uses = kind.species().efficiency;
         regions.eaten_at(at, food, kcal * uses) / uses
     }
@@ -772,7 +772,12 @@ impl Sim {
             let all: Vec<_> = in_caves.iter().map(|a| (a.kind, a.pos.xz())).collect();
             in_caves.into_iter().zip(regions.leave_caves(&all)).for_each(|(animal, to)| animal.bound = to);
         }
+        let with_chicks = self.animals.with_chicks();
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a) && !a.kind.lives_in_caves()) {
+            if animal.is_chick() || with_chicks.contains(&animal.life.id) {
+                animal.bound = None;
+                continue;
+            }
             let at = animal.pos.xz();
             let stays = stays_in(animal.kind, self.time, weather.outdoors(at.with_y(WATER_LEVEL as f32)));
             animal.bound = match animal.bound {
@@ -927,9 +932,9 @@ impl Sim {
                 roomless.push(head);
             } else if walks && std::mem::replace(&mut has_walker, true) {
                 later.push(head);
-            } else if let Some((animal, young)) = self.turn_up(&head) {
-                self.animals.all.push(animal);
-                self.animals.all.extend(young);
+            } else if let Some((family, left)) = self.turn_up(&head) {
+                self.animals.all.extend(family);
+                roomless.extend(left);
             } else {
                 roomless.push(head);
             }
@@ -941,21 +946,37 @@ impl Sim {
     }
 
     /// One that just became real, somewhere in its chunk, if there's room and no player would see it appear.
-    /// Its young turns up with it.
-    fn turn_up(&mut self, head: &Head) -> Option<(Animal, Option<Animal>)> {
+    /// Its young turns up after it. A chick only does if there's a place for its nest, and stays a number otherwise, which is
+    /// returned too.
+    fn turn_up(&mut self, head: &Head) -> Option<(Vec<Animal>, Option<Head>)> {
+        let has_chick = head.young.is_some_and(|young| head.kind.is_chick(&young.life));
+        if has_chick && !self.knows_nest_sites(head.kind, head.at) {
+            return None;
+        }
         let (mut animal, at) = self.place_for(head)?;
         if animal.is_young() && animal.life.mother == 0 {
             let Animals { all, ecology, .. } = &mut self.animals;
             animal.life.mother = ecology.takes_to(all.iter_mut(), animal.kind, animal.pos.xz());
         }
-        let young = head.young.map(|young| self.place_beside(&mut animal, at, young));
-        Some((animal, young))
+        // Nests are looked for where all of the land around is known to be there.
+        let near = if has_chick { head.at } else { at };
+        let young = head.young.and_then(|young| self.place_beside(&mut animal, near, young));
+        let left = head.young.filter(|_| young.is_none());
+        let left = left.map(|young| Head::number(head.kind, at, head.herd, young.makes(head.kind)));
+        Some((std::iter::once(animal).chain(young).collect(), left))
     }
 
-    /// The young of one that just turned up around a place. Birds may be up in a tree, where chicks can't get.
-    fn place_beside(&mut self, mother: &mut Animal, at: Flat, mut body: Body) -> Animal {
+    /// The young of one that just turned up around a place. Chicks are in their nest, if there's a place for one. Birds may be
+    /// up in a tree, where those that just left it can't get.
+    fn place_beside(&mut self, mother: &mut Animal, at: Flat, mut body: Body) -> Option<Animal> {
         body.life.mother = self.animals.ecology.name(&mut mother.life);
-        let new = newcomer(mother.kind, &body, at);
+        let mut new = newcomer(mother.kind, &body, at);
+        if new.is_chick() {
+            let nest = self.nest_for_chick(new.kind, body.life.mother, at)?;
+            new.settle_in(nest);
+            new.herd = mother.herd;
+            return Some(new);
+        }
         // Those that sleep in burrows have one each.
         let is_apart = mother.kind.nests().is_some() || mother.home.is_some() && !new.shares_den();
         let found = if is_apart { self.give_place(&new, at) } else { None };
@@ -966,7 +987,7 @@ impl Sim {
         });
         (young.food, young.health, young.life, young.hibernating) = (new.food, new.health, new.life, new.hibernating);
         young.herd = mother.herd;
-        young
+        Some(young)
     }
 
     /// A place for it, and about where that is on the ground.
@@ -1014,7 +1035,7 @@ impl Sim {
         let cell = |f: &[i16; 3]| IVec3::new(pos.x * SIZE, 0, pos.z * SIZE) + IVec3::from(f.map(i32::from));
         let mut floors: Vec<_> = its.flat_map(|hole| &hole.floors).map(cell).collect();
         let grown = |p: &IVec3| bears_fungus(self.world.seed(), *p);
-        if head.kind.eats(crate::species::Food::Fungi) && floors.iter().any(grown) {
+        if head.kind.finds(Food::Fungi) && floors.iter().any(grown) {
             floors.retain(grown);
         }
         for _ in 0..SPOTS {
@@ -1038,7 +1059,7 @@ mod tests {
     use crate::regions::GOOD_LAND;
     use crate::young::Life;
     use crate::{Block, Input};
-    use glam::Vec3Swizzles;
+    use glam::{IVec3, Vec3Swizzles};
 
     /// How many of a kind there are, as numbers in the whole world, and real.
     fn count(sim: &Sim, kind: Kind) -> (f64, usize) {
@@ -1112,8 +1133,8 @@ mod tests {
                 young: Some(young),
                 ..Head::real(kind, at, None, Body::usual(kind, &mut crate::noise::Random(1)))
             };
-            let (mother, young) = sim.turn_up(&head).expect("there's room");
-            let young = young.unwrap();
+            let (family, _) = sim.turn_up(&head).expect("there's room");
+            let [mother, young] = &family[..] else { panic!("{kind:?}") };
             assert!(young.life.mother > 0 && young.life.mother == mother.life.id, "{kind:?}");
             let far = young.pos.xz().distance(mother.pos.xz());
             assert!(young.is_young() && young.food == 0.5 && far < 32.0, "{kind:?} {} {far}", young.food);
@@ -1122,6 +1143,55 @@ mod tests {
         let mut high = |body| sim.give_place(&newcomer(Kind::Owl, &body, at), at).unwrap().pos.y;
         let (up, down) = (high(Body::usual(Kind::Owl, &mut crate::noise::Random(1))), high(young));
         assert!(up > down + 2.0, "{up} {down}");
+    }
+
+    #[test]
+    fn chicks_turn_up_in_a_nest_or_stay_a_number_where_there_is_no_place_for_one() {
+        let mut sim = crate::made::sim(1, 2);
+        sim.animals.all.clear();
+        let ground = sim.player.pos.floor().as_ivec3();
+        let at = sim.player.pos.xz();
+        sim.player.pos.x += 1000.0;
+        let kind = Kind::Grouse;
+        let young = Body { life: Life { age: 0.5, ..Life::default() }, food: 0.8, hibernating: false };
+        let usual = Body::usual(kind, &mut crate::noise::Random(1));
+        let head = Head { young: Some(young), ..Head::real(kind, at, None, usual) };
+        sim.world.caught_up.clear();
+        assert!(sim.turn_up(&head).is_none(), "its snow isn't there yet");
+        sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
+        let (family, left) = sim.turn_up(&head).unwrap();
+        let makes = left.map(|left| (left.body, left.makes));
+        assert_eq!((family.len(), makes), (1, Some((None, young.makes(kind)))), "nothing is there to hide beside");
+
+        sim.world.set(ground + IVec3::X * 4, Block::Shrub);
+        let (family, left) = sim.turn_up(&head).unwrap();
+        let [mother, chick] = &family[..] else { panic!("{}", family.len()) };
+        let nests = &sim.animals.ecology.nests;
+        assert!(left.is_none() && nests.len() == 1 && nests[0].mother == mother.life.id && nests[0].eggs.is_empty());
+        assert_eq!((chick.life.mother, chick.food, chick.nest), (mother.life.id, 0.8, nests[0].place));
+        let p = chick.nest.unwrap();
+        assert!(chick.pos.floor().as_ivec3() == p && sim.world.at(p) == Some(Block::Nest));
+
+        // It's hers, but in sight.
+        let id = mother.life.id;
+        sim.player.pos = Point::from(p.as_vec3() + 3.0);
+        assert_eq!(sim.nest_for_chick(kind, id, at), None);
+        assert_eq!((sim.animals.ecology.nests.len(), sim.animals.ecology.nests[0].place), (1, Some(p)));
+    }
+
+    #[test]
+    fn birds_with_chicks_do_not_leave_for_other_regions() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        // Those that are asleep would go on in the morning.
+        sim.time = 20.95 * DAY;
+        let away = sim.player.pos.xz() + glam::Vec2::X * 300.0;
+        let mut birds = [(); 3].map(|_| Animal::at(Kind::Robin, sim.player.pos));
+        birds.iter_mut().zip([1, 2, 0]).for_each(|(bird, id)| (bird.life.id, bird.bound) = (id, Some(away)));
+        birds[2].life = Life::born(1, false, None);
+        sim.animals.all = birds.into();
+        sim.fare(false);
+        assert_eq!([0, 1, 2].map(|i| sim.animals.all[i].bound.is_some()), [false, true, false]);
     }
 
     #[test]
@@ -1775,7 +1845,7 @@ mod tests {
         // As from another cave at dusk.
         let head = Animal::at(Kind::Beetle, middle.as_vec3()).head();
         let (come, _) = sim.turn_up(&head).expect("there's room");
-        assert!(sim.world.is_in_a_hole(come.pos.floor().as_ivec3()));
+        assert!(sim.world.is_in_a_hole(come[0].pos.floor().as_ivec3()));
         let under = middle - IVec3::Y * 3;
         sim.world.set(under, crate::Block::Air);
         assert!(!sim.world.is_in_a_hole(under), "that's under its floor");
@@ -1971,11 +2041,22 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         sim.animals.all.iter_mut().find(|a| a.kind == Kind::Jay).unwrap().life.age = 1e6;
-        for _ in 0..120 {
+        // They leave while there's a living egg: later, all may have spoiled.
+        let has_egg = |sim: &Sim| sim.animals.ecology.nests.iter().any(|n| n.kind == Kind::Jay && n.birds() > 0);
+        for step in 0..120 {
+            if step >= 40 && has_egg(&sim) {
+                break;
+            }
             sim.vitals = Default::default();
             sim.time += DAY / 120.0;
+            // No bird gets back to its nest while time jumps like that, and some eggs are to be left.
+            let time = sim.time;
+            sim.animals.ecology.nests.iter_mut().for_each(|nest| nest.warm_at = time);
             sim.tick(&Input::default());
         }
+        // Whether any jay kept hers warm is up to chance.
+        let kept = sim.animals.ecology.nests.iter_mut().find_map(|n| n.eggs.first_mut()).expect("some laid");
+        kept.cold = 0.0;
         go(&mut sim, x + 2000.0);
         let tally = &sim.animals.ecology.tally;
         for (kind, _) in all {

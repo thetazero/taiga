@@ -6,7 +6,7 @@
 
 use super::fares::Fares;
 use super::herds::Herd;
-use super::kinds::{FOOD, Food, Goes, KINDS, Layer, layer_of};
+use super::kinds::{self, FOOD, Food, Goes, KINDS, Layer, hunts, layer_of};
 use super::{CHUNKS, Region, Regions, STEPS, chunk, herds, hibernates, index, most};
 use crate::Flat;
 use crate::animals::Kind;
@@ -80,11 +80,6 @@ pub fn grows_as(plant: Option<Plant>) -> Food {
     }
 }
 
-/// What a kind eats most that isn't an animal.
-pub fn eats_most(kind: Kind) -> Option<Food> {
-    KINDS[number(kind)?].eats.first().map(|e| e.0)
-}
-
 /// How much an ice dragon needs in a day, in kcal: a deer lasts it for over two days, and a bear for five.
 const DRAGON_NEEDS: f32 = 60_000.0;
 
@@ -98,8 +93,7 @@ pub fn kcal_in(kind: Kind) -> f32 {
 
 /// How many kcal are in the biggest that a kind hunts.
 pub fn biggest_prey(kind: Kind) -> f32 {
-    let hunts = number(kind).map_or(&[][..], |k| KINDS[k].hunts);
-    hunts.iter().map(|(prey, _)| KINDS[*prey].kcal).fold(0.0, f32::max)
+    number(kind).map_or(&[][..], hunts).iter().map(|(prey, _)| KINDS[*prey].kcal).fold(0.0, f32::max)
 }
 
 /// How many more of a kind there are in a day at most, for each there is.
@@ -167,7 +161,7 @@ fn lose_one(there: f32, luck: f32) -> (bool, f32) {
 /// How much a food matters to a kind where all grow best, of the one that it eats most of: up to 1.
 pub(super) fn matters(kind: usize, food: &(Food, f32)) -> f32 {
     let eats = |(food, finds): &(Food, f32)| finds * most(*food as usize);
-    eats(food) / KINDS[kind].eats.iter().map(eats).fold(f32::MIN_POSITIVE, f32::max)
+    eats(food) / kinds::eats(kind).iter().map(eats).fold(f32::MIN_POSITIVE, f32::max)
 }
 
 pub(super) fn swims(kind: usize) -> bool {
@@ -176,10 +170,10 @@ pub(super) fn swims(kind: usize) -> bool {
 
 /// How much a kind likes a chunk that it can be in, of the one that it likes best, if there can be this much of each food.
 fn likes(kind: usize, fits: &[f32; FOOD]) -> f32 {
-    let eats = KINDS[kind].eats.iter().map(|food| fits[food.0 as usize] * matters(kind, food));
+    let eats = kinds::eats(kind).iter().map(|food| fits[food.0 as usize] * matters(kind, food));
     let eats = eats.fold(0.0, f32::max);
     // Hunters are where their prey is. Fish are wherever there's water.
-    let prey = KINDS[kind].hunts.iter().filter(|h| layer_of(h.0) == layer_of(kind));
+    let prey = hunts(kind).iter().filter(|h| layer_of(h.0) == layer_of(kind));
     prey.map(|h| likes(h.0, fits)).fold(eats, f32::max).max(PASSING)
 }
 
@@ -712,7 +706,7 @@ mod tests {
     use super::*;
     use crate::regions::GOOD_LAND;
     use crate::regions::lie::Fits;
-    use crate::ways::Ways;
+    use crate::ways::tests::river;
     use crate::young::Life;
 
     fn pos(x: i32, z: i32) -> ChunkPos {
@@ -759,7 +753,7 @@ mod tests {
             2 => with(Food::Roots, 0.5),
             _ => [0.25; FOOD],
         });
-        let world = Regions::of(crate::ways::Ways::all_land(), fits);
+        let world = Regions::on_good_land_with(crate::ways::Ways::all_land(), fits);
         let likes = |i: usize| world.likes(RAT, i) / world.likes(RAT, 0);
         assert!(likes(1) < 1.1 && (likes(2) - 2.0).abs() < 0.01, "{} {}", likes(1), likes(2));
     }
@@ -771,15 +765,13 @@ mod tests {
             assert!(needs > 0.0 && needs < kind.eats_at_most(1.0), "{real:?} {needs}");
             // All that it's kept alive by goes into as much as dies in a day.
             assert!((needs * kind.keeps / kind.kcal - kind.dies).abs() < 1e-6);
-            let fakes = real.species().eats.iter().any(|f| f.is_fake());
-            assert!(!fakes || eats_most(real).is_some(), "{real:?}");
         }
     }
 
     #[test]
     fn prey_is_worth_the_same_near_players_and_far_away() {
         for (k, prey) in KINDS.iter().enumerate() {
-            for &(what, _) in prey.hunts {
+            for &(what, _) in hunts(k) {
                 let caught = &KINDS[what];
                 let (hunter, real) = (REAL[k], REAL[what]);
                 // How long one lives on it far away, in days, where that's how many it keeps alive for a day.
@@ -1005,9 +997,8 @@ mod tests {
 
     #[test]
     fn fish_are_only_in_water() {
-        let mut ways = Ways::all_land();
-        (5..10).for_each(|x| ways.set(pos(x, 5), false, true));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = GOOD_LAND.clone();
+        (5..10).for_each(|x| _ = world.see(pos(x, 5), &river(None)));
         world.at(pos(5, 5), true).unwrap().set_count(PERCH, 50.0);
         assert!(world.load(pos(0, 0), |_| true).is_empty());
         let fish: Vec<_> = (5..10).flat_map(|x| world.load(pos(x, 5), |_| true)).collect();
@@ -1016,10 +1007,10 @@ mod tests {
 
     #[test]
     fn fish_stay_on_their_side_of_a_dam_while_they_are_real_and_in_a_save() {
-        use crate::ways::tests::river;
-        let mut ways = Ways::all_land();
-        (2..12).for_each(|x| ways.see(pos(x, 5), &river((x == 6).then_some(7))));
-        let new = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut new = GOOD_LAND.clone();
+        (2..12).for_each(|x| _ = new.see(pos(x, 5), &river((x == 6).then_some(7))));
+        // What they eat had time to grow there.
+        new.all.iter_mut().for_each(|region| region.has[..FOOD].copy_from_slice(&region.full));
         let mut world = new.clone();
         // Only above the dam, and none below.
         world.at(pos(11, 5), true).unwrap().set_count(PERCH, 60.0);
@@ -1050,7 +1041,8 @@ mod tests {
         world.all[left].has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let fares = world.fares();
         let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, false, |k, _| k == Kind::Perch)).collect();
-        assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
+        let xs: Vec<_> = came.iter().map(|f| f.at.x.floor() as i32).collect();
+        assert!(!xs.is_empty() && xs.iter().all(|x| *x > dam as i32), "{xs:?}");
         let [below, above] = sides(&mut world);
         assert!(below == 0.0 && (above + near + makes(&came) - 60.0).abs() < 0.01, "{below} {above}");
     }

@@ -14,7 +14,7 @@ const CROUCHES: f32 = 0.35;
 const CROUCHING: f32 = 0.12;
 
 pub(crate) const WALK_SPEED: f32 = 4.5;
-const RUN_SPEED: f32 = 7.0;
+pub(crate) const RUN_SPEED: f32 = 7.0;
 const CROUCH_SPEED: f32 = 1.5;
 /// With a shield held up.
 const GUARD_SPEED: f32 = 2.0;

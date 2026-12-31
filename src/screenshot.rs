@@ -32,6 +32,7 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::kills::{Grip, Kill};
 use taiga_sim::nests::{Egg, Nest};
 use taiga_sim::news::Teller;
+use taiga_sim::overview::Progress;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
 use taiga_sim::spiders;
@@ -234,7 +235,8 @@ pub struct Options {
     flock: Option<glam::Vec3>,
     /// The water where it lands instead, if it does.
     flock_lands: Option<(f32, f32)>,
-    /// Look at the nest of this kind of bird, after waiting: the one with the most in it.
+    /// Look at the nest of this kind of bird, after waiting: the one with the most in it. The wild animals of the world are
+    /// there then.
     nest: Option<Kind>,
     /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
     hive: Option<(f32, f32)>,
@@ -966,6 +968,10 @@ pub fn take(options: &mut Options) {
         sim.inventory.lift(slot, false);
         sim.inventory.put_down(sim.inventory.selected(), false);
         sim.clear_cursor();
+    }
+    if options.nest.is_some() {
+        // Chicks are there as land loads.
+        sim.set_up_animals(&Progress::default()).expect("nobody cancels it");
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
     know_weather(&mut sim);

@@ -10,7 +10,7 @@ impl Block {
 
     /// What grows on the ground that animals eat, besides tall grass.
     pub fn is_browsed(self) -> bool {
-        self.is_ripe_bush()
+        self.is_ripe_again()
             || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
             || self.cones().is_some()
     }
@@ -29,7 +29,7 @@ impl Block {
 /// The kinds of plants that animals eat.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plant {
-    /// And reeds.
+    /// And reeds and clover.
     Grass,
     Berries,
     /// And lichen.

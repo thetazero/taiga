@@ -18,6 +18,15 @@ pub(crate) fn feels_like(heat: f32) -> f32 {
     heat * AIR_RESISTANCE
 }
 
+/// How warm wet ground or water is when half of the sun's heat goes into drying it, in °C.
+const DRIES_AT: f32 = 12.0;
+
+/// How much of the sun's heat stays in wet ground or water that's this warm. The rest dries it: the warmer it is, the more.
+/// So in the south it doesn't get much warmer than the air, and where it's cold, it takes in nearly all of it.
+pub(crate) fn stays_in(temperature: f32) -> f32 {
+    1.0 / (1.0 + (temperature.max(0.0) / DRIES_AT).powi(2))
+}
+
 impl World {
     /// How much warmer a body feels for being in the sun, in degrees.
     pub(crate) fn sun_on_body(&self, weather: &Weather, body: impl Into<Point>) -> f32 {
@@ -60,6 +69,12 @@ mod tests {
             world.set(p + IVec3::Y, roof);
             assert_eq!(world.sun_on_body(&sunny, at), feels, "{roof:?}");
         }
+    }
+
+    #[test]
+    fn most_heat_dries_what_is_warm_and_stays_in_what_is_cold() {
+        assert_eq!((stays_in(-10.0), stays_in(0.0)), (1.0, 1.0));
+        assert!(stays_in(5.0) > 0.8 && stays_in(25.0) < 0.2);
     }
 
     #[test]

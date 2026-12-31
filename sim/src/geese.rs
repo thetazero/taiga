@@ -1058,8 +1058,9 @@ impl Sim {
     /// The `id`s of those that have eggs or chicks.
     fn busy_geese(&self) -> HashSet<u32> {
         let nests = self.animals.ecology.nests.iter().filter(|n| !n.eggs.is_empty()).map(|n| n.mother);
-        let chicks = self.animals.living().filter(|a| a.is_chick()).map(|a| a.life.mother);
-        nests.chain(chicks).filter(|id| *id > 0).collect()
+        let mut busy = self.animals.with_chicks();
+        busy.extend(nests.filter(|id| *id > 0));
+        busy
     }
 
     /// A flock that comes from somewhere and flies south, or north, or to land on some water.

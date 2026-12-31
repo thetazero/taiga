@@ -2,6 +2,7 @@
 //! `reach`.
 
 use crate::block::Table;
+use crate::pots::WATER_WEIGHS;
 use crate::{Block, Item, RECIPES};
 use std::sync::LazyLock;
 
@@ -44,6 +45,7 @@ impl Block {
                 | Cast
                 | Retort
                 | Pot
+                | PotOfWater
                 | Mill
                 | Window
                 | Crate
@@ -112,6 +114,7 @@ impl Item {
             Item::Block(Block::DragonTooth) => INGOT,
             // Firing it changes nothing.
             Item::Block(Block::Pot) => Item::UnfiredPot.weight(),
+            Item::Block(Block::PotOfWater) => Item::UnfiredPot.weight() + WATER_WEIGHS,
             Item::Block(block) => match (block.own_weight(), block.snow()) {
                 (_, Some((layers, _))) => f32::from(layers) * LAYER,
                 // Small plants and the like.
@@ -128,7 +131,7 @@ impl Item {
             Item::Meat(meat, cure) => meat.weight(cure),
             Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
-            Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
+            Item::Milk(vessel) => vessel.empty().weight() + WATER_WEIGHS * vessel.potfuls() as f32,
             Item::Cabbage | Item::Sauerkraut | Item::WeakPotion => 0.1,
             Item::Turnip | Item::RoastTurnip => 0.05,
             Item::Stick | Item::Charcoal => 0.05,
@@ -140,6 +143,7 @@ impl Item {
             | Item::Cone => 0.02,
             Item::Flour => 0.02,
             Item::Wax => 0.02,
+            Item::Noodles(of, noodles) => noodles.weight(of),
             Item::Egg(of) | Item::RoastEgg(of) => of.weight(),
             Item::Feather
             | Item::DriedMushroom

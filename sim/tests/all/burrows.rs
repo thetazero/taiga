@@ -164,7 +164,8 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
     for (floor, gets_in) in [(Block::Dirt, true), (Block::Planks, false), (Block::Stone, false)] {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
-        for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
+        // So far that the rat finds nothing nearer that grows.
+        for (x, z) in (-9..=15).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
             // Up to over the trees, or what's left of them falls on the rat.
             for y in -4..40 {
                 let wall = i32::max(x.abs(), z.abs()) == 2 && (0..3).contains(&y);
@@ -235,7 +236,8 @@ fn rats_go_in_by_the_door_rather_than_dig() {
     for has_door in [true, false] {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
-        let ground = (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| middle + IVec3::new(x, -1, z)));
+        // So far that the rat finds nothing nearer that grows.
+        let ground = (-9..=16).flat_map(|x: i32| (-9..=9).map(move |z: i32| middle + IVec3::new(x, -1, z)));
         let ground: Vec<_> = ground.collect();
         for p in &ground {
             for y in -4..40 {

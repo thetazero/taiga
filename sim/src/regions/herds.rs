@@ -11,7 +11,7 @@
 //!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
-use super::kinds::{DEER, Food, GOOSE, SHEEP, layer_of};
+use super::kinds::{DEER, Food, GOOSE, SHEEP, eats, layer_of};
 use super::{CHUNKS, KINDS, NONE_LEFT, Regions, SIDE, STEPS, YEAR_DAYS, chunk, index, warmth};
 use crate::DAY;
 use crate::Flat;
@@ -272,7 +272,7 @@ impl Regions {
         let around = chunk(i).within(GATHERS).into_iter().map(|pos| index(pos.x, pos.z));
         let finds = |i: usize| {
             let left = self.left_in(i);
-            KINDS[kind].eats.iter().map(|(food, well)| well * left(*food)).sum::<f32>()
+            eats(kind).iter().map(|(food, well)| well * left(*food)).sum::<f32>()
         };
         around.map(finds).sum()
     }

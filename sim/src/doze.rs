@@ -5,7 +5,6 @@
 //! there again in each that has a `Job` that goes over all of them, and between ticks.
 
 use crate::animals::{Animal, Animals, Kind};
-use crate::ecology::wants_player;
 use crate::players::Crowd;
 use crate::ranks::Sorts;
 use crate::{Sim, jobs};
@@ -19,7 +18,7 @@ impl Animal {
         // They may be out to get someone, or warm or cool what's around them.
         let is_wild = !self.life.is_kept() && !matches!(self.kind, Kind::IceDragon | Kind::FrostWalker);
         let is_busy = self.fear > 0.0 || self.flight.is_some();
-        far > NEAR && is_wild && !is_busy && !self.is_dead() && !wants_player(self, time)
+        far > NEAR && is_wild && !is_busy && !self.is_dead() && !self.is_after_players(time)
     }
 
     /// Whether it dozes when it would be out to eat. Then it isn't to get hungry.
@@ -95,7 +94,6 @@ mod tests {
     }
 
     const FAR: f32 = 100.0;
-    /// In summer, when no bear is desperate.
     const NIGHT: f64 = 0.95 * DAY;
 
     #[test]
@@ -107,7 +105,8 @@ mod tests {
         assert!(!dozes(Kind::Hare, FAR, |a| a.life.tame = true));
         assert!(!dozes(Kind::IceDragon, FAR, |_| {}));
         assert!(dozes(Kind::Wolf, FAR, |a| a.food = 0.9));
-        assert!(!dozes(Kind::Wolf, FAR, |a| a.food = 0.3), "hungry ones come for players");
+        assert!(dozes(Kind::Bear, FAR, |a| a.food = 0.3), "it sleeps at night");
+        assert!(!dozes(Kind::Wolf, FAR, |a| a.food = 0.3), "hungry ones roam, and may find them");
     }
 
     #[test]

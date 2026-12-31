@@ -8,7 +8,7 @@ use crate::hands::{Step, march};
 use crate::hash::HashMap;
 use crate::places::{Places, same};
 use crate::snow::DEEPEST;
-use crate::sun::feels_like;
+use crate::sun::{feels_like, stays_in};
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
 use taiga_chunks::lookup::Lookup;
@@ -221,6 +221,11 @@ impl Heat {
                 if section_of(p) != section || [p, over].iter().any(|&p| world.snow_at(p).is_some()) {
                     continue;
                 }
+                // The top of the ground dries, as in `ground.rs`. Roofs are dry, and what dries in a room stays in there, heat
+                // and all.
+                let dries = !self.in_rooms.contains_key(&over) && world.chunks.ground_at(p).is_some();
+                let warm = self.blocks.at(p).filter(|_| dries);
+                let heat = heat * warm.map_or(1.0, stays_in);
                 let into = goes_into(world, p, false);
                 *blocks.entry(p).or_default() += heat * into;
                 *airs.entry(over).or_default() += heat * (1.0 - into);
@@ -337,9 +342,9 @@ mod tests {
 
     /// Level ground, 9 blocks high in the air, with a roof of some block over it, and the heat that the sun gives each.
     fn sunlit(roof: Block, weather: &Weather) -> [f32; 2] {
-        let mut world = made::world(1, 3);
-        let p = world.prepare(0, 0).floor().as_ivec3();
-        for (x, z) in (-40..=40).flat_map(|x| (-40..=40).map(move |z| (x, z))) {
+        let mut world = made::world(1, 1);
+        let p = world.prepare(8, 8).floor().as_ivec3();
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
             (0..60).for_each(|y| world.set(p + IVec3::new(x, y, z), Block::Air));
             world.set(p + IVec3::new(x, 9, z), Block::Dirt);
             world.set(p + IVec3::new(x, 12, z), roof);
@@ -372,6 +377,30 @@ mod tests {
         let [under_planks, planks] = sunlit(Block::Planks, &sunny);
         assert!(under_planks == 0.0 && (planks / into(Block::Planks) - 1.0).abs() < 0.1, "{under_planks} {planks}");
         assert_eq!((sunlit(Block::Glass, &night), sunlit(Block::Glass, &cloudy)), ([0.0; 2], [0.0; 2]));
+    }
+
+    #[test]
+    fn ground_near_fires_takes_in_less_of_the_sun_the_warmer_it_is_also_over_a_hole() {
+        let mut world = made::world(1, 1);
+        world.prepare(8, 8);
+        let p = IVec3::new(8, world.ground(8, 8).expect("it's loaded"), 8);
+        let weather = Weather::new(1, 1.5 * crate::DAY).forced(crate::climate::Forced::named("clear"));
+        for is_hollow in [false, true] {
+            if is_hollow {
+                world.set(p - IVec3::Y, Block::Air);
+                world.change_ground(ChunkPos::new(0, 0));
+                assert!(world.chunks.column(p.x, p.z).is_some_and(|c| c.top < p.y));
+            }
+            let mut takes = |warm: f32| {
+                let columns = &mut world.chunks.grounds.get_mut(&ChunkPos::new(0, 0)).expect("it's loaded");
+                columns.iter_mut().for_each(|c| c.layers = [warm; _]);
+                let mut heat = Heat::default();
+                heat.blocks.cover(&world, &[], &[p + IVec3::Y], &[], &[], &weather);
+                heat.shine_sun(&world, &weather)[0].get(&p).copied().unwrap_or(0.0)
+            };
+            let (cold, warm) = (takes(0.0), takes(30.0));
+            assert!(cold > 0.0 && (warm / cold / stays_in(30.0) - 1.0).abs() < 0.05, "{is_hollow}: {cold} {warm}");
+        }
     }
 
     #[test]

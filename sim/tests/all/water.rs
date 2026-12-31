@@ -95,14 +95,12 @@ fn water_does_not_flicker_where_a_shore_is_dug_away() {
 fn linking_a_dry_hole_to_water_floods_all_of_it() {
     let (mut sim, p) = shore();
     let hole: Vec<_> = (2..6).flat_map(|x| (-2..3).map(move |y| p + IVec3::new(x, -y, 0))).collect();
-    for &q in &hole {
-        dig(&mut sim, q);
-    }
+    hole.iter().for_each(|&q| sim.world.set(q, Block::Air));
+    flow(&mut sim);
     assert!(hole.iter().all(|&q| at(&sim, q) == Block::Air), "it starts dry");
     // A shaft in the shore, and a tunnel from the bottom of it: water comes up at the other end.
-    for y in 0..3 {
-        dig(&mut sim, p - IVec3::Y * y);
-    }
+    (0..3).for_each(|y| sim.world.set(p - IVec3::Y * y, Block::Air));
+    flow(&mut sim);
     assert!(hole.iter().all(|&q| at(&sim, q) == Block::Air), "it isn't linked yet");
     dig(&mut sim, p + IVec3::new(1, -2, 0));
     for q in hole {
