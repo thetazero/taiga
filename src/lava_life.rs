@@ -77,7 +77,7 @@ fn worm(out: &mut Vec<Vertex>, worm: &Animal, pos: Vec3, lit: Lit) {
     add_box(out, Vec3::new(-0.24, -0.2, -0.26), Vec3::new(0.24, 0.2, -0.15), MOLTEN, GLOW, on_head);
     for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
         let (side, middle) = (Vec3::new(x, y, 0.0), Vec3::new(x, y, 0.0) * (0.16 + gapes) - Vec3::Z * 0.36);
-        let half = Vec3::splat(0.07) + Vec3::Z * 0.13 + side.yxz().abs() * 0.08;
+        let half = Vec3::splat(0.07) + Vec3::Z * 0.13 + Vec3::new(side.y, side.x, 0.0).abs() * 0.08;
         add_box(out, middle - half, middle + half, obsidian, lit, on_head);
     }
 }

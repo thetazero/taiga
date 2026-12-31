@@ -1164,6 +1164,9 @@ pub fn take(options: &mut Options) {
             animal = spiders::put_at(&sim.world, animal.pos.floor().as_ivec3(), up, animal.life);
             animal.yaw = yaw.to_radians();
         }
+        if kind.is_of_lava() {
+            animal.stands = options.skeletons_up.first().copied().unwrap_or(1.0);
+        }
         if kind == Kind::Skeleton {
             let before = sim.animals.all.iter().filter(|a| a.kind == kind).count();
             animal.stands = TALL * options.skeletons_up.get(before).copied().unwrap_or(1.0);
