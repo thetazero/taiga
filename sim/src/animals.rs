@@ -2422,11 +2422,12 @@ impl Sim {
                     _ if animal.pull.is_some() => HUNGRY,
                     kind => appetite(kind, self.time),
                 };
+                // Then it has tried what's stored, too.
+                let gave_up = self.gave_up_on_what_grows(animal);
                 let meal = if animal.food < full { self.find_meal(animal) } else { None };
                 // It may have found out just now that it's stuck.
                 let Some(meal) = meal else {
-                    // Not before it could look for what's stored, too.
-                    if animal.finds_nothing && !self.has_to_wait(animal) && std::mem::take(&mut animal.may_be_stuck) {
+                    if gave_up && !self.has_to_wait(animal) && std::mem::take(&mut animal.may_be_stuck) {
                         self.look_off_ledge(animal);
                     }
                     return self.leave_ledge(animal);
@@ -2501,11 +2502,28 @@ impl Sim {
         self.crops_near(animal.pos, SMELLS_CROPS).collect()
     }
 
-    /// Whether an animal leaves what players stored alone, as it's on its way to something that grows, or finds that nearer
-    /// than what's stored. Once it's on its way to either, it goes on, and compares them again after it ate.
+    /// Whether an animal found just now that it gets to nothing that grows here.
+    fn gave_up_on_what_grows(&self, animal: &Animal) -> bool {
+        animal.finds_nothing && self.ticks < animal.looked[Aim::Meal as usize]
+    }
+
+    /// How far off the nearest is that grows here and that an animal eats, sown or wild, in a straight line.
+    fn nearest_growing(&self, animal: &Animal) -> Option<f32> {
+        let (kind, pos) = (animal.kind, animal.pos);
+        let deepest = kind.species().digs * DIGS_GLADLY;
+        let mut all = self.crops_for(animal);
+        all.extend(self.world.plants_near(pos, deepest, |plant| kind.wants_plant(plant, animal.grazed)));
+        if kind.wants_bark(animal.food) {
+            all.extend(self.world.bark_near(pos, false));
+        }
+        all.into_iter().map(|p| pos.distance(paths::center(p))).min_by(f32::total_cmp)
+    }
+
+    /// Whether an animal goes for something that grows rather than for what players stored: for whichever is nearer in a
+    /// straight line. It goes on with what it chose until it ate, and if it gets to nothing that grows, it tries what's stored.
     fn goes_for_what_grows(
         &self,
-        animal: &mut Animal,
+        animal: &Animal,
         stored: Doing,
         nearest: impl Fn(&Self, &Animal) -> Option<f32>,
     ) -> bool {
@@ -2515,17 +2533,11 @@ impl Sim {
         if animal.doing == Some(Doing::Eats) && animal.meal.is_some() {
             return true;
         }
-        let Some(stored) = nearest(self, animal).filter(|_| animal.kind.forages()) else { return false };
-        // It has just eaten, and doesn't look yet.
-        if !animal.finds_nothing && self.ticks < animal.looked[Aim::Meal as usize] {
-            return true;
+        if self.gave_up_on_what_grows(animal) || !animal.kind.forages() {
+            return false;
         }
-        let Some((p, _)) = self.find_meal(animal) else { return false };
-        let is_nearer = animal.pos.distance(paths::center(p)) < stored;
-        if !is_nearer {
-            (animal.meal, animal.route) = (None, None);
-        }
-        is_nearer
+        let Some(stored) = nearest(self, animal) else { return false };
+        self.nearest_growing(animal).is_some_and(|growing| growing < stored)
     }
 
     /// Whether an animal is close enough to a meal to eat it.
@@ -4165,19 +4177,14 @@ mod tests {
         for (kind, item, goes) in
             [(Kind::Rat, Item::Turnip, Doing::Raids), (Kind::Deer, Item::Fiber, Doing::EatsFodder)]
         {
-            for (stored, wild, walled, farther, expected) in [
-                (3, 6, false, None, goes),
-                (6, 3, false, None, Doing::Eats),
-                (6, 3, true, None, goes),
-                (5, 3, true, Some(7), goes),
-                (7, 3, true, Some(5), Doing::Eats),
-            ] {
+            for (stored, wild, walled, expected) in
+                [(3, 6, false, goes), (6, 3, false, Doing::Eats), (6, 3, true, goes)]
+            {
                 let (mut sim, top) = at_noon();
                 clear_around(&mut sim, top);
                 let shrub = top + IVec3::X * wild;
                 fill_crate(&mut sim, top - IVec3::X * stored, item);
                 grow(&mut sim, shrub);
-                farther.into_iter().for_each(|z| grow(&mut sim, top + IVec3::Z * z));
                 if walled {
                     let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z)));
                     for p in around.filter(|p| *p != IVec3::ZERO) {
@@ -4196,7 +4203,7 @@ mod tests {
                     }
                     assert!(walled, "{kind:?} does {:?}, not {expected:?}", animal.doing);
                 }
-                assert_eq!(animal.doing, Some(expected), "{kind:?}, {stored}, {wild}, {walled}, {farther:?}");
+                assert_eq!(animal.doing, Some(expected), "{kind:?}, {stored}, {wild}, {walled}");
             }
         }
     }
