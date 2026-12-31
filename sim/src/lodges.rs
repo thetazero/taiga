@@ -1440,6 +1440,9 @@ mod tests {
         let middle = lodge.middle;
         let stumps = lodge.trees.iter().filter(|p| sim.world.at(**p) == Some(Block::Stump)).count();
         assert!(sim.is_open(lodge) && sim.world.at(middle + IVec3::Y * 2) == Some(Block::Lodge));
+        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| middle + IVec3::new(x, 0, z)));
+        assert!(around.flat_map(|p| [p, p + IVec3::Y]).all(|p| sim.world.at(p) == Some(Block::Air)), "it's dry inside");
+        assert!(lodge.tunnel().iter().all(|p| sim.world.at(*p) == Some(Block::Water)), "they come in from underwater");
         assert_eq!(lodge.residents, 3, "they fell trees right away if they need to");
         assert!(stumps >= 3, "{stumps} stumps");
     }
@@ -1509,6 +1512,33 @@ mod tests {
         let lodge = &sim.animals.ecology.lodges.all[0];
         assert!(sim.is_open(lodge) && sim.world.at(lodge.middle + IVec3::Y * 2) == Some(Block::Lodge));
         assert!(lodge.blocks(&sim.world.land).iter().all(|&(p, block)| sim.world.at(p) == Some(block)));
+    }
+
+    #[test]
+    fn a_beaver_swims_to_the_lodge_that_it_builds_with_its_log() {
+        let mut sim = begun();
+        sim.animals.all.clear();
+        let lodge = &sim.animals.ecology.lodges.all[0];
+        let from = lodge.surface() + lodge.out * 6;
+        let mut beaver = Animal::at(Kind::Beaver, sim.world.place_to_float(Flat::from(from.as_vec3().xz())).unwrap());
+        beaver.carries = Some(Block::BirchLog);
+        let brings_it = (0..30 * 60).any(|_| {
+            sim.ticks += 1;
+            sim.tick_beaver(&mut beaver, &[], &[]);
+            beaver.carries.is_none()
+        });
+        assert!(brings_it && built(&sim) > 0 && sim.drops.is_empty(), "it's at {}", beaver.pos);
+    }
+
+    #[test]
+    fn a_saved_lodge_and_the_log_that_a_beaver_brings_are_still_there() {
+        let mut sim = lake(1.5, 1);
+        sim.animals.all[0].carries = Some(Block::BirchLog);
+        let again = made::load(&sim.save(), 1).unwrap();
+        let [lodge] = &again.animals.ecology.lodges.all[..] else { panic!("there's one") };
+        let before = &lodges(&mut sim)[0];
+        assert_eq!((lodge.middle, lodge.out, lodge.unfinished), (before.middle, before.out, false));
+        assert!(again.animals.all.iter().any(|a| a.carries == Some(Block::BirchLog)));
     }
 
     #[test]
