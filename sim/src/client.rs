@@ -780,7 +780,7 @@ mod tests {
                 assert_eq!(seen.target().map(|t| t.pos), sim.target().map(|t| t.pos));
                 assert_eq!(seen.looked_at(9.0), sim.looked_at(9.0));
                 assert!(seen.placing() == sim.placing());
-                assert_eq!(seen.heat.air(), sim.heat.air());
+                assert_eq!(seen.air(), sim.air());
                 assert_eq!((seen.is_under_roof(), seen.held_flame()), (sim.is_under_roof(), sim.held_flame()));
                 assert!(seen.sleep == sim.sleep && seen.waypoints == sim.waypoints && seen.deaths == sim.deaths);
             }

@@ -156,7 +156,7 @@ fn clothes_wear_out_in_the_cold() {
         }
     };
     soak(&mut sim);
-    assert!(sim.heat.felt() < vitals::COMFORTABLE);
+    assert!(sim.felt() < vitals::COMFORTABLE);
     let worn = |sim: &Sim| (CLOTHES_FROM..ARMOR).map(|i| sim.inventory.condition_in(i)).collect::<Vec<_>>();
     assert!(worn(&sim).iter().all(|c| c.is_some_and(|c| c < 1.0)), "{:?}", worn(&sim));
     assert_eq!(sim.inventory.condition_in(0), Some(1.0));

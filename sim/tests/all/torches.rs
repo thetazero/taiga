@@ -280,7 +280,7 @@ fn tallow_candles_fill_a_closed_room_with_smoke() {
                 sim.torches.insert(feet + IVec3::X, Placed { kind, left: 100.0, lit: true });
             }
             wait(&mut sim, 5.0);
-            let smoke = |y: i32| sim.heat.smoke_at(feet + IVec3::Y * y);
+            let smoke = |y: i32| sim.world.smoke_at(feet + IVec3::Y * y);
             assert_eq!(smoke(2) > 0.0, smokes, "{kind:?}, held: {held}");
             assert_eq!(smoke(1), 0.0, "it gathers under the ceiling");
         }

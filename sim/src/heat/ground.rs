@@ -153,7 +153,7 @@ impl World {
         self.chunks.depth(p)
     }
 
-    /// How warm it is in a place that nothing heats. `Heat::temperature` is the same for any place.
+    /// How warm it is in a place that nothing heats. `temperature` is the same for any place.
     pub(super) fn unheated(&self, weather: &Weather, p: IVec3) -> f32 {
         self.unheated_by(|| weather.outdoors(p.as_vec3()), p)
     }
@@ -271,7 +271,7 @@ impl World {
 impl Sim {
     /// How warm a place is.
     pub fn temperature(&self, p: IVec3) -> f32 {
-        self.heat.temperature(&self.world, &self.weather(), p)
+        self.world.temperature(&self.weather(), p)
     }
 
     /// Food keeps and crops grow by how warm the ground is, also where they aren't loaded.

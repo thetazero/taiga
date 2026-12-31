@@ -296,7 +296,7 @@ impl Sim {
             if block.is_any_ice() {
                 0.0
             } else if lets_air_by(block) {
-                let in_room = outdoors.is_none() && self.heat.room_at(q).is_some();
+                let in_room = outdoors.is_none() && self.world.room_at(q).is_some();
                 let indoors = in_room || self.world.air_underground(q).is_some();
                 let air = outdoors.filter(|_| !indoors).unwrap_or_else(now);
                 let snow = block.lying_snow().map_or(0.0, |s| f32::from(s.0));
@@ -313,7 +313,7 @@ impl Sim {
 
     /// Rooms warm the water in them.
     pub(super) fn warm_water(&mut self) {
-        let rooms = self.heat.rooms().iter();
+        let rooms = self.world.rooms().iter();
         let over = rooms.flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature)));
         let world = &self.world;
         let over = over.filter(|(p, _)| world.is_wet_at(p - IVec3::Y)).collect();

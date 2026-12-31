@@ -701,7 +701,7 @@ fn time_and_air(ui: &mut Painter, sim: &Sim) {
     // To ten minutes, which take a few seconds: single ones would flicker by.
     let tens = (sim.hour() * 6.0) as u32 % (24 * 6);
     // A whole number, so that it's never -0.
-    let time = format!("{:02}:{}0  {}°C", tens / 6, tens % 6, sim.heat.air().round() as i32);
+    let time = format!("{:02}:{}0  {}°C", tens / 6, tens % 6, sim.air().round() as i32);
     let season = match sim.season() {
         Season::LateSummer => "Late summer",
         Season::Autumn => "Autumn",

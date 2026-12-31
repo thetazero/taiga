@@ -716,12 +716,12 @@ impl Sim {
             self.heat.here.water = self.temperature(self.player.waist());
         }
         self.heat.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
-        let smoke = self.heat.chokes(self.player.head());
+        let smoke = self.world.chokes(self.player.head());
         let burning = self.player.in_fire(&self.world);
         // Those in a bed or a boat are where that has them.
         let smothered = self.walks() && self.player.is_smothered(&self.world);
         // They last as long as they're of use.
-        if wears && self.heat.felt() < vitals::COMFORTABLE {
+        if wears && self.felt() < vitals::COMFORTABLE {
             let tore = self.inventory.wear_clothes();
             if tore {
                 self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
@@ -801,7 +801,7 @@ impl Sim {
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
     pub fn warming(&self) -> f32 {
-        let felt = self.heat.felt();
+        let felt = self.felt();
         if self.heat.here.in_water {
             vitals::warming_in_water(felt)
         } else {

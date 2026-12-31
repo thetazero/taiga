@@ -512,8 +512,8 @@ fn the_player_stands_in_them() {
     row(&mut sim, Vec2::Y, 0.7);
     assert!(sim.heat.here.in_water);
     let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
-    assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
-    assert_eq!(sim.warming(), vitals::warming_in_water(sim.heat.felt()));
+    assert!((sim.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.felt());
+    assert_eq!(sim.warming(), vitals::warming_in_water(sim.felt()));
     sim.player.yaw = -std::f32::consts::FRAC_PI_2;
     let climbs = Input { walk: Vec2::Y, jump: true, ..Default::default() };
     let gets_in = (0..240).any(|_| {
@@ -522,7 +522,7 @@ fn the_player_stands_in_them() {
     });
     assert!(gets_in && height(&sim) > 0.05);
     // They don't stay wet.
-    assert_eq!(sim.warming(), vitals::warming(sim.heat.felt(), 1.0));
+    assert_eq!(sim.warming(), vitals::warming(sim.felt(), 1.0));
 }
 
 #[test]

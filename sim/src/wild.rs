@@ -493,7 +493,7 @@ impl Sim {
         for p in self.world.roofed_bushes() {
             let Some((berry, bush)) = self.world.at(p).and_then(Block::bush) else { continue };
             let needs = plants::BERRIES.at(p);
-            let soil = self.heat.temperature(&self.world, &weather, p - IVec3::Y);
+            let soil = self.world.temperature(&weather, p - IVec3::Y);
             let warm = (ROOFED_INTERVAL / DAY) as f32 * needs.warmth(soil);
             let chance = place_hash01(seed ^ 0x600F, p.x, p.z);
             let next = if bush == Bush::Ripe && needs.is_frost(soil) {

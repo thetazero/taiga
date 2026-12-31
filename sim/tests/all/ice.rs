@@ -158,7 +158,7 @@ fn a_fire_in_a_hut_thaws_the_ice() {
             break;
         }
     }
-    assert!(at(&sim, p - IVec3::X).is_water(), "{:?} at {}", at(&sim, p - IVec3::X), sim.heat.air());
+    assert!(at(&sim, p - IVec3::X).is_water(), "{:?} at {}", at(&sim, p - IVec3::X), sim.air());
     assert!(at(&sim, p - IVec3::X * 3).is_ice());
 }
 
@@ -354,7 +354,7 @@ fn ice_cools_a_room() {
             (1..=3).for_each(|y| sim.world.set(floor + IVec3::new(-2, y, z), block));
         }
         run(&mut sim, 60.0);
-        (sim.heat.room().expect("it's a room").temperature, sim, floor)
+        (sim.room().expect("it's a room").temperature, sim, floor)
     };
     let (without, ..) = temperature(false);
     let (with, sim, floor) = temperature(true);

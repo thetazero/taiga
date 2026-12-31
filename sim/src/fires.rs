@@ -241,7 +241,7 @@ mod tests {
             let over = fires.first().map_or(AT, |fire| fire.smokes) + IVec3::Y * 2;
             assert_eq!(sim.burning().count(), usize::from(burns), "{i}");
             assert_eq!(sim.is_smoked(over), burns, "{i}");
-            assert_eq!(sim.heat.smoke_passing(&sim.world, &fires, over) > 0.0, burns, "{i}");
+            assert_eq!(sim.world.smoke_passing(&fires, over) > 0.0, burns, "{i}");
         }
     }
 
@@ -343,7 +343,7 @@ mod tests {
         let gap = AT + IVec3::new(1, 2, 0);
         sim.world.set(gap, Block::Air);
         let fires: Vec<_> = sim.all_fires().collect();
-        let passes = |sim: &Sim, p| sim.heat.smoke_passing(&sim.world, &fires, p) > 0.0;
+        let passes = |sim: &Sim, p| sim.world.smoke_passing(&fires, p) > 0.0;
         let rack = gap - IVec3::Y;
         sim.world.set(rack, Block::Rack);
         assert!(passes(&sim, rack));

@@ -57,7 +57,7 @@ fn a_room_under_a_clear_roof_gets_warmer_than_outdoors_by_day() {
         until(&mut sim, day, 13.1);
         let sun = sim.heat.here.radiation;
         until(&mut sim, day, 17.5);
-        (sim.heat.room_temperature(feet).expect("it's a room"), sim.heat.here.outdoors, sun)
+        (sim.world.room_temperature(feet).expect("it's a room"), sim.heat.here.outdoors, sun)
     };
     let ((window, outdoors, sun), (planks, _, shade)) = (warm(Block::Window), warm(Block::Planks));
     assert!(window > outdoors && window > planks + 4.0, "window {window}, planks {planks}, outdoors {outdoors}");
@@ -75,9 +75,9 @@ fn what_grows_under_glass_is_kept_warm_with_nobody_there() {
     sim.player.pos.x += 12.0;
     sim.time = day + 10.0 / 24.0 * DAY;
     until(&mut sim, day, 10.1);
-    let before = sim.heat.room_temperature(crop).expect("it's simulated");
+    let before = sim.world.room_temperature(crop).expect("it's simulated");
     until(&mut sim, day, 13.0);
-    let after = sim.heat.room_temperature(crop).expect("it still is");
+    let after = sim.world.room_temperature(crop).expect("it still is");
     assert!(after > before + 3.0, "{before} to {after}");
     assert!(sim.crops[&crop].sky.is_some() && sim.crops[&crop].growth.grown > 0.0);
 }

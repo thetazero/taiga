@@ -474,10 +474,14 @@ impl Sim {
                 .collect(),
             boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
             drops,
-            heat: (self.heat.saved())
+            heat: (self.heat.saved(&self.world.chunks.heated))
                 .map(|(section, t, extra)| Heat { section, temperatures: t.to_vec(), extra })
                 .collect(),
-            smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
+            smoke: self
+                .heat
+                .saved_smoke(&self.world.chunks.heated)
+                .map(|(room, smoky, amount)| Smoke { room, smoky, amount })
+                .collect(),
             animals: animals(&all, &self.names),
             roamers,
             all_dragons: ecology.has_dragons,
@@ -734,7 +738,7 @@ impl Sim {
             }
         }
         for h in &state.heat {
-            self.heat.restore(h.section, h.temperatures.clone(), &h.extra);
+            self.heat.with_heated(&mut self.world, |heat, _| heat.restore(h.section, h.temperatures.clone(), &h.extra));
         }
         for s in &state.smoke {
             self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
