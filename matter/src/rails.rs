@@ -1,8 +1,10 @@
-//! Rails, and how what's on them rolls. Each joins the rails beside it that either of them points to, and those a block
-//! higher or lower, so what shape it has follows from what's around it. With three of them it's a junction, with a curve from
-//! the one at the side to both others. With four, two lines cross. What's pushed goes whichever way it's pushed: at a
-//! junction it takes that curve, and where lines cross it's turned in the middle. It also is at a junction on a slope, which
-//! has no curves.
+//! Rails, and how what's on them rolls. Each joins the rails beside it that either of them points to, so what shape it has
+//! follows from what's around it. With three of them it's a junction, with a curve from the one at the side to both others.
+//! With four, two lines cross. What's pushed goes whichever way it's pushed: at a junction it takes that curve, and where
+//! lines cross it's turned in the middle.
+//!
+//! Only straight ones climb: they join those a block higher or lower if both were laid that way, and then none at their
+//! sides. So corners, junctions and crossings are level.
 
 use crate::block::{Table, WAYS};
 use crate::ranks::Sorts;
@@ -92,6 +94,20 @@ impl Leg {
     }
 }
 
+/// How far it is from rails at `at`, laid along `axis`, to those that they join a block higher or lower at one of their ends.
+fn climb(at: IVec3, way: IVec3, next: impl Fn(IVec3) -> Block, axis: IVec3) -> Option<IVec3> {
+    let is_open = |to: IVec3| !next(at + to).is_solid();
+    let goes_on = |to: IVec3| next(at + to).rails() == Some(axis);
+    let (up, down) = (way + IVec3::Y, way - IVec3::Y);
+    if next(at + way).rails().is_some() {
+        None
+    } else if is_open(IVec3::Y) && goes_on(up) {
+        Some(up)
+    } else {
+        (is_open(way) && goes_on(down)).then_some(down)
+    }
+}
+
 /// The rails in a cell. There are always at least two legs.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Track {
@@ -102,16 +118,15 @@ impl Track {
     /// `next` is the block that's some way from them.
     pub fn new(axis: IVec3, next: impl Fn(IVec3) -> Block) -> Self {
         let joined = |way: IVec3| {
-            let meets = |to: IVec3| next(to).rails().is_some_and(|other| [axis, other].contains(&way.abs()));
-            let open = |to: IVec3| !next(to).is_solid();
-            let (up, down) = (way + IVec3::Y, way - IVec3::Y);
-            if meets(way) {
-                Some(way)
-            } else if open(IVec3::Y) && meets(up) {
-                Some(up)
-            } else {
-                (open(way) && meets(down)).then_some(down)
-            }
+            let Some(other) = next(way).rails() else {
+                return (way.abs() == axis).then(|| climb(IVec3::ZERO, way, &next, axis)).flatten();
+            };
+            // Each is joined at its ends, and at its sides if it doesn't climb.
+            let is_open = |at: IVec3, along: IVec3| {
+                way.abs() == along || [along, -along].into_iter().all(|to| climb(at, to, &next, along).is_none())
+            };
+            let meets = [axis, other].contains(&way.abs());
+            (meets && is_open(IVec3::ZERO, axis) && is_open(way, other)).then_some(way)
         };
         let mut legs: Vec<_> = WAYS.into_iter().filter_map(|way| Some(Leg { way, to: Some(joined(way)?) })).collect();
         match legs[..] {
@@ -128,21 +143,16 @@ impl Track {
 
     /// Whether what's on it is turned in the middle, and not on curves.
     pub fn turns_in_middle(&self) -> bool {
-        self.legs.len() == 4 || self.legs.len() == 3 && !self.is_level()
+        self.legs.len() == 4
     }
 
-    /// All the ways through, straight ones first. Without a curve, one from the side of a line only gets to the middle of
-    /// that: its other leg goes nowhere.
+    /// All the ways through, straight ones first.
     pub fn routes(&self) -> Vec<Route> {
         let legs = self.legs.iter().enumerate();
         let pairs = legs.flat_map(|(i, &a)| self.legs[i + 1..].iter().map(move |&b| [a, b]));
-        let evenly = self.legs.len() == 2;
-        let mut routes: Vec<_> = pairs.map(|legs| Route { legs, evenly }).collect();
+        let mut routes: Vec<_> = pairs.map(|legs| Route { legs }).collect();
         if self.turns_in_middle() {
             routes.retain(|route| !route.is_bend());
-            let is_alone = |leg: &&Leg| !self.legs.iter().any(|other| other.way == -leg.way);
-            let alone = self.legs.iter().find(is_alone);
-            routes.extend(alone.map(|&leg| Route { legs: [leg, Leg { way: -leg.way, to: None }], evenly }));
         }
         routes.sort_by_rank(Route::is_bend);
         routes
@@ -191,8 +201,6 @@ impl Track {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Route {
     pub legs: [Leg; 2],
-    /// Whether it may go up evenly. At junctions all routes are as high in the middle.
-    evenly: bool,
 }
 
 impl Route {
@@ -202,7 +210,7 @@ impl Route {
 
     /// Whether it goes up evenly from one side to the other.
     fn is_ramp(&self) -> bool {
-        self.evenly && !self.is_bend() && self.legs[0].goes_up() != self.legs[1].goes_up()
+        self.legs[0].goes_up() != self.legs[1].goes_up()
     }
 
     /// How far a leg goes up in a block, from the middle out.
@@ -210,7 +218,7 @@ impl Route {
         match (self.is_ramp(), self.legs[leg].goes_up()) {
             (true, true) => 1.0,
             (true, false) => -1.0,
-            // All of it in half a block.
+            // Up at both ends, so all of it in half a block.
             (false, true) => 2.0,
             (false, false) => 0.0,
         }
@@ -398,10 +406,42 @@ mod tests {
         }
     }
 
+    /// The ways to the rails that those at a place join.
+    fn joins(at: [i32; 3], rails: &[([i32; 3], IVec3)]) -> Vec<IVec3> {
+        track(at, rails).legs.iter().filter_map(|leg| leg.to).collect()
+    }
+
     #[test]
-    fn junctions_on_slopes_have_no_curves() {
-        let rails = [([0, 0, 0], Z), ([0, 0, 1], Z), ([0, 0, 2], Z), ([1, 1, 1], X), ([2, 1, 1], X)];
-        assert!(!track([0, 0, 1], &rails).routes().iter().any(Route::is_bend));
+    fn corners_do_not_climb() {
+        // Up to a line across, and from a corner that was laid along that.
+        for (corner, top) in [(Z, X), (X, Z), (X, X)] {
+            let rails = [([0, 0, 0], Z), ([0, 0, 1], corner), ([0, 1, 2], top), ([1, 1, 2], X)];
+            assert_eq!(joins([0, 0, 1], &rails), [-Z], "{corner} {top}");
+            assert_eq!(joins([0, 1, 2], &rails), [X], "{corner} {top}");
+        }
+    }
+
+    #[test]
+    fn slopes_join_nothing_at_their_sides() {
+        // At the foot of one, and at its top.
+        let slope = [([0, 0, 0], Z), ([0, 0, 1], Z), ([0, 1, 2], Z), ([0, 1, 3], Z)];
+        for side in [[1, 0, 1], [1, 1, 2]] {
+            let mut rails = slope.to_vec();
+            rails.extend([(side, X), ([-1, side[1], side[2]], X)]);
+            assert_eq!(joins(side, &rails), [], "{side:?}");
+            assert_eq!(joins([0, 0, 1], &rails).len(), 2);
+            assert_eq!(joins([0, 1, 2], &rails).len(), 2);
+            assert!(!track([0, 0, 1], &rails).is_level());
+        }
+    }
+
+    #[test]
+    fn slopes_end_at_level_corners() {
+        // One goes up from the first corner to the second.
+        let rails = [([0, 0, 0], Z), ([0, 0, 1], X), ([1, 0, 1], X), ([2, 1, 1], X), ([3, 1, 1], X), ([3, 1, 2], Z)];
+        for (i, &(at, _)) in rails.iter().enumerate() {
+            assert_eq!(joins(at, &rails).len(), if i == 0 || i == rails.len() - 1 { 1 } else { 2 }, "{at:?}");
+        }
     }
 
     #[test]
