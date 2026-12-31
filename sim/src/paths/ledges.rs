@@ -216,16 +216,26 @@ mod tests {
     }
 
     #[test]
-    fn a_wolf_that_would_not_hunt_yet_stays_on_a_ledge() {
-        let (mut sim, middle) = floor(1);
-        lay(&mut sim, middle - IVec3::Y * 6, (-8..=8, -8..=8));
-        let mut wolf = hungry(Kind::Wolf, middle);
-        wolf.food = 0.55;
-        for _ in 0..15 * TICK_RATE as u32 {
-            sim.ticks += 1;
-            sim.animals.looks.set(0);
-            sim.tick_wolf(&mut wolf, false, &[], &[], &[], &[]);
+    fn a_wolf_that_would_not_hunt_stays_on_a_ledge_also_if_it_was_on_its_way_off() {
+        for was_hungry in [false, true] {
+            let (mut sim, middle) = floor(1);
+            lay(&mut sim, middle - IVec3::Y * 6, (-8..=8, -8..=8));
+            let mut wolf = hungry(Kind::Wolf, middle);
+            let mut tick = |wolf: &mut Animal| {
+                sim.ticks += 1;
+                sim.animals.looks.set(0);
+                sim.tick_wolf(wolf, false, &[], &[], &[], &[]);
+            };
+            if was_hungry {
+                let is_off = |wolf: &Animal| wolf.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge);
+                assert!((0..TICK_RATE as u32).any(|_| {
+                    tick(&mut wolf);
+                    is_off(&wolf)
+                }));
+            }
+            wolf.food = 0.55;
+            (0..15 * TICK_RATE as u32).for_each(|_| tick(&mut wolf));
+            assert!(wolf.pos.y > middle.y as f32 - 1.0, "{was_hungry}");
         }
-        assert!(wolf.pos.y > middle.y as f32 - 1.0);
     }
 }

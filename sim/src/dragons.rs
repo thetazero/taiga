@@ -1013,7 +1013,7 @@ impl Sim {
             caught: Vec::new(),
         };
         for i in hunt {
-            let at = wilds.choose(wilds.real[i].pos.xz());
+            let at = wilds.choose(&wilds.real[i]);
             (wilds.real[i].hunts_at, wilds.real[i].until_meal) = (at, SEARCHES);
         }
     }

@@ -2862,7 +2862,13 @@ impl Sim {
             wolf.skipped = 0;
         }
         let in_vain = matches!(does, WolfDoes::Roams) && (wolf.life.tame || wolf.would_hunt(self.time));
-        let off_ledge = if in_vain { self.hunts_in_vain(wolf) } else { None };
+        let off_ledge = if in_vain {
+            self.hunts_in_vain(wolf)
+        } else {
+            // It may have eaten on its way off.
+            wolf.route.take_if(|r| r.aim == Aim::Ledge);
+            None
+        };
         let random = &mut self.animals.random;
         let wanted = match does {
             WolfDoes::Fights => return self.fight(wolf, foe, fire, pack),
