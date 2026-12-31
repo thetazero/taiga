@@ -122,9 +122,13 @@ impl Animal {
         self.kind.lives() && !self.is_dead() && !self.is_underground() && !self.kind.swims() && !self.kind.flies()
     }
 
-    /// Who hit it last, from however far off, for as long as it's angry about that.
-    fn who_hit_it<'a>(&mut self, mut all: impl Iterator<Item = &'a Creature>) -> Option<Creature> {
+    /// Get over being hit, by a tick, whoever it's after meanwhile.
+    fn calms_down(&mut self) {
         self.foe = self.foe.map(|foe| Foe { left: foe.left - TICK, ..foe }).filter(|foe| foe.left > 0.0);
+    }
+
+    /// Who hit it last, from however far off, for as long as it's angry about that.
+    fn who_hit_it<'a>(&self, mut all: impl Iterator<Item = &'a Creature>) -> Option<Creature> {
         let who = self.foe?.who;
         all.find(|c| c.who == who && c.pos.distance(self.pos) < FOLLOWS).copied()
     }
@@ -223,6 +227,7 @@ impl Sim {
         living: &[Creature],
         others: &[(u32, Point)],
     ) -> Vec<(Victim, Harm)> {
+        skeleton.calms_down();
         let stands = skeleton.pos;
         let gets_at = |c: &Creature| !is_overhead(stands, c);
         let noticed = skeleton.picks(players.iter().chain(living), FOLLOWS, gets_at).copied();
@@ -592,6 +597,16 @@ mod tests {
         assert!(miner.who_hit_it([archer].iter()).is_some_and(|c| c.who == archer.who));
         let far = Creature { pos: Point::from(Vec3::X * (FOLLOWS + 2.0)), ..archer };
         assert!(miner.who_hit_it([far].iter()).is_none());
+    }
+
+    #[test]
+    fn it_gets_over_a_hit_while_it_fights_too() {
+        let (mut sim, _) = hunted(5.5);
+        sim.harm(Victim::Animal(0), Harm::weapon(1.0, sim.id, sim.player.pos, Vec3::NEG_X));
+        let left = |sim: &Sim| sim.animals.all[0].foe.unwrap().left;
+        let before = left(&sim);
+        wait(&mut sim, 0.5, |_| false);
+        assert!(left(&sim) < before - 0.4, "{} after {before}", left(&sim));
     }
 
     #[test]
