@@ -312,6 +312,10 @@ impl Sim {
             self.laze(spider, home);
             return None;
         }
+        // Without her, they hunt, but leave players alone.
+        if spider.is_young() {
+            return self.lurk(spider, home, prey, crowd);
+        }
         // What it hunts may fight back, but that's no reason to look for someone.
         let hit_by = spider.foe.filter(|f| was_hit && !prey.iter().any(|c| c.who == f.who)).map(|f| f.at);
         let someone = self.feel(spider, players, hit_by);
@@ -638,6 +642,34 @@ mod tests {
         assert!(eats(Kind::Bat, 0.5, true));
         assert!(!eats(Kind::Bat, 0.5, false));
         assert!(!eats(Kind::Beetle, 0.95, false), "it isn't hungry");
+    }
+
+    #[test]
+    fn young_ones_without_a_mother_hunt_but_leave_players_alone() {
+        let goes_for = |age: f32, beetle: bool| {
+            let (mut sim, middle) = hollow(5);
+            let mut spider = put_at(&sim.world, middle, Vec3::Y, Life { age, ..Life::default() });
+            spider.food = 0.3;
+            sim.animals.all = vec![spider];
+            let beside = Point::from(middle.as_vec3() + Vec3::new(2.5, 0.01, 0.5));
+            if beetle {
+                sim.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 30.0);
+                sim.animals.all.push(Animal::at(Kind::Beetle, beside));
+            } else {
+                sim.player.pos = beside;
+                // Grown ones only notice who shakes the ground, or hits them.
+                sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.id, sim.player.pos, Vec3::X));
+            }
+            (0..15 * 60).any(|_| {
+                (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+                sim.tick(&Input { walk: glam::Vec2::Y, ..Input::default() });
+                let spider = &sim.animals.all[0];
+                if beetle { spider.food > 0.3 } else { spider.is_roused() || sim.vitals.health < 100.0 }
+            })
+        };
+        let grown = Life::default().age;
+        let all = [(0.1, true), (0.1, false), (grown, false)].map(|(age, beetle)| goes_for(age, beetle));
+        assert_eq!(all, [true, false, true]);
     }
 
     #[test]
