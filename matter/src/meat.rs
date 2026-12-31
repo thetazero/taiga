@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// How much of its kcal a player gets from raw meat, and from what's smoked, dried or salted, which keeps. Roast, it's all of
 /// them.
-const RAW: f32 = 0.3;
-const KEPT: f32 = 0.6;
+pub(crate) const RAW: f32 = 0.3;
+pub(crate) const KEPT: f32 = 0.6;
 
 /// What a piece of meat is of, and how big it is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]

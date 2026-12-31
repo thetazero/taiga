@@ -817,12 +817,18 @@ impl Boat {
         boxes
     }
 
+    /// How wide a section's ribs can be at most. The ends are narrow, and each is at most a block wider than the one
+    /// beside it, also where there are no ribs yet: else the boat couldn't be finished.
+    fn most(&self, section: usize) -> usize {
+        let from_end = section.min(self.len() - 1 - section);
+        WIDEST.min(from_end + 1)
+    }
+
     /// Whether a section can have ribs this wide.
     fn fits(&self, section: usize, width: usize) -> bool {
         let beside = [section.checked_sub(1), Some(section + 1)].into_iter().flatten();
         let mut widths = beside.filter_map(|i| self.sections.get(i)).map(|s| s.width).filter(|&w| w > 0);
-        let most = if self.is_end(section) { 1 } else { WIDEST };
-        width <= most && (width == 0 || widths.all(|w| w.abs_diff(width) <= 1))
+        width <= self.most(section) && (width == 0 || widths.all(|w| w.abs_diff(width) <= 1))
     }
 
     /// How wide a section's ribs would be with more, if it can have more. If it would be too narrow beside the others
@@ -840,6 +846,7 @@ impl Boat {
             0 => Some("the ribs beside it are too uneven"),
             _ if self.is_end(section) => Some("the ends can't be wider"),
             WIDEST.. => Some("already as wide as can be"),
+            _ if width >= self.most(section) => Some("too near the end to be wider"),
             _ => Some("widen the ribs beside it first"),
         }
     }
@@ -940,9 +947,13 @@ impl Boat {
             // All of them, if it would be too narrow beside the others.
             None if s.width > 0 => Some((Item::Ribs, if self.fits(i, s.width - 1) { 1 } else { s.width as u32 })),
             None if self.is_end(i) => {
-                // What's at the end then has to be narrow, and empty.
-                let next = self.sections.get(if i == 0 { 1 } else { i - 1 });
-                next.is_none_or(|n| n.width <= 1 && n.is_empty()).then_some((Item::Keel, 1))
+                // What's at the end then has to be empty, and the others narrow enough for where they are then.
+                let mut rest: Vec<_> = self.sections.iter().collect();
+                if i > 0 {
+                    rest.reverse();
+                }
+                let is_narrow = rest.iter().enumerate().all(|(from_end, s)| s.width <= from_end.max(1));
+                (is_narrow && rest.get(1).is_none_or(|n| n.is_empty())).then_some((Item::Keel, 1))
             }
             None => None,
         }
@@ -1560,11 +1571,41 @@ mod tests {
             ([1; 7], 0, Some("the ends can't be wider")),
             ([1, 1, 1, 2, 1, 1, 1], 3, Some("widen the ribs beside it first")),
             ([1, 2, 3, 4, 3, 2, 1], 3, Some("already as wide as can be")),
+            ([0, 2, 0, 0, 0, 0, 0], 1, Some("too near the end to be wider")),
             ([0, 3, 3, 3, 3, 2, 1], 0, Some("the ribs beside it are too wide")),
             ([1, 1, 0, 4, 3, 2, 1], 2, Some("the ribs beside it are too uneven")),
         ] {
             assert_eq!(built(&widths, Hull::Wood).narrow_because(i), why, "{widths:?}");
         }
+    }
+
+    #[test]
+    fn frames_can_be_finished_however_ribs_go_on_and_keels_come_off() {
+        let bare = |len| Boat { sections: vec![Section::default(); len], ..Boat::at(Vec3::ZERO, 0.0) };
+        let widths = |boat: &Boat| boat.sections.iter().map(|s| s.width).collect::<Vec<_>>();
+        // Put on as many as go there, one section after the other.
+        let widen = |boat: &mut Boat, order: &mut dyn Iterator<Item = usize>| {
+            for i in order {
+                while let Some(width) = boat.wider(i) {
+                    boat.sections[i].width = width;
+                }
+            }
+        };
+        for len in 3..=LONGEST {
+            for first in 0..len {
+                let mut boat = bare(len);
+                // The ends last.
+                widen(&mut boat, &mut (0..len).map(|i| (first + i) % len).filter(|&i| i > 0 && i + 1 < len));
+                (0..len).for_each(|_| widen(&mut boat, &mut (0..len)));
+                assert!(boat.sections.iter().all(|s| s.width > 0), "{first}: {:?}", widths(&boat));
+            }
+        }
+        let mut boat = bare(7);
+        boat.sections[2].width = 3;
+        assert_eq!(boat.removable(0), None, "it would be too wide beside the end");
+        assert_eq!(boat.removable(6), Some((Item::Keel, 1)));
+        boat.sections[2].width = 2;
+        assert_eq!(boat.removable(0), Some((Item::Keel, 1)));
     }
 
     #[test]

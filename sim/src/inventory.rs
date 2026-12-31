@@ -985,7 +985,7 @@ mod tests {
         // In hand, and not what's hit.
         inventory.add(armor, 1);
         // As a wolf bites.
-        assert_eq!((1..=1000).find(|_| inventory.take_hit(16.0).1), Some(600));
+        assert_eq!((1..=2000).find(|_| inventory.take_hit(16.0).1), Some(1200));
         assert!(inventory.wears(armor) && inventory.condition_in(ARMOR) == Some(1.0));
         assert_eq!((inventory.count(armor), inventory.count(Item::Ingot(Metal::Copper))), (1, 1));
     }

@@ -52,7 +52,7 @@ impl Tool {
         }
     }
 
-    /// How often one of stone can be used, or for what there's none of, half of what a copper one can.
+    /// How often one of stone can be used, or for what there's none of, a quarter of what a copper one can.
     fn lasts(self) -> u32 {
         match self {
             // Two or three trees.
@@ -161,18 +161,18 @@ metals! {
 }
 
 impl Metal {
-    /// How many steps better than stone it is.
+    /// How many steps better than stone it is. The first step is left out, so that copper is worth making.
     pub(crate) const fn tier(self) -> u32 {
         match self {
-            Metal::Copper => 1,
-            Metal::Iron => 2,
-            Metal::Steel => 3,
-            Metal::Titanium => 4,
-            Metal::Mystery => 5,
+            Metal::Copper => 2,
+            Metal::Iron => 3,
+            Metal::Steel => 4,
+            Metal::Titanium => 5,
+            Metal::Mystery => 6,
         }
     }
 
-    /// How much damage armor of it takes, in tenths, before it's worn out: 600 bites of a wolf if it's of copper.
+    /// How much damage armor of it takes, in tenths, before it's worn out: 1200 bites of a wolf if it's of copper.
     pub(crate) fn armor_lasts(self) -> u32 {
         48_000 << self.tier()
     }
@@ -293,6 +293,18 @@ impl Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copper_is_two_steps_better_than_stone_and_each_metal_one_better_than_the_last() {
+        let picks = Metal::ALL.map(|metal| Item::Tool(Tool::Pick, metal));
+        let better = |a: Item, b: Item| (b.speed() / a.speed(), b.durability().unwrap() / a.durability().unwrap());
+        let (faster, longer) = better(Item::Pick, picks[0]);
+        assert!((faster - 1.69).abs() < 0.001 && longer == 4, "{faster} {longer}");
+        for pair in picks.windows(2) {
+            let (faster, longer) = better(pair[0], pair[1]);
+            assert!((faster - 1.3).abs() < 0.001 && longer == 2, "{pair:?}: {faster} {longer}");
+        }
+    }
 
     #[test]
     fn a_dragon_tooth_spear_is_as_good_as_an_iron_one_and_lasts_ten_times_as_long() {

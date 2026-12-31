@@ -31,6 +31,8 @@ pub(crate) static SAVING: Seconds = Seconds::new();
 pub(crate) static TELLING: Seconds = Seconds::new();
 
 pub(crate) static PLAYERS: Gauge = Gauge::new();
+/// 1 while everyone sleeps, so that long ticks then aren't taken for lag: time goes by faster on purpose.
+pub(crate) static ALL_ASLEEP: Gauge = Gauge::new();
 /// Of each kind, in the order of `Kind::ALL`.
 static ANIMALS_NOW: [Gauge; Kind::ALL.len()] = [const { Gauge::new() }; Kind::ALL.len()];
 /// Of each kind, in the order of `REAL`.
@@ -114,6 +116,8 @@ fn page() -> String {
     page.add("taiga_chunks_waiting", "Chunks that wait to be made or read.", &CHUNKS_WAITING);
     page.add("taiga_chunks_loaded", "Chunks that are loaded.", &CHUNKS_LOADED);
     page.add("taiga_players", "Players who are there.", &PLAYERS);
+    let about = "1 while everyone is asleep, 0 otherwise. Time goes by faster then, which fills the ticks on purpose.";
+    page.add("taiga_all_asleep", about, &ALL_ASLEEP);
     let animals = Kind::ALL.into_iter().map(Kind::name).zip(&ANIMALS_NOW);
     page.add_each("taiga_animals", "Animals on loaded land, by kind.", "kind", animals);
     let animals = REAL.into_iter().map(Kind::name).zip(&FAR_ANIMALS).chain([(Kind::IceDragon.name(), &FAR_DRAGONS)]);

@@ -3,6 +3,7 @@
 
 use crate::about::Amount;
 use crate::block::Table;
+use crate::pots::WATER_WEIGHS;
 use crate::{Block, Item, RECIPES};
 use std::sync::LazyLock;
 
@@ -45,6 +46,7 @@ impl Block {
                 | Cast
                 | Retort
                 | Pot
+                | PotOfWater
                 | Mill
                 | Window
                 | Crate
@@ -122,6 +124,7 @@ pub(crate) fn weigh_block(block: Block) -> f32 {
         Block::DragonTooth => INGOT,
         // Firing it changes nothing.
         Block::Pot => Item::UnfiredPot.weight(),
+        Block::PotOfWater => Item::UnfiredPot.weight() + WATER_WEIGHS,
         _ => match (block.own_weight(), block.snow()) {
             (_, Some((layers, _))) => f32::from(layers) * LAYER,
             // Small plants and the like.

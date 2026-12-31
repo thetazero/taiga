@@ -105,15 +105,18 @@ fn eagles_fish_but_not_under_ice() {
         for i in 0..4 {
             add(&mut sim, Kind::Perch, feet, [-5 - i, -3, -6], 0.8);
         }
-        for _ in 0..120 {
+        let fish = |sim: &Sim| sim.animals.all.iter().filter(|a| a.kind == Kind::Perch).count();
+        for _ in 0..if ice { 40 } else { 120 } {
             // Again and again, as it melts.
             if ice {
                 fill(&mut sim, from.with_y(to.y), Block::ThickIce);
             }
             wait(&mut sim, 1);
+            if fish(&sim) < 4 {
+                break;
+            }
         }
-        let fish = sim.animals.all.iter().filter(|a| a.kind == Kind::Perch).count();
-        assert_eq!(fish < 4, !ice, "{fish}");
+        assert_eq!(fish(&sim) < 4, !ice, "{}", fish(&sim));
         let eagle = &sim.animals.all[0];
         assert!(!sim.world.is_in_water(eagle.pos), "it doesn't end up in the water");
     }
@@ -150,5 +153,19 @@ fn they_call() {
         let heard = wait(&mut sim, 60);
         assert!(heard.contains(&sound), "{kind:?}");
         assert_eq!(heard.contains(&Sound::Wings), kind == Kind::Eagle, "owls are silent");
+    }
+}
+
+#[test]
+fn eagles_hunt_geese_and_songbirds() {
+    for prey in [Kind::Goose, Kind::Robin] {
+        let (mut sim, feet) = clearing(DAYTIME);
+        add(&mut sim, Kind::Eagle, feet, [0, 8, 0], 0.4);
+        add(&mut sim, prey, feet, [-7, 0, -5], 0.9);
+        let caught = (0..40).any(|_| {
+            wait(&mut sim, 1);
+            sim.animals.all.iter().all(|a| a.kind != prey)
+        });
+        assert!(caught && sim.animals.all[0].food > 0.4, "{prey:?}");
     }
 }

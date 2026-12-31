@@ -15,6 +15,8 @@ pub enum Way {
     Mill,
     Water,
     Fire,
+    /// In a pot of water over a fire.
+    Boiling,
     /// Nowhere in particular: it's the salt in hand that's used, on food that's carried.
     Salt,
     /// On a rack.
@@ -35,10 +37,11 @@ const FORGE: &str =
     "Build a cube of clay, 3 blocks wide, around a campfire. In the middle of its sides go bellows, a forge door and";
 
 impl Way {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Way::Mill,
         Way::Water,
         Way::Fire,
+        Way::Boiling,
         Way::Salt,
         Way::Drying,
         Way::Smoke,
@@ -53,6 +56,7 @@ impl Way {
         let one = |gives| Made { count: 1, with: None, gives: vec![(gives, 1)] };
         match self {
             Way::Mill => item.is_grain().then(|| one(Item::Flour)),
+            Way::Water if item == Item::Block(Block::Pot) => Some(one(Item::Block(Block::PotOfWater))),
             Way::Water => (item == Item::Flour).then(|| Made { count: FLOUR_PER_DOUGH, ..one(Item::Dough) }),
             Way::Fire if let Some((kind, false)) = item.torch() => Some(one(kind.item(true))),
             Way::Fire if item == Item::Flour => {
@@ -60,11 +64,12 @@ impl Way {
                 Some(Made { count: FLOUR_PER_DOUGH, with: snow, ..one(Item::Dough) })
             }
             // What's preserved can be roasted too, but nobody would look for that.
-            Way::Fire if matches!(item, Item::Meat(_, cure) if cure != Cure::Raw) => None,
+            Way::Fire | Way::Boiling if matches!(item, Item::Meat(_, cure) if cure != Cure::Raw) => None,
             Way::Fire => {
                 let roast = (item.roasted()?, item.roasts_into());
                 Some(Made { gives: [roast].into_iter().chain(item.emptied().map(|e| (e, 1))).collect(), ..one(item) })
             }
+            Way::Boiling => item.boiled().map(one),
             Way::Salt => item.salted().map(|salted| Made { with: Some((Item::Salt, 1)), ..one(salted) }),
             Way::Drying => item.dried().map(one),
             Way::Smoke => item.smoked().map(one),
@@ -113,6 +118,9 @@ impl Method {
         let made = self.makes().0;
         match self.way {
             Way::Mill => "Right-click a hand mill with grain. If an axle turns the mill, leave the grain in it.".into(),
+            Way::Water if made == Item::Block(Block::PotOfWater) => {
+                "Right-click water with a pot in hand. Or put the pot down, and right-click it with snow in hand.".into()
+            }
             Way::Water => "Right-click water with flour in hand.".into(),
             Way::Fire if made.torch().is_some() => {
                 "Right-click a burning campfire with it, or a torch or candle that's lit.".into()
@@ -121,6 +129,10 @@ impl Method {
                 "Right-click a burning campfire with flour in hand. It melts the snow that you carry.".into()
             }
             Way::Fire => "Right-click a burning campfire with it.".into(),
+            Way::Boiling => {
+                "Put a pot of water on a burning campfire, and right-click it with the food. It's done once the water boils."
+                    .into()
+            }
             Way::Salt => "Right-click with salt in hand. Each time, it salts one piece of food that you carry.".into(),
             Way::Drying => "Hang it on a rack for half a day. Under a roof, it also dries while it rains.".into(),
             Way::Smoke => {
@@ -195,7 +207,7 @@ fn any(items: Vec<Item>) -> Need {
 fn group(item: Item) -> Group {
     match item {
         _ if item.torch().is_some() => Group::Tools,
-        Item::Block(Block::Pot) => Group::Home,
+        Item::Block(Block::Pot | Block::PotOfWater) => Group::Home,
         Item::Block(_) => Group::Building,
         Item::Rawhide | Item::Leather | Item::Wool => Group::Clothes,
         _ if item.is_food() => Group::Food,

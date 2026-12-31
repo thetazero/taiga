@@ -115,6 +115,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()).into_iter().map(|(_, part)| part).collect(),
         Block::Pot => pot(),
+        Block::PotOfWater => pot_of_water().to_vec(),
         Block::PaleLantern => pale_lantern(),
         _ if let Some((_, count)) = block.ingots() => crate::ingots::stack(count),
         Block::DragonNest | Block::DragonNest1 => {
@@ -359,22 +360,39 @@ pub fn slab(block: Block) -> Part {
     Part::new(Vec3::Y * bottom, Vec3::new(1.0, bottom + 0.5, 1.0))
 }
 
-/// The parts of a torch: its stick, and the bark around its end. They're from the middle of its bottom, upright.
-const TORCH: [(Vec3, Vec3); 2] = [
-    (Vec3::new(-0.045, 0.0, -0.045), Vec3::new(0.045, 0.4, 0.045)),
-    (Vec3::new(-0.075, 0.36, -0.075), Vec3::new(0.075, 0.6, 0.075)),
+/// A part of a torch, `wide` and `deep`, from one height to another, in pixels. From the middle of its bottom, upright.
+const fn torch_part(wide: [f32; 2], deep: [f32; 2], up: [f32; 2]) -> (Vec3, Vec3) {
+    (
+        Vec3::new(wide[0] * PIXEL, up[0] * PIXEL, deep[0] * PIXEL),
+        Vec3::new(wide[1] * PIXEL, up[1] * PIXEL, deep[1] * PIXEL),
+    )
+}
+
+/// The parts of a torch: its stick, and then the bark around its end, which has no corners.
+const TORCH: [(Vec3, Vec3); 4] = [
+    torch_part([-1.0, 1.0], [-1.0, 1.0], [0.0, 7.0]),
+    torch_part([-2.0, 2.0], [-1.0, 1.0], [7.0, 11.0]),
+    torch_part([-1.0, 1.0], [-2.0, -1.0], [7.0, 11.0]),
+    torch_part([-1.0, 1.0], [1.0, 2.0], [7.0, 11.0]),
 ];
-/// Of a candle: its wax or tallow, and the wick.
-const CANDLE: [(Vec3, Vec3); 2] = [
-    (Vec3::new(-0.05, 0.0, -0.05), Vec3::new(0.05, 0.3, 0.05)),
-    (Vec3::new(-0.01, 0.3, -0.01), Vec3::new(0.01, 0.34, 0.01)),
-];
+/// Of a candle: its wax or tallow, and the wick in the middle of that.
+const CANDLE: [(Vec3, Vec3); 2] =
+    [torch_part([-1.5, 1.5], [-1.5, 1.5], [0.0, 5.0]), torch_part([-0.5, 0.5], [-0.5, 0.5], [5.0, 6.0])];
 
 impl TorchKind {
-    pub fn parts(self) -> [(Vec3, Vec3); 2] {
+    /// What it's held by, and then its end, which burns.
+    pub fn parts(self) -> &'static [(Vec3, Vec3)] {
         match self {
-            TorchKind::Torch => TORCH,
-            TorchKind::Candle | TorchKind::Tallow => CANDLE,
+            TorchKind::Torch => &TORCH,
+            TorchKind::Candle | TorchKind::Tallow => &CANDLE,
+        }
+    }
+
+    /// How far its middle is from where pixels meet: a candle is 3 wide, so that its wick is in the middle.
+    pub fn aside(self) -> Vec3 {
+        match self {
+            TorchKind::Torch => Vec3::ZERO,
+            TorchKind::Candle | TorchKind::Tallow => Vec3::new(0.5, 0.0, 0.5) * PIXEL,
         }
     }
 
@@ -384,13 +402,29 @@ impl TorchKind {
     }
 }
 
-/// Where the bottom of a torch is in its cell, and how it's turned: it leans away from a wall.
-pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
+/// How high the tip of a torch on a wall is, in pixels. There has to be room for its flame under a ceiling.
+const TORCH_TIP: f32 = 12.0;
+
+/// Where the middle of the bottom of a torch is in its cell. It's upright, also on a wall.
+pub fn torch_foot(torch: Torch) -> Vec3 {
+    let middle = match torch.on.y {
+        0 => out_from(torch.on, 3.0 * PIXEL, TORCH_TIP * PIXEL - torch.kind.tip(), 0.0),
+        _ => Vec3::new(0.5, 0.0, 0.5),
+    };
+    middle + torch.kind.aside()
+}
+
+/// What holds one on a wall: an arm to the stick of a torch, or one that a candle stands on.
+pub fn torch_holder(torch: Torch) -> Option<Part> {
     if torch.on.y != 0 {
-        return (Vec3::new(0.5, 0.0, 0.5), Mat3::IDENTITY);
+        return None;
     }
-    let on = torch.on.as_vec3();
-    (Vec3::new(0.5, 0.2, 0.5) + on * 0.44, Mat3::from_axis_angle(on.cross(Vec3::Y), 0.4))
+    if torch.kind == TorchKind::Torch {
+        return Some(against_in_pixels(torch.on, (0.0, 2.0), (3.0, 5.0), (-1.0, 1.0)));
+    }
+    let foot = torch_foot(torch);
+    let ((min, max), wall) = (torch.kind.parts()[0], out_from(torch.on, 0.0, foot.y, 0.0));
+    Some(Part::new(foot + min - Vec3::Y * PIXEL, foot + max.with_y(0.0)).around(Part::new(wall, wall)))
 }
 
 /// One of so many whole numbers from 0 on, at random by place.
@@ -459,12 +493,9 @@ fn cones(count: u8, at: IVec3) -> Vec<Part> {
 
 /// All around it.
 fn torch(torch: Torch) -> Part {
-    let (foot, turn) = torch_pose(torch);
-    let corners = torch.kind.parts().into_iter().flat_map(|(min, max)| {
-        (0..8).map(move |i| Vec3::select(glam::BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), min, max))
-    });
-    let part = |p: Vec3| Part::new(p, p);
-    corners.map(|p| part(foot + turn * p)).reduce(Part::around).expect("it has corners")
+    let foot = torch_foot(torch);
+    let parts = torch.kind.parts().iter().map(|&(min, max)| Part::new(foot + min, foot + max));
+    parts.chain(torch_holder(torch)).reduce(Part::around).expect("it has parts")
 }
 
 /// Grass and reeds, which grow anywhere in their cell.
@@ -500,6 +531,8 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
             (Berry::Lingonberry, _) => (8.0, 8.0),
             (Berry::Raspberry, _) => (8.0, 14.0),
         },
+        Block::SmallClover => (6.0, 6.0),
+        Block::Clover => (8.0, 10.0),
         Block::Mushroom => (6.0, 10.0),
         Block::CaveFungus => (8.0, 12.0),
         Block::Shrub => (8.0, 6.0),
@@ -983,6 +1016,51 @@ fn pot() -> Vec<Part> {
         ring(4.0, 11.0, 13.0),
         ring(5.0, 13.0, 14.0),
         ring(1.0, 14.0, 16.0),
+    ]
+}
+
+/// How high the water in a pot is, in pixels, and how far its edge is from the middle.
+pub const POT_WATER: (f32, f32) = (11.0, 4.0);
+
+pub fn water_in_pot() -> Part {
+    let (top, wide) = POT_WATER;
+    Part::pixels([8.0 - wide, top - 1.0, 8.0 - wide], [8.0 + wide, top, 8.0 + wide])
+}
+
+/// The same without its lid, open enough to see what's in it: its foot, its belly, what the water stands on, and its rim.
+fn pot_of_water() -> [Part; 8] {
+    let ring = |half: f32, bottom: f32, top: f32| {
+        Part::pixels([8.0 - half, bottom, 8.0 - half], [8.0 + half, top, 8.0 + half])
+    };
+    let rim = |x: (f32, f32), z: (f32, f32)| Part::pixels([x.0, 10.0, z.0], [x.1, 13.0, z.1]);
+    [
+        ring(4.0, 0.0, 2.0),
+        ring(6.0, 2.0, 4.0),
+        ring(7.0, 4.0, 9.0),
+        ring(6.0, 9.0, 10.0),
+        rim((3.0, 13.0), (3.0, 4.0)),
+        rim((3.0, 13.0), (12.0, 13.0)),
+        rim((3.0, 4.0), (4.0, 12.0)),
+        rim((12.0, 13.0), (4.0, 12.0)),
+    ]
+}
+
+/// What a pot over a fire stands on, from its own cell down to the ground beside the fire: four legs, a frame and two bars.
+pub fn pot_stand() -> [Part; 10] {
+    let part = |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::pixels([x.0, y.0, z.0], [x.1, y.1, z.1]);
+    let (near, far, all, between) = ((1.0, 2.0), (14.0, 15.0), (1.0, 15.0), (2.0, 14.0));
+    let (legs, top) = ((-16.0, -1.0), (-1.0, 0.0));
+    [
+        part(near, legs, near),
+        part(near, legs, far),
+        part(far, legs, near),
+        part(far, legs, far),
+        part(all, top, near),
+        part(all, top, far),
+        part(near, top, between),
+        part(far, top, between),
+        part(between, top, (5.0, 6.0)),
+        part(between, top, (10.0, 11.0)),
     ]
 }
 

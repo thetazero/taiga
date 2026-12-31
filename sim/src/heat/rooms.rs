@@ -11,6 +11,7 @@ use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use taiga_chunks::chunk_manager::ground::{WALL_REACH, has_walls};
 use taiga_chunks::lookup::Lookup;
 use taiga_matter::SIDES;
 use taiga_matter::passing::{AIR_RESISTANCE, is_half, lets_air_by, material, passes};
@@ -28,9 +29,6 @@ const WIDEST_DIVIDED: usize = 64;
 const SMALLEST_SPACE: usize = 8;
 /// With more than this, it's a porch: an open door to it is as good as one to the outdoors.
 const MAX_OPEN_BEYOND_DOOR: f32 = 0.1;
-/// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
-const WALL_REACH: i32 = 8;
-const WALLS: usize = 4;
 /// Among how many chunks a place is still remembered.
 const MOST_CHUNKS: usize = 64;
 /// How many times heat passes until a place is forgotten, unless it's asked for.
@@ -311,7 +309,7 @@ pub(super) fn beyond_doors(rooms: &[Room]) -> NextDoor {
 pub(super) fn sun_through(world: &World, sunlit: &Places<IVec3, f32>, roof: IVec3) -> Option<(IVec3, f32)> {
     for i in 0..THICKEST_ROOF {
         let p = roof + IVec3::Y * i;
-        if world.at(p).is_none_or(lets_air_by) || world.ground_at(p).is_some() {
+        if world.at(p).is_none_or(lets_air_by) || world.chunks.ground_at(p).is_some() {
             return None;
         }
         if let Some(&heat) = sunlit.get(&p) {
@@ -326,30 +324,6 @@ pub(super) fn sun_through(world: &World, sunlit: &Places<IVec3, f32>, roof: IVec
 fn smoke_after(smoke: f32, makes: f32, holes: usize, most: f32, dt: f32) -> f32 {
     let smoke = smoke + makes * FIRE_SMOKE * dt;
     smoke.min(most.max(smoke - HOLE_CLEARS * holes as f32 * dt))
-}
-
-/// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
-/// hole in it.
-pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
-    has_walls(&Lookup::new(&world.chunks), p)
-}
-
-fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
-    let is_wall = |p| blocks.at(p).is_some_and(|block| material(block).is_some());
-    let walled = |side: IVec3| (1..=WALL_REACH).any(|i| is_wall(p + side * i));
-    // It's asked all the time, so only as many are looked at as it takes. Most likely, it's open above.
-    let (mut walls, mut open) = (0, 0);
-    for side in SIDES.into_iter().rev() {
-        if walled(side) {
-            walls += 1
-        } else {
-            open += 1
-        }
-        if walls == WALLS || open > SIDES.len() - WALLS {
-            break;
-        }
-    }
-    walls >= WALLS
 }
 
 /// The room around a block of air, or else cells there that aren't in one. That's only its cells and holes.
@@ -1034,7 +1008,7 @@ mod tests {
             [-1, 3].map(|y| world.set(door + IVec3::new(x, y, z), Block::Planks));
         }
         (0..3).for_each(|y| (1..4).for_each(|x| world.set(door + IVec3::new(x, y, 2), Block::Planks)));
-        assert!(is_indoors(&world, door + IVec3::X), "it would be in the room");
+        assert!(world.chunks.is_indoors(door + IVec3::X), "it would be in the room");
         put_door(&mut world, door, false);
         assert_eq!(size(&world, middle), Some((27, 0)));
         put_door(&mut world, door, true);
@@ -1328,7 +1302,7 @@ mod tests {
         for hole in [(2, -1, 0), (2, 0, 0), (-2, 0, 0), (0, 2, 0)] {
             world.set(middle + IVec3::from(hole), Block::Air);
         }
-        assert!(!is_indoors(&world, middle), "it's no test of that");
+        assert!(!world.chunks.is_indoors(middle), "it's no test of that");
         assert_eq!(size_from_everywhere(&world, cells(-1, 2).map(|c| middle + c)), Some(27 + 4));
     }
 
@@ -1354,7 +1328,7 @@ mod tests {
             let size = IVec3::new(long, 2, long);
             let (mut world, first) = hollow(size);
             (0..2).for_each(|y| (0..wide).for_each(|x| world.set(first + IVec3::new(x, y, -1), Block::Air)));
-            assert!(!is_indoors(&world, first + IVec3::Z * (wide - 1)), "it's no test of that");
+            assert!(!world.chunks.is_indoors(first + IVec3::Z * (wide - 1)), "it's no test of that");
             let cells = (long * long * 2 + wide * 2) as usize;
             assert_eq!(size_from_everywhere(&world, inside(first, size)), Some(cells), "{long}");
         }
@@ -1408,7 +1382,7 @@ mod tests {
             world.set(under + IVec3::new(1, y, 0), Block::Planks);
         }
         [under + IVec3::Y, under - IVec3::Y * 2].map(|p| world.set(p, Block::Planks));
-        assert!(is_indoors(&world, under), "it's no test of that");
+        assert!(world.chunks.is_indoors(under), "it's no test of that");
         assert_eq!(size(&world, middle), None);
     }
 

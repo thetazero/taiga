@@ -1,9 +1,10 @@
 //! What each item is like, all in one record. What an item becomes, like smoked or roasted, is in functions: see `food`.
 
 use crate::block::Table;
-use crate::feeding::{BIRCH_BARK, FLOUR_PER_DOUGH, HAY};
+use crate::feeding::{BIRCH_BARK, FLOUR_KCAL, FLOUR_PER_DOUGH, HAY};
 use crate::item::Need;
 use crate::metal::{Tool, ToolStats};
+use crate::pots::WATER_WEIGHS;
 use crate::weight::{INGOT, weigh_block};
 use crate::{Berry, Block, Item, RECIPES, shields};
 use Amount::{Of, OfParts};
@@ -175,7 +176,7 @@ impl Item {
             Item::DriedGrain => raw("dried grain", 0.01, HAY, Days(30.0)),
             Item::Flour => raw("flour", 0.02, HAY, Days(6.0)),
             Item::Dough => raw("dough", 0.05, FLOUR_PER_DOUGH as f32 * HAY, Days(1.0)),
-            Item::Flatbread => food("flatbread", 0.05, 900.0, Days(30.0)),
+            Item::Flatbread => food("flatbread", 0.05, FLOUR_PER_DOUGH as f32 * FLOUR_KCAL, Days(30.0)),
             Item::Salt => thing("salt", 0.05),
             Item::Turnip => food("turnip", 0.05, 420.0, Days(10.0)),
             Item::RoastTurnip => food("roast turnip", 0.05, 840.0, Days(2.0)),
@@ -214,6 +215,7 @@ impl Item {
             Item::Skis => About { durability: Some(2400), ..made("skis") },
             Item::Egg(of) => food(of.name(false), of.weight(), of.food(false), Days(3.0)),
             Item::RoastEgg(of) => food(of.name(true), of.weight(), of.food(true), Days(2.0)),
+            Item::Noodles(of, noodles) => food(noodles.name(of), noodles.weight(of), noodles.food(of), noodles.keeps()),
             Item::Honey => food("honey", 0.05, 1200.0, Forever),
             Item::WeakPotion => About { heals: Some(30.0), ..thing("weak health potion", 0.1) },
             Item::Wax => thing("wax", 0.02),
@@ -222,7 +224,7 @@ impl Item {
             // In fleeces.
             Item::Shears => About { durability: Some(40), ..made("copper shears") },
             Item::Milk(vessel) => {
-                let weight = vessel.empty().weight() + 0.2 * vessel.potfuls() as f32;
+                let weight = vessel.empty().weight() + WATER_WEIGHS * vessel.potfuls() as f32;
                 food(vessel.of_milk(), weight, vessel.feeds(), Days(1.0))
             }
             // Longer than a winter, as cones.

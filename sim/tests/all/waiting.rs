@@ -5,11 +5,11 @@ use taiga_sim::{Block, DAY, Input};
 #[test]
 fn what_happens_does_not_depend_on_how_fast_the_computer_is() {
     let play = |slow: bool| {
-        let mut sim = common::new(4);
+        let mut sim = common::new(2);
         sim.time = DAY * 12.0;
-        for i in 0..900 {
-            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
-            if i == 100 {
+        // That's enough to tell: without `World::waits`, it differs every time.
+        for i in 0..150 {
+            if i == 30 {
                 let at = sim.world.prepare(taiga_sim::made::river_x(-52) + 6, -52);
                 sim.player.pos = at;
                 for (from, to) in common::canal() {

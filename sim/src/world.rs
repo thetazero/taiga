@@ -10,7 +10,7 @@ use crate::currents::{Borders, Within};
 use crate::footing::Footing;
 use crate::forage::Forage;
 use crate::hash::{HashMap, HashSet};
-use crate::heat::{Far, Ground, Water};
+use crate::heat::Far;
 use crate::ice::Melting;
 use crate::land::{Land, LandNews, Made};
 use crate::pace::Pace;
@@ -38,15 +38,11 @@ pub struct World {
     pub waits: bool,
     /// How many chunks may catch up in a tick.
     pub(crate) pace: Pace,
-    /// Layers of loose snow around things that stand in it. Kept for all chunks there are.
-    pub(crate) buried: ByChunk<Places<IVec3, u8>>,
-    /// How often that changed, by chunk. See `rest`.
-    pub(crate) stirred: HashMap<ChunkPos, u64>,
     /// When the grass in loaded chunks was last brought up to date.
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// The `Sim`'s time, for snow.
     pub(crate) time: f64,
-    /// When chunks that don't have the snow they should last had it. Kept like `buried`.
+    /// When chunks that don't have the snow they should last had it. Kept for all chunks in memory.
     pub(crate) snowed: ByChunk<f64>,
     /// Loaded chunks that have the snow they should.
     pub(crate) caught_up: HashSet<ChunkPos>,
@@ -58,10 +54,8 @@ pub struct World {
     pub(crate) unslid: HashSet<ChunkPos>,
     /// The ground in front of openings in and around loaded chunks, as of when it last snowed. See `World::openings`.
     pub(crate) windswept: HashMap<ChunkPos, PlaceSet<IVec3>>,
-    /// The columns of water in chunks, if there are any. Kept like `buried`.
-    pub(crate) waters: ByChunk<Vec<Water>>,
     /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
-    pub(crate) grounds: HashMap<ChunkPos, Ground>,
+    pub(crate) ground_until: HashMap<ChunkPos, f64>,
     pub(crate) far_grounds: Places<IVec2, Far>,
     /// How warm the soil in loaded chunks was.
     pub(crate) soils: HashMap<ChunkPos, Soils>,
@@ -69,13 +63,11 @@ pub struct World {
     pub(crate) melting: Places<IVec3, Melting>,
     /// How warm the air is in rooms, in the cells where there may be water below.
     pub(crate) air_over_water: Places<IVec3, f32>,
-    /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Kept like `buried`.
-    pub(crate) fills: ByChunk<Places<IVec3, u8>>,
     /// The water near the player.
     pub(crate) flow: Flow,
-    /// How much of it goes over the borders of chunks. Kept like `buried`.
+    /// How much of it goes over the borders of chunks. Kept like `snowed`.
     pub(crate) borders: ByChunk<Borders>,
-    /// How it goes in them, as of when it last stopped moving there. Kept like `buried`.
+    /// How it goes in them, as of when it last stopped moving there. Kept like `snowed`.
     pub(crate) currents: ByChunk<Within>,
     /// Where something may not be held up anymore, as blocks or snow changed.
     pub(crate) disturbed: HashSet<ChunkPos>,
@@ -87,7 +79,7 @@ pub struct World {
     pub(crate) beds_gone: Vec<IVec3>,
     /// All trees that stand, by the chunk they stand in, and saplings.
     pub(crate) growing: ByChunk<Vec<Growing>>,
-    /// How far along trees were when they were last brought up to date. Kept like `buried`.
+    /// How far along trees were when they were last brought up to date. Kept like `snowed`.
     pub(crate) tended: ByChunk<i64>,
     /// Where players, animals, sleds and boats are: trees don't grow into them.
     pub(crate) bodies: Vec<Point>,
@@ -127,11 +119,9 @@ const _: fn(World) = |world| {
         // Told.
         land: _,
         chunks: _,
-        buried: _,
         grown: _,
         time: _,
         caught_up: _,
-        fills: _,
         forage: _,
         told_current: _,
         told_aurora: _,
@@ -144,7 +134,6 @@ const _: fn(World) = |world| {
         land_news: _,
         // Not at all.
         turnover: _,
-        stirred: _,
         waits: _,
         pace: _,
         start: _,
@@ -153,8 +142,7 @@ const _: fn(World) = |world| {
         windswept: _,
         unsettled: _,
         before_snow: _,
-        waters: _,
-        grounds: _,
+        ground_until: _,
         far_grounds: _,
         soils: _,
         melting: _,
@@ -203,8 +191,6 @@ impl World {
             turnover: 0,
             waits: false,
             pace: Pace::default(),
-            buried: ByChunk::default(),
-            stirred: HashMap::default(),
             grown: HashMap::default(),
             time: 0.0,
             snowed: ByChunk::default(),
@@ -216,13 +202,11 @@ impl World {
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
-            waters: ByChunk::default(),
-            grounds: HashMap::default(),
+            ground_until: HashMap::default(),
             far_grounds: Places::default(),
             soils: HashMap::default(),
             melting: Places::default(),
             air_over_water: Places::default(),
-            fills: ByChunk::default(),
             flow: Flow::default(),
             borders: ByChunk::default(),
             currents: ByChunk::default(),
@@ -474,11 +458,11 @@ impl World {
         self.snowed.share(pos, restored.snowed.map(Arc::new));
         self.borders.share(pos, Some(Arc::new(restored.borders)));
         self.currents.share(pos, Some(Arc::new(restored.currents)));
-        self.waters.share(pos, crate::save::waters(&restored.waters).map(Arc::new));
+        self.chunks.waters.share(pos, crate::save::waters(&restored.waters).map(Arc::new));
         let Restored { stripped, buried, fills, .. } = restored;
         self.forage.stripped.share(pos, (!stripped.is_empty()).then(|| Arc::new(stripped)));
-        self.buried.share(pos, (!buried.is_empty()).then(|| Arc::new(buried)));
-        self.fills.share(pos, (!fills.is_empty()).then(|| Arc::new(fills)));
+        self.chunks.buried.share(pos, (!buried.is_empty()).then(|| Arc::new(buried)));
+        self.chunks.fills.share(pos, (!fills.is_empty()).then(|| Arc::new(fills)));
     }
 
     /// Whether memory has the only copy of a chunk as it is now: it changed since the last save, or that isn't done.
@@ -555,22 +539,18 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 19] = [
+        let kept: [&mut dyn ChunkListener; 15] = [
             &mut self.turners,
             &mut self.tilled,
             &mut self.animal_beds,
             &mut self.windswept,
             &mut self.unslid,
-            &mut self.grounds,
+            &mut self.ground_until,
             &mut self.soils,
             &mut self.grown,
-            &mut self.buried,
-            &mut self.stirred,
-            &mut self.fills,
             &mut self.borders,
             &mut self.currents,
             &mut self.snowed,
-            &mut self.waters,
             &mut self.forage,
             &mut self.tended,
             &mut self.growing,
