@@ -11,11 +11,11 @@
 use crate::boats::IN_WATER;
 use crate::body::{Body, GAP, InSnow, columns_between, risen};
 use crate::chests::{Chest, OpenChest};
+use crate::falling::{GRAVITY, height_for};
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::load;
-use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
 use crate::shape::Part;
@@ -648,7 +648,7 @@ impl Sled {
         } else if world.reaches_water(self.waterline(), self.pos.y) {
             self.velocity.y = -SINKS;
         } else {
-            self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-50.0);
+            self.fall(TICK, 50.0);
         }
         let wanted = self.velocity.y * TICK;
         let moved = self.body().free_distance(&world.chunks, 1, wanted);
@@ -911,7 +911,7 @@ impl Sim {
         self.roll_trains(&trains, &wanted, &weights);
         let mut landed = Vec::new();
         for (sled, falling) in self.sleds.iter().zip(falling) {
-            let fell = if sled.velocity.y == 0.0 { falling.max(0.0).powi(2) / (2.0 * GRAVITY) } else { 0.0 };
+            let fell = if sled.velocity.y == 0.0 { height_for(falling.max(0.0)) } else { 0.0 };
             landed.extend(sled.rider.map(|id| (id, fell)));
         }
         for (id, fell) in landed {

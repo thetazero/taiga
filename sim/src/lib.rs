@@ -215,8 +215,8 @@ pub use taiga_chunks::{
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
 // How everything that moves bumps into blocks.
-pub(crate) use taiga_entities::body;
 pub use taiga_entities::{Entity, is_entity};
+pub(crate) use taiga_entities::{body, falling};
 
 // What things are, with no world around them.
 #[cfg(debug_assertions)]

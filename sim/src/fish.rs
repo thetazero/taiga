@@ -4,10 +4,10 @@
 use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
 use crate::body::{cells_between, columns_between};
 use crate::ecology::would_hunt;
+use crate::falling::GRAVITY;
 use crate::heading::{self, ahead};
 use crate::noise::Random;
 use crate::paths::Aim;
-use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};

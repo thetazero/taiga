@@ -9,12 +9,12 @@
 use crate::animals::{Animal, DECIDES, Kind, RAIDS, SMELLS_FOOD, SWIMS};
 use crate::body::{GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
+use crate::falling::height_for;
 use crate::footing::{self, Spot, Treads, fits};
 use crate::hash::{HashMap, HashSet};
 use crate::heading;
 use crate::overland::{Key, ShutIn, apart};
 use crate::places::{PlaceSet, Places, same};
-use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
 use crate::vitals::SAFE_FALL;
@@ -1036,7 +1036,7 @@ impl Animal {
             fits_flaps: self.fits_flaps(),
             leaps: self.leaps(),
             leaps_out: self.leaps_out(),
-            leaps_from_shallows: (self.jump_speed() - SLOWED).powi(2) / (2.0 * GRAVITY),
+            leaps_from_shallows: height_for(self.jump_speed() - SLOWED),
             wet,
             stems,
             swims: self.kind.swims(),

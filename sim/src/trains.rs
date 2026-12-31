@@ -11,8 +11,8 @@
 use crate::block::EngineSize;
 use crate::body::{Body, InSnow};
 use crate::engines::beats;
+use crate::falling::GRAVITY;
 use crate::places::same;
-use crate::player::GRAVITY;
 use crate::rails::Rolled;
 use crate::sleds::{ALONG, STARTS, STEERS, Sled, pushed_off, rolls_on, slows};
 use crate::{Block, Item, Point, Sim, Sound, TICK, World};

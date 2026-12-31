@@ -6,7 +6,6 @@ use crate::chunk::{ChunkPos, HEIGHT};
 use crate::damage::{Damage, Harm, Victim};
 use crate::food::Batch;
 use crate::item::Item;
-use crate::player::GRAVITY;
 use crate::torus::off;
 use crate::vitals::CRUSHED;
 use crate::{Block, Entity, Point, Sim, Sound, TICK, World, is_entity};
@@ -188,7 +187,7 @@ impl Sim {
         let world = &self.world;
         for falling in &mut self.falling_blocks {
             falling.hold_still();
-            falling.velocity.y = (falling.velocity.y - GRAVITY * TICK).max(-MAX_SPEED);
+            falling.fall(TICK, MAX_SPEED);
             falling.pos.y += falling.velocity.y * TICK;
             let hurts = hurts(falling.block, -falling.velocity.y);
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());

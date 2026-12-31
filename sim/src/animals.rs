@@ -14,6 +14,7 @@ use crate::damage::{Harm, Victim};
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::eating::{Larder, Mouthful, eat_prey, eat_unseen};
 use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, feast, would_hunt};
+use crate::falling::{GRAVITY, height_for};
 use crate::fires::Fire;
 use crate::food::Holder;
 use crate::forage::Plant;
@@ -32,7 +33,6 @@ use crate::metal::Tool;
 use crate::noise::{Random, place_hash01, smoothstep};
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_FOR_WAY_OUT, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
-use crate::player::GRAVITY;
 use crate::players::{PlayerId, Someone};
 use crate::ranks::Sorts;
 use crate::regions::kinds::Food as Wild;
@@ -1280,7 +1280,7 @@ impl Animal {
                 let up = level.map_or(up, |level| up.min(level + GAP - self.pos.y));
                 self.velocity.y = (up / TICK).clamp(-WADES, WADES);
             } else if !plunges || deep <= 0.0 {
-                self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-fastest);
+                self.fall(TICK, fastest);
             }
         }
 
@@ -1305,7 +1305,7 @@ impl Animal {
                     self.on_ground = true;
                     // Those with wings come down as softly as they like.
                     let has_wings = !self.is_dead() && (self.kind.flies() || self.kind == Kind::IceDragon);
-                    self.fell = if has_wings { 0.0 } else { self.velocity.y.powi(2) / (2.0 * GRAVITY) };
+                    self.fell = if has_wings { 0.0 } else { height_for(self.velocity.y) };
                 }
                 // Not for brushing along something.
                 self.blocked |= axis != 1 && wanted[axis].abs() > 0.4 * wanted.length();
@@ -1458,7 +1458,7 @@ impl Animal {
 
     /// How high it gets with that, with some room, in blocks.
     pub(crate) fn leaps(&self) -> f32 {
-        self.jump_speed().powi(2) / (2.0 * GRAVITY) - ROOM
+        height_for(self.jump_speed()) - ROOM
     }
 
     fn jump_out_speed(&self) -> f32 {
@@ -1467,7 +1467,7 @@ impl Animal {
 
     /// How high it gets out of water with that, from where it swims.
     pub(crate) fn leaps_out(&self) -> f32 {
-        self.jump_out_speed().powi(2) / (2.0 * GRAVITY) - ROOM
+        height_for(self.jump_out_speed()) - ROOM
     }
 
     /// Whether it's in the air from a leap for joy, by how fast it must have left the ground, and doesn't only drop off something.
@@ -3618,7 +3618,7 @@ mod tests {
         assert!(0.0 < grown && grown < young, "{grown} {young}");
         assert_eq!([enjoys(Kind::Hare, 0.5, 1.0), enjoys(Kind::Deer, 0.9, 1.0)], [0.0; 2]);
         // It stays within a fence.
-        assert!(JUMPS_FOR_JOY.powi(2) / (2.0 * GRAVITY) < 0.8);
+        assert!(height_for(JUMPS_FOR_JOY) < 0.8);
     }
 
     #[test]

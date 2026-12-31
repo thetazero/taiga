@@ -1,4 +1,5 @@
 use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
+use crate::falling::{GRAVITY, height_for};
 use crate::ladders::Hold;
 use crate::news::VITALS_STEPS;
 use crate::spiders::{HELD, SAGS};
@@ -22,7 +23,6 @@ const GUARD_SPEED: f32 = 2.0;
 const SWIM_SPEED: f32 = 1.5;
 /// How deep in water they have to be to swim, in blocks.
 const SWIMS: f32 = 0.4;
-pub(crate) const GRAVITY: f32 = 28.0;
 /// How hard someone in the air can push themselves somewhere, in blocks per second squared.
 const DRIFTS: f32 = 15.0;
 /// Clears one block, not two.
@@ -437,8 +437,7 @@ impl Player {
             }
             // Loose snow carries who's in it, unless they mean to go down.
             let carried = under > 0.0 && (plunges || !self.dives) && self.velocity.y <= 0.0;
-            let pull = if carried { 0.0 } else { GRAVITY * TICK };
-            self.velocity.y = (self.velocity.y - pull).max(-MAX_FALL_SPEED);
+            self.fall(if carried { 0.0 } else { TICK }, MAX_FALL_SPEED);
         }
         // Up to where they float, or down.
         if plunges {
@@ -506,9 +505,9 @@ impl Player {
                     self.on_ground = true;
                     // On skis, they're on it already, however it goes up and down.
                     let speed = if glides { 0.0 } else { self.velocity.y };
-                    self.fell = speed.powi(2) / (2.0 * GRAVITY);
+                    self.fell = height_for(speed);
                 } else if axis != 1 && skis && (glides || flies) && !self.waits(world, axis, wanted[axis]) {
-                    self.crashed = self.crashed.max(self.velocity[axis].powi(2) / (2.0 * GRAVITY));
+                    self.crashed = self.crashed.max(height_for(self.velocity[axis]));
                 }
                 self.velocity[axis] = 0.0;
             }

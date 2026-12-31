@@ -3,5 +3,8 @@
 
 pub mod body;
 mod entity;
+pub mod falling;
+mod hitbox;
 
 pub use entity::Entity;
+pub use hitbox::Hitbox;

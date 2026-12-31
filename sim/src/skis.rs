@@ -2,8 +2,8 @@
 //! block that they come down makes them faster, and each that they get up slower. How they're drawn, and what they see, goes
 //! along a plane through the steps around them.
 
+use crate::falling::GRAVITY;
 use crate::load::CARRIES;
-use crate::player::GRAVITY;
 use crate::sound::Sound;
 use crate::{Block, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};

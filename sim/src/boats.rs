@@ -1,12 +1,12 @@
 //! Boats, built piece by piece: a keel, ribs on it, and a hull over those. They carry seats and crates.
 
 use crate::body::{Body, GAP, InSnow, STEP, columns_between, risen};
+use crate::falling::height_for;
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::jobs::Job;
 use crate::metal::Tool;
-use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
@@ -520,7 +520,7 @@ impl Boat {
                 up.clamp(-RISES, RISES) * TICK
             }
             _ => {
-                self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-50.0);
+                self.fall(TICK, 50.0);
                 self.velocity.y * TICK
             }
         };
@@ -1022,7 +1022,7 @@ impl Sim {
         player.pos.y += up;
         player.rise += (player.pos.y - player.previous_pos.y).max(0.0);
         if !player.on_ground && player.velocity.y < 0.0 {
-            player.fell = player.velocity.y.powi(2) / (2.0 * GRAVITY);
+            player.fell = height_for(player.velocity.y);
         }
         player.velocity.y = 0.0;
         (player.on_ground, player.aboard) = (true, true);

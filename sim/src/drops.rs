@@ -4,7 +4,7 @@ use crate::body::GAP;
 use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
-use crate::player::{GRAVITY, HEIGHT};
+use crate::player::HEIGHT;
 use crate::players::PlayerId;
 use crate::water::FULL;
 use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, TICK, World, is_entity};
@@ -122,7 +122,7 @@ impl Drop {
             self.entity.velocity += (world.current(self.entity.pos) - self.entity.velocity) * 0.1;
             self.velocity = self.velocity.with_y(up.clamp(-RISES, RISES));
         } else {
-            self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_SPEED);
+            self.fall(TICK, MAX_SPEED);
         }
         for axis in [1, 0, 2] {
             let mut to = self.pos;
