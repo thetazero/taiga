@@ -53,6 +53,8 @@ struct Flood {
     lava: PlaceSet<IVec3>,
     /// Where there's room for more, so that the heart isn't too far away or too low.
     room: Vec<IVec3>,
+    /// Whether it goes on into land that isn't loaded.
+    goes_on: bool,
 }
 
 /// Whether lava is rock there, by how far it is from its heart.
@@ -95,7 +97,7 @@ impl World {
     }
 
     fn flood(&self, heart: IVec3) -> Flood {
-        let mut flood = Flood { lava: PlaceSet::default(), room: Vec::new() };
+        let mut flood = Flood { lava: PlaceSet::default(), room: Vec::new(), goes_on: false };
         let mut seen = HashSet::from_iter([heart]);
         let mut next = vec![heart];
         while let Some(p) = next.pop() {
@@ -110,7 +112,8 @@ impl World {
                         next.push(side);
                     }
                     Some(b) if b.lets_lava_in() => flood.room.push(side),
-                    _ => {}
+                    Some(_) => {}
+                    None => flood.goes_on = true,
                 }
             }
         }
@@ -128,6 +131,12 @@ impl World {
         let under = p - IVec3::Y;
         let over_edge = || LEVEL.into_iter().find(|&s| self.lava_fits(p + s) && self.lava_fits(under + s));
         if self.lava_fits(under) { Some(under) } else { over_edge().map(|s| p + s) }
+    }
+
+    /// Have what's left of loose lava in a chunk that was just loaded run on.
+    pub(crate) fn find_loose_lava(&mut self, lava: Vec<IVec3>) {
+        let loose: Vec<_> = lava.into_iter().filter(|&p| self.lava_fits(p - IVec3::Y)).collect();
+        self.lava.stirred.extend(loose);
     }
 
     fn put_lava(&mut self, p: IVec3, is_rock: bool) {
@@ -158,12 +167,14 @@ impl Sim {
         if self.world.lava.fed.get(&heart).is_some_and(|fed| fed.rests) {
             return;
         }
-        let Flood { lava, room } = self.world.flood(heart);
+        let Flood { mut lava, room, goes_on } = self.world.flood(heart);
         let mut places = HashSet::default();
+        // It goes on once more land is loaded, or once whoever is in the way has left.
+        let mut waits = goes_on;
         for p in room {
-            // Nobody gets walled in.
             let place = if freezes(p - heart) { self.world.rock_lands(p) } else { Some(p) };
-            places.extend(place.filter(|&p| !freezes(p - heart) || !self.someone_overlaps(p)));
+            let Some(p) = place else { continue };
+            if self.is_walled_in_by(p, freezes(p - heart)) { waits = true } else { _ = places.insert(p) }
         }
         let seed = self.world.seed() ^ self.ticks;
         // Some of it comes to rest near the heart, so that one sees where it comes from.
@@ -173,10 +184,20 @@ impl Sim {
         beside.iter().for_each(|p| _ = places.remove(p));
         let mut more = lowest(places.into_iter().collect(), MAKES - 1, |p| place_hash01(seed, p.x, p.z));
         more.extend(beside);
-        self.world.lava.fed.insert(heart, Fed { lava, rests: more.is_empty() });
+        let rests = more.is_empty() && !waits;
         for p in more {
             self.world.put_lava(p, freezes(p - heart));
+            if self.world.at(p) == Some(Block::Lava) {
+                lava.insert(p);
+            }
         }
+        self.world.lava.fed.insert(heart, Fed { lava, rests });
+    }
+
+    /// Whether someone is where lava would be rock at once.
+    fn is_walled_in_by(&self, p: IVec3, is_rock: bool) -> bool {
+        let is_wet = || self.world.at(p).is_some_and(Block::quenches) || self.world.cools_lava(p);
+        (is_rock || is_wet()) && self.someone_overlaps(p)
     }
 
     /// Have lava that no heart feeds run down.
@@ -193,6 +214,11 @@ impl Sim {
             {
                 let is_out = |heart: &IVec3| freezes(off(to, *heart)) && !freezes(off(p, *heart));
                 let is_rock = self.world.lava.fed.keys().any(is_out);
+                let Some(to) = (if is_rock { self.world.rock_lands(to) } else { Some(to) }) else { continue };
+                if self.is_walled_in_by(to, is_rock) {
+                    self.world.lava.stirred.insert(p);
+                    continue;
+                }
                 self.world.set(p, Block::Air);
                 self.world.put_lava(to, is_rock);
             }
@@ -203,7 +229,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Input, Metal, TICK, made};
+    use crate::{Input, Metal, Point, TICK, made};
+    use glam::Vec3;
 
     const FLOOR: i32 = made::GROUND + 10;
 
@@ -278,6 +305,63 @@ mod tests {
         let lava = all(&sim, Block::Lava);
         assert_eq!(lava.len(), 30, "{lava:?}");
         assert_eq!(sim.world.at(IVec3::new(31, FLOOR + 1, 0)), Some(Block::Basalt));
+    }
+
+    #[test]
+    fn it_waits_for_whoever_is_where_it_would_be_rock() {
+        let (mut sim, heart) = on_floor(1, |x, z| if z.abs() == 1 || x < 0 { 3 } else { 0 });
+        let dam = IVec3::new(31, FLOOR + 1, 0);
+        sim.player.pos = Point::from(dam.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        (0..40).for_each(|_| sim.flow_lava());
+        assert_eq!(sim.world.at(dam), Some(Block::Air));
+        assert!(!sim.world.lava.fed.get(&heart).unwrap().rests);
+        sim.player.pos.y += 20.0;
+        (0..2).for_each(|_| sim.flow_lava());
+        assert_eq!(sim.world.at(dam), Some(Block::Basalt));
+    }
+
+    #[test]
+    fn it_does_not_cool_around_someone_in_water() {
+        let (mut sim, _) = on_floor(1, |x, z| if z.abs() == 1 || x < 0 { 3 } else { 0 });
+        let wet = IVec3::new(4, FLOOR + 1, 0);
+        sim.world.put(wet, Block::Water);
+        assert!(!sim.is_walled_in_by(wet, false), "nobody is there");
+        sim.player.pos = Point::from(wet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        assert!(sim.is_walled_in_by(wet, false));
+        assert!(!sim.is_walled_in_by(wet - IVec3::X * 2, false), "it's dry there");
+    }
+
+    #[test]
+    fn what_a_heart_just_made_stays_part_of_its_lava() {
+        let (mut sim, heart) = on_floor(3, |_, _| 0);
+        for _ in 0..10 {
+            sim.flow_lava();
+            let fed = &sim.world.lava.fed.get(&heart).unwrap().lava;
+            assert!(all(&sim, Block::Lava).iter().all(|p| fed.contains(p)));
+            assert_eq!(sim.world.flood(heart).lava.len(), all(&sim, Block::Lava).len(), "none of it is loose");
+        }
+    }
+
+    #[test]
+    fn loose_lava_lands_as_rock_past_the_reach_and_runs_on_after_loading() {
+        let (mut sim, heart) = on_floor(3, |_, _| 0);
+        let edge = IVec3::new(30, FLOOR + 3, 0);
+        sim.world.put(edge - IVec3::Y, Block::Stone);
+        // The heart is full, and this isn't its lava.
+        sim.world.lava.fed.insert(heart, Fed { rests: true, ..Fed::default() });
+        for (x, z) in [(-1, 0), (0, 1), (0, -1)] {
+            (0..2).for_each(|y| sim.world.put(edge + IVec3::new(x, -y, z), Block::Stone));
+        }
+        sim.world.put(edge, Block::Lava);
+        sim.world.lava.stirred.insert(edge);
+        sim.run_down();
+        assert_eq!(sim.world.at(edge.with_x(31).with_y(FLOOR + 1)), Some(Block::Basalt));
+
+        let high = IVec3::new(10, FLOOR + 6, 0);
+        sim.world.put(high, Block::Lava);
+        sim.world.lava.stirred = PlaceSet::default();
+        sim.world.find_loose_lava(vec![high]);
+        assert!(sim.world.lava.stirred.contains(&high));
     }
 
     #[test]

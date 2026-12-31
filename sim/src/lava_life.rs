@@ -137,9 +137,12 @@ impl Sim {
         animal.until_attack = (animal.until_attack - TICK).max(0.0);
         let cell = animal.middle().floor().as_ivec3();
         let is_worm = animal.kind == Kind::MagmaWorm;
-        // Rock formed around it.
-        let set =
-            if is_worm { self.world.lava_by(cell).is_none() } else { self.world.at(cell).is_some_and(Block::is_solid) };
+        // Rock formed around it. Crabs also walk on slabs, and wade through snow.
+        let set = if is_worm {
+            self.world.lava_by(cell).is_none()
+        } else {
+            self.world.has_no_air(animal.middle(), &animal.body())
+        };
         if set && self.world.at(cell).is_some() {
             animal.health = 0.0;
             self.make_noise(Sound::Creak(Material::Stone), animal.middle());
@@ -277,7 +280,8 @@ impl Animal {
     fn swim_lava(&mut self, world: &World, wanted: Vec3) {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
-        self.velocity += (wanted - self.velocity).with_y(0.0) * (TICK * 5.0);
+        // How high it is goes by the lava, whatever hits it.
+        self.velocity = (self.velocity + (wanted - self.velocity) * (TICK * 5.0)).with_y(0.0);
         if self.attack.is_none() && self.velocity.length() > 0.2 {
             self.turn_to(self.velocity.normalize());
         }
@@ -380,6 +384,29 @@ mod tests {
         (-2..=1).for_each(|y| sim.world.put(IVec3::new(0, Y + y, 0), Block::Obsidian));
         go(&mut sim, &mut worm, 0.1);
         assert!(worm.is_dead());
+    }
+
+    #[test]
+    fn a_worm_that_is_hit_does_not_fly_up() {
+        let mut sim = pool(3);
+        let mut worm = up(Kind::MagmaWorm, 0, 0);
+        worm.velocity = Vec3::Y * 15.0;
+        go(&mut sim, &mut worm, 0.1);
+        assert_eq!(worm.velocity.y, 0.0);
+    }
+
+    #[test]
+    fn a_crab_dies_in_rock_but_not_on_a_slab_or_in_snow() {
+        for (block, dies) in [(Block::Obsidian, true), (Block::Slab, false), (Block::Snow, false)] {
+            let mut sim = pool(3);
+            let at = IVec3::new(6, Y + 1, 0);
+            sim.world.put(at, block);
+            let mut crab = up(Kind::ObsidianCrab, 0, 0);
+            let high = if block == Block::Slab { 0.5 } else { 0.0 };
+            crab.pos = Point::from(at.as_vec3() + Vec3::new(0.5, high, 0.5));
+            go(&mut sim, &mut crab, 0.05);
+            assert_eq!(crab.is_dead(), dies, "{block:?}");
+        }
     }
 
     #[test]

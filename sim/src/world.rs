@@ -432,7 +432,7 @@ impl World {
             self.melting.remove(&p);
         }
         self.touch_water(p, self.at(p), block);
-        let seen_from_afar = |b: Block| b.is_water() || (b.is_solid() && !b.is_snow());
+        let seen_from_afar = |b: Block| b.is_water() || b.is_lava() || (b.is_solid() && !b.is_snow());
         if self.at(p).is_none_or(|b| b != block && seen_from_afar(b)) || seen_from_afar(block) {
             let pos = ChunkPos::of_block(p.x, p.z);
             // Flowing water changes all the time.

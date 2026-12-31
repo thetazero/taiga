@@ -33,8 +33,11 @@ const DEEP: i32 = 6;
 
 /// How far it is from the middle to the shore, in blocks, of the smallest and the biggest, more or less.
 const RADII: [f32; 2] = [135.0, 185.0];
-/// How high the rim is over the ocean, for each block from there to the shore. Ice dragons nest higher up than any.
+/// How high the rim is over the ocean, for each block from there to the shore.
 const HIGH: f32 = 0.52;
+/// Up to the first it is as high as it would be, over the ocean, and beyond that ever less so: none gets to the second. Ice dragons
+/// nest higher up than that.
+const HIGHEST: [f32; 2] = [80.0, 106.0];
 /// How much steeper it is by the rim than by the shore.
 const STEEPER: f32 = 1.75;
 /// How far the rim is from the middle, in blocks, and how far the floor of the crater reaches, of that.
@@ -257,7 +260,7 @@ impl Volcano {
         if stack > rise {
             (rise, is) = (stack, Lies::Wall);
         }
-        Some(Spot { rise, is })
+        Some(Spot { rise: capped(rise), is })
     }
 
     /// How much of a flow from long ago there is somewhere, 0 to 1.
@@ -366,6 +369,12 @@ impl Volcano {
         };
         (ground + 1 - floor..FORGE_HIGH + 1).map(at).collect()
     }
+}
+
+/// How high the ground is that would be so high, if there weren't a highest.
+fn capped(high: f32) -> f32 {
+    let [from, top] = HIGHEST;
+    if high < from { high } else { top - (top - from) * (-(high - from) / (top - from)).exp() }
 }
 
 /// So high, but mostly on steps this high, with cliffs between them.
@@ -483,7 +492,7 @@ mod tests {
             let highest = |way: Vec2| (0..200).filter_map(|far| rise(way, far)).fold(0.0, f32::max);
             let ways = (0..48).map(|i| Vec2::from_angle(i as f32 / 48.0 * TAU));
             let top = ways.clone().map(highest).fold(0.0, f32::max);
-            assert!((60.0..135.0).contains(&top), "{top} {v:?}");
+            assert!((60.0..=HIGHEST[1]).contains(&top), "{top} {v:?}");
             assert!(ways.clone().filter(|&way| highest(way) > LAVA as f32 + 20.0).count() > 24, "{v:?}");
             let out: Vec<_> = (6..).map_while(|far| rise(v.open, far)).collect();
             assert!(out.iter().all(|&y| y < (LAVA + HEART + 4) as f32), "{out:?}");
