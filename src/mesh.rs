@@ -2,7 +2,7 @@
 
 use crate::light::{self, ChunkLight, Level, Light, Lights, eighth};
 use crate::{crates, textures, turning};
-use glam::{IVec3, Mat3, Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use std::sync::Arc;
 use taiga_sim::Sim;
 use taiga_sim::block::{Bed, Torch};
@@ -13,7 +13,7 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
-use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, MillPart, PIXEL, Part, Steps};
+use taiga_sim::shape::{self, CROSS, FirePart, Flap, Hung, MillPart, PIXEL, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
@@ -676,9 +676,7 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
     if block.has_cones() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         for Part { min, max, .. } in shape::hanging_cones(origin + p, |to| blocks.get(p + to)) {
-            // They hang where the leaves are, if those are round.
-            let moved = rounded_at(blocks, p, ((min + max) / 2.0).with_y(max.y));
-            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p + moved);
+            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p);
         }
         // And the leaves that they're among.
         return add_block(mesh, blocks, chunk, p, block.without_cones(), 0);
@@ -731,8 +729,16 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (middle, turn) = shape::sign_board(sign);
         let place = |p| base + middle + turn * p;
         let (board, face) = (shape::SIGN_BOARD, shape::SIGN_FACE);
-        add_box(&mut mesh.solid, -board, board, textures::trim(wood), light, place);
-        add_box(&mut mesh.solid, -face.with_z(0.0), face, textures::sign_face(wood), light, place);
+        add_box(&mut mesh.solid, -face, face, textures::sign_face(wood), light, place);
+        // Its frame: on both sides, and between those above and below.
+        for (min, max) in [
+            (-board, Vec3::new(-face.x, board.y, board.z)),
+            (Vec3::new(face.x, -board.y, -board.z), board),
+            (Vec3::new(-face.x, face.y, -board.z), Vec3::new(face.x, board.y, board.z)),
+            (Vec3::new(-face.x, -board.y, -board.z), Vec3::new(face.x, -face.y, board.z)),
+        ] {
+            add_box(&mut mesh.solid, min, max, textures::trim(wood), light, place);
+        }
         if let Some(post) = shape::sign_post(sign) {
             add_box(&mut mesh.solid, post.min, post.max, textures::trim(wood), light, |p| base + p);
         }
@@ -834,9 +840,6 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         }
         push_face(if is_water { &mut mesh.water } else { &mut mesh.solid }, |r, u| {
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
-            if is_needles(block) {
-                pos += rounded(blocks, p + (out + right * r + up * u + 1) / 2);
-            }
             let lit = if is_water {
                 // The surface is a bit below the top of the block. Below it, water fills whole blocks.
                 let corner = right * r + if out.y == 0 { out } else { up * u };
@@ -868,44 +871,6 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
             lit.vertex(pos, if across { [b, a] } else { [a, b] }, layer)
         });
     }
-}
-
-/// Whether it's the leaves of a pine, whose clumps are round.
-fn is_needles(block: Block) -> bool {
-    block.without_cones() == Block::PineLeaves
-}
-
-/// How far the outermost corners and edges of clumps of needles are moved inward, along each axis, in blocks.
-const ROUNDED: f32 = 0.18;
-
-/// How far a corner of clumps of needles is from where the corners of the blocks are, so that they look round. The same for all
-/// blocks that meet there, so they never come apart. What's next to anything else stays.
-fn rounded(blocks: &Padded, corner: IVec3) -> Vec3 {
-    let (mut inward, mut count) = (Vec3::ZERO, 0);
-    for i in 0..8 {
-        let back = IVec3::new(i & 1, i >> 1 & 1, i >> 2);
-        match blocks.get(corner - back) {
-            Block::Air => {}
-            block if is_needles(block) => {
-                inward += 0.5 - back.as_vec3();
-                count += 1;
-            }
-            _ => return Vec3::ZERO,
-        }
-    }
-    // Corners the most, edges less, and flat sides not.
-    inward * [0.0, 2.0 * ROUNDED, ROUNDED, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0][count]
-}
-
-/// How far what's at some place in or on a block is moved with its corners.
-fn rounded_at(blocks: &Padded, p: IVec3, at: Vec3) -> Vec3 {
-    if !is_needles(blocks.get(p)) {
-        return Vec3::ZERO;
-    }
-    let at = at.clamp(Vec3::ZERO, Vec3::ONE);
-    let corners = (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2));
-    let near = |to: IVec3| (1.0 - (to.as_vec3() - at).abs()).element_product();
-    corners.map(|to| rounded(blocks, p + to) * near(to)).sum()
 }
 
 /// Add a face whose corners are lit differently, by how far right and up they are: -1 or 1.
@@ -1152,9 +1117,9 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let [rails, wood] = [block, Block::SpruceLog].map(|block| textures::layer(block, 0));
-    for Beam { middle, half, turn, is_rail } in shape::beams(track) {
+    for (part, is_rail) in shape::rail_boxes(track) {
         let layer = if is_rail { rails } else { wood };
-        add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
 
@@ -1255,45 +1220,34 @@ fn add_animal_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, blo
     }
 }
 
-/// A ring of stones, with logs that lean together in it. The flames are drawn by `flames.rs`.
+/// A ring of stones, with logs in it. The flames are drawn by `flames.rs`.
 fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let light = plain_light(blocks, p);
     let at = origin + p;
-    let middle = at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-    let (stone, bark) = (textures::layer(Block::Stone, 0), textures::layer(Block::SpruceLog, 0));
+    let base = at.as_vec3();
     let ash = match block {
         Block::Campfire => textures::CHAR,
         Block::DyingCoals => textures::COALS,
         _ => textures::EMBERS,
     };
-    let mut bed = |wide: f32, high: f32, turn: f32| {
-        let turn = Mat3::from_rotation_y(turn);
-        let (min, max) = (Vec3::new(-wide, high / 4.0, -wide), Vec3::new(wide, high, wide));
-        add_box(&mut mesh.solid, min, max, ash, light, |p| middle + turn * p);
+    let burnt = match block {
+        Block::Coals => textures::COALS,
+        _ if block.has_flames() => textures::EMBERS,
+        _ => textures::CHAR,
     };
-    bed(0.27, 0.03, 0.4);
-    bed(0.16, 0.08, 1.1);
-    for (i, piece) in shape::fire_pieces(at).iter().enumerate() {
-        let mut add = |from: f32, to: f32, wide: f32, layer: u16, lit: Lit| {
-            let half = piece.half_width * wide;
-            let (min, max) = (Vec3::Y * from - half, Vec3::Y * to + half);
-            add_box(&mut mesh.solid, min, max, layer, lit, |p| middle + piece.place + piece.turn * p);
+    for (i, (kind, part)) in shape::fire_parts().into_iter().enumerate() {
+        let (layer, light) = match kind {
+            FirePart::Ash => (ash, light),
+            FirePart::Stone => {
+                // Those next to each other never look the same.
+                let shade =
+                    0.5 + 0.2 * (i % 2) as f32 + 0.15 * taiga_sim::noise::place_hash01(0xCA80 + i as u32, at.x, at.z);
+                (textures::layer(Block::Stone, 0), light.times(shade))
+            }
+            FirePart::Bark => (textures::layer(Block::SpruceLog, 0), light),
+            FirePart::Burnt => (burnt, light),
         };
-        let between = |seed, from, to| shape::fire_random(at, piece.seed + seed, from, to);
-        if !piece.is_log {
-            add(piece.from, piece.to, 1.0, stone, light.times(between(5, 0.5, 0.8)));
-        } else {
-            // The upper end is burnt. Even once it's out, or the wood would be whole again.
-            let burnt = piece.to * between(4, 0.35, 0.5);
-            add(piece.from, burnt, 1.0, bark, light);
-            let end = match block {
-                _ if i % 2 == 1 => textures::CHAR,
-                Block::Coals => textures::COALS,
-                _ if block.has_flames() => textures::EMBERS,
-                _ => textures::CHAR,
-            };
-            add(burnt, piece.to, 0.9, end, light);
-        }
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
 
@@ -1974,8 +1928,6 @@ mod tests {
         const GAP: f32 = 0.02;
         // Such as a door's latch.
         const STICKS_OUT: f32 = 2.0 * PIXEL + 0.001;
-        // Needles are aimed at as whole blocks, though their clumps are round.
-        let gap = if is_needles(block) { ROUNDED + GAP } else { GAP };
         let next = |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1);
         let parts = in_snow(shape::parts(block, P, next), buried);
         let points = seen(block, around, buried);
@@ -1984,7 +1936,7 @@ mod tests {
             let inside = points.iter().filter(|&&p| within(p, part, GAP));
             let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
-                (min - part.min).max(part.max - max).max_element() <= gap,
+                (min - part.min).max(part.max - max).max_element() <= GAP,
                 "there's a gap between {part:?} of {block:?} and what's seen: {min} to {max}; next to {around:?} in {buried} snow; see matter/src/shape.rs"
             );
         }
@@ -2006,22 +1958,15 @@ mod tests {
         Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
     }
 
-    /// What isn't on the grid of pixels. Only plants that are drawn as an X, and what turns, may stay here.
+    /// What counts as a plant, but is made of boxes.
+    fn is_boxy_plant(block: Block) -> bool {
+        block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs
+    }
+
+    /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
-        let is_x = (block.is_plant() && !block.is_litter()) || block == Block::Web;
-        let is_to_do = block.is_sign()
-            || block.is_trophy()
-            || block.is_dug_out()
-            || block.is_roots()
-            || block.is_nest()
-            || block.combs().is_some()
-            || block.cones().is_some()
-            || block.has_cones()
-            || is_needles(block)
-            || block.torch().is_some()
-            || block.is_campfire()
-            || block.rails().is_some()
-            || matches!(block, Block::Stump | Block::SpiderEggs);
+        let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
+        let is_to_do = block.torch().is_some();
         is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 
@@ -2682,20 +2627,6 @@ mod tests {
     }
 
     #[test]
-    fn cones_hang_on_round_needles() {
-        let around = [(IVec3::X, Block::PineLeaves), (IVec3::NEG_X, Block::PineLeaves)];
-        let points = seen(Block::PineCones, &around, 0);
-        // Where its needles end, along z.
-        let end = seen(Block::PineLeaves, &around, 0).iter().map(|p| p.z).fold(0.0, f32::max);
-        let cone = shape::hanging_cones(P, |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1));
-        let out = cone.iter().map(|c| c.max.z).fold(0.0, f32::max);
-        let seen_out = points.iter().map(|p| p.z).fold(0.0, f32::max);
-        assert!(out > 1.1 && end < 0.9, "{out} {end}");
-        // As far out of the needles as out of a whole block.
-        assert!((seen_out - end - (out - 1.0)).abs() < 0.03, "{seen_out} {end} {out}");
-    }
-
-    #[test]
     fn limbs_that_turn_or_go_up_are_in_one_piece() {
         let (up, x, z) = (Block::ThinPineLog, Block::ThinPineLogX, Block::ThinPineLogZ);
         let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
@@ -2707,32 +2638,5 @@ mod tests {
                 assert_eq!(reaches, meets, "{block:?} {other:?} {to}");
             }
         }
-    }
-
-    #[test]
-    fn clumps_of_needles_are_round_and_stay_whole() {
-        let wide = |around: &[(IVec3, Block)]| {
-            let points = seen(Block::PineLeaves, around, 0);
-            let along =
-                |of: fn(&Vec3) -> f32| points.iter().map(of).fold((9.0f32, -9.0f32), |a, b| (a.0.min(b), a.1.max(b)));
-            along(|p| p.x)
-        };
-        let alone = wide(&[]);
-        assert!(alone.0 > 0.1 && alone.1 < 0.9 && alone.1 - alone.0 > 0.5, "{alone:?}");
-        // Not toward what else there is, like the log that it's on, which would leave a gap.
-        assert_eq!(wide(&[(IVec3::X, Block::PineLog)]).1, 1.0);
-        // Corners that two share are in the same place for both.
-        let [a, b] = [(IVec3::X, 1.0), (IVec3::NEG_X, 0.0)].map(|(to, side)| {
-            let mut shared: Vec<_> = seen(Block::PineLeaves, &[(to, Block::PineLeaves)], 0)
-                .into_iter()
-                .filter(|p| (p.x - side).abs() < 1e-4)
-                .map(|p| [p.y, p.z].map(|v| (v * 100.0).round() as i32))
-                .collect();
-            shared.sort_unstable();
-            shared.dedup();
-            shared
-        });
-        let ends = |all: &[[i32; 2]]| (all.first().copied(), all.last().copied());
-        assert!(!a.is_empty() && ends(&a) == ends(&b), "{a:?} {b:?}");
     }
 }

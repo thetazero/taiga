@@ -4,6 +4,7 @@
 use super::{Aim, Gait, Ground, MOST, MOST_AROUND, Reach, center, fits};
 use crate::animals::{Animal, FINDS_NOTHING};
 use crate::forage::{FINDS, FINDS_UP};
+use crate::overland::ShutIn;
 use crate::places::PlaceSet;
 use crate::{FLAT_SIDES, Point, Sim, TICK_RATE, World};
 use glam::{IVec3, Vec3};
@@ -28,7 +29,7 @@ impl Reach {
         let Some(start) = ground.start(animal.pos, animal.size().0) else { return (None, 0) };
         let Some(area) = ground.treads.area(start) else { return (None, 0) };
         // By areas first: that's quick where the land goes on, as it mostly does.
-        let (shut, looked) = world.shut_in(gait, std::iter::once(area), MOST_AROUND);
+        let ShutIn { shut, looked, .. } = world.shut_in(gait, std::iter::once(area), (MOST_AROUND, MOST_AROUND));
         if !shut.contains(&area) {
             return (None, looked);
         }
