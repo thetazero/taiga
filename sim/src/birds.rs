@@ -737,7 +737,7 @@ impl Sim {
                     // It has nowhere to fly, so it runs.
                     (bird.asleep, bird.fear) = (false, 3.0);
                 }
-                !aloft && !bird.asleep && !bird.leads_chicks && self.take_off(bird, None, true)
+                !aloft && !bird.asleep && self.take_off(bird, None, true)
             }
             BirdDoes::FollowsMother => {
                 let left = bird.strayed_from().filter(|m| m.distance(bird.pos) > LEFT_BEHIND);
@@ -767,13 +767,11 @@ impl Sim {
         if raptor && !aloft {
             bird.until_flight = bird.until_flight.min(2.0);
         }
-        // One with chicks that can't fly stays on the ground.
-        if bird.until_flight > 0.0 || !aloft && bird.leads_chicks {
+        if bird.until_flight > 0.0 {
             return false;
         }
         let lost = bird.kind.is_songbird() && !(aloft && self.world.is_on_tree(bird.pos));
         let in_tree = match bird.kind {
-            _ if bird.leads_chicks => false,
             kind if kind.is_songbird() => lost || self.animals.random.next() < STAYS_UP,
             _ => !aloft || raptor || bird.food > CONTENT,
         };

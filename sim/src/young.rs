@@ -21,10 +21,10 @@ const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
 /// It grows as long as it has at least this much food in it, or in autumn as much as it needs to hibernate.
 const GROWS_FROM: f32 = 0.5;
-/// How full mothers keep their young, if they have more in them than those. The young of hunters don't hunt, so they also get
-/// what they grow by from her. Others find that themselves.
+/// How full mothers keep their young, if they have more in them than those. The young of hunters don't hunt, and chicks don't
+/// leave the nest, so they also get what they grow by from her. Others find that themselves.
 const NURSED: f32 = 0.5;
-/// What hunters give is this much more than their young grow from, up to `NURSED_MOST`.
+/// What those get is this much more than their young grow from, up to `NURSED_MOST`.
 const GIVES_TO_GROW: f32 = 0.25;
 const NURSED_MOST: f32 = 0.95;
 /// How much more those that hibernate keep than they need for it, as they get hungry until winter starts.
@@ -203,18 +203,19 @@ impl Kind {
 }
 
 /// How much one gets from its mother, by how much food is in both. She shares what she has to keep it alive, until both are as
-/// full. For the young of hunters to grow, she only gives what she has over what she needs herself: as much as it takes to
-/// hibernate if she does, or else to be only peckish, so that she can hunt before she's so hungry that she goes for players.
-/// When it's nearly winter, she always `keeps` some.
-fn nursed(kind: Kind, mother: f32, young: f32, keeps: f32) -> f32 {
+/// full. For the young of hunters, and chicks `in_nest`, to grow, she only gives what she has over what she needs herself: as
+/// much as it takes to hibernate if she does, or for hunters to be only peckish, so that they can hunt before they're so hungry
+/// that they go for players. Other birds find food all the time, and need no more than their chicks. When it's nearly winter, she always `keeps` some.
+fn nursed(kind: Kind, mother: f32, young: f32, keeps: f32, in_nest: bool) -> f32 {
     let milk = kind.species().yields.milk;
     let spare = ((mother - keeps) * milk).max(0.0);
     let alive = ((mother - young) * milk / (1.0 + milk)).min(spare).clamp(0.0, (NURSED - young).max(0.0));
-    if kind.species().hunts.is_none() {
+    let hunts = kind.species().hunts.is_some();
+    if !hunts && !in_nest {
         return alive;
     }
     let sleeps_on = kind.species().hibernates.as_ref().map(|h| h.fat);
-    let (from, needs) = (sleeps_on.unwrap_or(GROWS_FROM), sleeps_on.unwrap_or(PECKISH));
+    let (from, needs) = (sleeps_on.unwrap_or(GROWS_FROM), sleeps_on.unwrap_or(if hunts { PECKISH } else { NURSED }));
     let (mother, young) = (mother - alive / milk, young + alive);
     let most = (from + GIVES_TO_GROW).min(NURSED_MOST);
     alive + ((mother - needs.max(keeps)) * milk).min(most - young).max(0.0)
@@ -239,7 +240,7 @@ pub(crate) fn nurse(all: &mut [&mut Animal], time: f64) {
             continue;
         }
         let kind = all[i].kind;
-        let gets = nursed(kind, all[mother].food, all[i].food, kind.keeps(time));
+        let gets = nursed(kind, all[mother].food, all[i].food, kind.keeps(time), all[i].is_fed_in_nest());
         all[i].food += gets;
         all[mother].food -= gets / kind.species().yields.milk;
     }
@@ -508,6 +509,28 @@ mod tests {
         assert_eq!(after_at(autumn, Kind::Bear, [0.9, 0.2], 2.0, false), [0.9, 0.2], "it's nearly winter");
         assert_eq!(after(Kind::Bear, [0.85, 0.6], 2.0, false), [0.85, 0.6], "she needs that to hibernate");
         assert_eq!(after(Kind::Bear, [0.9, 0.7], 2.0, true), [0.9, 0.7], "she hibernates");
+    }
+
+    #[test]
+    fn chicks_in_a_nest_grow_until_they_can_fly_on_what_their_mother_brings() {
+        let days = crate::ecology::DAYS;
+        for kind in Kind::ALL.into_iter().filter(|k| k.is_chick(&Life::born(1, false, None))) {
+            let mut both = [(); 2].map(|_| Animal::at(kind, Vec3::ZERO));
+            both[0].life.id = 1;
+            (both[1].life, both[1].food, both[1].in_nest) = (Life::born(1, false, None), kind.born_with(), true);
+            while both[1].is_chick() {
+                // As well fed as most.
+                both[0].food = both[0].food.max(0.9);
+                nurse(&mut both.iter_mut().collect::<Vec<_>>(), 0.0);
+                both[1].food -= days / kind.species().endures;
+                both[1].grow(days, 0.0);
+                assert!(
+                    both[1].food > 0.0 && both[1].life.age < 1.1 * crate::nests::FLEDGES,
+                    "{kind:?} {:?}",
+                    both[1].life
+                );
+            }
+        }
     }
 
     #[test]

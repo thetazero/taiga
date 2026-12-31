@@ -482,8 +482,6 @@ pub struct Animal {
     pub(crate) until_nest: f32,
     /// Whether it sits in it.
     pub in_nest: bool,
-    /// Whether it has chicks that walk after it.
-    pub(crate) leads_chicks: bool,
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
     pub leap: Option<f32>,
     pub(crate) until_leap: f32,
@@ -2170,8 +2168,10 @@ impl Sim {
                     bitten.extend(bites.map(|i| caught(animal, i)));
                 }
                 self.hear_paws(animal, walked);
+            } else if self.stays_in_nest(animal) {
             } else if animal.is_chick() && animal.kind != Kind::Goose {
-                self.tick_chick(animal, &feared);
+                animal.flight = None;
+                self.tick_prey(animal, &feared);
             } else if animal.kind == Kind::Goose {
                 self.tick_goose(animal, &feared);
             } else if animal.kind.is_raptor() {
