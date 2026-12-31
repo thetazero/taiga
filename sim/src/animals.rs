@@ -2396,7 +2396,7 @@ impl Sim {
                 }
                 // It's there, and looks for food before its mother or herd calls it back.
                 animal.looked = [0; AIMS];
-                self.does(animal, Doing::Eats, scene)
+                self.does(animal, Doing::Eats, scene).or_else(|| self.leave_if_stuck(animal))
             }
             Doing::Follows => self.follow(animal),
             Doing::KeepsToHerd => self.keep_to_herd(animal),
@@ -2413,7 +2413,7 @@ impl Sim {
             Doing::Raids | Doing::EatsFodder => None,
             Doing::Eats => {
                 let full = match animal.kind {
-                    // In winter, nothing that it eats is left.
+                    // In winter, nothing that it eats is left, but for crops in heated rooms, which it leaves alone.
                     kind if kind.species().fasts && season(self.time) == Season::Winter => 0.0,
                     // It climbs for its food: see `squirrels`.
                     Kind::Squirrel => 0.0,
@@ -2427,10 +2427,7 @@ impl Sim {
                 let meal = if animal.food < full { self.find_meal(animal) } else { None };
                 // It may have found out just now that it's stuck.
                 let Some(meal) = meal else {
-                    if gave_up && !self.has_to_wait(animal) && std::mem::take(&mut animal.may_be_stuck) {
-                        self.look_off_ledge(animal);
-                    }
-                    return self.leave_ledge(animal);
+                    return if gave_up { self.leave_if_stuck(animal) } else { self.leave_ledge(animal) };
                 };
                 // It stays where it is until it's down.
                 let gets_down = was_up.is_some_and(|r| r.nest != meal.0);
@@ -2441,6 +2438,14 @@ impl Sim {
             Doing::Strolls if was_up.is_some() => Some(Vec3::ZERO),
             Doing::Strolls => Some(animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random)),
         }
+    }
+
+    /// An animal that found nothing to eat finds out whether it's stuck on a ledge, and leaves that: how it moves.
+    fn leave_if_stuck(&self, animal: &mut Animal) -> Option<Vec3> {
+        if !self.has_to_wait(animal) && std::mem::take(&mut animal.may_be_stuck) {
+            self.look_off_ledge(animal);
+        }
+        self.leave_ledge(animal)
     }
 
     /// An animal goes to its meal, and eats it once it's there: how it moves.

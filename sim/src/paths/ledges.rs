@@ -117,7 +117,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Kind;
+    use crate::animals::{Doing, Kind};
     use crate::food::{Batch, Stored};
     use crate::{Block, ChunkPos, Item, made};
     use std::ops::RangeInclusive;
@@ -237,5 +237,23 @@ mod tests {
             assert!(deer.route.as_ref().is_none_or(|r| r.aim != Aim::Ledge), "it sets off");
         }
         assert!(sim.crates[&hay].pile.count() < 60);
+    }
+
+    #[test]
+    fn it_goes_on_around_the_ledge_from_where_it_found_nothing() {
+        let (mut sim, middle) = floor(12);
+        let mut hare = hungry(Kind::Hare, middle);
+        assert!(sets_off(&sim, &mut hare, middle).is_some());
+        let first = hare.route.as_ref().and_then(|r| r.end()).expect("it has a way");
+        // It just got there.
+        (hare.pos, hare.route.as_mut().expect("it has a way").until) = (center(first), sim.ticks);
+        hare.doing = Some(Doing::LeavesLedge);
+        sim.ticks += 1;
+        hare.did_at = sim.ticks;
+        sim.animals.looks.set(0);
+        sim.tick_prey(&mut hare, &[]);
+        let next = hare.route.as_ref().filter(|r| r.aim == Aim::Ledge).and_then(|r| r.end());
+        assert!(next.is_some_and(|next| next != first), "{:?} {next:?}", hare.doing);
+        assert_eq!(hare.doing, Some(Doing::LeavesLedge));
     }
 }
