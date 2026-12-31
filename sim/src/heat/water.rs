@@ -467,6 +467,30 @@ mod tests {
     }
 
     #[test]
+    fn water_that_sank_from_the_ice_and_came_back_is_as_much_once_it_was_away() {
+        let (mut sim, p) = pit();
+        freeze_to(&mut sim, 0.5);
+        flow(&mut sim);
+        let (before, _) = held(&sim, p);
+        let change = |sim: &mut Sim, by: f32| {
+            for p in [p, p + IVec3::X] {
+                let i = sim.world.flow.pool_at(p).unwrap();
+                sim.world.flow.pools[i as usize].water += by;
+            }
+            flow(sim);
+        };
+        change(&mut sim, -1.0);
+        assert!(sim.world.is_over_water(p));
+        change(&mut sim, 1.0);
+        assert!(!sim.world.is_over_water(p));
+        sim.world.change_water(ChunkPos::new(0, 0), |_, _, _, water, _| water);
+        sim.world.flow = Default::default();
+        flow(&mut sim);
+        let (after, _) = held(&sim, p);
+        assert!((after - before).abs() < 0.15, "{before}, {after}");
+    }
+
+    #[test]
     fn a_pit_is_empty_once_all_of_it_was_mined_as_ice() {
         let (mut sim, p) = pit();
         let (before, _) = held(&sim, p);

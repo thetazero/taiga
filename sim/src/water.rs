@@ -1234,7 +1234,7 @@ impl World {
                 water: if is_over && old.is_none() { water } else { water - frozen },
                 frozen,
                 froze_at: ice.map_or(0.0, |y| match is_over {
-                    true => y as f32 + self.fill(IVec3::new(column.x, y, column.y)),
+                    true => y as f32 + self.stood(IVec3::new(column.x, y, column.y)),
                     false => (floor as f32 + stood).clamp(y as f32, y as f32 + 1.0),
                 }),
                 warm: if kind == Kind::Lake { 0.0 } else { warm },
@@ -1399,8 +1399,7 @@ impl World {
             return thick.min(was);
         }
         let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
-        let is_usual = !self.has_fill(p);
-        let deep = (deep - 1).max(0) as f32 + if is_usual { STANDS } else { self.fill(p) };
+        let deep = (deep - 1).max(0) as f32 + self.stood(p);
         freezes(was, thick, deep, deep)
     }
 
@@ -1419,6 +1418,12 @@ impl World {
         }
     }
 
+    /// How high water stands in the topmost cell with any, or stood when it froze. Nothing is kept of that for rivers that
+    /// nothing has happened to.
+    fn stood(&self, p: IVec3) -> f32 {
+        if self.has_fill(p) { self.fill(p) } else { STANDS }
+    }
+
     /// How much less water there is in a cell with ice than it looks like, as in `Water::sunk`, if it moves there.
     pub(crate) fn sunk(&self, p: IVec3) -> Option<f32> {
         let pool = &self.flow.pools[self.flow.pool_at(p)? as usize];
@@ -1427,7 +1432,7 @@ impl World {
         }
         let Some(ice) = pool.ice.filter(|&y| y < pool.floor + pool.cells) else { return Some(0.0) };
         let top = p.with_y(ice);
-        let seen = (ice - pool.floor) as f32 + if self.has_fill(top) { self.fill(top) } else { STANDS };
+        let seen = (ice - pool.floor) as f32 + self.stood(top);
         Some(((seen - pool.water - pool.frozen) * 16.0).round() / 16.0)
     }
 
@@ -1490,10 +1495,12 @@ impl World {
 
     /// Take the water out of a cell, but for ice.
     fn dry(&mut self, p: IVec3) {
+        // That's still as high as it froze.
+        if self.ice_in(p).is_some() {
+            return;
+        }
         if self.is_soaked(p) {
-            return if self.ice_in(p).is_none() {
-                self.soak(p, None)
-            };
+            return self.soak(p, None);
         }
         self.set_fill(p, None);
         if self.at(p) == Some(Block::Water) {
@@ -1525,7 +1532,7 @@ impl World {
         if cells != pool.cells {
             // With a block in it, that's how it's known to be wet, and it's full once there's more on top.
             let was_top = at(pool.floor + pool.cells - 1);
-            if pool.cells > 0 && !self.is_soaked(was_top) {
+            if pool.cells > 0 && !self.is_soaked(was_top) && self.ice_in(was_top).is_none() {
                 self.set_fill(was_top, None);
             }
             for y in pool.floor + pool.cells..=top {
