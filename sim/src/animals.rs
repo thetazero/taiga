@@ -3696,9 +3696,9 @@ mod tests {
     fn animals_give_meat_by_their_calories() {
         let gives = |kind: Kind| kind.meat(&Life::default());
         let game = |piece, count| (Item::Meat(Meat::Game(piece), Cure::Raw), count);
-        assert_eq!([Kind::Robin, Kind::Bat].map(gives), [game(Piece::Tiny, 3), game(Piece::Tiny, 4)]);
-        assert_eq!([Kind::Jay, Kind::Rat].map(gives), [game(Piece::Small, 1), game(Piece::Small, 4)]);
-        assert_eq!([Kind::Salamander, Kind::Hare].map(gives), [4, 7].map(|count| game(Piece::Medium, count)));
+        assert_eq!([Kind::Bat, Kind::Robin].map(gives), [game(Piece::Tiny, 4), game(Piece::Small, 4)]);
+        assert_eq!([Kind::Jay, Kind::Rat].map(gives), [game(Piece::Small, 1), game(Piece::Medium, 1)]);
+        assert_eq!([Kind::Salamander, Kind::Hare].map(gives), [4, 9].map(|count| game(Piece::Medium, count)));
         let large = [Kind::Beetle, Kind::Beaver, Kind::Deer].map(gives);
         assert_eq!(large, [1, 3, 14].map(|count| game(Piece::Large, count)));
         assert_eq!(gives(Kind::Chipmunk).0, game(Piece::Small, 1).0);

@@ -200,8 +200,8 @@ const fn game(kind: Kind) -> Food {
 }
 
 const HARE: Species = Species {
-    eats: &[Food::Wild(Wild::Grass, 0.029), Food::Wild(Wild::Twigs, 0.5), Food::Crops],
-    efficiency: 0.37,
+    eats: &[Food::Wild(Wild::Grass, 0.037), Food::Wild(Wild::Twigs, 0.63), Food::Crops],
+    efficiency: 0.46,
     endures: 5.5,
     young: Young { every: 3.0, ..BORN },
     claws: digs_at(0.1),
@@ -211,10 +211,10 @@ const HARE: Species = Species {
 const RAT: Species = Species {
     eats: &[
         Food::Stores,
-        Food::Wild(Wild::Grass, 0.00099),
-        Food::Wild(Wild::Berries, 0.0061),
+        Food::Wild(Wild::Grass, 0.0034),
+        Food::Wild(Wild::Berries, 0.021),
         Food::Crops,
-        Food::Wild(Wild::Roots, 1.1),
+        Food::Wild(Wild::Roots, 3.7),
     ],
     efficiency: 0.28,
     endures: 3.0,
@@ -296,8 +296,8 @@ const CHIPMUNK: Species = Species {
 };
 
 const SQUIRREL: Species = Species {
-    eats: &[Food::Wild(Wild::Cones, 0.95)],
-    efficiency: 0.4,
+    eats: &[Food::Wild(Wild::Cones, 3.9)],
+    efficiency: 1.0,
     young: Young { every: 3.0, ..BORN },
     // In its thick winter coat.
     stands: -35.0,
@@ -306,10 +306,10 @@ const SQUIRREL: Species = Species {
 
 const GROUSE: Species = Species {
     eats: &[
-        Food::Wild(Wild::Grass, 0.0018),
-        Food::Wild(Wild::Berries, 0.011),
+        Food::Wild(Wild::Grass, 0.0041),
+        Food::Wild(Wild::Berries, 0.025),
         Food::Crops,
-        Food::Wild(Wild::Buds, 2.7),
+        Food::Wild(Wild::Buds, 6.0),
     ],
     efficiency: 0.36,
     young: hatched(Site::Ground, 3.0),
@@ -362,7 +362,7 @@ const BEAR: Species = Species {
 };
 
 const PERCH: Species = Species {
-    eats: &[Food::Bait, Food::Wild(Wild::WaterLife, 0.13)],
+    eats: &[Food::Bait, Food::Wild(Wild::WaterLife, 0.29)],
     efficiency: 0.9,
     young: Young { every: 1.5, ..SPAWNED },
     lives: 8.0,
@@ -412,7 +412,7 @@ const EAGLE: Species = Species {
         Food::Prey(Kind::Salmon, 1.2),
         Food::Prey(Kind::Goose, 2.5),
         Food::Prey(Kind::Chipmunk, 0.95),
-        Food::Prey(Kind::Squirrel, 0.92),
+        Food::Prey(Kind::Squirrel, 0.93),
         Food::Prey(Kind::Jay, 1.1),
         Food::Prey(Kind::GreatTit, 1.2),
         Food::Prey(Kind::Warbler, 1.2),
@@ -431,9 +431,9 @@ const EAGLE: Species = Species {
 /// What's different about them is what they eat, where they live, and their songs: see `birds`.
 const SONGBIRD: Species = Species { stands: -35.0, young: hatched(Site::Branch, 3.0), yields: LAYS, ..USUAL };
 
-const GREAT_TIT: Species = Species { eats: &[Food::Wild(Wild::Caterpillars, 1.6)], ..SONGBIRD };
+const GREAT_TIT: Species = Species { eats: &[Food::Wild(Wild::Caterpillars, 1.7)], ..SONGBIRD };
 
-const WARBLER: Species = Species { eats: &[Food::Wild(Wild::Flies, 1.7)], ..SONGBIRD };
+const WARBLER: Species = Species { eats: &[Food::Wild(Wild::Flies, 1.6)], ..SONGBIRD };
 
 const CHAFFINCH: Species = Species { eats: &[Food::Wild(Wild::SmallSeeds, 1.6)], ..SONGBIRD };
 
