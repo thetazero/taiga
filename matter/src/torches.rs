@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn torches_and_fires_do_not_float_over_what_is_low() {
         assert!(Block::Campfire.needs_floor(), "which has to be level");
-        let low = [Block::IceLayer1, Block::Mill, Block::PaleLantern].map(|under| (under, false));
+        let low = [Block::IceLayer1, Block::Mill, Block::PaleLantern, Block::PotOfWater].map(|under| (under, false));
         let whole = [Block::IceBlock, Block::Planks].map(|under| (under, true));
         for (under, holds) in low.into_iter().chain(whole) {
             assert_eq!((under.holds_torch(true), under.is_level()), (holds, holds), "{under:?}");

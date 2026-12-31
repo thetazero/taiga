@@ -1436,7 +1436,7 @@ impl Block {
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => self.height(),
             None if self.is_chair() => SEAT,
-            None if self == Block::PaleLantern => 13.0 / 16.0,
+            None if matches!(self, Block::PaleLantern | Block::PotOfWater) => 13.0 / 16.0,
             None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
