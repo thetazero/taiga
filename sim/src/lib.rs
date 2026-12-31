@@ -89,6 +89,7 @@ mod names;
 mod nearby;
 pub mod nests;
 pub(crate) mod net;
+mod newcomers;
 pub mod news;
 pub mod opening;
 mod overland;

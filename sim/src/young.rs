@@ -5,6 +5,7 @@ use crate::climate::{self, AUTUMN, WINTER, YEAR};
 use crate::dragons;
 use crate::ecology::{HUNGRY, TURNS_IN};
 use crate::hash::HashMap;
+use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::{Animal, DAY, EggOf, Flat, Item, PlayerId, Point, Sim};
@@ -86,10 +87,9 @@ impl Default for Life {
 
 impl Life {
     /// Of a grown animal that turned up here. They aren't all the same age, and don't all have young at once.
-    pub(crate) fn grown(kind: Kind, at: Flat) -> Self {
-        let share = at.luck(0xA6E);
-        let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
-        Self { age, rested: Self::rested(kind, at), ..Self::default() }
+    pub(crate) fn grown(kind: Kind, random: &mut Random) -> Self {
+        let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * random.next();
+        Self { age, rested: random.next() * kind.species().young.every, ..Self::default() }
     }
 
     /// How long ago one had young of which that isn't known. It's not the same for all, or they'd all have some at once.
@@ -387,7 +387,8 @@ mod tests {
     fn those_that_turn_up_do_not_all_have_young_at_once() {
         for kind in [Kind::Hare, Kind::Deer] {
             let every = kind.species().young.every;
-            let rested: Vec<_> = (0..1000).map(|i| Life::grown(kind, Flat::new(i as f32 * 7.0, 3.0)).rested).collect();
+            let mut random = Random(1);
+            let rested: Vec<_> = (0..1000).map(|_| Life::grown(kind, &mut random).rested).collect();
             assert!(rested.iter().all(|r| (0.0..every).contains(r)), "{kind:?}");
             let soon = rested.iter().filter(|r| **r > 0.9 * every).count();
             assert!((60..140).contains(&soon), "{kind:?}: {soon}");

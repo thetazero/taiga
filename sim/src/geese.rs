@@ -532,7 +532,7 @@ impl Sim {
                 None if off && flock.lives_here => {
                     for goose in &flock.geese {
                         self.animals.ecology.tally.note(goose.kind, Why::Left);
-                        self.populations.leave(goose, self.time);
+                        self.populations.leave(goose);
                     }
                 }
                 None if off => {}
@@ -616,7 +616,13 @@ impl Sim {
         let goal = self.landing_place(at);
         self.add_flock(from.with_y(self.flock_height(from)), back.len(), false, Some(goal));
         let geese = self.animals.flocks.last_mut().into_iter().flat_map(|flock| &mut flock.geese);
-        geese.zip(back).for_each(|(goose, head)| goose.herd = head.herd);
+        for (goose, head) in geese.zip(back) {
+            goose.herd = head.herd;
+            if let Some(body) = &head.body {
+                (goose.life, goose.food, goose.hibernating) = (body.life, body.food, body.hibernating);
+                goose.health = goose.life.health(goose.kind);
+            }
+        }
     }
 
     /// Those without a herd join that of the nearest goose that has.
@@ -958,7 +964,7 @@ mod tests {
             let tag = regions.add_real_herd(Kind::Goose, here, 0);
             regions.herd_came_from(ChunkPos::new(here.x, here.z + 60 * north));
             sim.populations.set(regions, &sim.world.chunks);
-            sim.welcome_geese(&[Head { kind: Kind::Goose, at: sim.player.pos.xz(), herd: Some(tag), grown: 1.0 }]);
+            sim.welcome_geese(&[Head::number(Kind::Goose, sim.player.pos.xz(), Some(tag), 1.0)]);
             let flock = &sim.animals.flocks[0];
             let goal = flock.goal.unwrap();
             assert!(flock.heading.y * (north as f32) < -0.7, "{north}: {}", flock.heading);
@@ -984,7 +990,7 @@ mod tests {
         let mut regions = GOOD_LAND.clone();
         let tag = regions.add_real_herd(Kind::Goose, here, 0);
         sim.populations.set(regions, &sim.world.chunks);
-        let head = Head { kind: Kind::Goose, at: sim.player.pos.xz(), herd: Some(tag), grown: 1.0 };
+        let head = Head::number(Kind::Goose, sim.player.pos.xz(), Some(tag), 1.0);
         (0..8).for_each(|_| sim.welcome_geese(std::slice::from_ref(&head)));
         let goals: Vec<Point> = sim.animals.flocks.iter().filter_map(|f| f.goal).collect();
         let far = goals.iter().map(|g| g.distance(goals[0])).fold(0.0, f32::max);

@@ -3294,7 +3294,7 @@ impl Sim {
                 if !life.tame {
                     // It still counts, as its egg did.
                     let young = Animal { life, food: kind.born_with(), ..Animal::at(kind, pos.with_y(0.0)) };
-                    self.populations.leave(&young, self.time);
+                    self.populations.leave(&young);
                     let tally = &mut self.animals.ecology.tally;
                     [Why::Hatched, Why::Left].into_iter().for_each(|why| tally.note(kind, why));
                 }

@@ -9,9 +9,10 @@ use super::{FLIES, HUNTS, KILLED_BY_DRAGON, WARMEST, melts, territory};
 use crate::animals::{Animal, Kind};
 use crate::climate::{Weather, YEAR};
 use crate::eating::{Mouthful, eat_prey};
-use crate::ecology::{self, Ecology, feast, newcomer, would_hunt};
+use crate::ecology::{self, Ecology, feast, would_hunt};
 use crate::lairs::Lair;
 use crate::latitude::{latitude, latitude_warmth};
+use crate::newcomers::{Body, newcomer};
 use crate::noise::Random;
 use crate::ranks::Sorts;
 use crate::regions::Regions;
@@ -161,7 +162,7 @@ impl Wilds<'_> {
             }
             None => {
                 let kind = self.regions.as_mut()?.lose_game(at)?;
-                newcomer(kind, at, self.time, self.random)
+                newcomer(kind, &Body::usual(kind, self.random), at)
             }
         };
         (caught.health, caught.asleep, caught.hibernating) = (0.0, false, false);
