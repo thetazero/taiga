@@ -13,7 +13,7 @@ use crate::climate::{Season, season};
 use crate::damage::{Harm, Victim};
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::eating::{Larder, Mouthful, eat_prey, eat_unseen};
-use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_is_desperate, feast, would_hunt};
+use crate::ecology::{Around, Ecology, HUNGRY, HUNTS_FROM, Newborn, appetite, bear_is_desperate, feast};
 use crate::fires::Fire;
 use crate::food::Holder;
 use crate::forage::Plant;
@@ -557,6 +557,9 @@ pub struct Animal {
     raids: Option<Raid>,
     /// How much more of what doesn't make it fat it ate than it has used up since.
     pub(crate) grazed: f32,
+    /// Whether a hunter was quite hungry, and what it caught since wasn't enough. Then it goes on: see `would_hunt`.
+    #[serde(skip)]
+    pub(crate) unsated: bool,
     /// Seconds until a bird of prey hunts again.
     pub(crate) until_meal: f32,
     /// The way it's on; for each `Aim` that it can't get to, until which tick it knows that; and whether it has to
@@ -1888,7 +1891,7 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), eat
     let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
     // Those who need it most first.
     pack.sort_by_rank(|a| a.food);
-    feast(hunter, eaten, pack.into_iter().map(|a| &mut a.food));
+    feast(hunter, eaten, pack.into_iter());
 }
 
 /// Whether nothing solid is between two points.
@@ -2867,7 +2870,7 @@ impl Sim {
             WolfDoes::BacksOff(from) => wolf.flee(&self.world, from, speed * 0.8, random),
             // There may be something to hunt elsewhere.
             WolfDoes::Roams => {
-                let looks = wolf.food < if wolf.life.tame { HUNGRY } else { PECKISH };
+                let looks = if wolf.life.tame { wolf.food < HUNGRY } else { wolf.would_hunt(self.time) };
                 match off_ledge {
                     Some(wanted) => wanted,
                     None => wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { 1.8 }, random),
@@ -2897,7 +2900,7 @@ impl Sim {
         // It never bites players once it's tame, even if they hit it.
         let spares = wolf.life.tame && wolf.foe.is_some_and(|f| matches!(f.who, Who::Player(_)));
         let gives_up = wolf.health < WOLF_GIVES_UP || spares;
-        let is_fed = wolf.food >= if wolf.life.tame { HUNGRY } else { PECKISH };
+        let is_fed = if wolf.life.tame { wolf.food >= HUNGRY } else { !wolf.would_hunt(self.time) };
         let tired = is_fed && wolf.kind.sleeps(self.hour(), wolf.habit);
         if tired && danger.is_none() && !hunting && !gives_up && wolf.foe.is_none() {
             return WolfDoes::Sleeps;
@@ -2906,9 +2909,9 @@ impl Sim {
             return WolfDoes::Fights;
         }
         let hunts =
-            if wolf.life.tame { self.ticks < wolf.no_store_until } else { would_hunt(wolf.kind, wolf.food, self.time) };
+            if wolf.life.tame { self.ticks < wolf.no_store_until } else { wolf.would_hunt(self.time) };
         if !gives_up && hunts {
-            let eats_player = hunting && wolf.food < HUNGRY && wolf.kind.eats(Food::Player);
+            let eats_player = hunting && wolf.food < HUNTS_FROM && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };
             if let Some(quarry) = self.quarry_of(wolf, prey, players) {
                 return WolfDoes::Hunts(quarry);
@@ -2956,7 +2959,9 @@ impl Sim {
         let from = hunter.middle();
         let within = within.min(hunter.notices_most());
         // Tame ones leave each other alone.
-        let hunts = |p: &&Creature| !(hunter.life.tame && p.tame) && p.seen_at.distance(from) < within;
+        let hunts = |p: &&Creature| {
+            !(hunter.life.tame && p.tame) && p.seen_at.distance(from) < within && hunter.has_room_for(p)
+        };
         let mut near: Vec<_> = prey.iter().filter(hunts).collect();
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
@@ -3114,7 +3119,7 @@ impl Sim {
         if let Some((from, left)) = bear.leaves.filter(|l| !desperate && l.1 > 0.0) {
             return BearDoes::Leaves(close.map_or(from, |c| c.pos), left);
         }
-        let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
+        let hungry = !bear.hibernating && !gives_up && bear.would_hunt(self.time);
         let hunts = hungry && (desperate || !bear.is_tired(self.hour()) && close.is_none());
         let players = if desperate { others } else { &[] };
         if let Some(quarry) = self.quarry_of(bear, if hunts { game } else { &[] }, players) {

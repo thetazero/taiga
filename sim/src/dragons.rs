@@ -24,7 +24,6 @@ pub(crate) use territory::is_lair;
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
 use crate::birds::stops_flight;
 use crate::body::{Body, InSnow, cells_between, columns_between};
-use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::kills::{Grip, Kill};
@@ -511,7 +510,7 @@ impl Sim {
         let hungry = !dragon.is_young()
             && !dragon.too_warm
             && dragon.gives_way <= 0.0
-            && would_hunt(dragon.kind, dragon.food, self.time);
+            && dragon.would_hunt(self.time);
         if !hungry {
             dragon.hunts_at = None;
         }
@@ -987,7 +986,7 @@ impl Sim {
                 && !a.is_dead()
                 && !a.is_young()
                 && !a.too_warm
-                && would_hunt(a.kind, a.food, self.time)
+                && a.would_hunt(self.time)
         };
         let mut hunt: Vec<usize> = (0..self.animals.all.len()).filter(|&i| is_out(&self.animals.all[i])).collect();
         hunt.retain(|&i| {

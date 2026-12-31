@@ -9,7 +9,7 @@ use super::{FLIES, HUNTS, KILLED_BY_DRAGON, WARMEST, melts, territory};
 use crate::animals::{Animal, Kind};
 use crate::climate::{Weather, YEAR};
 use crate::eating::{Mouthful, eat_prey};
-use crate::ecology::{self, Ecology, feast, would_hunt};
+use crate::ecology::{self, Ecology, feast};
 use crate::lairs::Lair;
 use crate::latitude::{latitude, latitude_warmth};
 use crate::newcomers::{Body, newcomer};
@@ -195,7 +195,7 @@ fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Option<Mouthful
             dragon.health -= dragon.life.health(dragon.kind) * melts(warm, dragon.life.size(dragon.kind), step);
             (dragon.hunts_at, dragon.drives_out) = (None, None);
         }
-        let is_hungry = would_hunt(dragon.kind, dragon.food, wilds.time);
+        let is_hungry = dragon.would_hunt(wilds.time);
         if is_hungry {
             dragon.drives_out = None;
         }
@@ -339,7 +339,7 @@ fn bring(all: &mut [Animal], i: usize, eaten: Mouthful) {
     let life = all[i].life;
     let mut eat: Vec<_> = all.iter_mut().filter(|a| a.kind.shares(&life, &a.life)).collect();
     eat.sort_by_rank(|a| a.food);
-    feast(Kind::IceDragon, eaten, eat.into_iter().map(|a| &mut a.food));
+    feast(Kind::IceDragon, eaten, eat.into_iter());
 }
 
 #[cfg(test)]

@@ -231,7 +231,7 @@ fn wolves_run_from_a_fire_lit_next_to_them() {
 
 #[test]
 fn hungry_packs_come_at_night() {
-    for (hour, food, come) in [(17.0, 0.4, false), (21.0, 0.4, true), (21.0, 1.0, false)] {
+    for (hour, food, come) in [(17.0, 0.4, false), (21.0, 0.4, true), (21.0, 0.6, false)] {
         let mut sim = common::new(4);
         sim.time = hour / 24.0 * DAY;
         wait(&mut sim, 1);
@@ -967,7 +967,7 @@ fn a_bow_is_not_shot_by_accident() {
 
 #[test]
 fn bears_hunt_deer_until_they_are_fat() {
-    for (food, hunts) in [(0.3, true), (0.95, false)] {
+    for (food, hunts) in [(0.2, true), (0.6, false)] {
         let (mut sim, feet) = flat(DAYTIME, Block::Stone);
         // Out of sight, on a pillar, and farther from the bear than the deer is.
         let pillar = IVec3::new(13, 0, 13);
@@ -990,7 +990,7 @@ fn bears_hunt_deer_until_they_are_fat() {
 #[test]
 fn bears_that_dont_hibernate_hunt_the_player_on_winter_nights() {
     let winter = taiga_sim::climate::WINTER + 2.0 * DAY;
-    for (time, food, comes) in [(NIGHT, 0.4, false), (winter + NIGHT, 0.4, true), (winter + NIGHT, 0.9, false)] {
+    for (time, food, comes) in [(NIGHT, 0.4, false), (winter + NIGHT, 0.4, true), (winter + NIGHT, 0.6, false)] {
         let (mut sim, feet) = flat(time, Block::Stone);
         add(&mut sim, Kind::Bear, feet, 0.0, 13.0);
         sim.animals.all[0].food = food;

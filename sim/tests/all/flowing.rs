@@ -325,7 +325,7 @@ fn floods_carry_fish() {
 
 #[test]
 fn hungry_bears_catch_salmon_in_rivers() {
-    for (day, food, catches) in [(7.5, 0.5, true), (7.5, 0.96, false), (2.5, 0.5, true)] {
+    for (day, food, catches) in [(7.5, 0.4, true), (7.5, 0.6, false), (2.5, 0.4, true)] {
         let mut sim = by_river(day);
         let (x, z) = (river_x(-52), -52);
         // Out of their way.

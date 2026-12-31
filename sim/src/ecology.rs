@@ -13,6 +13,7 @@ use crate::noise::Random;
 use crate::places::same;
 use crate::players::{Crowd, PlayerId};
 use crate::ranks::Sorts;
+use crate::senses::Creature;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
 use crate::young::Life;
@@ -34,17 +35,23 @@ const SLUGGISH: f32 = 0.5;
 const SCARCE: f32 = 0.15;
 /// How many times what it needs an animal eats, at most.
 const FEAST: f32 = 3.0;
-/// Predators with less food in them than this hunt, but for bears.
+/// A predator hunts once it has less food in it than this. Wolves then also go for players, and so do bears in winter.
+pub(crate) const HUNTS_FROM: f32 = 0.5;
+/// Once it caught something, it goes on until it has this much, or those that live on small prey would never be fat enough
+/// to have young.
 pub(crate) const PECKISH: f32 = 0.85;
-/// Wolves with less than this also go for the player, and roam to where one is from this far away, in blocks.
+/// With less than this, it also hunts what it can't finish.
+const FAMISHED: f32 = 0.25;
+/// Animals with less than this don't heal, and are glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
+/// From how far away those that hunt players roam to one, in blocks.
 const ROAMS_TO_PLAYER: f32 = 400.0;
 /// How many wolves at most come for a player, and how many bears.
 const PACK: usize = 5;
 /// How much of its health a fed animal heals in a day.
 pub(crate) const HEALS: f32 = 0.5;
 
-/// A bear hunts when it's this much less fat than it usually is.
+/// A bear only hunts when it's this much less fat than it usually is.
 const CRAVES: f32 = 0.1;
 /// How fat bears usually are on a day of the year. That's their food: it lasts them through winter.
 const BEAR_FAT: [(f32, f32); 5] = [(0.0, 0.75), (5.0, 0.97), (9.0, 0.97), (19.33, 0.42), (24.0, 0.75)];
@@ -76,9 +83,29 @@ pub(crate) fn appetite(kind: Kind, life: &Life, time: f64) -> f32 {
     if kind == Kind::Bear && !life.is_young() { bear_appetite(time).min(full) } else { full }
 }
 
-/// Whether a grown predator that's awake would hunt now.
-pub(crate) fn would_hunt(kind: Kind, food: f32, time: f64) -> bool {
-    kind.is_out(time) && if kind == Kind::Bear { food < bear_appetite(time) - CRAVES } else { food < PECKISH }
+/// Whether a grown predator that's awake would hunt now. `unsated` is whether it's in the middle of a meal: see
+/// `Animal::unsated`.
+pub(crate) fn would_hunt(kind: Kind, food: f32, unsated: bool, time: f64) -> bool {
+    let until = if unsated { PECKISH } else { HUNTS_FROM };
+    let until = if kind == Kind::Bear { until.min(bear_appetite(time) - CRAVES) } else { until };
+    kind.is_out(time) && food < until
+}
+
+/// Whether a predator with this much food in it has room for prey with so many kcal, which packs share. If not, it only
+/// hunts that when it's famished.
+fn has_room(hunter: Kind, food: f32, kcal: f32) -> bool {
+    let share = if hunter.hunts_in_packs() { kcal / PACK as f32 } else { kcal };
+    food < FAMISHED || food + hunter.filled_by_catch(share) <= hunter.holds()
+}
+
+impl Animal {
+    pub(crate) fn would_hunt(&self, time: f64) -> bool {
+        would_hunt(self.kind, self.food, self.unsated, time)
+    }
+
+    pub(crate) fn has_room_for(&self, prey: &Creature) -> bool {
+        has_room(self.kind, self.food, prey.kcal)
+    }
 }
 
 /// How fat a bear that's awake wants to be. In winter, that's as fat as it can.
@@ -88,16 +115,17 @@ pub(crate) fn bear_appetite(time: f64) -> f32 {
 
 /// Whether a bear is after the player too, like wolves: it wasn't fat enough to hibernate.
 pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool {
-    season(time) == Season::Winter && !hibernating && food < HUNGRY
+    season(time) == Season::Winter && !hibernating && food < HUNTS_FROM
 }
 
 /// Share what predators of some kind ate of what they caught. The first get theirs first, and what they
 /// can't eat is lost: see `Kind::holds`.
-pub(crate) fn feast<'a>(hunter: Kind, eaten: Mouthful, eaters: impl Iterator<Item = &'a mut f32>) {
+pub(crate) fn feast<'a>(hunter: Kind, eaten: Mouthful, eaters: impl Iterator<Item = &'a mut Animal>) {
     let mut left = hunter.filled_by_catch(eaten.kcal());
-    for food in eaters {
-        let eats = left.min(hunter.holds() - *food).max(0.0);
-        *food += eats;
+    for eater in eaters {
+        let eats = left.min(hunter.holds() - eater.food).max(0.0);
+        eater.unsated = (eater.unsated || eater.food < HUNTS_FROM) && eater.food + eats < PECKISH;
+        eater.food += eats;
         left -= eats;
     }
 }
@@ -500,7 +528,7 @@ fn heal(animal: &mut Animal) {
 /// Whether one roams to players from afar: hungry wolves that aren't tame, and bears that weren't fat enough to hibernate.
 pub(crate) fn wants_player(animal: &Animal, time: f64) -> bool {
     let hungry = match animal.kind {
-        Kind::Wolf => animal.food < HUNGRY && !animal.life.tame,
+        Kind::Wolf => animal.food < HUNTS_FROM && !animal.life.tame,
         Kind::Bear => bear_is_desperate(animal.food, animal.hibernating, time),
         _ => false,
     };
@@ -781,6 +809,32 @@ mod tests {
             let uses = hibernation.uses * kind.burns(crate::cold::USUAL_WINTER) * days / kind.species().endures;
             assert!(hibernation.fat - uses > EMPTY, "{kind:?} {uses}");
         }
+    }
+
+    #[test]
+    fn hunters_only_start_when_quite_hungry_and_then_eat_their_fill() {
+        let hunts = |kind, food, unsated| would_hunt(kind, food, unsated, SUMMER);
+        for kind in [Kind::Wolf, Kind::Bear, Kind::Eagle, Kind::Pike, Kind::IceDragon, Kind::Salamander] {
+            assert_eq!([0.4, 0.55].map(|food| hunts(kind, food, false)), [kind != Kind::Bear, false], "{kind:?}");
+        }
+        assert_eq!([0.55, 0.9].map(|food| hunts(Kind::Wolf, food, true)), [true, false]);
+        let mut owl = one(Kind::Owl, 0.45, Life::default());
+        let mut eat = |kind: Kind| {
+            feast(Kind::Owl, Mouthful::of(kind.worth(&Life::default())), std::iter::once(&mut owl));
+            owl.unsated
+        };
+        assert_eq!([Kind::Rat, Kind::Hare].map(&mut eat), [true, false], "a rat is only a bite, and a hare fills it");
+        assert!(!eat(Kind::Rat));
+    }
+
+    #[test]
+    fn hunters_leave_what_they_have_no_room_for_until_they_are_famished() {
+        let hunts = |hunter: Kind, food, prey: Kind| has_room(hunter, food, prey.worth(&Life::default()));
+        assert_eq!([0.45, 0.3, 0.2].map(|food| hunts(Kind::Eagle, food, Kind::Hare)), [false, false, true]);
+        assert!(hunts(Kind::Eagle, 0.45, Kind::Squirrel) && hunts(Kind::IceDragon, 0.45, Kind::Moose));
+        // A pack shares a deer, but a moose is too much even for that.
+        assert_eq!([Kind::Deer, Kind::Moose].map(|prey| hunts(Kind::Wolf, 0.4, prey)), [true, false]);
+        assert!(hunts(Kind::Salamander, PECKISH, Kind::Beetle));
     }
 
     #[test]

@@ -43,12 +43,12 @@ fn wait(sim: &mut Sim, seconds: u32) -> Vec<Sound> {
 #[test]
 fn the_young_are_fed_by_their_mother() {
     let (mut sim, feet) = clearing(NIGHT);
-    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.5);
+    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.4);
     (sim.animals.all[0].life.age, sim.animals.all[0].life.mother) = (1.0, 7);
     add(&mut sim, Kind::Rat, feet, [-7, 0, -5], 0.2);
     wait(&mut sim, 12);
     assert!(sim.animals.all.iter().any(|a| a.kind == Kind::Rat), "it doesn't hunt");
-    add(&mut sim, Kind::Owl, feet, [-5, 4, -5], 0.5);
+    add(&mut sim, Kind::Owl, feet, [-5, 4, -5], 0.4);
     sim.animals.all.last_mut().unwrap().life.id = 7;
     let before = sim.animals.all[0].food;
     wait(&mut sim, 12);
@@ -59,7 +59,7 @@ fn the_young_are_fed_by_their_mother() {
 #[test]
 fn a_roof_keeps_prey_safe() {
     let (mut sim, feet) = clearing(NIGHT);
-    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.5);
+    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.4);
     for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
         for y in 0..2 {
             if (x, z) != (0, 0) || y == 1 {
@@ -75,7 +75,7 @@ fn a_roof_keeps_prey_safe() {
 #[test]
 fn owls_take_what_they_get_at_rather_than_wait_for_what_is_under_a_roof() {
     let (mut sim, feet) = clearing(NIGHT);
-    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.5);
+    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.4);
     for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
         for y in 0..2 {
             if (x, z) != (0, 0) || y == 1 {
