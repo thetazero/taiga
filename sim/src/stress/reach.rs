@@ -87,7 +87,9 @@ impl<'a> Layers<'a> {
                 } else if block.holds() {
                     // Ice floats.
                     let floats = block.is_any_ice() && y > 0 && column[y - 1].is_wet();
-                    if y == 0 || bears[i] || floats { steps[i] = 0 } else { hangs.push(i) }
+                    // A pot has a stand, with its legs around the fire.
+                    let stands = block.is_pot() && y > 0 && column[y - 1].is_campfire();
+                    if y == 0 || bears[i] || floats || stands { steps[i] = 0 } else { hangs.push(i) }
                 }
             }
             // Those beside what holds, then those beside them.
@@ -217,6 +219,16 @@ mod tests {
     fn falls(world: &World) -> [usize; 2] {
         let failing = world.failing(ChunkPos::of_block(BASE.x, BASE.z));
         [failing.floating.len(), failing.too_far.len()]
+    }
+
+    #[test]
+    fn only_a_pot_stands_over_a_campfire() {
+        let mut world = with_pole(Block::Stone);
+        world.set(BASE + IVec3::Y, Block::LitCampfire);
+        for (block, falling) in [(Block::PotOfWater, 0), (Block::Pot, 0), (Block::Crate, 1)] {
+            world.set(BASE + IVec3::Y * 2, block);
+            assert_eq!(falls(&world), [falling, 0], "{block:?}");
+        }
     }
 
     #[test]
