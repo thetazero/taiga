@@ -46,6 +46,7 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
                 b'r' => Some(KeyCode::KeyR),
                 b's' => Some(KeyCode::KeyS),
                 b't' => Some(KeyCode::KeyT),
+                b'u' => Some(KeyCode::KeyU),
                 b'v' => Some(KeyCode::KeyV),
                 b'w' => Some(KeyCode::KeyW),
                 b'0' => Some(KeyCode::Digit0),

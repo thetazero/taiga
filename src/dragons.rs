@@ -2,12 +2,13 @@
 //! parts that bend: a neck, a tail and wings.
 
 use crate::animals::redness;
-use crate::light::Lights;
+use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::spiders;
 use crate::textures::{self, DRAGON};
 use glam::{Affine3A, EulerRot, Quat, Vec3};
 use std::f32::consts::TAU;
+use taiga_sim::animals::Kind;
 use taiga_sim::dragons::{Strike, Thrown, beats, reach};
 use taiga_sim::kills::Grip;
 use taiga_sim::noise::hash01;
@@ -323,6 +324,21 @@ impl Parts<'_> {
             }
         }
     }
+}
+
+/// One that stands still, from its feet up, for a picture.
+pub fn standing() -> Vec<Vertex> {
+    let dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+    let pose = Pose::of(&dragon, 0.0, 0.0);
+    let mut out = Vec::new();
+    let mut parts = Parts { out: &mut out, lit: Lit { shade: 1.0, level: Level::OUTDOORS } };
+    let body = Affine3A::from_scale(Vec3::splat(1.0 / 16.0));
+    parts.body(body);
+    parts.neck(body, &pose);
+    parts.tail(body, &pose);
+    [-1.0, 1.0].into_iter().for_each(|side| parts.wing(body, side, &pose));
+    parts.legs(body, &dragon, &pose);
+    out
 }
 
 pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, dragon: &Animal, t: f32) {

@@ -23,6 +23,7 @@ use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use crate::signs::Writing;
 use crate::trial::{self, Trial};
+use crate::viewer::Side;
 use glam::{IVec3, Vec2};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1096,7 +1097,9 @@ impl App {
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => {
-                if let Some(layout) = layout.filter(|l| !l.chest && !open.book.has_picture()) {
+                if let Some(layout) = layout.as_ref().filter(|_| open.viewer.is_open()) {
+                    open.viewer.scroll(&self.client.inventory, layout, by);
+                } else if let Some(layout) = layout.filter(|l| !l.chest) {
                     open.book.scroll(&layout, by);
                 }
             }
@@ -1188,14 +1191,23 @@ impl App {
             };
             return action.map(|action| self.client.act(action)).is_some();
         }
+        let layout = self.layout();
         let hud::Screen::Inventory(open) = &mut self.mode else { return false };
         if !open.book.is_typing() || !event.state.is_pressed() {
             return false;
         }
+        let key = keys::meaning(&event.key_without_modifiers(), event.location, event.physical_key);
+        let does = key.filter(|_| !event.repeat).and_then(|key| Once::of(On::Inventory, key));
+        if let (Some(Once::LookUp(side)), Some(layout)) = (does, layout)
+            && open.looks_up_from_search(&self.client.inventory_and_chest(), &layout, side)
+        {
+            open.book.stop_typing();
+            return false;
+        }
         match &event.logical_key {
-            Key::Named(NamedKey::Backspace) => open.book.erase(),
+            Key::Named(NamedKey::Backspace) => open.erase(),
             Key::Named(NamedKey::Enter) => open.book.stop_typing(),
-            _ => return event.text.as_ref().is_some_and(|text| open.book.type_in(text)),
+            _ => return event.text.as_ref().is_some_and(|text| open.type_in(text)),
         }
         true
     }
@@ -1213,7 +1225,7 @@ impl App {
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => {
-                open.cursor = to;
+                open.move_cursor(to);
                 if let Some(layout) = layout {
                     open.clicks.drag_to(&self.client.inventory_and_chest(), layout.slot_at(to));
                 }
@@ -1228,20 +1240,17 @@ impl App {
         }
     }
 
-    /// Close the picture of how something is made. Returns whether there was one.
-    fn close_picture(&mut self) -> bool {
-        let hud::Screen::Inventory(open) = &mut self.mode else { return false };
-        open.book.close_picture()
-    }
-
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
-        if pressed && self.close_picture() {
-            return;
-        }
         let layout = self.layout();
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
+        if open.viewer.is_open() {
+            if pressed {
+                open.click_viewer(&self.client.inventory, &layout, button == Button::Right);
+            }
+            return;
+        }
         let slot = layout.slot_at(open.cursor);
         if !pressed {
             // Clicking outside throws what the cursor holds: all of it, or with the right button, one.
@@ -1258,9 +1267,28 @@ impl App {
         if was_empty
             && !layout.chest
             && button == Button::Left
-            && let Some(recipe) = open.book.click(&layout, open.cursor)
+            && let Some(recipe) = open.click_book(&layout)
         {
             self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
+        }
+    }
+
+    /// Look up what's pointed at in the open inventory.
+    fn look_up(&mut self, side: Side) {
+        let layout = self.layout();
+        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
+            open.look_up(&self.client.inventory_and_chest(), &layout, side);
+        }
+    }
+
+    /// While the recipe viewer is open, it covers all else.
+    fn do_in_viewer(&mut self, what: Once) {
+        let hud::Screen::Inventory(open) = &mut self.mode else { return };
+        match what {
+            Once::Close => open.viewer.close(),
+            Once::Back => open.viewer.back(),
+            Once::LookUp(side) => self.look_up(side),
+            _ => {}
         }
     }
 
@@ -1585,6 +1613,12 @@ impl App {
                 self.act(action, event_loop);
             }
         }
+        if let hud::Screen::Inventory(open) = &self.mode
+            && open.viewer.is_open()
+            && what != Once::FullScreen
+        {
+            return self.do_in_viewer(what);
+        }
         let is_out = self.client.out_for > 0;
         let spectates = self.client.player.is_spectating();
         let can_open = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
@@ -1596,8 +1630,6 @@ impl App {
                 }
             }
             Once::Step(_) | Once::Slide(_) | Once::Choose | Once::Back | Once::Forget => {}
-            // The inventory stays open behind that.
-            Once::Close if self.close_picture() => {}
             Once::Close => self.play(),
             Once::Pause => self.pause(),
             Once::OpenMap if can_open => self.open_map(),
@@ -1608,6 +1640,7 @@ impl App {
             Once::GoOn if self.client.death.is_some() => self.client.act(Action::Respawn),
             Once::GoOn if self.client.won => self.client.act(Action::CarryOn),
             Once::GoOn => self.open_chat(),
+            Once::LookUp(side) => self.look_up(side),
             Once::See(sight) => self.toggle_sight(sight),
             Once::TurnView => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {

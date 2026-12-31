@@ -1,7 +1,8 @@
-//! Pictures of where things are made in the world, for the recipe book.
+//! Pictures of where things are made in the world, and of what gives them, for the recipe book and the recipe viewer. They can
+//! tell what's at a point of them.
 
 use crate::animals;
-use crate::hud::{Color, Painter};
+use crate::hud::{Color, Painter, is_in};
 use crate::light::Level;
 use crate::mesh::{self, Lit, Vertex, add_box};
 use crate::textures;
@@ -10,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use taiga_sim::animals::Kind;
 use taiga_sim::methods::Way;
+use taiga_sim::sources::Source;
 use taiga_sim::{Block, Item};
 
 /// How big a scene is drawn.
@@ -20,12 +22,18 @@ pub struct Frame {
     most: Vec2,
 }
 
-/// Next to the cursor, and once it's clicked.
+/// Next to the cursor, and once it's clicked, where it has to fit between what goes in and what comes out.
 pub const SMALL: Frame = Frame { block: 26.0, most: Vec2::new(90.0, 60.0) };
-pub const LARGE: Frame = Frame { block: 64.0, most: Vec2::new(200.0, 140.0) };
+pub const LARGE: Frame = Frame { block: 64.0, most: Vec2::new(180.0, 140.0) };
+/// In the recipe viewer: where something is made, and what gives something.
+pub const PAGE: Frame = Frame { block: 44.0, most: Vec2::new(170.0, 110.0) };
+pub const SOURCE: Frame = Frame { block: 24.0, most: Vec2::new(36.0, 34.0) };
 
-/// How much the clay of a forge hides of what's behind it, of 255.
+/// How much the clay of a forge hides of what's behind it, of 255, and while it's pointed at.
 const SEEN_THROUGH: u8 = 70;
+const POINTED_THROUGH: u8 = 170;
+/// How bright what isn't pointed at is, next to what is.
+const DIMMED: f32 = 0.45;
 
 /// A flame, from the top: how hot each of its pixels is. One is this big, next to a block.
 const FLAME: [&str; 7] = ["   2   ", "   2 2 ", " 2 32  ", " 23332 ", " 33433 ", "2344432", " 34443 "];
@@ -42,6 +50,9 @@ pub struct Scene {
     front: Vec<Vertex>,
     /// The bottoms of flames and puffs of smoke, and what they look like.
     sprites: Vec<(Vec3, &'static [&'static str])>,
+    /// What's in it. If it's animals, there's nothing else.
+    blocks: Vec<(IVec3, Block)>,
+    animal: Option<Kind>,
     /// The middle of it all on the screen, and how big it is, in blocks.
     middle: Vec2,
     size: Vec2,
@@ -57,50 +68,67 @@ impl Scene {
         Some(MADE.lock().unwrap().entry(way).or_insert_with(|| Box::leak(Box::new(Self::new(way)))))
     }
 
+    /// Only that.
+    pub fn alone(source: Source) -> &'static Self {
+        static MADE: LazyLock<Mutex<HashMap<Source, &'static Scene>>> = LazyLock::new(Default::default);
+        let new = || match source {
+            Source::Block(block) => Self::of_blocks(&[(IVec3::ZERO, block)]).framed(),
+            Source::Animal(kind) => Self::of_animal(kind).framed(),
+        };
+        MADE.lock().unwrap().entry(source).or_insert_with(|| Box::leak(Box::new(new())))
+    }
+
+    fn of_blocks(blocks: &[(IVec3, Block)]) -> Self {
+        Self { faces: mesh::alone(blocks), blocks: blocks.to_vec(), ..Self::default() }
+    }
+
+    fn of_animal(kind: Kind) -> Self {
+        Self { faces: facing(kind, None), animal: Some(kind), ..Self::default() }
+    }
+
     fn new(way: Way) -> Self {
         let on_fire = Vec3::new(0.5, 0.1, 0.5);
-        let mut sprites: Vec<(Vec3, &[&str])> = Vec::new();
-        let one = |block| mesh::alone(&[(IVec3::ZERO, block)]);
-        let faces = match way {
+        let one = |block| Self::of_blocks(&[(IVec3::ZERO, block)]);
+        let scene = match way {
             Way::Mill => one(Block::Mill),
             Way::Drying => one(Block::Rack),
-            Way::Salt => Vec::new(),
+            Way::Salt => Self::default(),
             Way::Water => {
                 // Between its banks.
                 let banks = [(-1, 0), (1, 0), (-1, -1), (0, -1), (1, -1)];
-                let mut out = mesh::alone(&banks.map(|(x, z)| (IVec3::new(x, 0, z), Block::Grass)));
+                let mut scene = Self::of_blocks(&banks.map(|(x, z)| (IVec3::new(x, 0, z), Block::Grass)));
                 let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-                add_box(&mut out, Vec3::ZERO, Vec3::new(1.0, 0.8, 1.0), textures::layer(Block::Water, 0), lit, |p| p);
-                out
+                let top = Vec3::new(1.0, 0.8, 1.0);
+                add_box(&mut scene.faces, Vec3::ZERO, top, textures::layer(Block::Water, 0), lit, |p| p);
+                scene.blocks.push((IVec3::ZERO, Block::Water));
+                scene
             }
-            Way::Fire => {
-                sprites.push((on_fire, &FLAME));
-                one(Block::LitCampfire)
-            }
+            Way::Fire => Self { sprites: vec![(on_fire, &FLAME)], ..one(Block::LitCampfire) },
             Way::Boiling => {
-                sprites.push((on_fire, &FLAME));
-                mesh::alone(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::PotOfWater)])
+                let blocks = [(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::PotOfWater)];
+                Self { sprites: vec![(on_fire, &FLAME)], ..Self::of_blocks(&blocks) }
             }
             Way::Smoke => {
-                sprites.push((on_fire, &FLAME));
-                sprites.extend([(0.35, 2.0), (0.65, 2.35)].map(|(x, y)| (Vec3::new(x, y, 0.5), &SMOKE[..])));
-                mesh::alone(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::Rack)])
+                let smoke = [(0.35, 2.0), (0.65, 2.35)].map(|(x, y)| (Vec3::new(x, y, 0.5), &SMOKE[..]));
+                let sprites = [(on_fire, &FLAME[..])].into_iter().chain(smoke).collect();
+                let blocks = [(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::Rack)];
+                Self { sprites, ..Self::of_blocks(&blocks) }
             }
             Way::Retort => return Self::forge(Block::Retort),
             Way::Cast => return Self::forge(Block::Cast),
-            Way::Sheep => facing(Kind::Sheep, None),
+            Way::Sheep => Self::of_animal(Kind::Sheep),
             Way::Deer => {
-                let mut out = facing(Kind::Deer, None);
+                let mut scene = Self::of_animal(Kind::Deer);
                 let beside = Vec3::new(1.1, 0.0, 0.3);
-                out.extend(
+                scene.faces.extend(
                     facing(Kind::Deer, Some(0.55))
                         .into_iter()
                         .map(|v| Vertex { pos: (Vec3::from(v.pos) + beside).to_array(), ..v }),
                 );
-                out
+                scene
             }
         };
-        Self { faces, sprites, ..Self::default() }.framed()
+        scene.framed()
     }
 
     /// A fire, with bellows and what it heats in the walls on both sides, and clay around all the rest, which is seen through:
@@ -116,14 +144,14 @@ impl Scene {
         ];
         // The rest of a cube, or it wouldn't get hot enough.
         let cube = || (0..27).map(|i| at(i % 3, i / 3 % 3, i / 9) - 1).filter(|p| inside.iter().all(|i| i.0 != *p));
-        let clay = |is: fn(IVec3) -> bool| {
-            mesh::alone(&cube().filter(|&p| is(p)).map(|p| (p, Block::Clay)).collect::<Vec<_>>())
-        };
+        let clay = |is: fn(IVec3) -> bool| cube().filter(|&p| is(p)).map(|p| (p, Block::Clay)).collect::<Vec<_>>();
+        let (behind, front) = (clay(|p| p.z < 0 || p.y < 0), clay(|p| p.z >= 0 && p.y >= 0));
         Self {
-            behind: clay(|p| p.z < 0 || p.y < 0),
-            front: clay(|p| p.z >= 0 && p.y >= 0),
+            behind: mesh::alone(&behind),
+            front: mesh::alone(&front),
             faces: mesh::alone(&inside),
             sprites: vec![(Vec3::new(0.5, 0.1, 0.5), &FLAME)],
+            blocks: inside.into_iter().chain(behind).chain(front).collect(),
             ..Self::default()
         }
         .framed()
@@ -146,17 +174,63 @@ impl Scene {
         (self.size * self.scale(frame)).round()
     }
 
-    /// With its top left there.
-    pub fn paint(&self, ui: &mut Painter, at: Vec2, frame: Frame) {
+    /// What a face is of.
+    fn part(&self, face: &[Vertex]) -> Option<Source> {
+        if let Some(kind) = self.animal {
+            return Some(Source::Animal(kind));
+        }
+        let [a, b, c, d] = std::array::from_fn(|i| Vec3::from(face[i].pos));
+        // Just inside of it.
+        let inside = (a + b + c + d) / 4.0 - (b - a).cross(c - a).normalize_or_zero() * 0.01;
+        // Some stick out of their cell.
+        let away = |cell: IVec3| (cell.as_vec3() + 0.5 - inside).abs().max_element();
+        let nearest = self.blocks.iter().min_by(|a, b| away(a.0).total_cmp(&away(b.0)))?;
+        Some(Source::Block(nearest.1))
+    }
+
+    /// What's at a point, from the top left. What's inside a forge comes before the clay that it's seen through.
+    pub fn at(&self, point: Vec2, frame: Frame) -> Option<Source> {
+        let p = (point - self.size(frame) / 2.0) / self.scale(frame) + self.middle;
+        let on = |faces: &[Vertex]| {
+            let hit = faces.chunks_exact(4).filter(|face| covers(face, p));
+            let depth = |face: &[Vertex]| face.iter().map(|v| (turn() * Vec3::from(v.pos)).z).sum::<f32>();
+            hit.max_by(|a, b| depth(a).total_cmp(&depth(b))).and_then(|face| self.part(face))
+        };
+        self.burning_at(p).or_else(|| on(&self.faces)).or_else(|| on(&self.front)).or_else(|| on(&self.behind))
+    }
+
+    /// What burns with the flame at a point, in blocks. A fire itself is too low to point at easily.
+    fn burning_at(&self, p: Vec2) -> Option<Source> {
+        let (bottom, _) = self.sprites.iter().find(|(bottom, rows)| {
+            let size = Vec2::new(rows[0].len() as f32, rows.len() as f32) * PIXEL;
+            let corner = on_screen(*bottom) - size * Vec2::new(0.5, 1.0);
+            is_in(p, corner, size)
+        })?;
+        let block = self.blocks.iter().find(|(cell, _)| *cell == bottom.floor().as_ivec3())?;
+        Some(Source::Block(block.1))
+    }
+
+    /// With its top left there. All but what's pointed at is darker, if anything is.
+    pub fn paint(&self, ui: &mut Painter, at: Vec2, frame: Frame, pointed_at: Option<Source>) {
         let scale = self.scale(frame);
         let origin = at + self.size(frame) / 2.0 - self.middle * scale;
+        let solid = |ui: &mut Painter, faces: &[Vertex]| {
+            let mut faces = faces.to_vec();
+            for face in faces.chunks_exact_mut(4) {
+                if pointed_at.is_some() && self.part(face) != pointed_at {
+                    face.iter_mut().for_each(|v| v.tex[3] = (f32::from(v.tex[3]) * DIMMED) as u8);
+                }
+            }
+            ui.solid(&faces, origin, turn(), scale, [255; 3]);
+        };
+        let through = if pointed_at == Some(Source::Block(Block::Clay)) { POINTED_THROUGH } else { SEEN_THROUGH };
         let seen_through = |ui: &mut Painter, faces: &[Vertex]| {
             let first = ui.out.len();
             ui.solid(faces, origin, turn(), scale, [255; 3]);
-            ui.out[first..].iter_mut().for_each(|vertex| vertex.color[3] = SEEN_THROUGH);
+            ui.out[first..].iter_mut().for_each(|vertex| vertex.color[3] = through);
         };
         seen_through(ui, &self.behind);
-        ui.solid(&self.faces, origin, turn(), scale, [255; 3]);
+        solid(ui, &self.faces);
         for (bottom, rows) in &self.sprites {
             let wide = rows[0].len() as f32;
             let corner = origin + (on_screen(*bottom) - Vec2::new(wide / 2.0, rows.len() as f32) * PIXEL) * scale;
@@ -175,6 +249,24 @@ impl Scene {
 fn facing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
     let turned = |v: Vertex| Vertex { pos: [-v.pos[0], v.pos[1], -v.pos[2]], ..v };
     animals::standing(kind, young).into_iter().map(turned).collect()
+}
+
+/// A flame by itself, with pixels this big. Only its left is there if it's less than a whole one, 0 to 1. The rest is dark.
+pub fn paint_flame(ui: &mut Painter, at: Vec2, pixel: f32, share: f32) {
+    let lit = share * FLAME[0].len() as f32;
+    for (y, row) in FLAME.iter().enumerate() {
+        for (x, heat) in row.bytes().enumerate().filter(|(_, b)| *b != b' ') {
+            let color = if (x as f32) < lit { HEAT[usize::from(heat - b'1')] } else { [60, 64, 68, 255] };
+            ui.boxed(at + Vec2::new(x as f32, y as f32) * pixel, Vec2::splat(pixel), None, color);
+        }
+    }
+}
+
+/// Whether a face that's seen from the front is at a point on the screen, in blocks.
+fn covers(face: &[Vertex], p: Vec2) -> bool {
+    let corners: [Vec2; 4] = std::array::from_fn(|i| on_screen(face[i].pos.into()));
+    // They go around the other way, as down is up.
+    (0..4).all(|i| (corners[(i + 1) % 4] - corners[i]).perp_dot(p - corners[i]) < 0.0)
 }
 
 /// From the front, a bit from above and from the right.
@@ -213,8 +305,35 @@ mod tests {
     fn every_way_but_by_hand_has_a_scene_that_fits() {
         for way in Way::ALL.into_iter().filter(|w| *w != Way::Salt) {
             let scene = Scene::of(way).expect("there's one");
-            for frame in [SMALL, LARGE] {
+            for frame in [SMALL, LARGE, PAGE] {
                 assert!(!scene.faces.is_empty() && scene.size(frame).cmple(frame.most).all(), "{way:?}");
+            }
+        }
+    }
+
+    /// Where the middle of a cell is in a scene.
+    fn middle(scene: &Scene, cell: Vec3) -> Vec2 {
+        (on_screen(cell + 0.5) - scene.middle) * scene.scale(LARGE) + scene.size(LARGE) / 2.0
+    }
+
+    #[test]
+    fn a_forge_tells_what_is_in_it_and_what_is_around_it() {
+        let forge = Scene::of(Way::Retort).expect("there's one");
+        let at = |x, y, z| forge.at(middle(forge, Vec3::new(x, y, z)), LARGE);
+        // The clay in front is seen through.
+        let inside = [at(-1.0, 0.0, 0.0), at(0.0, 0.0, 0.0), at(1.0, -0.2, 0.0)];
+        assert_eq!(inside, [Block::Bellows, Block::LitCampfire, Block::Retort].map(|b| Some(Source::Block(b))));
+        assert_eq!(at(1.0, 1.0, 0.0), Some(Source::Block(Block::Clay)));
+        assert_eq!(forge.at(Vec2::splat(-5.0), LARGE), None);
+    }
+
+    #[test]
+    fn whatever_gives_something_has_a_picture() {
+        for item in taiga_sim::sources::found_items() {
+            for &source in taiga_sim::sources::sources(item) {
+                let scene = Scene::alone(source);
+                let size = scene.size(SOURCE);
+                assert!(size.cmpgt(Vec2::ZERO).all() && size.cmple(SOURCE.most).all(), "{source:?} is {size}");
             }
         }
     }

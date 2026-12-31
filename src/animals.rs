@@ -863,6 +863,11 @@ fn is_too_small(size: Vec3, pixel: f32) -> bool {
 
 /// One that stands still, from its feet up, for a picture. A young one is this big, next to a grown one.
 pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
+    match kind {
+        Kind::IceDragon => return dragons::standing(),
+        Kind::CaveSpider => return spiders::standing(),
+        _ => {}
+    }
     let (parts, (length, thick, aside, along), fur) = shape(kind);
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
     let size = young.unwrap_or(1.0) / 16.0;

@@ -21,6 +21,7 @@ use crate::signs::Writing;
 use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
+use crate::viewer::Side;
 use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
@@ -154,6 +155,8 @@ pub struct Options {
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
+    /// What's looked up in the recipe viewer, one from the other.
+    looked_up: Vec<(Item, Side)>,
     /// What's in the chest that's looked at, which is opened: items, and how many of each.
     chest: Option<Vec<(Item, u32)>>,
     /// The block in the middle of the map, if that isn't where the player is.
@@ -495,7 +498,8 @@ impl Options {
                 }
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
-                "--how" => options.book.picture(Item::named(value)?)?,
+                "--ways" => options.looked_up.push((Item::named(value)?, Side::Ways)),
+                "--uses" => options.looked_up.push((Item::named(value)?, Side::Uses)),
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
                 // Like `Iris Xe,RTX 3050`.
                 "--missed-card" => {
@@ -699,6 +703,9 @@ impl Options {
         if let Some(Screen::Inventory(open)) = &mut options.hud {
             open.book = std::mem::take(&mut options.book);
             open.cursor = options.cursor.into();
+            for &(item, side) in &options.looked_up {
+                open.viewer.open(item, side);
+            }
         }
         if let Some(Screen::Menu(menu)) = &mut options.hud {
             menu.settings = options.settings;

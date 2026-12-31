@@ -2,7 +2,7 @@
 //! reach to whatever they hold on to.
 
 use crate::animals::redness;
-use crate::light::Lights;
+use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::{self, SPIDER};
 use glam::{Affine3A, Quat, Vec3};
@@ -87,6 +87,16 @@ impl Parts<'_> {
             along(knee * Affine3A::from_rotation_z(-side * (up + down)), SHIN, 0.6);
         }
     }
+}
+
+/// One that stands still, from its feet up, for a picture.
+pub fn standing() -> Vec<Vertex> {
+    let mut out = Vec::new();
+    let mut parts = Parts { out: &mut out, lit: Lit { shade: 1.0, level: Level::OUTDOORS } };
+    let place = Affine3A::from_scale(Vec3::splat(1.0 / 16.0)) * Affine3A::from_translation(Vec3::Y * HIGH);
+    parts.body(place);
+    parts.legs(place, 0.0, 0.0, 0.0);
+    out
 }
 
 pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, spider: &Animal, t: f32) {

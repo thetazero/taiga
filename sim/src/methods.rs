@@ -187,6 +187,18 @@ fn is_carried(item: Item) -> bool {
     !matches!(item, Item::Block(block) if block.as_carried() != block)
 }
 
+/// One or the other, with the words that all of them end in only once.
+fn either(names: &[&str]) -> String {
+    let words: Vec<Vec<&str>> = names.iter().map(|name| name.split(' ').collect()).collect();
+    let shortest = words.iter().map(Vec::len).min().unwrap_or(0);
+    let ends_alike = |n: &usize| words.iter().all(|w| w[w.len() - n..] == words[0][words[0].len() - n..]);
+    // Something is left of each.
+    let same = (1..shortest).take_while(ends_alike).last().unwrap_or(0);
+    let starts: Vec<_> = words.iter().map(|w| w[..w.len() - same].join(" ")).collect();
+    let end = words.first().map_or(&[][..], |w| &w[w.len() - same..]);
+    [starts.join(" or ")].iter().map(String::as_str).chain(end.iter().copied()).collect::<Vec<_>>().join(" ")
+}
+
 /// Any of these.
 fn any(items: Vec<Item>) -> Need {
     if let [item] = items[..] {
@@ -197,7 +209,7 @@ fn any(items: Vec<Item>) -> Need {
         return Need::Any(kinds);
     }
     // They're only made once.
-    let name = items.iter().map(|i| i.name()).collect::<Vec<_>>().join(" or ").leak();
+    let name = either(&items.iter().map(|i| i.name()).collect::<Vec<_>>()).leak();
     Need::Any(Box::leak(Box::new(Kinds { name, items: items.leak() })))
 }
 
@@ -220,6 +232,13 @@ mod tests {
 
     fn of(item: Item) -> Vec<&'static Method> {
         METHODS.iter().filter(|m| m.makes().0 == item).collect()
+    }
+
+    #[test]
+    fn what_names_end_in_is_said_once() {
+        assert_eq!(either(&["raw jay egg noodles", "dried jay egg noodles"]), "raw or dried jay egg noodles");
+        assert_eq!(either(&["grain", "dried grain"]), "grain or dried grain");
+        assert_eq!(either(&["pot", "bucket"]), "pot or bucket");
     }
 
     #[test]
