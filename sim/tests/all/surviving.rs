@@ -170,7 +170,7 @@ fn a_fire_walled_in_with_clay_gets_hottest() {
     assert_eq!(inside(Block::Air), None, "an open fire is as cold as outdoors");
     let clay = inside(Block::Clay).expect("it's a room");
     assert!(clay > 400.0, "{clay}");
-    // They let the least through after clay.
+    // Of wood, mud, dirt and stone, wood lets the least through.
     let planks = inside(Block::Planks).expect("it's a room");
     assert!(clay > planks * 1.1, "planks: {planks}, clay: {clay}");
 }
