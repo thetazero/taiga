@@ -150,7 +150,7 @@ impl Animal {
     }
 
     pub fn is_young(&self) -> bool {
-        self.life.is_young()
+        self.life.is_young() && !self.kind.is_of_lava()
     }
 
     /// Whether it hunts, and fights back. The young only run, but for dragons, which lie in their mother's lair.
