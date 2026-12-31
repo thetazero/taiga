@@ -1116,8 +1116,8 @@ impl Turn<'_> {
 
     /// Or puts it on the pile, where it is, or on the lodge that it builds. If there's no room there yet, it keeps it.
     fn store_log(&mut self, animal: &mut Animal, i: usize) {
-        let AllOthers { me, animals, boats, sleds, .. } = &self.entities;
-        let around = crowd(me, animals.iter(), boats, sleds);
+        let AllOthers { me, animals, aside, boats, sleds, .. } = &self.entities;
+        let around = crowd(me, animals.iter().chain(*aside), boats, sleds);
         let lodge = &mut self.around.animals.ecology.lodges.all[i];
         let was_unfinished = lodge.unfinished;
         if animal.carries.is_none() || was_unfinished && !self.around.world.raise(lodge, LOG_BUILDS, &around) {
@@ -1628,20 +1628,27 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_built_into_other_animals() {
-        let mut sim = begun();
-        beavers(&mut sim, 2);
-        let by = sim.entities.animals[1].pos.xz();
-        sim.entities.animals.iter_mut().zip(1..).for_each(|(a, tag)| a.tag = tag);
-        for _ in 0..100 {
-            let (beaver, mut turn) = sim.turn_of(0);
-            beaver.carries = Some(Block::BirchLog);
-            turn.store_log(beaver, 0);
+    fn nothing_is_built_into_other_animals_even_if_they_doze() {
+        for dozes in [false, true] {
+            let mut sim = begun();
+            beavers(&mut sim, 2);
+            let by = sim.entities.animals[1].pos.xz();
+            sim.entities.animals.iter_mut().zip(1..).for_each(|(a, tag)| a.tag = tag);
+            if dozes {
+                let other = sim.entities.animals.remove(1);
+                sim.entities.aside.push(other);
+            }
+            for _ in 0..100 {
+                let (beaver, mut turn) = sim.turn_of(0);
+                beaver.carries = Some(Block::BirchLog);
+                turn.store_log(beaver, 0);
+            }
+            assert!(sim.entities.animals[0].carries.is_some() && built(&sim) > 0);
+            let is_by = |p: IVec3| Flat::from(p.as_vec3().xz() + 0.5).distance(by) < BUILDS_FROM;
+            let blocks = sim.animals.ecology.lodges.all[0].blocks(&sim.world.land);
+            let is_built = |p: IVec3, block| block == Block::Lodge && sim.world.at(p) == Some(block);
+            assert!(!blocks.iter().any(|&(p, block)| is_by(p) && is_built(p, block)), "dozes: {dozes}");
         }
-        assert!(sim.entities.animals[0].carries.is_some() && built(&sim) > 0);
-        let is_by = |p: IVec3| Flat::from(p.as_vec3().xz() + 0.5).distance(by) < BUILDS_FROM;
-        let blocks = sim.animals.ecology.lodges.all[0].blocks(&sim.world.land);
-        assert!(!blocks.iter().any(|&(p, block)| is_by(p) && block == Block::Lodge && sim.world.at(p) == Some(block)));
     }
 
     #[test]

@@ -10,6 +10,8 @@ use std::ops::{Deref, DerefMut};
 pub(crate) struct AllOthers<'a> {
     pub me: &'a mut Players,
     pub animals: Apart<'a, Animal>,
+    /// Those that doze while everyone sleeps.
+    pub aside: &'a [Animal],
     pub sleds: &'a mut Vec<Sled>,
     pub boats: &'a mut Vec<Boat>,
     pub drops: &'a mut Vec<Drop>,
@@ -41,16 +43,16 @@ impl DerefMut for Turn<'_> {
 impl Sim {
     /// The turn of a player, or of nobody in particular.
     pub(crate) fn turn(&mut self) -> Turn<'_> {
-        let crate::Entities { me, animals, sleds, boats, drops, bolts, .. } = &mut self.entities;
-        let entities = AllOthers { me, animals: Apart::all(animals), sleds, boats, drops, bolts };
+        let crate::Entities { me, animals, aside, sleds, boats, drops, bolts, .. } = &mut self.entities;
+        let entities = AllOthers { me, animals: Apart::all(animals), aside, sleds, boats, drops, bolts };
         Turn { entities, around: &mut self.around }
     }
 
     /// One of `Entities::animals`, and its turn.
     pub(crate) fn turn_of(&mut self, i: usize) -> (&mut Animal, Turn<'_>) {
-        let crate::Entities { me, animals, sleds, boats, drops, bolts, .. } = &mut self.entities;
+        let crate::Entities { me, animals, aside, sleds, boats, drops, bolts, .. } = &mut self.entities;
         let (animal, animals) = Apart::of(animals, i);
-        let entities = AllOthers { me, animals, sleds, boats, drops, bolts };
+        let entities = AllOthers { me, animals, aside, sleds, boats, drops, bolts };
         (animal, Turn { entities, around: &mut self.around })
     }
 }
