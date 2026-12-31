@@ -34,7 +34,7 @@ const STRIKES_FROM: f32 = 2.2;
 /// How fast it steps into a blow, in blocks per second, for as long as it turns after someone.
 const STEPS_IN: f32 = 2.2;
 /// For how much of the time until a blow comes down it still turns after someone, 0 to 1.
-const AIMS: f32 = 0.6;
+pub(crate) const AIMS: f32 = 0.6;
 /// For how many seconds it reels when it's hit, and in how many it doesn't again: or hitting fast would keep it from ever striking.
 const REELS: f32 = 0.35;
 const STEADIES: f32 = 3.5;
@@ -76,9 +76,9 @@ fn is_ahead(way: Vec3, off: Vec3) -> bool {
 }
 
 /// What a blow does that goes this way. It shoves whoever it hits, whether or not they ever hit it.
-fn blow(skeleton: &Animal, way: Vec3) -> Harm {
+pub(crate) fn blow(striker: &Animal, way: Vec3) -> Harm {
     let push = way * 5.0 + Vec3::Y * 3.0;
-    Harm { push, ..Harm::bite(Biter::of(skeleton, skeleton.kind.bite()), push) }
+    Harm { push, ..Harm::bite(Biter::of(striker, striker.kind.bite()), push) }
 }
 
 impl Kind {
@@ -244,8 +244,8 @@ impl Sim {
         [0, 2].into_iter().all(|axis| skeleton.body().free_distance(&self.world, axis, by[axis]) == by[axis])
     }
 
-    /// How far off someone is from the middle of a skeleton, if that's within reach, with nothing in between.
-    fn within_blow(&self, from: Point, who: &Creature, reach: f32) -> Option<Vec3> {
+    /// How far off someone is from where a blow comes from, if that's within reach, with nothing in between.
+    pub(crate) fn within_blow(&self, from: Point, who: &Creature, reach: f32) -> Option<Vec3> {
         let at = match Victim::of(who) {
             Victim::Player(id) => self.someone(id).map(|p| p.nearest(from)),
             Victim::Animal(_) => Some(who.seen_at),
@@ -264,7 +264,7 @@ impl Sim {
         all: impl Iterator<Item = &'a Creature>,
     ) -> Vec<(Victim, Harm)> {
         let (lasts, lands, _) = attack.strike.times();
-        let mut now = Attack { time: attack.time + TICK, ..attack };
+        let (mut now, is_landing) = attack.a_tick_on();
         let mut on = Vec3::ZERO;
         if let Some(foe) = foe.filter(|_| now.time < lands * AIMS) {
             let to = (foe.pos - skeleton.pos).with_y(0.0);
@@ -274,7 +274,7 @@ impl Sim {
         skeleton.turn_to(now.way);
         skeleton.step(&self.world, on, false);
         skeleton.attack = Some(now).filter(|a| a.time < lasts);
-        if !(attack.time < lands && now.time >= lands) {
+        if !is_landing {
             return Vec::new();
         }
         let from = skeleton.middle();
