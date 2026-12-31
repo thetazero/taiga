@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn grown_clover_gives_hay_and_stays_and_small_clover_is_dug_up() {
-        assert_eq!(drops(Block::Clover, IVec3::ZERO, 0), [(Item::Fiber, 10)]);
+        assert_eq!(drops(Block::Clover, IVec3::ZERO, 0), [(Item::Fiber, 18)]);
         assert_eq!(Block::Clover.once_picked(), Some(Block::SmallClover));
         assert_eq!(drops(Block::SmallClover, IVec3::ZERO, 0), [(Item::Block(Block::SmallClover), 1)]);
         assert_eq!(Block::SmallClover.once_picked(), None);

@@ -430,6 +430,16 @@ mod tests {
     }
 
     #[test]
+    fn clover_cut_once_a_day_gives_more_fodder_than_any_crop_with_a_bone() {
+        // It grows back by chance.
+        let clover = Block::Clover.worth() * (1.0 - (-1.0 / plants::CLOVER_GROWS).exp());
+        for sown in Sown::FIELD {
+            let crop = sown.stage(3).worth() / needs(sown).fertilized(true).days;
+            assert!(clover > crop, "{sown:?}: {crop} kcal a day, and {clover} of clover");
+        }
+    }
+
+    #[test]
     fn what_grows_in_a_room_stays_loaded() {
         let mut sim = made::sim(1, 1);
         let p = IVec3::new(900, 60, 900);

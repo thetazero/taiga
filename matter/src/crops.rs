@@ -3,9 +3,9 @@
 use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
 
-/// How much hay a grown clover gives each time that it's cut. With how fast it grows back, that's more fodder than from any
-/// other crop, even cabbage in the best soil.
-const CLOVER_HAY: u32 = 10;
+/// How much hay a grown clover gives each time that it's cut. If that's once a day, it's still more fodder than from any other
+/// crop, even cabbage in the best soil: `sim` tests that.
+const CLOVER_HAY: u32 = 18;
 
 /// How many blocks there are of each crop that's sown: its stages, and frozen.
 pub const STATES: usize = 5;

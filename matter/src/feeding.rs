@@ -85,8 +85,7 @@ mod tests {
         assert_eq!(Sown::Turnip.stage(3).worth(), Item::Turnip.feeds());
         assert_eq!(Sown::Cabbage.stage(3).worth(), Item::Cabbage.feeds());
         assert_eq!(Sown::Barley.stage(3).worth(), 3.0 * Item::Grain.feeds() + 2.0 * Item::Fiber.feeds());
-        // Nothing gives more fodder: cabbage takes over twice as long.
-        assert_eq!(Block::Clover.worth(), 10.0 * Item::Fiber.feeds());
+        assert_eq!(Block::Clover.worth(), 18.0 * Item::Fiber.feeds());
         assert!(Item::Fiber.food().is_none());
         // Before it's ripe, or if that's no food, it's like any other plant.
         for block in [Sown::Cabbage.stage(0), Sown::Flax.stage(3)] {
