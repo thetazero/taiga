@@ -55,7 +55,8 @@ mod tests {
         let mine = mines.first().expect("there's one");
         let floor = mine.find(|b| b == Block::Cast)[0].y;
         let from = mine.chimney.with_y(floor);
-        let mut sim = made::sim(1, 1);
+        // Its smoke only gathers once all the land that's looked at around it is there.
+        let mut sim = made::sim(1, 3);
         sim.animals.spawning = false;
         sim.collapses = false;
         let at = sim.player.pos.floor().as_ivec3();
