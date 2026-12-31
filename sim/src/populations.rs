@@ -1118,10 +1118,10 @@ mod tests {
             let far = young.pos.xz().distance(mother.pos.xz());
             assert!(young.is_young() && young.food == 0.5 && far < 32.0, "{kind:?} {} {far}", young.food);
         }
-        // No old tree is near, where a grown one would be.
-        let owl = |body| newcomer(Kind::Owl, &body, at);
-        assert!(sim.give_place(&owl(Body::usual(Kind::Owl, &mut crate::noise::Random(1))), at).is_none());
-        assert!(sim.give_place(&owl(young), at).is_some());
+        // Grown owls are up in old trees.
+        let mut high = |body| sim.give_place(&newcomer(Kind::Owl, &body, at), at).unwrap().pos.y;
+        let (up, down) = (high(Body::usual(Kind::Owl, &mut crate::noise::Random(1))), high(young));
+        assert!(up > down + 2.0, "{up} {down}");
     }
 
     #[test]
