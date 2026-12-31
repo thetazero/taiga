@@ -139,7 +139,7 @@ mod tests {
 
     fn hungry(kind: Kind, at: IVec3) -> Animal {
         let mut animal = Animal::at(kind, center(at));
-        animal.food = 0.5;
+        animal.food = 0.4;
         animal
     }
 

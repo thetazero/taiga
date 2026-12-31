@@ -70,7 +70,7 @@ fn its_breath_takes_warmth() {
 
 #[test]
 fn a_hungry_one_carries_a_deer_home_and_eats_it() {
-    let (mut sim, feet) = field(100.0, 0.5, 45.0);
+    let (mut sim, feet) = field(100.0, 0.4, 45.0);
     // It only hunts where it's below freezing.
     sim.time = WINTER + 4.5 * DAY;
     // The player is where it can't see them.

@@ -265,6 +265,7 @@ fn wolves_hunt_deer_and_hares() {
         sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
         add(&mut sim, kind, feet, 8.0, 4.0);
         add(&mut sim, Kind::Wolf, feet, 8.0, -4.0);
+        sim.animals.all[1].food = 0.4;
         let wolf = |sim: &Sim| sim.animals.all.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
         let before = wolf(&sim).unwrap();
         wait(&mut sim, 60);

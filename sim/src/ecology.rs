@@ -814,9 +814,15 @@ mod tests {
     #[test]
     fn hunters_only_start_when_quite_hungry_and_then_eat_their_fill() {
         let hunts = |kind, food, unsated| would_hunt(kind, food, unsated, SUMMER);
-        for kind in [Kind::Wolf, Kind::Bear, Kind::Eagle, Kind::Pike, Kind::IceDragon, Kind::Salamander] {
-            assert_eq!([0.4, 0.55].map(|food| hunts(kind, food, false)), [kind != Kind::Bear, false], "{kind:?}");
+        for kind in [Kind::Wolf, Kind::Eagle, Kind::Pike, Kind::IceDragon, Kind::Salamander] {
+            assert_eq!([0.4, 0.55].map(|food| hunts(kind, food, false)), [true, false], "{kind:?}");
         }
+        let bear = |food, time| would_hunt(Kind::Bear, food, false, time);
+        assert_eq!(
+            [bear(0.4, WINTER), bear(0.6, WINTER), bear(0.4, SPRING)],
+            [true, false, false],
+            "it's thin by spring"
+        );
         assert_eq!([0.55, 0.9].map(|food| hunts(Kind::Wolf, food, true)), [true, false]);
         let mut owl = one(Kind::Owl, 0.45, Life::default());
         let mut eat = |kind: Kind| {
@@ -845,8 +851,8 @@ mod tests {
             come_for(&mut all.iter_mut().collect::<Vec<_>>(), &player, time);
             all.iter().filter(|a| a.heading != 0.0).count()
         };
-        assert_eq!([come(Kind::Wolf, 0.4, SUMMER), come(Kind::Wolf, 0.9, SUMMER)], [PACK, 0]);
-        assert_eq!([come(Kind::Bear, 0.5, WINTER + DAY), come(Kind::Bear, 0.5, SUMMER)], [1, 0]);
+        assert_eq!([come(Kind::Wolf, 0.4, SUMMER), come(Kind::Wolf, 0.6, SUMMER)], [PACK, 0]);
+        assert_eq!([come(Kind::Bear, 0.4, WINTER + DAY), come(Kind::Bear, 0.4, SUMMER)], [1, 0]);
         assert_eq!(come(Kind::Deer, 0.4, SUMMER), 0);
     }
 

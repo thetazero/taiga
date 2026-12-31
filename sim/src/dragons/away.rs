@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn it_carries_home_what_it_catches_and_eats_it_there() {
-        let mut one = dragon(100.0, 0.5, lair(0));
+        let mut one = dragon(100.0, 0.4, lair(0));
         let prey = Animal::at(Kind::Deer, one.pos + glam::Vec3::X * 1500.0);
         let forecast = Forecast::new(&Weather::new(1, WINTER + 4.0 * DAY), WINTER + 4.0 * DAY);
         let mut real = vec![prey];
