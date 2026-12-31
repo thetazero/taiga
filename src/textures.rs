@@ -942,9 +942,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         DeadRaspberryBush => ["", "  ~  ~  ", " ~ ~ ~ ~", "  ~  ~~ ", "  ~~ ~  ", "   ~~~  ", "   ~~   ", "  ~  ~  "],
         RaspberryBush => ["", "  U  u  ", " uUu Uu ", "  UuUuU ", " uUbuUu ", "uUuUbuUu", " ubUubu ", "  b  b  "],
         RipeRaspberryBush => ["", "  U  u  ", " uJu Uu ", "  UuUjU ", " jUbuJu ", "uUuJbuUj", " ubUubu ", "  b  b  "],
-        // Leaves in threes, and once it's grown, heads of white flowers.
+        // Low and dense, and once it's grown, with small red heads.
         SmallClover => ["", "", "", "", "", "  G  G  ", " GgGGgG ", "  g  g  "],
-        Clover => ["", "", " W   W  ", "WcW WcW ", " g GWgG ", "GgGgcgGG", "gGGgGGgG", " g gg g "],
+        Clover => ["", "", "", " 4   J  ", " gG4 gG ", "GGgGGgGG", "gGYgGYGg", " gGggGg "],
         Sprout => ["", "", "", "", "", "", " YG GY  ", "  G G   "],
         Turnip2 => ["", "", "", "", " G  G G ", " GGgGGG ", "  gGGg  ", "   aa   "],
         Turnip3 => ["", "", " G   G  ", " GG GGG ", "GGgGgGGG", " gGGGGg ", "  gGGg  ", "  aaaa  "],

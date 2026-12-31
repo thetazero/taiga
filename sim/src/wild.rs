@@ -1,7 +1,7 @@
 //! What grows in the wild. The blocks that are there are all there is to it: what's gone is gone, and nothing remembers that
 //! it was there, or who planted it. New plants come up by chance wherever it's warm and light enough and the ground suits
-//! them. Bushes and clover mostly do near others, and moss and lichen only spread from beside. Berries, cones, bark and the height of
-//! grass come by chance as well.
+//! them. Bushes and clover mostly do near others, and moss and lichen only spread from beside. Berries, cones, bark and the
+//! height of grass come by chance as well.
 //!
 //! What's random goes by the place and the time. So it's the same whether someone stays, or comes back later.
 
@@ -510,8 +510,8 @@ impl World {
 }
 
 impl Sim {
-    /// Bushes and clover under a roof grow, or freeze, by how warm it is there. What's under glass in a warm room bears berries in
-    /// winter, too. Where no daylight gets in, they die.
+    /// Bushes and clover under a roof grow, or freeze, by how warm it is there. What's under glass in a warm room bears berries
+    /// in winter, too. Where no daylight gets in, bushes die.
     pub(crate) fn tick_roofed(&mut self) {
         let weather = self.weather();
         let seed = self.world.seed() ^ (self.world.time as u32).wrapping_mul(0x9E37_79B1);
