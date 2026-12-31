@@ -1484,4 +1484,69 @@ mod tests {
         world.bury(p, 2);
         assert!(world.has_snow(pos));
     }
+
+    #[test]
+    fn every_column_gets_as_much_whichever_turn_it_starts_with() {
+        for (start, patch) in [0, 7, 1000].into_iter().flat_map(|start| (0..10).map(move |p| (start, p as f32 / 10.0)))
+        {
+            let layers: f32 = (start..start + 100).map(|turn| (0.3 + on_turn(patch, turn)).floor()).sum();
+            assert!((layers - 30.0).abs() <= 2.0, "{start} {patch}: {layers}");
+        }
+    }
+
+    /// Or else the same columns would get more each time.
+    #[test]
+    fn turns_go_on_where_they_were_in_a_world_that_is_loaded() {
+        let mut sim = made::sim(1, 1);
+        sim.time = 3.0 * DAY;
+        let mut loaded = made::load(&sim.save(), 1).unwrap();
+        [&mut sim, &mut loaded].into_iter().for_each(|sim| sim.tick(&crate::Input::default()));
+        assert!(sim.world.snow_tick() > TURN);
+        assert_eq!(loaded.world.snow_tick(), sim.world.snow_tick());
+    }
+
+    #[test]
+    fn snow_covers_short_grass_first_and_ends_all_that_it_was_a_block_deep_around() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let ground = IVec3::Y * (made::GROUND + 20);
+        world.set(ground, Block::Grass);
+        for stage in 1..=crate::grass::STAGES {
+            let (grass, top) = Block::of_grass(stage);
+            world.set(ground + IVec3::Y, grass);
+            world.set(ground + IVec3::Y * 2, top);
+            let mut after = |layers: i32| {
+                world.pile_on(ground, layers);
+                [1, 2].map(|y| world.at(ground + IVec3::Y * y).unwrap())
+            };
+            let thin = if stage >= 3 { Block::SnowyGrass3 } else { Block::Snow3 };
+            assert_eq!(after(3), [thin, top], "{stage}");
+            assert_eq!(after(5), [Block::Snow, top], "{stage}");
+            assert_eq!(after(-4), [Block::of_snow(4), Block::Air], "{stage}: what was buried stays so");
+            assert_eq!(after(8), [Block::Snow, Block::of_snow(4)], "{stage}");
+            assert_eq!(after(-12), [Block::Air; 2], "{stage}");
+        }
+    }
+
+    /// What's built on loose snow has nothing under it once that melts, but deep down it's too cold for that.
+    #[test]
+    fn what_is_built_on_snow_comes_down_when_it_melts() {
+        let mut world = made::world(1, 2);
+        world.time = YEAR + DAY / 2.0;
+        let p = world.prepare(0, 0).floor().as_ivec3();
+        let (built, deep) = (p + IVec3::Y, p - IVec3::Y * 20);
+        world.set(p, Block::Snow);
+        world.set(built, Block::Planks);
+        world.set(deep, Block::of_snow(5));
+        world.set(deep + IVec3::Y, Block::Air);
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let falls = |world: &World| world.failing(pos).floating.contains(&built);
+        let mut pass = |time: f64| {
+            world.disturbed.clear();
+            world.pass_snow(pos, &Weather::new(1, time), &Heat::default(), 600.0, 0);
+            (world.disturbed.contains(&pos), falls(&world), world.snow_on(deep - IVec3::Y))
+        };
+        assert_eq!(pass(crate::climate::WINTER + DAY), (true, false, 5));
+        assert_eq!(pass(YEAR + DAY / 2.0), (true, true, 5));
+    }
 }
