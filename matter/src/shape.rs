@@ -1092,11 +1092,21 @@ pub fn pale_lantern() -> Vec<Part> {
     parts
 }
 
-/// What shines, and then the rock around it, which has split along the middle of each side.
+/// How many parts of a heart are what shines: the first ones.
+pub const HEART_CORE: usize = 7;
+
+/// What shines, and then the rock around it, which has split along the middle of each side. They only meet, so what shines is in
+/// slices, a bit further in than the rock.
 pub fn heart() -> Vec<Part> {
-    let mut parts = vec![Part::pixels([1.0; 3], [15.0; 3])];
+    let (split, halves) = ((6.0, 10.0), [(1.0, 6.0), (10.0, 15.0)]);
+    let part = |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::pixels([x.0, y.0, z.0], [x.1, y.1, z.1]);
+    let mut parts = vec![part((1.0, 15.0), split, (1.0, 15.0))];
+    for y in halves {
+        parts.push(part(split, y, (1.0, 15.0)));
+        parts.extend(halves.map(|x| part(x, y, split)));
+    }
     // Some corners are a bit bigger than others.
-    for (i, big) in [7.0, 5.0, 5.0, 6.0, 5.0, 7.0, 6.0, 5.0].into_iter().enumerate() {
+    for (i, big) in [6.0, 5.0, 5.0, 6.0, 5.0, 6.0, 6.0, 5.0].into_iter().enumerate() {
         let min = [i & 1, i >> 1 & 1, i >> 2 & 1].map(|at| at as f32 * (16.0 - big));
         parts.push(Part::pixels(min, min.map(|v| v + big)));
     }

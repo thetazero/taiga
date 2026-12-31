@@ -1374,7 +1374,6 @@ impl Block {
             || self.is_sign()
             || self.is_trophy()
             || self.is_bone_heap()
-            || self.ingots().is_some()
             || self.is_plant()
             || self.is_thin_snow())
     }

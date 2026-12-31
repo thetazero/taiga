@@ -1263,7 +1263,7 @@ fn add_heart(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         _ => (textures::CHAR, light),
     };
     for (i, part) in shape::heart().into_iter().enumerate() {
-        let (layer, light) = if i == 0 { core } else { rock };
+        let (layer, light) = if i < shape::HEART_CORE { core } else { rock };
         add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
