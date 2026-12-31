@@ -389,10 +389,10 @@ mod tests {
             if is_hollow {
                 world.set(p - IVec3::Y, Block::Air);
                 world.change_ground(ChunkPos::new(0, 0));
-                assert!(world.column(p.x, p.z).is_some_and(|c| c.top < p.y));
+                assert!(world.chunks.column(p.x, p.z).is_some_and(|c| c.top < p.y));
             }
             let mut takes = |warm: f32| {
-                let columns = &mut world.grounds.get_mut(&ChunkPos::new(0, 0)).expect("it's loaded").columns;
+                let columns = &mut world.chunks.grounds.get_mut(&ChunkPos::new(0, 0)).expect("it's loaded");
                 columns.iter_mut().for_each(|c| c.layers = [warm; _]);
                 let mut heat = Heat::default();
                 heat.blocks.cover(&world, &[], &[p + IVec3::Y], &[], &[], &weather);

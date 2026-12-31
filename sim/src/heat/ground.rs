@@ -295,6 +295,7 @@ mod tests {
     use super::*;
     use crate::Block;
     use crate::climate::YEAR;
+    use taiga_chunks::chunk_manager::ground::MIDDLES;
     use taiga_matter::latitude::SOUTH_RING;
 
     #[test]
