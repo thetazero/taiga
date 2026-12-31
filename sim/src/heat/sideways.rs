@@ -313,14 +313,14 @@ impl World {
             })
             .collect();
         for (p, top, below) in waters {
-            let Some(water) = self.water_at(p) else { continue };
-            let was = *water;
+            let Some(there) = self.water_at(p) else { continue };
+            let mut water = *there;
             water.soak(top);
             water.bottom += below;
-            let ice = water.ice;
-            if ice != was.ice {
-                let ice = self.trade_ice(p, was, ice);
-                self.water_at(p).expect("it was just there").ice = ice;
+            if water.ice == there.ice {
+                *there = water;
+            } else {
+                self.set_ice(p, water, 0.0);
             }
         }
     }

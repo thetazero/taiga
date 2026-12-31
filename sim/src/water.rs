@@ -162,6 +162,13 @@ impl Pool {
         thick
     }
 
+    /// Put so much ice on it, or take it away if that's less than 0.
+    fn put_ice(&mut self, thick: f32) {
+        let all = (self.water + self.frozen + thick).max(0.0);
+        self.frozen = (self.frozen + thick).clamp(0.0, all);
+        self.water = all - self.frozen;
+    }
+
     /// Pour in some that's this much warmer than other water.
     fn pour(&mut self, water: f32, warm: f32) {
         self.warm = mixed((self.water, self.warm), (water, warm));
@@ -236,6 +243,13 @@ fn held_up(frozen: f32, gap: f32) -> f32 {
 /// formed.
 fn freezes(before: f32, thick: f32, water: f32, deep: f32) -> f32 {
     if thick <= before { thick } else { thick.min(before + water).min(deep.max(before)) }
+}
+
+/// What came of a change to the ice on a column of water: how that is now, and how much of the ice melted.
+#[must_use]
+pub(crate) struct Traded {
+    pub(crate) water: Water,
+    pub(crate) melted: f32,
 }
 
 /// How warm some water is together with some more, by how much there is of each.
@@ -748,14 +762,12 @@ impl World {
             // The next one down is the topmost now, if there's any.
             self.flow.frozen.push(p);
             // Without one, all that was frozen is water, and makes way for what's there now.
-            if after != Block::Water
-                && self.ice_in(p - IVec3::Y).is_none()
-                && let Some(water) = self.water_at(p)
-            {
-                let was = std::mem::replace(water, Water { ice: 0.0, ..*water });
-                // Otherwise its pool is made again.
+            if after != Block::Water && self.ice_in(p - IVec3::Y).is_none() {
                 if after.holds_water() {
-                    self.trade_ice(p, was, 0.0);
+                    self.trade_ice(p, Water { ice: 0.0, ..self.water_in(p) }, 0.0);
+                } else if let Some(water) = self.water_at(p) {
+                    // Its pool is made again.
+                    water.ice = 0.0;
                 }
             }
         }
@@ -1412,48 +1424,50 @@ impl World {
         }
     }
 
-    /// The ice on the water in a cell would be this thick by the cold or the warmth. What freezes or melts comes from that
-    /// water, or goes there. Returns how thick it gets, given how the water was.
-    pub(crate) fn trade_ice(&mut self, p: IVec3, was: Water, thick: f32) -> f32 {
+    /// Have the water in a column be like this, by its topmost cell, after so much ice was put on it, or was taken away if
+    /// that's less than 0. Its ice is as thick as it'd be by the cold or the warmth: what freezes comes from the water there,
+    /// and what melts goes back. Returns how it is then.
+    ///
+    /// All that changes ice does it by this. It's what keeps count of the water, also where that doesn't move now. The
+    /// blocks are still to be changed: see `set_ice`.
+    pub(crate) fn trade_ice(&mut self, p: IVec3, becomes: Water, put: f32) -> Traded {
+        let was = self.water_in(p);
+        let before = (was.ice + put).max(0.0);
+        let mut water = Water { holds: was.holds, ..becomes };
         if let Some(pool) = self.free_pool(p) {
-            return pool.freeze(thick);
+            pool.put_ice(put);
+            // Also if it's as cold as before: ice from before freezing used up water may be thicker than there's water for.
+            water.ice = pool.freeze(water.ice);
+        } else if !self.in_big_lake(IVec2::new(p.x, p.z)) && (put != 0.0 || water.ice != was.ice) {
+            // It'll be told apart from its ice once it moves: see `make_column`.
+            let held = self.held(p, was);
+            // The ice may hide some of it. In rivers that nothing has happened to, it doesn't.
+            if put != 0.0 || self.has_fill(p) {
+                // As 0 is for what isn't known.
+                water.holds = (held + put).max(0.01);
+            }
+            water.ice = if self.under_hanging_ice(p).is_some() {
+                water.ice.min(before)
+            } else {
+                freezes(before, water.ice, (held + put - before).max(0.0), self.deep(p))
+            };
         }
-        if self.in_big_lake(IVec2::new(p.x, p.z)) {
-            return thick;
+        if let Some(there) = self.water_at(p) {
+            *there = water;
         }
-        // It doesn't move here now, and will be told apart from its ice once it does: see `make_column`.
-        if self.under_hanging_ice(p).is_some() {
-            return thick.min(was.ice);
-        }
-        let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
-        let deep = (deep - 1).max(0) as f32 + self.stood(p);
-        freezes(was.ice, thick, (self.held(p, was) - was.ice).max(0.0), deep)
+        Traded { water, melted: before - water.ice }
     }
 
-    /// Take so many layers of ice off the water in a cell, and out of what there is, and leave ice this thick, if any.
-    pub(crate) fn take_ice(&mut self, p: IVec3, layers: u8, left: f32) {
-        let taken = f32::from(layers) / 8.0;
-        let Some(pool) = self.free_pool(p) else { return self.note_change(p, -taken) };
-        let all = (pool.water + pool.frozen - taken).max(0.0);
-        pool.frozen = left.min(all);
-        pool.water = all - pool.frozen;
+    /// How deep water that doesn't move now looks, by its topmost cell.
+    fn deep(&self, p: IVec3) -> f32 {
+        let cells = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
+        (cells - 1).max(0) as f32 + self.stood(p)
     }
 
-    /// Ice that was put on the water in a cell is part of what's frozen there.
-    pub(crate) fn add_ice(&mut self, p: IVec3, thick: f32) {
-        match self.free_pool(p) {
-            Some(pool) => pool.frozen += thick,
-            None => self.note_change(p, thick),
-        }
-    }
-
-    /// Note that there's so much more in a column of water that doesn't move now, by its topmost cell.
-    fn note_change(&mut self, p: IVec3, more: f32) {
-        let held = self.held(p, self.water_in(p));
-        if let Some(water) = self.water_at(p) {
-            // As 0 is for what isn't known.
-            water.holds = (held + more).max(0.01);
-        }
+    /// How thick ice gets at most on a column of water, by its topmost cell, however cold it is: up to a block, if there's as
+    /// much water.
+    pub(crate) fn most_ice(&self, p: IVec3) -> f32 {
+        if self.in_big_lake(IVec2::new(p.x, p.z)) { 1.0 } else { self.deep(p).min(1.0) }
     }
 
     /// How high water stands in the topmost cell with any, or stood when it froze. Nothing is kept of that for rivers that
@@ -1475,13 +1489,12 @@ impl World {
     }
 
     /// How much there is in a column of water that doesn't move now, frozen or not, by its topmost cell.
-    pub(crate) fn held(&self, p: IVec3, water: Water) -> f32 {
-        let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
-        if water.holds > 0.0 { water.holds } else { (deep - 1).max(0) as f32 + self.stood(p) }
+    fn held(&self, p: IVec3, water: Water) -> f32 {
+        if water.holds > 0.0 { water.holds } else { self.deep(p) }
     }
 
     /// The pool that a cell is in, if its water comes and goes.
-    pub(crate) fn free_pool(&mut self, p: IVec3) -> Option<&mut Pool> {
+    fn free_pool(&mut self, p: IVec3) -> Option<&mut Pool> {
         let i = self.flow.pool_at(p)?;
         Some(&mut self.flow.pools[i as usize]).filter(|pool| pool.kind == Kind::Free)
     }

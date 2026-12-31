@@ -58,7 +58,7 @@ impl Spot {
         }
         let here = column.at(WATER_LEVEL as f32);
         for ((water, snow), depth) in self.waters.iter_mut().zip(DEPTHS) {
-            water.pass(here.temperature, here.sun, depth, *snow, seconds);
+            water.pass(here.temperature, here.sun, depth, 1.0, *snow, seconds);
             *snow = snow_on_ice(water, *snow, 1.0 - SETTLE_RATE * seconds, rate(&here) * seconds);
         }
     }

@@ -163,7 +163,14 @@ impl Past {
             for here in &here {
                 snow = (snow * self.keep() + rate(here) * self.step).clamp(0.0, MAX_COVER);
                 if any_wet {
-                    water.pass(here.temperature, here.sun, DEPTH, if water.ice > 0.0 { snow } else { 0.0 }, self.step);
+                    water.pass(
+                        here.temperature,
+                        here.sun,
+                        DEPTH,
+                        1.0,
+                        if water.ice > 0.0 { snow } else { 0.0 },
+                        self.step,
+                    );
                 }
                 steps.push((here.temperature, here.sun, snow, water.bottom));
             }
