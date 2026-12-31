@@ -1375,7 +1375,7 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let (laid, real) = (eggs(&sim), count(&sim, Kind::Jay).1);
-        assert!(laid > 0 && laid * 5 < real, "{laid} eggs of {real}");
+        assert!(laid > 0 && laid * 2 < real, "{laid} eggs of {real}");
         assert!((all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
 
         // One hatches, one is from a tame goose, and another died.

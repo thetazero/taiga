@@ -124,6 +124,9 @@ pub enum Item {
     /// Out of nests.
     Egg,
     RoastEgg,
+    /// Of jays and songbirds.
+    SmallEgg,
+    RoastSmallEgg,
     DragonEgg,
     RoastDragonEgg,
     /// A comb of it, out of bees' nests.
@@ -241,6 +244,8 @@ impl Item {
             Item::Skis => "skis",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
+            Item::SmallEgg => "small egg",
+            Item::RoastSmallEgg => "roast small egg",
             Item::DragonEgg => "dragon egg",
             Item::RoastDragonEgg => "roast dragon egg",
             Item::Honey => "honey",
@@ -339,6 +344,8 @@ impl Item {
             Item::Skis,
             Item::Egg,
             Item::RoastEgg,
+            Item::SmallEgg,
+            Item::RoastSmallEgg,
             Item::DragonEgg,
             Item::RoastDragonEgg,
             Item::Honey,
@@ -455,6 +462,8 @@ impl Item {
             Item::Flatbread => Some(900.0),
             Item::Egg => Some(65.0),
             Item::RoastEgg => Some(160.0),
+            Item::SmallEgg => Some(2.0),
+            Item::RoastSmallEgg => Some(4.0),
             Item::DragonEgg => Some(2100.0),
             Item::RoastDragonEgg => Some(4200.0),
             Item::Honey => Some(1200.0),

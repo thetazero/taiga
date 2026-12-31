@@ -13,6 +13,7 @@ use crate::noise::Random;
 use crate::places::same;
 use crate::players::{Crowd, PlayerId};
 use crate::ranks::Sorts;
+use crate::regions::real;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
 use crate::young::Life;
@@ -130,11 +131,16 @@ pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> 
     new
 }
 
-/// How many eggs there are for each bird on land that loads: as many as were laid in the time those take to hatch, if there
-/// are this many more of them in a day for each there is.
+/// How many eggs there are for each bird on land that loads: as many as those that are well fed lay in the time those take
+/// to hatch, or fewer if there aren't as many more of them in a day as there can be at most.
 pub(crate) fn unhatched(kind: Kind, grows: f32) -> f32 {
     let lays = kind.nests().is_some_and(|site| site != Site::Lair);
-    if lays { grows.max(0.0) * (kind.species().young.hatches / DAY) as f32 } else { 0.0 }
+    let young = &kind.species().young;
+    if !lays {
+        return 0.0;
+    }
+    let well = (grows / real::grows_at_most(kind)).clamp(0.0, 1.0);
+    well * (young.hatches / DAY) as f32 / young.every
 }
 
 /// How easily an animal finds a food of which this much is left, of all there can be: 0 to 1.
@@ -870,8 +876,10 @@ mod tests {
     }
 
     #[test]
-    fn as_many_birds_are_eggs_as_were_laid_in_the_time_those_take_to_hatch() {
-        assert!((unhatched(Kind::Jay, 0.07) - 0.0875).abs() < 1e-6);
+    fn there_are_as_many_eggs_as_were_laid_in_the_time_those_take_to_hatch() {
+        let most = real::grows_at_most(Kind::Jay);
+        assert!((unhatched(Kind::Jay, most) - 1.25 / 3.0).abs() < 1e-6);
+        assert!((unhatched(Kind::Jay, most / 2.0) - 1.25 / 6.0).abs() < 1e-6);
         assert_eq!(unhatched(Kind::Jay, -0.06), 0.0, "they starve");
         assert_eq!(unhatched(Kind::Hare, 0.07), 0.0);
     }

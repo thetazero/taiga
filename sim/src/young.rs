@@ -6,6 +6,7 @@ use crate::dragons;
 use crate::hash::HashMap;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
+use crate::species::Site;
 use crate::{Animal, DAY, Flat, Item, PlayerId, Point, Sim};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -157,10 +158,13 @@ impl Kind {
         (young.costs - body).max(0.0) * yields.young
     }
 
-    /// Whether players get anything out of its eggs: a roast one may not have more kcal than went into it.
-    pub(crate) fn lays_big_eggs(self) -> bool {
-        let (young, yields) = (&self.species().young, &self.species().yields);
-        self == Kind::IceDragon || Item::RoastEgg.feeds() <= young.costs * yields.young * self.takes_to_fill()
+    /// What players get out of its nests, if it has any.
+    pub(crate) fn egg(self) -> Option<Item> {
+        self.nests().map(|site| match site {
+            Site::Lair => Item::DragonEgg,
+            Site::Branch => Item::SmallEgg,
+            _ => Item::Egg,
+        })
     }
 
     /// How much food one that hibernates keeps when it's nearly winter, whatever its young need: what it takes to sleep through winter.
@@ -417,8 +421,12 @@ mod tests {
             assert!([y.body, y.young, y.milk].iter().all(|share| (0.0..=1.0).contains(share)), "{kind:?}");
             assert!(kind.species().young.costs <= kind.species().young.fat, "{kind:?}");
         }
-        let big = Kind::ALL.into_iter().filter(|k| k.nests().is_some() && k.lays_big_eggs());
-        assert_eq!(big.collect::<Vec<_>>(), [Kind::Grouse, Kind::Owl, Kind::Eagle, Kind::Goose, Kind::IceDragon]);
+        for (kind, egg) in Kind::ALL.into_iter().filter_map(|k| Some((k, k.egg()?))) {
+            let roast = egg.roasted().unwrap().feeds();
+            let young = &kind.species().young;
+            let went_into_it = young.costs * kind.species().yields.young * kind.takes_to_fill();
+            assert!(roast <= went_into_it, "{kind:?}: {roast} of {went_into_it}");
+        }
     }
 
     #[test]

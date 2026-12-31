@@ -393,6 +393,8 @@ impl Sim {
 
     /// See to all nests, and which birds near players have one.
     pub(crate) fn tick_nests(&mut self) {
+        // Which eggs were in those that broke goes by whose nests they were.
+        self.drop_broken();
         for p in std::mem::take(&mut self.animals.ecology.old_nests) {
             if self.world.at(p).is_none_or(Block::holds_eggs) {
                 self.world.show_nest(p, None);
@@ -585,25 +587,27 @@ impl Sim {
         true
     }
 
-    /// Whether the nest here is of a bird whose eggs are too small to take: see `Kind::lays_big_eggs`.
-    fn has_tiny_eggs(&self, p: IVec3) -> bool {
-        let mut nests = self.animals.ecology.nests.iter();
-        nests.any(|n| n.place.is_some_and(|place| same(place, p)) && !n.kind.lays_big_eggs())
+    /// What the eggs in a block here are, if there can be any in it: nests of all birds look the same.
+    pub(crate) fn egg_in(&self, p: IVec3, block: Block) -> Option<Item> {
+        let nest = self.animals.ecology.nests.iter().find(|n| n.place.is_some_and(|place| same(place, p)));
+        block.laid().map(|egg| nest.and_then(|n| n.kind.egg()).unwrap_or(egg))
     }
 
-    /// What's left of what a block here gives when it breaks: without the eggs in it that are too small to take.
-    pub(crate) fn without_tiny_eggs(&self, p: IVec3, mut given: Vec<(Item, u32)>) -> Vec<(Item, u32)> {
-        if self.has_tiny_eggs(p) {
-            given.retain(|(item, _)| *item != Item::Egg);
-        }
+    /// What a block here gives when it breaks, with the eggs of whose nest it is.
+    pub(crate) fn with_its_eggs(&self, p: IVec3, block: Block, mut given: Vec<(Item, u32)>) -> Vec<(Item, u32)> {
+        let egg = self.egg_in(p, block);
+        given
+            .iter_mut()
+            .filter(|(item, _)| Some(*item) == block.laid())
+            .for_each(|(item, _)| *item = egg.unwrap_or(*item));
         given
     }
 
-    /// Take the eggs out of a nest, which stays, unless they're too small. Returns how many, and how many feathers were
-    /// around them: geese pluck some to keep each warm.
+    /// Take the eggs out of a nest, which stays. Returns how many, and how many feathers were around them: geese pluck
+    /// some to keep each warm.
     pub(crate) fn take_eggs(&mut self, p: IVec3) -> (u32, u32) {
         let Some(block) = self.world.at(p) else { return (0, 0) };
-        let Some(eggs) = block.eggs().filter(|_| !self.has_tiny_eggs(p)) else { return (0, 0) };
+        let Some(eggs) = block.eggs() else { return (0, 0) };
         let mut feathers = 0;
         if let Some(nest) = self.animals.ecology.nests.iter_mut().find(|n| n.place.is_some_and(|place| same(place, p)))
         {
@@ -734,14 +738,14 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn tiny_eggs_are_lost_whichever_way_their_nest_breaks() {
-        for (kind, eggs) in [(Kind::Jay, 0), (Kind::Chaffinch, 0), (Kind::Grouse, 3)] {
+    fn a_nest_gives_the_eggs_of_its_bird_whichever_way_it_breaks() {
+        for (kind, egg) in [(Kind::Jay, Item::SmallEgg), (Kind::Chaffinch, Item::SmallEgg), (Kind::Grouse, Item::Egg)] {
             let ways: [fn(&mut Sim, IVec3); 3] = [
                 |sim, p| sim.break_block(p, sim.world.at(p).unwrap()),
                 |sim, p| sim.break_block(p - IVec3::Y, Block::Planks),
                 |sim, p| {
                     sim.world.set(p, Block::Planks);
-                    sim.drop_broken();
+                    sim.tick_nests();
                 },
             ];
             for (way, breaks) in ways.into_iter().enumerate() {
@@ -754,8 +758,9 @@ mod tests {
                 (nest.place, nest.eggs) = (Some(p), vec![Egg::default(); 3]);
                 sim.animals.ecology.nests = vec![nest];
                 breaks(&mut sim, p);
-                let lying = sim.drops.iter().filter(|d| d.item == Item::Egg).map(|d| d.batch.count).sum::<u32>();
-                assert_eq!(lying, eggs, "{kind:?} {way}");
+                let eggs = sim.drops.iter().filter(|d| matches!(d.item, Item::Egg | Item::SmallEgg));
+                let lying: Vec<_> = eggs.map(|d| (d.item, d.batch.count)).collect();
+                assert_eq!(lying, [(egg, 3)], "{kind:?} {way}");
             }
         }
     }

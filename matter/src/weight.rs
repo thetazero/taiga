@@ -140,6 +140,7 @@ impl Item {
             | Item::Cone => 0.02,
             Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg | Item::Wax => 0.02,
+            Item::SmallEgg | Item::RoastSmallEgg => 0.002,
             Item::DragonEgg | Item::RoastDragonEgg => 3.0,
             Item::Feather
             | Item::DriedMushroom
