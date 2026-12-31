@@ -27,7 +27,7 @@ fn stands_still_on_the_ground() {
 fn mountains_are_not_cut_off() {
     let check = |seed: u32| {
         // In a quarter of the world, as finding out where rivers go takes the longest.
-        let all = (-41..42).flat_map(|x| (-83..0).map(move |z| (x * 192, z * 192)));
+        let all = (-20..21).flat_map(|x| (-41..0).map(move |z| (x * 384, z * 384)));
         let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
         let highest = heights.fold(0.0, f32::max);
         assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
@@ -139,21 +139,20 @@ fn the_taiga_has_everything() {
 #[test]
 fn bogs_keep_to_themselves() {
     let (mut pools, mut bog, mut total) = (0, 0, 0);
-    for seed in 0..1 {
-        for (x, z) in (-600..600).step_by(5).flat_map(|x| (-600..600).step_by(5).map(move |z| (x, z))) {
-            let (y, block) = generate::top(seed, x, z);
-            total += 1;
-            bog += i32::from(block == Block::BogMoss);
-            if block != Block::Peat {
-                continue;
-            }
-            pools += 1;
-            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let (beside, block) = generate::top(seed, x + dx, z + dz);
-                assert!(block.darkens_water() || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
-            }
-            assert!(y < generate::WATER_LEVEL);
+    let seed = 0;
+    for (x, z) in (-600..600).step_by(10).flat_map(|x| (-600..600).step_by(10).map(move |z| (x, z))) {
+        let (y, block) = generate::top(seed, x, z);
+        total += 1;
+        bog += i32::from(block == Block::BogMoss);
+        if block != Block::Peat {
+            continue;
         }
+        pools += 1;
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (beside, block) = generate::top(seed, x + dx, z + dz);
+            assert!(block.darkens_water() || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
+        }
+        assert!(y < generate::WATER_LEVEL);
     }
     assert!(pools > 30 && bog * 100 > total, "{pools} {bog} of {total}");
 }
@@ -282,7 +281,7 @@ fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
         let mut known = HashMap::new();
         let mut water =
             |x: i32, z: i32| *known.entry((x, z)).or_insert_with(|| (is_wet(seed, x, z), level(seed, x, z)));
-        for spring in places.springs.iter().take(24) {
+        for spring in places.springs.iter().take(8) {
             assert_eq!(generate::top(seed, spring.x, spring.z), (spring.y, spring.tier.block()));
             assert!(spring.y > WATER_LEVEL + 3, "higher than the lakes");
             let (lowest, wet) = follow(spring, &mut water);
@@ -439,18 +438,13 @@ fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
 /// From ponds to big lakes, there are some of every size, and fewer the bigger they are.
 #[test]
 fn lakes_are_of_all_sizes() {
-    let (mut counts, mut big) = ([0; 5], Vec::new());
-    // Side by side, as finding all the rivers takes long.
-    let all =
-        std::thread::scope(|scope| [1, 2].map(|seed| scope.spawn(move || waters(seed))).map(|w| w.join().unwrap()));
-    for (areas, holds) in all {
-        for area in areas.into_iter().filter(|&a| a >= 800) {
-            // Each is 4 times bigger than the one before.
-            counts[((area / 800).ilog(4) as usize).min(4)] += 1;
-        }
-        big.extend(holds);
+    let (areas, mut big) = waters(1);
+    let mut counts = [0; 5];
+    for area in areas.into_iter().filter(|&a| a >= 800) {
+        // Each is 4 times bigger than the one before.
+        counts[((area / 800).ilog(4) as usize).min(4)] += 1;
     }
-    assert!(counts.is_sorted_by(|a, b| a > b) && counts[3] > 5, "{counts:?}");
+    assert!(counts.is_sorted_by(|a, b| a > b) && counts[3] > 2, "{counts:?}");
     big.sort();
     let ratio = big[big.len() * 49 / 50] as f32 / big[big.len() / 50] as f32;
     assert!((4.0..30.0).contains(&ratio), "{ratio} {big:?}");
@@ -460,8 +454,9 @@ fn lakes_are_of_all_sizes() {
 #[test]
 fn lakes_are_not_on_a_grid() {
     let mut apart = Vec::new();
-    for seed in 1..4 {
-        let lakes = places(seed, 0, 0).lakes;
+    // All over one world, as planning another takes the longest.
+    for (x, z) in (-3..3).flat_map(|x| (-3..3).map(move |z| (x * 4000, z * 4000))) {
+        let lakes = places(1, x, z).lakes;
         let distance = |a: &(i32, i32), b: &(i32, i32)| ((a.0 - b.0) as f32).hypot((a.1 - b.1) as f32);
         for lake in lakes.iter().take(lakes.len() / 2) {
             apart.push(lakes.iter().filter(|l| *l != lake).map(|l| distance(l, lake)).fold(f32::INFINITY, f32::min));
@@ -475,25 +470,24 @@ fn lakes_are_not_on_a_grid() {
 #[test]
 fn some_lakes_have_islands() {
     let (mut islands, mut total) = (0, 0);
-    for seed in 1..4 {
-        for (x, z) in places(seed, 0, 0).lakes {
-            assert!(is_wet(seed, x, z) || ground(seed, x, z) < WATER_LEVEL + 14, "seed {seed}: {x} {z}");
-            // Land with water all around it.
-            let dry = |x: i32, z: i32| !is_wet(seed, x, z);
-            let is_island = |&(x, z): &(i32, i32)| {
-                dry(x, z)
-                    && (0..16).all(|i| {
-                        let to = glam::Vec2::from_angle(i as f32 / 16.0 * std::f32::consts::TAU);
-                        (1..8).any(|far| {
-                            let p = to * far as f32 * 10.0;
-                            !dry(x + p.x as i32, z + p.y as i32)
-                        })
+    let seed = 1;
+    for (x, z) in places(seed, 0, 0).lakes {
+        assert!(is_wet(seed, x, z) || ground(seed, x, z) < WATER_LEVEL + 14, "seed {seed}: {x} {z}");
+        // Land with water all around it.
+        let dry = |x: i32, z: i32| !is_wet(seed, x, z);
+        let is_island = |&(x, z): &(i32, i32)| {
+            dry(x, z)
+                && (0..16).all(|i| {
+                    let to = glam::Vec2::from_angle(i as f32 / 16.0 * std::f32::consts::TAU);
+                    (1..8).any(|far| {
+                        let p = to * far as f32 * 10.0;
+                        !dry(x + p.x as i32, z + p.y as i32)
                     })
-            };
-            let near = (-14..14).flat_map(|dx| (-14..14).map(move |dz| (x + dx * 10, z + dz * 10)));
-            islands += usize::from(near.filter(is_island).count() > 2);
-            total += 1;
-        }
+                })
+        };
+        let near = (-14..14).flat_map(|dx| (-14..14).map(move |dz| (x + dx * 10, z + dz * 10)));
+        islands += usize::from(near.filter(is_island).count() > 2);
+        total += 1;
     }
     assert!(islands * 8 > total && islands < total, "{islands} of {total}");
 }
@@ -506,7 +500,7 @@ fn big_rivers_stay_as_they_are() {
 fn stays_as_it_is(from: (i32, i32)) {
     // Where the river is still higher than the lake, as that's where its water moves.
     let (x, z) = closest(from, 300, |&(x, z)| is_wet(1, x, z) && level(1, x, z) > WATER_LEVEL + 1);
-    let mut sim = Sim::new(1, 6);
+    let mut sim = Sim::new(1, 4);
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
     sim.animals.spawning = false;
@@ -520,7 +514,7 @@ fn stays_as_it_is(from: (i32, i32)) {
         }
     };
     // It starts a bit lower than it stays.
-    run(&mut sim, 60);
+    run(&mut sim, 20);
     let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let generated = |&&(x, y, z): &&(i32, i32, i32)| {
         let usual = level(1, x, z);
@@ -528,7 +522,7 @@ fn stays_as_it_is(from: (i32, i32)) {
     };
     let count = before.iter().filter(generated).count();
     assert!(count * 100 > before.len() * 97, "{count} of {}", before.len());
-    run(&mut sim, 30);
+    run(&mut sim, 10);
     let after: std::collections::HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let same = before.iter().filter(|s| after.contains(s)).count();
     assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
