@@ -2136,18 +2136,20 @@ mod tests {
             }
             all
         };
-        for cut in Block::ALL.iter().copied().filter(|b| b.is_top_slab() || b.is_stairs()) {
-            // Their top is at the top of the cell.
-            let room = |block: Block| {
-                move |c: &mut Chunk| {
-                    for y in 8..12 {
-                        (4..12).for_each(|x| c.set(x, y, 4, Block::Planks));
-                    }
-                    c.set(6, 8, 10, torch);
-                    c.set(8, 8, 5, block);
+        let with = |block: Block| {
+            let room = |c: &mut Chunk| {
+                for y in 8..12 {
+                    (4..12).for_each(|x| c.set(x, y, 4, Block::Planks));
                 }
+                c.set(6, 8, 10, torch);
+                c.set(8, 8, 5, block);
             };
-            let (whole, other) = (all(lit(room(Block::Stone), IVec3::Y, 9.0)), all(lit(room(cut), IVec3::Y, 9.0)));
+            all(lit(room, IVec3::Y, 9.0))
+        };
+        let whole = with(Block::Stone);
+        // Their top is at the top of the cell.
+        for cut in shapes().filter(|b| b.is_top_slab() || b.is_stairs()) {
+            let other = with(cut);
             let mut compared = 0;
             for (at, light) in &whole {
                 let Some(now) = other.get(at) else { continue };
