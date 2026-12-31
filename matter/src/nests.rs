@@ -41,9 +41,9 @@ impl EggOf {
     /// How many kcal are in one: what its mother put into it, which a test in `sim` checks.
     fn kcal(self) -> f32 {
         match self {
-            EggOf::Songbird => 0.67,
+            EggOf::Songbird => 10.6,
             EggOf::Jay => 3.2,
-            EggOf::Grouse => 29.0,
+            EggOf::Grouse => 67.0,
             EggOf::Goose => 55.0,
             EggOf::Owl => 109.0,
             EggOf::Eagle => 261.0,
@@ -59,7 +59,7 @@ impl EggOf {
 
     pub fn weight(self) -> f32 {
         match self {
-            EggOf::Songbird => 0.001,
+            EggOf::Songbird => 0.005,
             EggOf::Jay => 0.002,
             EggOf::Grouse | EggOf::Goose => 0.02,
             EggOf::Owl => 0.04,

@@ -90,7 +90,7 @@ impl World {
                 let (x, z) = in_chunk(p.x, p.z);
                 let was = chunk.get(x, p.y, z);
                 chunk.set(x, p.y, z, block);
-                world.tread(p, was, block);
+                world.footing.block_changed(&world.chunks, p, was, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
                 world.log_change(p, false);
             }

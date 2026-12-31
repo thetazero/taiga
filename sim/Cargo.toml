@@ -25,5 +25,6 @@ taiga-climate = { path = "../climate" }
 taiga-entities = { path = "../entities" }
 taiga-matter = { path = "../matter" }
 taiga-metrics = { path = "../metrics" }
+taiga-paths = { path = "../paths" }
 taiga-say = { path = "../say" }
 zstd = "0.14.5"
