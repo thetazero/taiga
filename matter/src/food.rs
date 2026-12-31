@@ -439,7 +439,8 @@ impl Stored {
             if block.heats_through() {
                 self.heat(block, around.temperature);
             }
-            let hung = if around.open { Hung::InTheOpen } else { Hung::UnderRoof };
+            // A fire keeps what hangs in its smoke as dry as a roof does.
+            let hung = if around.open && around.smoke == 0.0 { Hung::InTheOpen } else { Hung::UnderRoof };
             self.hung = (block == Block::Rack && !around.flooded).then_some(hung);
         }
         match self.hung {
@@ -574,6 +575,18 @@ mod tests {
         let hide = left(Item::Hide, rain, DRYING + 2.0);
         assert_eq!((hide.item, hide.dried, hide.pile.rotten()), (Item::Hide, 0.0, 0));
         assert_eq!(left(Item::Hide, Around { rain: 0.0, ..rain }, DRYING + 2.0).item, Item::Rawhide);
+    }
+
+    #[test]
+    fn a_fire_keeps_what_hangs_in_its_smoke_dry_in_the_rain() {
+        let around = Around { rain: 1.0, open: true, smoke: 0.5, ..HUNG };
+        assert_eq!(left(Item::Hide, around, DRYING + 2.0).item, Item::Rawhide);
+        let grain = left(Item::Grain, around, RUINING + 2.0);
+        assert!(grain.pile.rotten() == 0 && grain.dried > 0.0);
+        // Also once nobody's near.
+        let mut away = grain;
+        away.leave(Around { block: None, smoke: 0.0, ..around }, RUINING + 2.0);
+        assert_eq!(away.pile.rotten(), 0);
     }
 
     #[test]

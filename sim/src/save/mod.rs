@@ -34,6 +34,7 @@ use crate::land::Surveyed;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
+use crate::populations::NOW_HALF;
 use crate::ranks::Sorts;
 use crate::saplings;
 use crate::skies::{self, Skies};
@@ -46,7 +47,8 @@ use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::wood::Wood;
 use crate::{
-    Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
+    Block, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables,
+    young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -316,9 +318,18 @@ fn slots(inventory: &Inventory) -> Slots {
     Slots { slots: filled.collect(), old: inventory.old_food().map(food).collect() }
 }
 
+fn egg(e: &crate::nests::Egg) -> Egg {
+    Egg { warmed: e.warmed, cold: e.cold, tame: e.tame, owner: e.owner.map(|p| p.0) }
+}
+
+fn unegg(e: &Egg) -> crate::nests::Egg {
+    crate::nests::Egg { warmed: e.warmed, cold: e.cold, tame: e.tame, owner: e.owner.map(PlayerId) }
+}
+
 fn life(life: young::Life) -> Life {
-    let young::Life { age, id, mother, tame, milk, shorn, saddled, hearts } = life;
-    Life { age, id, mother, tame, milk, shorn, saddled, hearts }
+    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested } = life;
+    let owner = owner.map(|p| p.0);
+    Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested: Some(rested) }
 }
 
 /// Nothing is left of those that were eaten.
@@ -504,7 +515,7 @@ impl Sim {
                     pos: n.pos.into(),
                     y: n.place.map(|p| p.y),
                     built: n.built,
-                    clutch: n.eggs.iter().map(|e| Egg { warmed: e.warmed, cold: e.cold, tame: e.tame }).collect(),
+                    clutch: n.eggs.iter().map(egg).collect(),
                 })
                 .collect(),
             hives: self
@@ -636,9 +647,11 @@ impl Sim {
         self.world.chunks.pack(usize::MAX);
     }
 
-    fn load_life(&mut self, saved: &Life) -> young::Life {
-        let Life { age, id, mother, tame, milk, shorn, saddled, hearts } = *saved;
-        let life = young::Life { age, id, mother, tame, milk, shorn, saddled, hearts };
+    fn load_life(&mut self, saved: &Life, kind: Kind, at: Flat) -> young::Life {
+        let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested } = *saved;
+        let owner = owner.map(PlayerId);
+        let rested = rested.unwrap_or_else(|| young::Life::rested(kind, at));
+        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -754,7 +767,7 @@ impl Sim {
             (animal.food, animal.hibernating, animal.asleep) = (a.food, a.hibernating, a.asleep);
             (animal.pos, animal.previous_pos, animal.yaw, animal.health) =
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
-            (animal.life, animal.bed) = (self.load_life(&a.life), a.bed);
+            (animal.life, animal.bed) = (self.load_life(&a.life, kind, animal.pos.xz()), a.bed);
             if !a.name.is_empty() && animal.life.id > 0 {
                 self.names.insert(animal.life.id, a.name.clone());
             }
@@ -787,7 +800,8 @@ impl Sim {
         for r in &state.roamers {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
             let mut animal = Animal::at(kind, DVec3::new(r.pos.x, 0.0, r.pos.y));
-            (animal.food, animal.health, animal.life) = (r.food, r.health, self.load_life(&r.life));
+            (animal.food, animal.health, animal.life) =
+                (r.food, r.health, self.load_life(&r.life, kind, animal.pos.xz()));
             animal.lair = r.lair.map(|at| self.saved_lair(at, state));
             if let Some(prey) = r.prey.as_ref().and_then(|name| known(Kind::named(name), name, unclear)) {
                 let mut prey = Animal::at(prey, animal.pos);
@@ -821,15 +835,17 @@ impl Sim {
             let mut nest = crate::nests::Nest::new(kind, n.mother, n.pos.into());
             nest.place = n.y.map(|y| IVec3::new(n.pos.x.floor() as i32, y, n.pos.y.floor() as i32));
             nest.built = n.built;
-            let egg = |e: &Egg| crate::nests::Egg { warmed: e.warmed, cold: e.cold, tame: e.tame };
-            nest.eggs = n.clutch.iter().map(egg).collect();
+            nest.eggs = n.clutch.iter().map(unegg).collect();
             ecology.last_id = ecology.last_id.max(n.mother);
             ecology.nests.push(nest);
         }
         (ecology.time, ecology.has_dragons) = (state.ecology_time, state.all_dragons);
         self.populations.restore(state.numbers.clone());
         if state.numbers.as_ref().is_some_and(|numbers| !numbers.halved) {
-            self.halve_animals();
+            self.halve_animals(|kind| kind != Kind::IceDragon);
+        }
+        if state.numbers.as_ref().is_some_and(|numbers| !numbers.halved_small) {
+            self.halve_animals(|kind| NOW_HALF.contains(&kind));
         }
         // Those that were built aren't on anything.
         for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
@@ -1163,7 +1179,18 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, shorn: 0.5, saddled: true, hearts: 2.5 };
+        let life = Life {
+            age: 30.0,
+            id: 5,
+            mother: 2,
+            tame: true,
+            owner: Some(1 << 100),
+            milk: 0.0,
+            shorn: 0.5,
+            saddled: true,
+            hearts: 2.5,
+            rested: Some(1.5),
+        };
         let state = State {
             version: VERSION,
             seed: 1,
@@ -1474,6 +1501,19 @@ mod tests {
         assert!(check_version(OLDEST).is_ok() && check_version(VERSION).is_ok());
         assert!(check_version(OLDEST - 1).unwrap_err().contains("older"));
         assert!(check_version(VERSION + 1).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn animals_of_older_saves_do_not_all_have_young_at_once() {
+        let mut sim = made::sim(1, 1);
+        let mut load = |rested, x| {
+            let saved = Life { age: 30.0, rested, ..Life::default() };
+            sim.load_life(&saved, Kind::Hare, Flat::new(x, 0.0)).rested
+        };
+        assert_eq!(load(Some(1.5), 0.0), 1.5);
+        let every = Kind::Hare.species().young.every;
+        let soon = (0..100).filter(|i| load(None, *i as f32) > every / 2.0).count();
+        assert!((30..70).contains(&soon), "{soon}");
     }
 
     #[test]

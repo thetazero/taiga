@@ -34,6 +34,9 @@ pub enum Item {
     Tool(Tool, Metal),
     /// Worn over clothes.
     Armor(Metal),
+    /// Of wood, to hold up against hits: see `shields`.
+    Shield,
+    RimmedShield(Metal),
     /// Found, unless it's steel, and to be melted into an ingot.
     Nugget(Metal),
     Ingot(Metal),
@@ -171,6 +174,8 @@ impl Item {
             Item::Knife => "stone knife",
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Armor(metal) => metal.armor_name(),
+            Item::Shield => "wooden shield",
+            Item::RimmedShield(metal) => metal.shield_name(),
             Item::Nugget(metal) => metal.nugget_name(),
             Item::Ingot(metal) => metal.ingot_name(),
             Item::Charcoal => "charcoal",
@@ -276,6 +281,7 @@ impl Item {
             Item::Spear,
             Item::ToothSpear,
             Item::Knife,
+            Item::Shield,
             Item::Bow,
             Item::Arrow,
             Item::FishingRod,
@@ -373,7 +379,7 @@ impl Item {
     pub fn is_single(self) -> bool {
         let is_worn = matches!(self, Item::Skis | Item::MinersHelmet | Item::Armor(_));
         let is_other = is_worn || matches!(self, Item::Bow | Item::FishingRod | Item::Shears);
-        self.tool().is_some() || is_other || self.clothes().is_some()
+        self.tool().is_some() || self.is_shield() || is_other || self.clothes().is_some()
     }
 
     /// Which part of a set of clothes it is, if it's one, from 0 for the head to 3 for the feet.
@@ -405,7 +411,7 @@ impl Item {
         }
     }
 
-    /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor or clothes.
+    /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor, a shield or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
             // In arrows.
@@ -416,6 +422,7 @@ impl Item {
             Item::Shears => Some(40),
             // In tenths of damage.
             Item::Armor(_) => Some(self.armor_lasts()),
+            Item::Shield | Item::RimmedShield(_) => Some(self.shield_lasts()),
             // In seconds of gliding over snow.
             Item::Skis => Some(2400),
             // In seconds in the cold: 5 days.
@@ -750,6 +757,19 @@ macro_rules! armor {
 
 const METAL_ARMOR: [Recipe; Metal::ALL.len()] = armor!(Copper Iron Steel Titanium Mystery);
 
+/// The shields with a rim of each metal.
+macro_rules! rimmed_shields {
+    ($($metal:ident)*) => {
+        [$(Recipe {
+            group: Group::Tools,
+            makes: (Item::RimmedShield(Metal::$metal), 1),
+            needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 1), (One(Item::Ingot(Metal::$metal)), 2)],
+        }),*]
+    };
+}
+
+const RIMMED_SHIELDS: [Recipe; Metal::ALL.len()] = rimmed_shields!(Copper Iron Steel Titanium Mystery);
+
 pub const RECIPES: &[Recipe] = &{
     let parts = [
         PLANKS_FROM_LOGS,
@@ -759,6 +779,7 @@ pub const RECIPES: &[Recipe] = &{
         SIMPLE,
         METAL_TOOLS.as_flattened(),
         &METAL_ARMOR,
+        &RIMMED_SHIELDS,
     ];
     const COUNT: usize = PLANKS_FROM_LOGS.len()
         + WOODEN.as_flattened().len()
@@ -766,7 +787,8 @@ pub const RECIPES: &[Recipe] = &{
         + OF_SHINGLES.as_flattened().len()
         + SIMPLE.len()
         + METAL_TOOLS.as_flattened().len()
-        + METAL_ARMOR.len();
+        + METAL_ARMOR.len()
+        + RIMMED_SHIELDS.len();
     let mut all = [SIMPLE[0]; COUNT];
     let (mut i, mut part) = (0, 0);
     while part < parts.len() {
@@ -780,7 +802,7 @@ pub const RECIPES: &[Recipe] = &{
     all
 };
 
-/// All but planks and shingles, what comes in each kind of them, and the tools and armor of metal.
+/// All but planks and shingles, what comes in each kind of them, and the tools, armor and shields of metal.
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Fiber, 1), needs: &[(One(Item::Reeds), 1)] },
@@ -831,6 +853,11 @@ const SIMPLE: &[Recipe] = &[
         group: Group::Tools,
         makes: (Item::Knife, 1),
         needs: &[(One(Item::Stick), 1), (One(Item::Fiber), 1), (One(Item::Rock), 1)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Shield, 1),
+        needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 1), (One(Item::Fiber), 4)],
     },
     Recipe { group: Group::Tools, makes: (Item::Bow, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rawhide), 1)] },
     Recipe {

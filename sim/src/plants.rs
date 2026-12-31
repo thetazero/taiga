@@ -79,6 +79,8 @@ pub(crate) const TREE: Needs = needs(taiga_chunks::growing::TREE_DAYS, HARDY, Li
 pub(crate) const TURNIP: Needs = crop(1.5);
 pub(crate) const BARLEY: Needs = crop(2.0);
 pub(crate) const CABBAGE: Needs = crop(2.5);
+/// How much faster crops grow where a bone was used on the soil.
+pub(crate) const FERTILIZED: f32 = 1.5;
 
 const fn crop(days: f32) -> Needs {
     needs(days, 0.0, Light::Sky(0.0, 0.75))
@@ -101,7 +103,12 @@ impl Needs {
         self.where_warmer(warmth(p.as_vec3().into()))
     }
 
-    /// The same, by how much warmer it usually is there than where the player starts.
+    /// The same, for a crop in soil that's fertilized, or isn't.
+    pub fn fertilized(&self, is_fertilized: bool) -> Needs {
+        Needs { days: self.days / if is_fertilized { FERTILIZED } else { 1.0 }, ..*self }
+    }
+
+    /// What it needs, by how much warmer it usually is there than where the player starts.
     fn where_warmer(&self, warmer: f32) -> Needs {
         let is_wild = self.stops == HARDY;
         Needs { stops: self.stops + if is_wild { HARDIER * warmer.min(0.0) } else { 0.0 }, ..*self }
@@ -206,7 +213,8 @@ impl World {
         self.is_under(p, |b| !b.lets_daylight_by())
     }
 
-    fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
+    /// Whether there's such a block anywhere over a cell.
+    pub(crate) fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
         let column = self.chunk(ChunkPos::of_block(p.x, p.z)).map(|chunk| chunk.under_sky(p.x, p.z));
         let from = (p.y + 1).clamp(0, HEIGHT) as usize;
         column.is_some_and(|column| column.iter().skip(from).any(|&b| is_it(b)))

@@ -132,9 +132,9 @@ impl Sim {
                     dragon.kill = None;
                     return;
                 }
-                self.world.soar(dragon, kill.at, FLIES);
+                self.soar(dragon, kill.at, FLIES);
             }
-            Grip::Held if !dragon.is_at(lair.middle()) => self.world.soar(dragon, lair.middle(), FLIES),
+            Grip::Held if !dragon.is_at(lair.middle()) => self.soar(dragon, lair.middle(), FLIES),
             Grip::Held => {
                 dragon.step(&self.world, Vec3::ZERO, false);
                 if dragon.on_ground {

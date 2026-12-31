@@ -363,4 +363,23 @@ mod tests {
         sim.world.set(AT + IVec3::Y, Block::Air);
         assert!(!fire.smokes_past(&sim.world, rack, 1) && !fire.smokes_past(&sim.world, rack + IVec3::X, 3));
     }
+
+    #[test]
+    fn smoke_goes_past_racks_on_its_way_to_a_gap_beside_the_fire() {
+        let mut sim = with_campfire(100.0);
+        // A roof two blocks over it.
+        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            sim.world.set(AT + IVec3::new(x, 2, z), Block::Planks);
+        }
+        let gap = AT + IVec3::new(1, 2, 0);
+        sim.world.set(gap, Block::Air);
+        let fires: Vec<_> = sim.all_fires().collect();
+        let passes = |sim: &Sim, p| sim.heat.smoke_passing(&sim.world, &fires, p) > 0.0;
+        let rack = gap - IVec3::Y;
+        sim.world.set(rack, Block::Rack);
+        assert!(passes(&sim, rack));
+        assert!(!passes(&sim, rack + IVec3::X) && !passes(&sim, AT + IVec3::X), "it doesn't go there");
+        sim.world.set(rack, Block::Planks);
+        assert!(!passes(&sim, rack), "it can't get there");
+    }
 }

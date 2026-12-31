@@ -85,8 +85,9 @@ impl<'a> Layers<'a> {
                 if is_unknown[i] {
                     steps[i] = 0;
                 } else if block.holds() {
-                    // Ice floats, and magic holds hearts up.
-                    let floats = block.is_heart() || block.is_any_ice() && y > 0 && column[y - 1].is_wet();
+                    // Ice floats on water and anything on lava, and magic holds hearts up.
+                    let on = |what: fn(Block) -> bool| y > 0 && what(column[y - 1]);
+                    let floats = block.is_heart() || on(Block::is_lava) || block.is_any_ice() && on(Block::is_wet);
                     if y == 0 || bears[i] || floats { steps[i] = 0 } else { hangs.push(i) }
                 }
             }
@@ -252,6 +253,16 @@ mod tests {
         let up = BASE + IVec3::Y * 4;
         world.set(up, Block::PaleHeart);
         world.set(up + IVec3::Y, Block::Stone);
+        assert_eq!(falls(&world), [0, 0]);
+    }
+
+    #[test]
+    fn whatever_is_on_lava_stays_up() {
+        let mut world = with_pole(Block::Stone);
+        let away = BASE + IVec3::X * 3;
+        world.set(away, Block::Obsidian);
+        assert_eq!(falls(&world), [1, 0]);
+        world.set(away - IVec3::Y, Block::Lava);
         assert_eq!(falls(&world), [0, 0]);
     }
 

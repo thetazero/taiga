@@ -483,8 +483,8 @@ fn fill_smithy(blocks: &mut Blocks, room: &Room) {
     }
     // An anvil: a block of obsidian to strike on.
     blocks.put(room.at(room.long / 2, 0), Block::Obsidian);
-    blocks.pile(room.at(room.long / 2, -room.wide), Block::IronIngots);
-    blocks.pile(room.at(room.long / 2, room.wide), Block::CopperIngots);
+    blocks.pile(room.at(room.long / 2, -room.wide), Block::IronIngots12);
+    blocks.pile(room.at(room.long / 2, room.wide), Block::CopperIngots12);
     blocks.put_near(room.at(1, room.wide), Block::OldChest);
     add_smiths(blocks, room, 2);
 }
@@ -540,7 +540,7 @@ fn fill_crucible(blocks: &mut Blocks, room: &Room) {
         }
     }
     blocks.put_near(room.at(room.long - 1, room.wide), Block::OldChest);
-    blocks.pile(room.at(room.long - 1, -room.wide), Block::IronIngots);
+    blocks.pile(room.at(room.long - 1, -room.wide), Block::IronIngots12);
     for (far, side) in [(1, -room.wide), (room.long - 1, 0)] {
         blocks.put(room.at(far, side), Block::AshHeap);
     }
@@ -551,7 +551,7 @@ fn fill_store(blocks: &mut Blocks, room: &Room) {
     for far in 1..room.long {
         for side in [-room.wide, room.wide] {
             let what =
-                [Block::CopperIngots, Block::IronIngots, Block::StoneCrate, Block::Air][blocks.pick(0, 3) as usize];
+                [Block::CopperIngots12, Block::IronIngots12, Block::StoneCrate, Block::Air][blocks.pick(0, 3) as usize];
             if what != Block::Air {
                 blocks.pile(room.at(far, side), what);
             }

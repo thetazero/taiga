@@ -660,7 +660,7 @@ fn ground_at(
         return match patch {
             p if p > 0.1 => Ground::new(Block::Clay, Block::Clay),
             p if p < -0.3 => Ground::new(Block::Gravel, Block::Gravel),
-            _ => Ground::new(Block::Mud, Block::Dirt),
+            _ => Ground::new(Block::Mud, Block::Mud),
         };
     }
     let (steep, at_cliff) = steepness();
@@ -1437,5 +1437,16 @@ mod tests {
         // The rock over the middle is the thinnest.
         let [middle, side] = [36, 33].map(|high| sunk_opening([17, high], 40.5, 20.0));
         assert!(middle.is_some() && side.is_some(), "{middle:?}, {side:?}");
+    }
+
+    #[test]
+    fn mud_banks_are_mud_all_the_way_down_to_the_rock() {
+        let bank = |x: i32| ground_at(1, x, 0, (WATER_LEVEL, WATER_LEVEL, 0.0), || (0.0, false));
+        let muddy: Vec<_> = (0..200).map(bank).filter(|g| g.top == Block::Mud).collect();
+        assert!(!muddy.is_empty());
+        for ground in muddy {
+            let blocks: Vec<_> = (0..6).map(|down| ground.at(down)).collect();
+            assert_eq!(blocks, [[Block::Mud; 4].as_slice(), &[Block::Stone; 2]].concat());
+        }
     }
 }

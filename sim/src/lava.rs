@@ -42,16 +42,21 @@ pub(crate) fn plumes(land: &Land, from: Point) -> Vec<Plume> {
 impl World {
     /// A block was put somewhere: if it's lava by something wet, or the other way around, the lava cools.
     pub(crate) fn quench(&mut self, p: IVec3, block: Block) {
-        let is = |world: &Self, p: IVec3, what: fn(Block) -> bool| world.at(p).is_some_and(what);
         if block.is_lava() {
-            if SIDES.iter().any(|&side| is(self, p + side, Block::quenches)) {
+            let cools = |p: IVec3| self.at(p).is_some_and(|b| b.quenches() || self.is_soaked_with(p, b));
+            if SIDES.iter().any(|&side| cools(p + side)) {
                 self.set(p, Block::Obsidian);
             }
         } else if block.quenches() {
-            for beside in SIDES.map(|side| p + side) {
-                if is(self, beside, Block::is_lava) {
-                    self.set(beside, Block::Obsidian);
-                }
+            self.cool_beside(p);
+        }
+    }
+
+    /// Have the lava beside a cell cool, as there's something wet in that, maybe around a block.
+    pub(crate) fn cool_beside(&mut self, p: IVec3) {
+        for beside in SIDES.map(|side| p + side) {
+            if self.at(beside).is_some_and(Block::is_lava) {
+                self.set(beside, Block::Obsidian);
             }
         }
     }
@@ -84,6 +89,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::food::Batch;
+    use crate::slides::{STICKS, Slopes};
     use crate::{Item, Player, Target, made};
 
     /// A pool of lava, five wide, in the ground, and the middle of its surface.
@@ -118,6 +124,18 @@ mod tests {
     }
 
     #[test]
+    fn water_around_a_block_cools_it_too() {
+        let (mut sim, middle) = pool();
+        let over = middle + IVec3::Y;
+        sim.world.set(over, Block::Slab);
+        assert_eq!(sim.world.at(middle), Some(Block::Lava));
+        sim.world.wet(over);
+        assert_eq!([over, middle].map(|p| sim.world.at(p)), [Some(Block::Slab), Some(Block::Obsidian)]);
+        sim.world.set(middle, Block::Lava);
+        assert_eq!(sim.world.at(middle), Some(Block::Obsidian));
+    }
+
+    #[test]
     fn no_smoke_rises_from_old_ocean() {
         let top = |y| Some(Afar { y, top: Block::Lava, level: WATER_LEVEL });
         assert!(is_there(None) && is_there(top(WATER_LEVEL + volcanoes::LAVA)));
@@ -142,12 +160,43 @@ mod tests {
         let (mut sim, middle) = pool();
         let target = Target { pos: middle, front: middle + IVec3::Y };
         sim.player.pos = Point::from((middle + IVec3::X * 3).as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
-        for block in [Block::Torch, Block::Stone] {
+        for block in [Block::Torch, Block::Ladder, Block::Stone] {
             sim.inventory.add(Item::Block(block), 1);
             sim.place(block, target);
             assert_eq!(sim.world.at(middle) == Some(block), block == Block::Stone, "{block:?}");
         }
         assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air));
+    }
+
+    #[test]
+    fn no_ladder_goes_down_into_it() {
+        let (mut sim, middle) = pool();
+        let (edge, wall) = (middle + IVec3::X * 2, middle + IVec3::X * 3);
+        sim.world.set(wall + IVec3::Y, Block::Stone);
+        sim.world.set(edge + IVec3::Y, Block::Ladder.put_to(IVec3::X));
+        sim.player.pos = Point::from(middle.as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
+        let target = Target { pos: edge + IVec3::Y, front: edge + IVec3::Y - IVec3::X };
+        let longer = |sim: &Sim| sim.placed_ladder(Block::Ladder, target, target.front).map(|(p, _)| p);
+        assert_eq!(longer(&sim), None);
+        sim.world.set(edge, Block::Air);
+        assert_eq!(longer(&sim), Some(edge));
+    }
+
+    #[test]
+    fn snow_that_slides_into_it_melts() {
+        let (mut sim, middle) = pool();
+        let world = &mut sim.world;
+        let corner = middle + IVec3::X * 3;
+        // It can't slide any other way.
+        for (side, high) in [(IVec3::ZERO, 3), (IVec3::X, 7), (IVec3::Z, 7), (IVec3::NEG_Z, 7)] {
+            (1..=high).for_each(|y| world.set(corner + side + IVec3::Y * y, Block::Basalt));
+        }
+        let top = corner + IVec3::Y * 3;
+        let mut slopes = Slopes::default();
+        slopes.fall(world, top, 40);
+        world.put_slid(slopes);
+        assert!(world.snow_on(top) <= STICKS, "it doesn't pile up");
+        assert_eq!(world.at(middle + IVec3::X * 2), Some(Block::Lava));
     }
 
     #[test]

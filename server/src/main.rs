@@ -17,6 +17,7 @@ use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, open
 const USAGE: &str = "\
 usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--advancements] [--ticks]
        taiga-server animals [KIND] [--port PORT]
+       taiga-server where PLAYER [--port PORT]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --seed, --cheats, --hardcore and --advancements are for that. Later, change the last three in the .json file next to it.
@@ -24,7 +25,8 @@ usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardco
        Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
        world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another.
        The second asks a server that runs on this machine how many animals there are, or where those of a kind are, like
-       moose. PORT is its ask_port, if that's another than usual)";
+       moose. The third asks where a player is, by name or ID, or was when they left, as x / y / z.
+       PORT is its ask_port, if that's another than usual)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -62,7 +64,7 @@ impl Options {
 
 /// What to ask a server that runs, and at which port, if that's what these are for.
 fn asked(args: &[String]) -> Option<Result<(u16, Question), String>> {
-    if args.first()? != "animals" {
+    if !Question::FIRST.contains(&args.first()?.as_str()) {
         return None;
     }
     let (mut port, mut words, mut args) = (ask::PORT, Vec::new(), args.iter());
@@ -194,8 +196,12 @@ fn run(options: Options) -> Result<(), String> {
     say!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
     // Players can do without this too.
     match ask::serve(settings.ask_port, host.asker()) {
-        Ok(()) => say!("On this machine, `taiga-server animals` tells what lives in it."),
-        Err(error) => say!("Couldn't open port {} for `taiga-server animals`: {error}", settings.ask_port),
+        Ok(()) => say!(
+            "On this machine, `taiga-server animals` tells what lives in it, and `taiga-server where PLAYER` where a player is."
+        ),
+        Err(error) => {
+            say!("Couldn't open port {} for `taiga-server animals` and `where`: {error}", settings.ask_port)
+        }
     }
     if let Some(left) = opens.and_then(|at| opening::left(at, SystemTime::now())) {
         say!("It opens in {}. Until then, whoever joins waits.", countdown(left));
@@ -246,12 +252,17 @@ mod tests {
     }
 
     #[test]
-    fn a_running_server_is_asked_about_animals() {
+    fn a_running_server_is_asked_about_animals_and_players() {
         let asked = |text: &str| asked(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
         assert_eq!(asked("animals"), Some(Ok((ask::PORT, Question::Animals))));
         let bats = Question::Where(taiga_sim::animals::Kind::Bat);
         assert_eq!(asked("animals --port 7 bat"), Some(Ok((7, bats))));
-        assert!(["animals unicorn", "animals --port", "animals --port x"].iter().all(|a| asked(a).unwrap().is_err()));
+        assert_eq!(asked("where Old Bear --port 7"), Some(Ok((7, Question::Player("Old Bear".into())))));
+        assert!(
+            ["where", "animals unicorn", "animals --port", "animals --port x"]
+                .iter()
+                .all(|a| asked(a).unwrap().is_err())
+        );
         assert!(["", "animals.taiga", "World --ticks"].iter().all(|text| asked(text).is_none()));
     }
 

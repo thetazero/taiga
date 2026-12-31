@@ -206,10 +206,15 @@ struct Perch<'a> {
     rival: Option<Point>,
 }
 
+/// Whether nothing flies through a block.
+pub(crate) fn stops_flight(block: Block) -> bool {
+    block.is_solid() && !block.is_leaves()
+}
+
 impl World {
     /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
-        self.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves())
+        self.at(p).is_none_or(stops_flight)
     }
 
     /// Whether something of this size, which is less than a block, flies straight from one point to another.
@@ -479,20 +484,22 @@ impl Animal {
         self.since_hit += TICK;
         self.airborne += TICK;
         self.velocity += (wanted - self.velocity) * eases(5.0);
+        let mut body = self.body();
+        let mut was = body.cells();
         for axis in [1, 0, 2] {
-            let mut body = self.body();
-            // It may sit in a block that isn't as wide as its cell, and gets out of that.
-            let (low, high) = body.cells();
-            let is_in = |p: IVec3| off(p, low).cmpge(IVec3::ZERO).all() && off(p, high).cmple(IVec3::ZERO).all();
+            let from = body.pos;
             body.pos.go(axis, self.velocity[axis] * TICK);
-            let (lo, hi) = body.cells();
-            let mut cells = cells_between(lo, hi);
-            if !cells.any(|p| world.stops_birds(p) && !is_in(p)) {
-                self.pos = body.pos;
-                continue;
+            let now = body.cells();
+            // It may sit in a block that isn't as wide as its cell, and gets out of that.
+            let was_in = |p: IVec3| off(p, was.0).cmpge(IVec3::ZERO).all() && off(p, was.1).cmple(IVec3::ZERO).all();
+            // In most ticks, it stays in the same cells.
+            if now == was || cells_between(now.0, now.1).all(|p| was_in(p) || !world.stops_birds(p)) {
+                was = now;
+            } else {
+                (body.pos, self.velocity[axis]) = (from, 0.0);
             }
-            self.velocity[axis] = 0.0;
         }
+        self.pos = body.pos;
         if self.velocity.with_y(0.0).length() > 0.5 {
             self.turn_to(self.velocity);
         }
@@ -914,6 +921,25 @@ mod tests {
         let left = sim.animals.all[0].until_flight;
         assert!((left - 8.0).abs() < 0.1, "it stays for {left} s more");
         assert!(decided < 60, "it decided {decided} times");
+    }
+
+    #[test]
+    fn one_that_flies_stops_at_a_wall_but_gets_out_of_a_block_that_its_in() {
+        let mut world = made::world(1, 1);
+        let start = world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 20;
+        let glides = |world: &World| {
+            let mut robin = Animal::at(Kind::Robin, start.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+            let from = robin.pos;
+            (0..crate::TICK_RATE as u32).for_each(|_| robin.glide(world, Vec3::X * 6.0));
+            (robin.pos - from).x
+        };
+        assert!(glides(&world) > 3.0);
+        world.set(start, Block::Stone);
+        assert!(glides(&world) > 3.0, "out of it");
+        world.set(start + IVec3::X * 2, Block::Stone);
+        let half = Kind::Robin.size().0 / 2.0;
+        let far = glides(&world);
+        assert!(far > 1.0 && far <= 1.5 - half, "up to the wall: {far}");
     }
 
     #[test]

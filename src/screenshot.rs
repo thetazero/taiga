@@ -197,7 +197,7 @@ pub struct Options {
     /// How many days ago those that are near in their lairs laid an egg.
     dragons_laid: Option<f32>,
     /// What those attack with, how many seconds ago that started, and which way.
-    dragons_attack: Option<Attack>,
+    animals_attack: Option<Attack>,
     /// Whether the last of `animals` is a dragon that comes to drive the one before it out of its nest, where that is.
     dragons_raid: bool,
     /// How they have a deer that they killed.
@@ -217,6 +217,8 @@ pub struct Options {
     animals_hearts: Option<f32>,
     /// Whether grown moose are tame, and have a saddle on.
     animals_saddled: bool,
+    /// Which of the friends owns those, from 1. Then they're tame.
+    animals_owned: Option<u128>,
     /// What those are called, in order. Then they're tame.
     animals_named: Vec<String>,
     /// The log that those have in their mouths.
@@ -423,13 +425,14 @@ impl Options {
                 }
                 "--skeletons-helmet" => options.skeletons_helmet = value == "true",
                 "--spiders-on" => options.spiders_on = value.parse().ok()?,
-                // Like `cold,1.5,0,-0.3,-1`. Skeletons do it too, like `pick,0.4,0,0,1`.
-                "--dragons-attack" => {
+                // Like `cold,1.5,0,-0.3,-1` for a dragon, `kick,0.15,0,0,1` for a moose, or
+                // `pick,0.4,0,0,1` for a skeleton.
+                "--animals-attack" => {
                     let (strike, rest) = value.split_once(',')?;
                     let numbers: Vec<f32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                     let [time, x, y, z] = numbers[..] else { return None };
                     let way = glam::Vec3::new(x, y, z).try_normalize()?;
-                    options.dragons_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
+                    options.animals_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
                 }
                 "--animals-ridden" => {
                     options.animals_ridden = Some(by_player(value)?);
@@ -437,6 +440,7 @@ impl Options {
                 "--animals-saddled" => options.animals_saddled = value == "true",
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-shorn" => options.animals_shorn = Some(value.parse().ok()?),
+                "--animals-owned" => options.animals_owned = Some(value.parse().ok()?),
                 "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
                 "--animals-hearts" => options.animals_hearts = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
@@ -1137,11 +1141,15 @@ pub fn take(options: &mut Options) {
             animal.velocity = (taiga_sim::heading::ahead(animal.yaw) * 3.0).with_y(rises);
         }
         animal.life.hearts = options.animals_hearts.unwrap_or(0.0);
+        animal.attack = options.animals_attack;
         if let Some(milk) = options.animals_milk {
             (animal.life.tame, animal.life.milk) = (true, if *young { 0.0 } else { milk });
         }
         if let Some(shorn) = options.animals_shorn {
             (animal.life.tame, animal.life.shorn) = (true, if *young { 0.0 } else { shorn });
+        }
+        if let Some(owner) = options.animals_owned {
+            (animal.life.tame, animal.life.owner) = (true, Some(PlayerId(owner)));
         }
         let is_ridden = kind == Kind::Moose && !*young && health > 0.0;
         if is_ridden && (options.animals_saddled || options.animals_ridden.is_some()) {
@@ -1159,12 +1167,10 @@ pub fn take(options: &mut Options) {
         if kind.rises() {
             let before = sim.animals.all.iter().filter(|a| a.kind == kind).count();
             animal.stands = TALL * options.skeletons_up.get(before).copied().unwrap_or(1.0);
-            animal.attack = options.dragons_attack;
             animal.helmet = options.skeletons_helmet;
         }
         if kind == Kind::IceDragon {
             animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));
-            animal.attack = options.dragons_attack;
             animal.too_warm = sim.weather().outdoors(animal.pos.raw()) > 0.0;
             if let Some(grip) = options.dragons_kill {
                 let mut deer = Animal::at(Kind::Deer, animal.pos);

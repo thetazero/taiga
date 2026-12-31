@@ -710,6 +710,7 @@ impl World {
         if fill.is_some() {
             // Snow around it is gone.
             self.bury(p, 0);
+            self.cool_beside(p);
         }
         // The block is the same, so nothing else tells what rests there.
         *self.stirred.entry(ChunkPos::of_block(p.x, p.z)).or_default() += 1;
