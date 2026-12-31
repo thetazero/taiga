@@ -2950,10 +2950,9 @@ impl Sim {
 
     /// The same, where some may be players.
     fn creature_in_reach(&self, hunter: &mut Animal, prey: &[Creature]) -> Option<Creature> {
-        let from = hunter.middle();
-        let within = hunter.notices_most();
+        let hunted = hunter.hunts.take();
         // Tame ones leave each other alone.
-        let hunts = |p: &&Creature| !(hunter.life.tame && p.tame) && p.seen_at.distance(from) < within;
+        let hunts = |p: &&Creature| !(hunter.life.tame && p.tame) && hunter.tracks(p, hunted);
         let mut near: Vec<_> = prey.iter().filter(hunts).collect();
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
@@ -2961,7 +2960,6 @@ impl Sim {
             let fires: Vec<_> = self.burning().collect();
             near.retain(|p| fires.iter().all(|f| f.distance(p.seen_at) >= FEARS_FIRE));
         }
-        let hunted = hunter.hunts.take();
         if near.is_empty() {
             return None;
         }
@@ -2969,7 +2967,7 @@ impl Sim {
         // Players are seen by their eyes, which are too high up to be where they stand.
         let stands = |p: &Creature| if p.as_player().is_some() { p.mount.map_or(p.pos, |m| m.pos) } else { p.seen_at };
         let noticed: Vec<_> = match hunter.looks_again(Aim::Prey, self.ticks) {
-            true => near.iter().filter(|p| hunter.tracks(p, hunted)).map(|p| cell(stands(p))).collect(),
+            true => near.iter().map(|p| cell(stands(p))).collect(),
             false => Vec::new(),
         };
         let goals = || noticed.into_iter().collect();
@@ -2980,7 +2978,7 @@ impl Sim {
         }
         // It has moved on a bit since.
         let end = paths::center(hunter.route.as_ref()?.goal()?);
-        let nearest = near.into_iter().min_by(|a, b| a.seen_at.distance(end).total_cmp(&b.seen_at.distance(end)))?;
+        let nearest = near.into_iter().min_by(|a, b| stands(a).distance(end).total_cmp(&stands(b).distance(end)))?;
         hunter.hunts = Some(nearest.who);
         Some(*nearest)
     }
@@ -4054,6 +4052,30 @@ mod tests {
             let mut hunter = Animal { food: 0.3, on_ground: true, ..Animal::at(kind, middle) };
             assert!(sim.quarry_of(&mut hunter, &[], &[inside, outside]).is_some());
             assert!(hunter.hunts == Some(who), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn hungry_wolves_and_bears_pick_only_whom_they_notice_and_whoever_is_where_they_go() {
+        for kind in [Kind::Wolf, Kind::Bear] {
+            let (mut sim, top) = at_noon();
+            let middle = paths::center(top);
+            sim.player.pos = middle + Vec3::X * 9.0;
+            let player = Creature::player(sim.those_up().next().expect("there's a player"));
+            let deer = |x: f32| Creature::animal(0, &Animal { tag: 1, ..Animal::at(Kind::Deer, middle + Vec3::X * x) });
+            let new = || Animal { food: 0.3, on_ground: true, ..Animal::at(kind, middle) };
+
+            let mut hunter = new();
+            let crouched = Creature { noise: player.noise / 2.0, ..player };
+            assert!(sim.quarry_of(&mut hunter, &[deer(8.0)], &[crouched]).is_some());
+            // It's still on its way to where the deer was.
+            assert!(sim.quarry_of(&mut hunter, &[deer(14.0)], &[crouched]).is_some());
+            assert!(hunter.hunts == Some(deer(0.0).who), "{kind:?} doesn't know of the player");
+
+            let mut hunter = new();
+            sim.animals.looks.set(0);
+            assert!(sim.quarry_of(&mut hunter, &[deer(10.0)], &[player]).is_some());
+            assert!(hunter.hunts == Some(player.who), "{kind:?}: the player is nearer than the deer beside them");
         }
     }
 
