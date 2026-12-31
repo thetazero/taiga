@@ -8,7 +8,7 @@ use crate::hands::{Step, march};
 use crate::hash::HashMap;
 use crate::places::{Places, same};
 use crate::snow::DEEPEST;
-use crate::sun::feels_like;
+use crate::sun::{feels_like, stays_in};
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
 use taiga_chunks::lookup::Lookup;
@@ -221,6 +221,10 @@ impl Heat {
                 if section_of(p) != section || [p, over].iter().any(|&p| world.snow_at(p).is_some()) {
                     continue;
                 }
+                // The top of the ground dries, as in `ground.rs`. Roofs are dry.
+                let is_ground = world.column(p.x, p.z).is_some_and(|c| c.top == p.y);
+                let warm = self.blocks.at(p).filter(|_| is_ground);
+                let heat = heat * warm.map_or(1.0, stays_in);
                 let into = goes_into(world, p, false);
                 *blocks.entry(p).or_default() += heat * into;
                 *airs.entry(over).or_default() += heat * (1.0 - into);
@@ -372,6 +376,25 @@ mod tests {
         let [under_planks, planks] = sunlit(Block::Planks, &sunny);
         assert!(under_planks == 0.0 && (planks / into(Block::Planks) - 1.0).abs() < 0.1, "{under_planks} {planks}");
         assert_eq!((sunlit(Block::Glass, &night), sunlit(Block::Glass, &cloudy)), ([0.0; 2], [0.0; 2]));
+    }
+
+    #[test]
+    fn ground_near_fires_takes_in_less_of_the_sun_the_warmer_it_is_like_all_ground() {
+        let mut world = made::world(1, 1);
+        let p = world.prepare(8, 8).floor().as_ivec3();
+        let weather = Weather::new(1, 1.5 * crate::DAY).forced(crate::climate::Forced::named("clear"));
+        let mut takes = |warm: f32| {
+            let columns = &mut world.grounds.get_mut(&ChunkPos::new(0, 0)).expect("it's loaded").columns;
+            columns.iter_mut().for_each(|c| c.layers = [warm; _]);
+            let mut heat = Heat::default();
+            heat.blocks.cover(&world, &[], &[p], &[], &[], &weather);
+            let [blocks, _] = heat.shine_sun(&world, &weather);
+            let is_top = |p: &IVec3| world.column(p.x, p.z).is_some_and(|c| c.top == p.y);
+            let here = blocks.iter().filter(|(p, _)| ChunkPos::of_block(p.x, p.z) == ChunkPos::new(0, 0) && is_top(p));
+            here.map(|(_, heat)| heat).sum::<f32>()
+        };
+        let (cold, warm) = (takes(0.0), takes(30.0));
+        assert!(cold > 0.0 && (warm / cold / stays_in(30.0) - 1.0).abs() < 0.05, "{cold} {warm}");
     }
 
     #[test]
