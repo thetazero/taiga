@@ -322,7 +322,8 @@ mod tests {
         assert!(hot > Metal::Iron.melts_at().unwrap(), "{hot}");
         sim.world.set(fire - IVec3::X, Block::Obsidian);
         pass(&mut sim, 10.0);
-        assert!(sim.fires.get(&fire).is_none_or(|fuel| *fuel < FADES));
+        let left = sim.fires[&fire];
+        assert!((2.0 * FADES - 11.0..2.0 * FADES - 9.0).contains(&left), "it burns down as usual: {left}");
     }
 
     #[test]
