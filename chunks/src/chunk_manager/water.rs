@@ -322,11 +322,12 @@ mod tests {
         chunks.set_fill(IVec3::new(3, 70, 5), Some(8));
         chunks.buried.or_default(pos);
         chunks.waters.or_default(pos);
+        chunks.grounds.insert(pos, Vec::new());
         chunks.stir(pos);
         chunks.evict(&pos);
         chunks.events_for_world();
-        let known =
-            [chunks.fills.contains_key(&pos), chunks.buried.contains_key(&pos), chunks.waters.contains_key(&pos)];
-        assert_eq!((known, chunks.stirred(&pos)), ([false; 3], 0));
+        let wet = [chunks.fills.contains_key(&pos), chunks.waters.contains_key(&pos)];
+        let others = [chunks.buried.contains_key(&pos), chunks.grounds.contains_key(&pos)];
+        assert_eq!((wet, others, chunks.stirred(&pos)), ([false; 2], [false; 2], 0));
     }
 }

@@ -10,7 +10,7 @@ use crate::currents::{Borders, Within};
 use crate::footing::Footing;
 use crate::forage::Forage;
 use crate::hash::{HashMap, HashSet};
-use crate::heat::{Far, Ground};
+use crate::heat::Far;
 use crate::ice::Melting;
 use crate::land::{Land, LandNews, Made};
 use crate::pace::Pace;
@@ -55,7 +55,7 @@ pub struct World {
     /// The ground in front of openings in and around loaded chunks, as of when it last snowed. See `World::openings`.
     pub(crate) windswept: HashMap<ChunkPos, PlaceSet<IVec3>>,
     /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
-    pub(crate) grounds: HashMap<ChunkPos, Ground>,
+    pub(crate) ground_until: HashMap<ChunkPos, f64>,
     pub(crate) far_grounds: Places<IVec2, Far>,
     /// How warm the soil in loaded chunks was.
     pub(crate) soils: HashMap<ChunkPos, Soils>,
@@ -142,7 +142,7 @@ const _: fn(World) = |world| {
         windswept: _,
         unsettled: _,
         before_snow: _,
-        grounds: _,
+        ground_until: _,
         far_grounds: _,
         soils: _,
         melting: _,
@@ -202,7 +202,7 @@ impl World {
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
-            grounds: HashMap::default(),
+            ground_until: HashMap::default(),
             far_grounds: Places::default(),
             soils: HashMap::default(),
             melting: Places::default(),
@@ -545,7 +545,7 @@ impl World {
             &mut self.animal_beds,
             &mut self.windswept,
             &mut self.unslid,
-            &mut self.grounds,
+            &mut self.ground_until,
             &mut self.soils,
             &mut self.grown,
             &mut self.borders,

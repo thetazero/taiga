@@ -384,7 +384,7 @@ impl Blocks {
             let chunk = world.chunk(ChunkPos::of_block(bottom.x, bottom.z));
             let blocks = chunk.map(|c| c.column(bottom.x, bottom.z));
             let section = self.sections.get(&section_of(bottom));
-            let mut ground = world.ground_in(bottom.x, bottom.z);
+            let mut ground = world.chunks.ground_in(bottom.x, bottom.z);
             let first = index(bottom);
             for y in ys {
                 let p = bottom + IVec3::Y * y;

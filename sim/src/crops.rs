@@ -386,7 +386,7 @@ mod tests {
         let p = sim.world.prepare(0, 0).floor().as_ivec3() - IVec3::Y;
         sim.world.set(p, Block::Soil);
         sim.time = 14.5 * DAY;
-        sim.world.grounds.clear();
+        sim.world.chunks.grounds.clear();
         let warm = sim.temperature(p);
         assert_eq!(when(Block::Soil, warm), Block::FrozenSoil, "it counts as warm as the air: {warm}");
         sim.freeze_soil();
