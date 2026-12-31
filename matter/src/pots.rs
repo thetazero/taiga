@@ -1,5 +1,6 @@
 //! Water in a pot, which a campfire under it heats. Whatever is in boiling water cooks: see `Item::boiled`.
 
+use crate::passing::{AIR_RESISTANCE, WATER_MASS, passes};
 use crate::{Item, Noodles};
 
 /// How hot water has to be to boil, in degrees. It gets no hotter.
@@ -10,19 +11,17 @@ const COLD: f32 = 0.0;
 pub const WATER_WEIGHS: f32 = 0.2;
 /// How many things fit in it.
 pub const POT_HOLDS: u32 = 10;
-/// What part of how much hotter a fire is than the water passes to it, per second, and the same of what it loses to the air. A
-/// campfire boils it in a bit over half a minute, and coals only keep it warm.
-const FROM_FIRE: f32 = 1.0 / 160.0;
-const TO_AIR: f32 = 1.0 / 80.0;
+/// Heat it takes to warm the water by a degree. A block of water weighs 1.
+const MASS: f32 = WATER_WEIGHS * WATER_MASS;
 /// Water that's this close to as warm as the air, in degrees, is as warm as that.
 const ALIKE: f32 = 1.0;
 
-/// How warm water is after a while, with a fire under it that's this hot, if there's one.
+/// How warm water is after a while, with a fire under it that's this hot, if there's one. The fire heats it from below, and it
+/// loses heat to the air over it. A campfire boils it in about half a minute, coals in longer.
 pub fn after(water: f32, fire: Option<f32>, air: f32, seconds: f32) -> f32 {
-    let (from_fire, fire) = fire.map_or((0.0, 0.0), |fire| (FROM_FIRE, fire));
-    let rate = from_fire + TO_AIR;
-    let settles = (from_fire * fire + TO_AIR * air) / rate;
-    (settles + (water - settles) * (-rate * seconds).exp()).min(BOILS)
+    let face = passes(AIR_RESISTANCE, 0.0);
+    let (faces, settles) = fire.map_or((1.0, air), |fire| (2.0, (fire + air) / 2.0));
+    (settles + (water - settles) * (-faces * face / MASS * seconds).exp()).min(BOILS)
 }
 
 /// How warm water is once something of this weight is put in it.
@@ -72,12 +71,13 @@ mod tests {
             let seconds = boils_after(Block::LitCampfire, air).expect("it boils");
             assert!((20..60).contains(&seconds), "{seconds} s at {air}");
         }
-        assert_eq!(boils_after(Block::DyingCoals, 0.0), None);
+        let [fire, coals] = [Block::LitCampfire, Block::Coals].map(|burns| boils_after(burns, 0.0).unwrap_or(u32::MAX));
+        assert!(coals > fire * 3 / 2, "{coals} s over coals");
     }
 
     #[test]
     fn it_cools_down_without_a_fire_and_with_something_cold_in_it() {
-        assert!(after(BOILS, None, 10.0, 60.0) < 60.0);
+        assert!(after(BOILS, None, 10.0, 60.0) < 80.0);
         assert!((after(BOILS, None, 10.0, 3000.0) - 10.0).abs() < 0.1);
         assert!(with(BOILS, 0.05) < BOILS && with(BOILS, 0.5) < with(BOILS, 0.05));
     }
