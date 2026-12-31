@@ -1809,6 +1809,23 @@ mod tests {
     }
 
     #[test]
+    fn a_pot_in_hand_is_filled_at_water_and_not_put_down_by_the_same_click() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = sim.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
+        (1..=2).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Air));
+        sim.world.set(p, Block::Water);
+        sim.world.set(p - IVec3::Y, Block::Stone);
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+        let [pot, full] = [Block::Pot, Block::PotOfWater].map(Item::Block);
+        sim.inventory = Inventory::default();
+        sim.inventory.add(pot, 1);
+        for pressed in [true, false] {
+            sim.use_held(sim.target(), pressed);
+            assert_eq!([pot, full].map(|item| sim.inventory.count(item)), [0, 1]);
+        }
+    }
+
+    #[test]
     fn snow_fills_a_pot_that_was_put_down_and_digging_that_pours_it_out() {
         let mut sim = looking_at(Block::Pot);
         let [snow, pot] = [Block::Snow1, Block::Pot].map(Item::Block);
