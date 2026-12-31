@@ -1,13 +1,11 @@
 //! The way through the air.
 
+use crate::reach::STRAIGHT;
 use crate::{Gait, Ground, Reach};
 use glam::{IVec3, Vec3};
 use taiga_matter::places::PlaceSet;
 use taiga_matter::rays::march;
 use taiga_matter::{Block, Point};
-
-/// How many cells one flies straight, at most.
-const STRAIGHT: usize = 8;
 
 /// Whether nothing flies through a block.
 pub fn stops_flight(block: Block) -> bool {

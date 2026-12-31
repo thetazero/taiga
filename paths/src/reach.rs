@@ -24,8 +24,8 @@ const NEARBY: usize = 3;
 const PLANS: usize = 6;
 /// How eager those are who dig: walking all around it first wouldn't help, as they know that they can't walk there.
 const DIGS_ON: u32 = 10;
-/// How many cells they go straight, at most.
-const STRAIGHT: usize = 8;
+/// How many cells one goes or flies straight, at most.
+pub(crate) const STRAIGHT: usize = 8;
 
 pub(crate) struct Node {
     cost: u32,

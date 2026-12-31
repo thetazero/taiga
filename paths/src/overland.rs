@@ -14,7 +14,7 @@ use taiga_matter::places::PlaceSet;
 use taiga_matter::torus::near;
 use taiga_matter::{ChunkPos, FLAT_SIDES, Flat, Point};
 
-/// The same for a herd that's held up, which goes farther: areas, and cells on the way through those.
+/// How many areas a herd that's held up looks at for a way over land, at most, and how many cells on the way through those.
 const MOST_AREAS_FAR: usize = 10_000;
 const MOST_FAR: usize = 10_000;
 /// Every how many cells of a long way are places to go by.

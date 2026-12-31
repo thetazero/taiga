@@ -31,11 +31,12 @@ pub(crate) const LOOKS_FOR_OTHERS: u32 = 5 * LOOKS;
 const LOOKS_FOR_ROOM: u32 = 10 * LOOKS;
 /// And until a rat looks again whether it's shut in.
 pub(crate) const LOOKS_FOR_WAY_OUT: u32 = 10 * LOOKS;
-/// And how far up or down, as it may be in a cellar: as far off as it smells food there.
+/// How far up or down a rat that's shut in looks for the other side of that, in blocks, as it may be in a cellar: as far off
+/// as it smells food there.
 pub(crate) const BEYOND_UP: i32 = SMELLS_FOOD as i32;
 /// How much worse than land most find water, in tenths of blocks.
 pub(crate) const WET: u32 = 30;
-/// About how much speed that costs a jump out of it.
+/// About how much speed water costs a jump out of it.
 const SLOWED: f32 = 2.4;
 /// How far someone may get from where a way to them ends for a digger to finish the block it's at.
 const KEEPS_DIGGING: f32 = 5.0;
@@ -397,7 +398,8 @@ impl Sim {
         }
         animal.looked[aim as usize] = self.ticks + apart + gives_up_for(aim);
         let goals = goals();
-        let fires = self.burning().filter(|_| animal.fears_fires()).map(|fire| (fire, FEARS_FIRE));
+        // Only looked for if they matter to it, as there may be many.
+        let fires = animal.fears_fires().then(|| self.burning()).into_iter().flatten().map(|fire| (fire, FEARS_FIRE));
         // Those that would work their way to something also get at it without.
         let reaches_in = through != Through::Nothing;
         let gait = Gait {
