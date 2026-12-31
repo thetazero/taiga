@@ -92,9 +92,6 @@ const HURT_ANGRY: f32 = 20.0;
 const HURT_RUNS: f32 = 6.0;
 /// How near wolves keep away from who's dangerous, in blocks.
 const SHUNS: f32 = 30.0;
-/// For how many ticks a hunter leaves players alone that it can't get to. Otherwise it would be back at their walls at once,
-/// and not eat anything else.
-const LEAVES_ALONE: u32 = 10 * crate::TICK_RATE as u32;
 /// How near to where its foe was last noticed an animal gives up, in blocks.
 const LOOKED: f32 = 2.0;
 /// Within how far of its prey the pack eats what it kills, in blocks.
@@ -2945,11 +2942,16 @@ impl Sim {
         animal.walk(&self.world, 2.5)
     }
 
-    /// The prey that a predator is after, of what it notices and gets to, or at least closer to, and that's nearer than
-    /// `within`.
-    pub(crate) fn prey_in_reach(&self, hunter: &mut Animal, prey: &[Creature], within: f32) -> Option<(usize, Point)> {
+    /// The prey that a predator is after, of what it notices and gets to, or at least closer to.
+    pub(crate) fn prey_in_reach(&self, hunter: &mut Animal, prey: &[Creature]) -> Option<(usize, Point)> {
+        let c = self.creature_in_reach(hunter, prey)?;
+        Some((c.index?, c.seen_at))
+    }
+
+    /// The same, where some may be players.
+    fn creature_in_reach(&self, hunter: &mut Animal, prey: &[Creature]) -> Option<Creature> {
         let from = hunter.middle();
-        let within = within.min(hunter.notices_most());
+        let within = hunter.notices_most();
         // Tame ones leave each other alone.
         let hunts = |p: &&Creature| !(hunter.life.tame && p.tame) && p.seen_at.distance(from) < within;
         let mut near: Vec<_> = prey.iter().filter(hunts).collect();
@@ -2964,8 +2966,10 @@ impl Sim {
             return None;
         }
         let cell = |at: Point| if swims { at.floor().as_ivec3() } else { self.world.cell_under(at) };
+        // Players are seen by their eyes, which are too high up to be where they stand.
+        let stands = |p: &Creature| if p.as_player().is_some() { p.mount.map_or(p.pos, |m| m.pos) } else { p.seen_at };
         let noticed: Vec<_> = match hunter.looks_again(Aim::Prey, self.ticks) {
-            true => near.iter().filter(|p| hunter.tracks(p, hunted)).map(|p| cell(p.seen_at)).collect(),
+            true => near.iter().filter(|p| hunter.tracks(p, hunted)).map(|p| cell(stands(p))).collect(),
             false => Vec::new(),
         };
         let goals = || noticed.into_iter().collect();
@@ -2978,40 +2982,18 @@ impl Sim {
         let end = paths::center(hunter.route.as_ref()?.goal()?);
         let nearest = near.into_iter().min_by(|a, b| a.seen_at.distance(end).total_cmp(&b.seen_at.distance(end)))?;
         hunter.hunts = Some(nearest.who);
-        Some((nearest.index?, nearest.seen_at))
+        Some(*nearest)
     }
 
-    /// Whom a predator is after, of some prey and `others`, of whom it's after players: the closest that it notices and gets
-    /// to, or at least closer to.
-    fn quarry_of(&self, hunter: &mut Animal, prey: &[Creature], others: &[Creature]) -> Option<Quarry> {
-        let left_alone = self.ticks < hunter.looked[Aim::Player as usize];
-        let players = others.iter().filter(|c| !left_alone && c.as_player().is_some());
-        let noticed: Vec<_> = players.filter(|c| hunter.tracks(c, hunter.hunts)).collect();
-        let nearest_to = |at: Point| {
-            let far = |c: &Creature| c.seen_at.distance(at);
-            noticed.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)))
-        };
-        let from = hunter.middle();
-        let nearest = nearest_to(from);
-        let within = nearest.map_or(f32::INFINITY, |c| c.seen_at.distance(from));
-        if let Some((i, at)) = self.prey_in_reach(hunter, prey, within) {
-            return Some(Quarry::prey(i, at));
-        }
-        nearest?;
-        // At the end of a way that only got it closer, it looks again before it gives up: they may have come out by now.
-        if hunter.route.as_ref().is_some_and(|r| r.aim == Aim::Player && !r.arrives && r.next().is_none()) {
-            hunter.route = None;
-        }
-        let cells = noticed.iter().map(|c| self.world.cell_under(Quarry::noticed(hunter, c, Aim::Player).at));
-        let cells: PlaceSet<_> = cells.collect();
-        if self.finds_way(hunter, Aim::Player, (Through::Soft, true), || cells) == Some(false) {
-            hunter.looked[Aim::Player as usize] = self.ticks + LEAVES_ALONE;
-            return None;
-        }
-        let route = hunter.route.as_ref().filter(|r| r.aim == Aim::Player);
-        let c = nearest_to(route.and_then(|r| r.goal()).map_or(from, paths::center))?;
-        hunter.hunts = Some(c.who);
-        Some(Quarry::noticed(hunter, c, Aim::Player))
+    /// Whom a predator is after, of some prey and `players`, who are prey like any other.
+    fn quarry_of(&self, hunter: &mut Animal, prey: &[Creature], players: &[Creature]) -> Option<Quarry> {
+        let players = players.iter().filter(|c| c.as_player().is_some());
+        let all: Vec<_> = prey.iter().chain(players).copied().collect();
+        let c = self.creature_in_reach(hunter, &all)?;
+        Some(match c.index {
+            Some(i) => Quarry::prey(i, c.seen_at),
+            None => Quarry::noticed(hunter, &c, Aim::Prey),
+        })
     }
 
     /// Returns which animal it bit, if it did.
@@ -3150,8 +3132,8 @@ impl Sim {
         pack: &[(u32, Point)],
     ) -> Option<usize> {
         let Quarry { who, aim, at, seen_at } = quarry;
-        // It doesn't bite back.
         let is_prey = aim == Aim::Prey;
+        let bites_back = !is_prey || matches!(who, Some(Victim::Player(_)));
         if who.is_some() {
             self.speak(hunter, at.distance(hunter.pos));
         }
@@ -3172,7 +3154,7 @@ impl Sim {
         let to = (at - hunter.pos).with_y(0.0);
         let direction = to.normalize_or_zero();
         let is_level = hunter.rise_to_someone(&self.world, at).abs() < 1.0;
-        let mut wanted = if hunter.fear > 0.0 && !is_prey {
+        let mut wanted = if hunter.fear > 0.0 && bites_back {
             let around = Vec3::new(-direction.z, 0.0, direction.x);
             let around = if hunter.heading.sin() > 0.0 { around } else { -around };
             (around - direction * 0.8) * speed * 0.6
@@ -4045,39 +4027,15 @@ mod tests {
             let deer = Animal::at(Kind::Deer, middle + Vec3::NEG_X * 7.0);
             let at = deer.pos;
             sim.animals.all = vec![Animal { food: 0.3, ..Animal::at(kind, middle) }, deer];
-            let mut came = false;
             let caught = (0..30 * crate::TICK_RATE as u32).any(|_| {
                 sim.ticks += 1;
                 sim.tick_animals();
-                came |= sim.animals.all[0].pos.distance(sim.player.pos) < 4.0;
                 let Some(deer) = sim.animals.all.get_mut(1) else { return true };
                 // It doesn't run off.
                 deer.pos = at;
                 deer.is_dead()
             });
-            assert!(came && caught, "{kind:?} {came} {caught}");
-        }
-    }
-
-    #[test]
-    fn hungry_wolves_and_bears_go_for_who_comes_out_of_a_hut_as_they_get_there() {
-        for kind in [Kind::Wolf, Kind::Bear] {
-            let (mut sim, top) = at_noon();
-            let middle = paths::center(top);
-            let inside = middle + Vec3::X * 5.0;
-            sim.player.pos = inside;
-            wall_in(&mut sim, inside.floor().as_ivec3());
-            sim.animals.all = vec![Animal { food: 0.3, ..Animal::at(kind, middle) }];
-            let mut tick = |sim: &mut Sim| {
-                sim.ticks += 1;
-                sim.tick_animals();
-                assert!(sim.ticks >= sim.animals.all[0].looked[Aim::Player as usize], "{kind:?} gave up");
-            };
-            while !sim.animals.all[0].is_under_way(Aim::Player) {
-                tick(&mut sim);
-            }
-            sim.player.pos = inside + Vec3::Z * 4.0;
-            (0..crate::TICK_RATE as u32).for_each(|_| tick(&mut sim));
+            assert!(caught, "{kind:?}");
         }
     }
 
@@ -4096,14 +4054,6 @@ mod tests {
             let mut hunter = Animal { food: 0.3, on_ground: true, ..Animal::at(kind, middle) };
             assert!(sim.quarry_of(&mut hunter, &[], &[inside, outside]).is_some());
             assert!(hunter.hunts == Some(who), "{kind:?}");
-            let mut hunter = Animal { food: 0.3, on_ground: true, ..Animal::at(kind, middle) };
-            sim.animals.looks.set(0);
-            assert!(sim.quarry_of(&mut hunter, &[], &[inside]).is_none());
-            sim.ticks += LEAVES_ALONE - 1;
-            assert!(sim.quarry_of(&mut hunter, &[], &[outside]).is_none(), "it leaves them alone for a while");
-            sim.ticks += 1;
-            sim.animals.looks.set(0);
-            assert!(sim.quarry_of(&mut hunter, &[], &[outside]).is_some());
         }
     }
 
