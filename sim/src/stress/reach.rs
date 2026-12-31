@@ -229,6 +229,11 @@ mod tests {
             world.set(BASE + IVec3::Y * 2, block);
             assert_eq!(falls(&world), [falling, 0], "{block:?}");
         }
+        world.set(BASE + IVec3::Y * 2, Block::PotOfWater);
+        world.disturbed.clear();
+        world.set(BASE + IVec3::Y, Block::Air);
+        assert!(world.disturbed.contains(&ChunkPos::of_block(BASE.x, BASE.z)), "it's looked at without the fire");
+        assert_eq!(falls(&world), [1, 0]);
     }
 
     #[test]

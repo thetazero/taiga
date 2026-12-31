@@ -45,8 +45,9 @@ impl World {
 
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
-        let is_stump = |b: Block| b == Block::Stump;
-        if before.and_then(Block::reach) != after.reach() || before.is_some_and(is_stump) != is_stump(after) {
+        // Nothing hangs from a stump, and only a pot stands over a campfire.
+        let holds = |b: Block| (b.reach(), b == Block::Stump, b.is_campfire());
+        if holds(before.unwrap_or(Block::Air)) != holds(after) {
             self.disturbed.insert(ChunkPos::of_block(p.x, p.z));
         }
     }
