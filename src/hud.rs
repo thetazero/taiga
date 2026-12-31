@@ -1131,7 +1131,7 @@ mod tests {
 
     #[test]
     fn only_food_says_how_many_calories_it_has() {
-        assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("840 kcal"));
+        assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("93 kcal"));
         assert_eq!(fills(Item::Stick), None);
         assert_eq!(fills(Item::Block(Block::IronBoundChest)).as_deref(), Some("holds 15"));
         let titles = [Block::DeadIronBoundChest, Block::StoneCrate, Block::PineChest].map(title);

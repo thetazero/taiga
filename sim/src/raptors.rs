@@ -2,7 +2,6 @@
 
 use crate::animals::{Animal, Kind};
 use crate::birds::Flight;
-use crate::ecology::would_hunt;
 use crate::generate::Tree;
 use crate::noise::Random;
 use crate::senses::Creature;
@@ -70,9 +69,9 @@ impl Sim {
         let from = bird.middle();
         let players = self.positions_up();
         let is_shunned = |at: Point| players.iter().any(|p| p.distance(at) <= SHUNS_PLAYER);
-        let game = prey.iter().filter(|p| !is_shunned(p.seen_at));
+        let game: Vec<_> = prey.iter().filter(|p| bird.has_room_for(p) && !is_shunned(p.seen_at)).collect();
         // Or it would wait for what's behind a wall or under the ground.
-        let nearest = bird.picks(game, HUNTS, |p| self.world.is_open(from, p.seen_at, (0.0, 0.0)))?;
+        let nearest = bird.picks(game.into_iter(), HUNTS, |p| self.world.is_open(from, p.seen_at, (0.0, 0.0)))?;
         Some((nearest.index?, nearest.seen_at))
     }
 
@@ -80,7 +79,7 @@ impl Sim {
     pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) -> Option<usize> {
         bird.until_meal -= bird.since_it_decided();
         // The young are fed by their mother.
-        let hungry = would_hunt(bird.kind, bird.food, self.time) && !bird.is_young();
+        let hungry = bird.would_hunt(self.time) && !bird.is_young();
         let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0;
         let quarry = if hunts { self.quarry(bird, prey) } else { None };
         let way = quarry.and_then(|(i, at)| Some((i, at, self.swoop(bird, at)?)));
@@ -128,11 +127,12 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::DAY;
+    use crate::ecology::would_hunt;
 
     #[test]
     fn owls_hunt_small_animals_at_night_and_eagles_hares_by_day() {
-        let hunts = |kind, food| [0.5, 23.0 / 24.0].map(|day| would_hunt(kind, food, day * DAY));
-        assert_eq!([Kind::Owl, Kind::Eagle].map(|kind| hunts(kind, 0.5)), [[false, true], [true, false]]);
+        let hunts = |kind, food| [0.5, 23.0 / 24.0].map(|day| would_hunt(kind, food, false, day * DAY));
+        assert_eq!([Kind::Owl, Kind::Eagle].map(|kind| hunts(kind, 0.4)), [[false, true], [true, false]]);
         assert_eq!(hunts(Kind::Owl, 0.95), [false; 2], "it's full");
         let eats = |kind, prey: Kind| prey.is_hunted_by(kind);
         assert!([Kind::Rat, Kind::Chipmunk, Kind::Hare].into_iter().all(|prey| eats(Kind::Owl, prey)));

@@ -186,6 +186,8 @@ fn animals_eat_what_is_planted() {
             if sim.world.at(p) == Some(left) {
                 break;
             }
+            // A hare often leaves it there.
+            sim.animals.all[0].food = 0.3;
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(left), "{kind:?} {sown:?}");
