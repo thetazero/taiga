@@ -481,11 +481,15 @@ impl Ecology {
 }
 
 fn hibernate(animal: &mut Animal, time: f64) {
-    let Some(hibernation) = &animal.kind.species().hibernates else { return };
+    animal.hibernating = would_hibernate(animal.kind, animal.food, animal.hibernating, time);
+}
+
+/// Whether one with so much food in it hibernates from now on, or still does if it `was`.
+pub(crate) fn would_hibernate(kind: Kind, food: f32, was: bool, time: f64) -> bool {
+    let Some(hibernation) = &kind.species().hibernates else { return was };
     let winter = season(time) == Season::Winter;
     let starts = winter && time.rem_euclid(YEAR) < WINTER + TURNS_IN * DAY;
-    let was = animal.hibernating;
-    animal.hibernating = if was { winter && animal.food > EMPTY } else { starts && animal.food >= hibernation.fat };
+    if was { winter && food > EMPTY } else { starts && food >= hibernation.fat }
 }
 
 /// Let an animal that's fed heal.

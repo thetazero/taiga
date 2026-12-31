@@ -12,6 +12,7 @@ use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
 use crate::dragons::Ground;
+use crate::ecology::would_hibernate;
 use crate::forage::Plant;
 use crate::hash::HashMap;
 use crate::newcomers::{Body, Place, split};
@@ -144,6 +145,14 @@ impl Head {
     fn family(kind: Kind, at: Flat, herd: Option<u32>, family: &[Body]) -> Self {
         let makes = family.iter().map(|body| body.makes(kind)).sum();
         Self { kind, at, herd, makes, body: family.first().copied(), young: family.get(1).copied() }
+    }
+
+    /// It hibernates as real ones do while it waits for room, and its young with it.
+    pub(crate) fn hibernate(&mut self, time: f64) {
+        let Some(body) = &mut self.body else { return };
+        body.hibernating = would_hibernate(self.kind, body.food, body.hibernating, time);
+        let hibernating = body.hibernating;
+        self.young.iter_mut().for_each(|young| young.hibernating = hibernating);
     }
 
     /// It and its young, each on its own.
@@ -501,8 +510,12 @@ impl Regions {
     }
 
     /// The large animals that ice dragons hunt here, but for those that hibernate, per square block of what isn't loaded.
+    /// Where all is loaded, only what's too little for one is left, which is none.
     fn game(&self, region: usize) -> f32 {
         let region = &self.all[region];
+        if region.out() == 0 {
+            return 0.0;
+        }
         let each = GAME.iter().filter(|k| region.suits(**k)).map(|k| region.per_chunk(super::FOOD + k, self.winter));
         each.sum::<f32>() / (SIZE * SIZE) as f32
     }
@@ -625,11 +638,13 @@ impl Regions {
             self.cave_arrivals(&mut heads);
         }
         // Those that went to a region that's all loaded.
+        let mut around = HashMap::default();
         for &i in &real {
             for kind in (0..KINDS.len()).filter(|k| goes_alone(k, i)) {
                 for region in self.regions_in(kind, i) {
-                    if self.all[region].real == self.all[region].size {
-                        let place = self.place_from_afar(kind, region);
+                    if self.all[region].out() == 0 && self.all[region].count(kind) > 0.0 {
+                        let around = around.entry(region).or_insert_with(|| self.around(region));
+                        let place = self.place(kind, around, true);
                         self.take(kind, region, (i, region), 1.0, &place, &mut heads);
                     }
                 }
@@ -959,6 +974,31 @@ mod tests {
         assert_eq!(caught.iter().filter(|k| **k == Kind::Wolf).count(), 2);
         assert_eq!((caught.len(), world.count(WOLF), world.count(DEER)), (102, 0.0, 0.0));
         assert!(world.lose_game(ground.at).is_none() && world.grounds().is_empty());
+    }
+
+    #[test]
+    fn those_that_wait_for_room_as_winter_starts_hibernate_too() {
+        use crate::climate::{SPRING, WINTER};
+        let body = |food: f32| Body { food, ..Body::usual(Kind::Bear, &mut crate::noise::Random(1)) };
+        for (food, sleeps) in [(1.0, true), (0.3, false)] {
+            let mut head = Head::family(Kind::Bear, herds::middle(0), None, &[body(food), body(0.5)]);
+            let mut at = |time: f64| {
+                head.hibernate(time);
+                [head.body, head.young].map(|body| body.unwrap().hibernating)
+            };
+            assert_eq!(at(WINTER - 100.0), [false; 2]);
+            assert_eq!(at(WINTER + 100.0), [sleeps; 2], "{food}");
+            assert_eq!(at(SPRING + 100.0), [false; 2]);
+        }
+    }
+
+    #[test]
+    fn dragons_dont_hunt_for_whats_too_little_for_one_where_all_is_loaded() {
+        let mut world = world(WOLF, 0.4);
+        assert_eq!(world.grounds().len(), 1);
+        square().for_each(|p| _ = world.load(p, |_| true));
+        assert!(world.count(WOLF) > 0.0 && world.grounds().is_empty());
+        assert!(world.lose_game(herds::middle(index(5, 5))).is_none());
     }
 
     #[test]

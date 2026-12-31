@@ -918,6 +918,7 @@ impl Sim {
             tally.note_some(head.kind, Why::Unloaded, head.each().count());
             regions.leave(head);
         }
+        waiting.iter_mut().for_each(|head| head.hibernate(time));
         let waiting = std::mem::take(waiting);
         let tried = if tries { waiting.len() } else { (*untried).min(waiting.len()) };
         let (mut later, mut roomless, mut has_walker) = (Vec::new(), Vec::new(), false);
