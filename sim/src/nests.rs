@@ -28,7 +28,7 @@ use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, PlayerId, Point, Sim, TICK, World, dragons, tame};
+use crate::{Block, ChunkPos, DAY, Flat, Item, PlayerId, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
@@ -586,13 +586,21 @@ impl Sim {
     }
 
     /// Whether the nest here is of a bird whose eggs are too small to take: see `Kind::lays_big_eggs`.
-    pub(crate) fn has_tiny_eggs(&self, p: IVec3) -> bool {
+    fn has_tiny_eggs(&self, p: IVec3) -> bool {
         let mut nests = self.animals.ecology.nests.iter();
         nests.any(|n| n.place.is_some_and(|place| same(place, p)) && !n.kind.lays_big_eggs())
     }
 
-    /// Take the eggs out of a nest, which stays, unless they're too small. Returns how many, and how many feathers were around them: geese pluck
-    /// some to keep each warm.
+    /// What's left of what a block here gives when it breaks: without the eggs in it that are too small to take.
+    pub(crate) fn without_tiny_eggs(&self, p: IVec3, mut given: Vec<(Item, u32)>) -> Vec<(Item, u32)> {
+        if self.has_tiny_eggs(p) {
+            given.retain(|(item, _)| *item != Item::Egg);
+        }
+        given
+    }
+
+    /// Take the eggs out of a nest, which stays, unless they're too small. Returns how many, and how many feathers were
+    /// around them: geese pluck some to keep each warm.
     pub(crate) fn take_eggs(&mut self, p: IVec3) -> (u32, u32) {
         let Some(block) = self.world.at(p) else { return (0, 0) };
         let Some(eggs) = block.eggs().filter(|_| !self.has_tiny_eggs(p)) else { return (0, 0) };
@@ -724,6 +732,33 @@ mod tests {
     use super::*;
     use crate::{Player, made};
     use std::sync::Arc;
+
+    #[test]
+    fn tiny_eggs_are_lost_whichever_way_their_nest_breaks() {
+        for (kind, eggs) in [(Kind::Jay, 0), (Kind::Chaffinch, 0), (Kind::Grouse, 3)] {
+            let ways: [fn(&mut Sim, IVec3); 3] = [
+                |sim, p| sim.break_block(p, sim.world.at(p).unwrap()),
+                |sim, p| sim.break_block(p - IVec3::Y, Block::Planks),
+                |sim, p| {
+                    sim.world.set(p, Block::Planks);
+                    sim.drop_broken();
+                },
+            ];
+            for (way, breaks) in ways.into_iter().enumerate() {
+                let mut sim = made::sim(1, 1);
+                sim.world.prepare(0, 0);
+                let p = IVec3::Y * (made::GROUND + 20);
+                sim.world.set(p - IVec3::Y, Block::Planks);
+                sim.world.set(p, kind.nest_with(3));
+                let mut nest = Nest::new(kind, 1, Flat::default());
+                (nest.place, nest.eggs) = (Some(p), vec![Egg::default(); 3]);
+                sim.animals.ecology.nests = vec![nest];
+                breaks(&mut sim, p);
+                let lying = sim.drops.iter().filter(|d| d.item == Item::Egg).map(|d| d.batch.count).sum::<u32>();
+                assert_eq!(lying, eggs, "{kind:?} {way}");
+            }
+        }
+    }
 
     #[test]
     fn a_dragon_lays_one_egg_at_a_time_beside_it_in_the_snow() {

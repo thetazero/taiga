@@ -947,10 +947,7 @@ impl Sim {
             self.take_apart(at, size);
             (pos, block) = (at, size.block());
         }
-        let mut given = drops(block, pos, self.ticks);
-        if self.has_tiny_eggs(pos) {
-            given.retain(|(item, _)| *item != Item::Egg);
-        }
+        let mut given = self.without_tiny_eggs(pos, drops(block, pos, self.ticks));
         if block.combs().is_some()
             && let Some(combs) = self.break_hive(pos).filter(|_| block.is_hive())
         {
@@ -987,7 +984,8 @@ impl Sim {
         if !left.is_solid() {
             let comes_off = |b: &Block| breaks(*b) || b.is_thin_snow() || b.is_dug_out();
             if let Some(on_it) = self.world.at(above).filter(comes_off) {
-                for (item, count) in all_drops(on_it, above, self.ticks).into_iter().filter(|_| breaks(on_it)) {
+                let given = self.without_tiny_eggs(above, all_drops(on_it, above, self.ticks));
+                for (item, count) in given.into_iter().filter(|_| breaks(on_it)) {
                     self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
                 }
                 if on_it.is_small_bed() {
