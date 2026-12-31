@@ -204,7 +204,7 @@ mod tests {
                 sim.ticks += 1;
                 sim.animals.looks.set(0);
                 if kind == Kind::Wolf {
-                    sim.tick_wolf(&mut animal, false, &[], &[], &[], &[]);
+                    sim.tick_wolf(&mut animal, &[], &[], &[], &[]);
                 } else {
                     sim.tick_prey(&mut animal, &[]);
                 }
