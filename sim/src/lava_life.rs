@@ -327,7 +327,9 @@ mod tests {
     }
 
     fn up(kind: Kind, x: i32, z: i32) -> Animal {
-        Animal { stands: 1.0, ..Animal::of_lava(kind, IVec3::new(x, Y, z)) }
+        let mut animal = Animal::of_lava(kind, IVec3::new(x, Y, z));
+        animal.stands = 1.0;
+        animal
     }
 
     fn put_player(sim: &mut Sim, x: f32, z: f32) -> Vec<Creature> {
