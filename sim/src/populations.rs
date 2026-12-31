@@ -958,7 +958,9 @@ impl Sim {
             let Animals { all, ecology, .. } = &mut self.animals;
             animal.life.mother = ecology.takes_to(all.iter_mut(), animal.kind, animal.pos.xz());
         }
-        let young = head.young.and_then(|young| self.place_beside(&mut animal, at, young));
+        // Nests are looked for where all of the land around is known to be there.
+        let near = if has_chick { head.at } else { at };
+        let young = head.young.and_then(|young| self.place_beside(&mut animal, near, young));
         let left = head.young.filter(|_| young.is_none());
         let left = left.map(|young| Head::number(head.kind, at, head.herd, young.makes(head.kind)));
         Some((std::iter::once(animal).chain(young).collect(), left))
