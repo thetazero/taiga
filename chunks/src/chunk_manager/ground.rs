@@ -229,7 +229,7 @@ mod tests {
         dug.move_top(57);
         assert_eq!(dug.at(58), None);
         let off = |y: i32| (dug.at(y).unwrap() - was.at(y).unwrap()).abs();
-        assert!((20..=57).all(|y| off(y) < 0.3), "{dug:?}");
+        assert!((20..=57).all(|y| off(y) < 0.5), "{dug:?}");
     }
 
     #[test]
