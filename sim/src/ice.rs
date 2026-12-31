@@ -240,7 +240,7 @@ impl World {
         if water.ice > 1.0 {
             self.set_ice(self.surface_in(p.x, p.z), Water { ice: water.ice - taken, ..water }, -taken);
         } else {
-            let _ = self.trade_ice(p, Water { ice: 0.0, ..water }, -taken);
+            self.trade_ice(p, Water { ice: 0.0, ..water }, -taken);
             self.break_ice(p);
         }
         layers

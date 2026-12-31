@@ -246,7 +246,6 @@ fn freezes(before: f32, thick: f32, water: f32, deep: f32) -> f32 {
 }
 
 /// What came of a change to the ice on a column of water: how that is now, and how much of the ice melted.
-#[must_use]
 pub(crate) struct Traded {
     pub(crate) water: Water,
     pub(crate) melted: f32,
