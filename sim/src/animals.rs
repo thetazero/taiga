@@ -2530,12 +2530,12 @@ impl Sim {
         eaten
     }
 
-    /// The crops around here that an animal would eat, if it eats any.
-    fn crops_for(&self, animal: &Animal) -> Vec<IVec3> {
+    /// The crops around here that an animal would eat, if it eats any, and that aren't under more snow than that.
+    fn crops_for(&self, animal: &Animal, deepest: f32) -> Vec<IVec3> {
         if !animal.kind.eats(Food::Crops) {
             return Vec::new();
         }
-        self.crops_near(animal.pos, SMELLS_CROPS, animal.kind.species().digs).collect()
+        self.crops_near(animal.pos, SMELLS_CROPS, deepest).collect()
     }
 
     /// Whether an animal found just now that it gets to nothing that grows here.
@@ -2547,7 +2547,7 @@ impl Sim {
     fn nearest_growing(&self, animal: &Animal) -> Option<f32> {
         let (kind, pos) = (animal.kind, animal.pos);
         let deepest = kind.species().digs * DIGS_GLADLY;
-        let mut all = self.crops_for(animal);
+        let mut all = self.crops_for(animal, deepest);
         all.extend(self.world.plants_near(pos, deepest, |plant| kind.wants_plant(plant, animal.grazed)));
         if kind.wants_bark(animal.food) {
             all.extend(self.world.bark_near(pos, false));
@@ -2708,7 +2708,7 @@ impl Sim {
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
         // It eats crops rather than go farther for what it likes better, unless other plants are nearer than those.
-        let crops = self.crops_for(animal);
+        let mut crops = self.crops_for(animal, deepest * DIGS_GLADLY);
         let liked = kind.goes_far_for().count() + 1;
         let away = |all: &[IVec3]| all.iter().map(|p| pos.distance(paths::center(*p))).fold(f32::INFINITY, f32::min);
         let crops_first = likes_better && !crops.is_empty() && away(&crops) < away(&plants());
@@ -2725,6 +2725,10 @@ impl Sim {
             }
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
             let mut goals = self.cells_for(animal, meal, &found);
+            // The last of the choices is what's deep down.
+            if i == liked + 2 {
+                crops = self.crops_for(animal, deepest);
+            }
             if i >= liked || crops_first {
                 goals.extend(self.cells_for(animal, Meal::Crop, &crops));
             }
@@ -4320,6 +4324,25 @@ mod tests {
                 let nearest = if sown < wild { (crop, Meal::Crop) } else { (grass, Meal::Plant) };
                 assert_eq!(sim.find_meal(&mut animal), Some(nearest), "{kind:?}");
             }
+        }
+    }
+
+    #[test]
+    fn animals_dig_deep_for_a_crop_only_if_there_is_nothing_easier() {
+        for has_grass in [true, false] {
+            let (mut sim, top) = at_noon();
+            clear_around(&mut sim, top);
+            let (crop, grass) = (top - IVec3::X * 2, top + IVec3::X * 5);
+            sim.world.set(crop, Block::Barley1);
+            sim.world.set_layers(crop, 6);
+            sim.crops.insert(crop, Default::default());
+            if has_grass {
+                grow(&mut sim, grass);
+            }
+            let mut hare = Animal { food: 0.1, ..Animal::at(Kind::Hare, paths::center(top)) };
+            sim.animals.looks.set(0);
+            let best = if has_grass { (grass, Meal::Plant) } else { (crop, Meal::Crop) };
+            assert_eq!(sim.find_meal(&mut hare), Some(best));
         }
     }
 

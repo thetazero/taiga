@@ -511,7 +511,7 @@ impl World {
     /// Whether a plant that an animal found, wild or a crop, is still there, and not under more than so many layers of snow.
     pub(crate) fn has_plant(&self, p: IVec3, deepest: f32) -> bool {
         if self.at(p).is_some_and(Block::is_edible_crop) {
-            return f32::from(self.snow_hiding(p)) <= deepest;
+            return self.is_dug_up(p, deepest);
         }
         let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
         plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
@@ -543,9 +543,16 @@ impl World {
         over.fold(around, |deep: u8, (layers, _)| deep.saturating_add(layers))
     }
 
+    /// Whether an animal that digs through less than so many layers of snow gets at what's here. At just as many, it would
+    /// take forever: see `Species::finds_under`.
+    fn is_dug_up(&self, p: IVec3, deepest: f32) -> bool {
+        let snow = f32::from(self.snow_hiding(p));
+        snow == 0.0 || snow < deepest
+    }
+
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: f32) -> bool {
         let Some(here) = self.at(p) else { return false };
-        if f32::from(self.snow_hiding(p)) > deepest {
+        if !self.is_dug_up(p, deepest) {
             return false;
         }
         match block {
@@ -642,6 +649,17 @@ mod tests {
         }
         before.iter().for_each(|&p| sim.world.put(p, Block::Snow2));
         assert!(grass(&sim).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_food_under_as_much_snow_as_an_animal_can_dig_through() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p - IVec3::Y, Block::Soil);
+        sim.world.set(p, Block::Barley1);
+        sim.world.set_layers(p, 4);
+        assert_eq!(sim.world.snow_hiding(p), 4);
+        assert_eq!([3.0, 4.0, 4.5, f32::INFINITY].map(|digs| sim.world.has_plant(p, digs)), [false, false, true, true]);
     }
 
     #[test]
