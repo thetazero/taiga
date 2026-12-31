@@ -96,7 +96,7 @@ pub(crate) fn eat_from_bank(regions: &mut Regions, region: usize) -> Mouthful {
 }
 
 impl World {
-    /// Eat a plant that was found, which is then gone if it's `used_up`, or one cone.
+    /// Eat a plant that was found, wild or a crop, which is then gone if it's `used_up`, or one cone.
     pub(crate) fn eat_plant(&mut self, p: IVec3, used_up: bool) -> Mouthful {
         if !self.has_plant(p, f32::INFINITY) {
             return Mouthful::NOTHING;
@@ -137,14 +137,6 @@ impl World {
 }
 
 impl Sim {
-    /// Eat a whole crop.
-    pub(crate) fn eat_crop(&mut self, p: IVec3) -> Mouthful {
-        let Some(crop) = self.world.at(p).filter(|b| b.is_edible_crop()) else { return Mouthful::NOTHING };
-        let left = self.world.left_without(p);
-        self.world.set(p, left);
-        Mouthful(crop.worth())
-    }
-
     /// Eat a comb out of a nest of bees or a beehive.
     pub(crate) fn eat_comb(&mut self, p: IVec3) -> Mouthful {
         Mouthful(self.take_comb(p) as f32 * Item::Honey.feeds())
@@ -203,10 +195,14 @@ mod tests {
     fn a_crop_is_eaten_once() {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
-        assert_eq!(sim.eat_crop(p), Mouthful::NOTHING);
+        assert_eq!(sim.world.eat_plant(p, true), Mouthful::NOTHING);
         sim.world.set(p - IVec3::Y, Block::Soil);
         sim.world.set(p, Block::Barley1);
-        assert_eq!(twice(|| sim.eat_crop(p)), Mouthful(Block::Barley1.worth()));
+        let crop = Mouthful(Block::Barley1.worth());
+        assert_eq!(sim.world.eat_plant(p, false), crop, "a small one leaves it there");
+        assert_eq!(twice(|| sim.world.eat_plant(p, true)), crop);
+        let left = [p - IVec3::Y, p].map(|p| sim.world.at(p));
+        assert_eq!(left, [Some(Block::Soil), Some(Block::Air)], "bare tilled soil is left");
     }
 
     #[test]

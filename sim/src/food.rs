@@ -18,9 +18,13 @@ use taiga_matter::pots;
 const SAME_ROOM: f32 = 16.0;
 
 impl Inventory {
-    /// Turn one of an item into what it becomes in a fire.
+    /// Turn one of an item into what it becomes in a fire. Meat is no fresher for it.
     pub(crate) fn roast(&mut self, item: Item, roast: Item) {
-        if self.take(item, 1) {
+        if matches!(item, Item::Meat(..)) {
+            for batch in self.take_food(item, 1) {
+                self.add_food(roast, batch);
+            }
+        } else if self.take(item, 1) {
             self.add(roast, item.roasts_into());
             if let Some(empty) = item.emptied() {
                 self.add(empty, 1);
@@ -514,6 +518,17 @@ mod tests {
         inventory.spoil(WARM, 2.0 * DAY as f32);
         assert_eq!([RAW, salted].map(|i| inventory.count(i)), [0, 3]);
         assert_eq!(Item::named(salted.name()), Some(salted), "it's saved by its name");
+    }
+
+    #[test]
+    fn roasting_makes_meat_no_fresher() {
+        let roast = RAW.roasted().expect("it can be");
+        let mut inventory = Inventory::default();
+        inventory.add_food(RAW, Batch { rot: 0.5, count: 2 });
+        inventory.roast(RAW, roast);
+        assert_eq!([RAW, roast].map(|i| (inventory.count(i), inventory.rot(i))), [(1, 0.5); 2]);
+        let kept = [Cure::Roast, Cure::Smoked, Cure::Dried];
+        assert!(kept.iter().all(|&cure| Item::Meat(Meat::Game(Piece::Medium), cure).roasted().is_none()));
     }
 
     #[test]

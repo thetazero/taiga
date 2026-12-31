@@ -6,7 +6,6 @@
 
 use crate::animals::{Animal, BACK_OFF, Kind, Quarry};
 use crate::body::GAP;
-use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::noise::Random;
 use crate::paths::{Aim, Through};
@@ -297,7 +296,7 @@ impl Sim {
     ) -> Option<usize> {
         salamander.until_attack -= TICK;
         let is_calm = salamander.fear <= 0.0 && salamander.hears_any(threats).is_none();
-        if is_calm && !salamander.is_young() && would_hunt(salamander.kind, salamander.food, self.time) {
+        if is_calm && !salamander.is_young() && salamander.would_hunt(self.time) {
             // Those on a high ceiling it can't get at.
             let low = |at: Point| {
                 (1..=2).any(|y| self.world.at(at.floor().as_ivec3() - IVec3::Y * y).is_some_and(Block::is_solid))

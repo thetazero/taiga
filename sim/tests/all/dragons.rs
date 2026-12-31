@@ -74,7 +74,7 @@ fn its_breath_takes_warmth() {
 
 #[test]
 fn a_hungry_one_catches_a_deer() {
-    let (mut sim, feet) = field(100.0, 0.5, 20.0);
+    let (mut sim, feet) = field(100.0, 0.4, 20.0);
     // It only hunts where it's below freezing.
     sim.time = WINTER + 4.5 * DAY;
     // In a pen, so that it's quick.

@@ -116,7 +116,7 @@ saved! {
     FarTree { ground: u32, species: Name, height: i32, }
 
     /// For so many columns in a row.
-    Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
+    Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, holds: f32, }
     /// Over a border, by its number, how far along that, at what y, and how much comes in.
     Crossing { side: u8, along: u8, y: i32, flow: f32, }
     Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, most: i32, }
