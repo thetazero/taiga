@@ -140,7 +140,7 @@ const RESTS: (f32, f32) = (5.0, 20.0);
 /// they stay at all.
 const HALTS: (f32, f32) = (2.2, 5.0);
 /// How much faster it walks to somewhere it knows than it strolls.
-const HEADS_ON: f32 = 1.4;
+const HEADS_ON: f32 = 4.0 / 3.0;
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
 const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
@@ -307,9 +307,9 @@ impl Kind {
         match self {
             Kind::Moose => 2.2,
             Kind::Wolf => 1.8,
-            Kind::Deer => 1.6,
             Kind::Bear => 1.5,
             Kind::Beaver => 0.8,
+            // Herds of deer and sheep that go any faster leave some behind at corners.
             _ => 1.2,
         }
     }
