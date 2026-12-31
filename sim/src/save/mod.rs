@@ -1295,9 +1295,9 @@ mod tests {
         let changes: [(&str, fn(&mut World, ChunkPos)); 10] = [
             ("blocks", |world, _| _ = world.set(IVec3::new(3, 100, 3), Block::Planks)),
             ("snowed", |world, pos| world.snowed.insert(pos, 5.0)),
-            ("waters", |world, pos| _ = world.waters.or_default(pos)),
-            ("buried", |world, pos| _ = world.buried.or_default(pos)),
-            ("fills", |world, pos| _ = world.fills.or_default(pos)),
+            ("waters", |world, pos| _ = world.chunks.waters.or_default(pos)),
+            ("buried", |world, pos| _ = world.chunks.buried.or_default(pos)),
+            ("fills", |world, pos| _ = world.chunks.fills.or_default(pos)),
             ("borders", |world, pos| _ = world.borders.or_default(pos)),
             ("currents", |world, pos| _ = world.currents.or_default(pos)),
             ("stripped", |world, pos| _ = world.forage.stripped.or_default(pos)),
