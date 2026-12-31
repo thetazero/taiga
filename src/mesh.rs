@@ -1227,11 +1227,13 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
         _ if block.has_flames() => textures::EMBERS,
         _ => textures::CHAR,
     };
-    for (i, (kind, part)) in shape::fire_parts(at).into_iter().enumerate() {
+    for (i, (kind, part)) in shape::fire_parts().into_iter().enumerate() {
         let (layer, light) = match kind {
             FirePart::Ash => (ash, light),
             FirePart::Stone => {
-                let shade = 0.5 + 0.3 * taiga_sim::noise::place_hash01(0xCA80 + i as u32, at.x, at.z);
+                // Those next to each other never look the same.
+                let shade =
+                    0.5 + 0.2 * (i % 2) as f32 + 0.15 * taiga_sim::noise::place_hash01(0xCA80 + i as u32, at.x, at.z);
                 (textures::layer(Block::Stone, 0), light.times(shade))
             }
             FirePart::Bark => (textures::layer(Block::SpruceLog, 0), light),

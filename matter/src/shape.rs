@@ -9,7 +9,7 @@ use crate::rails::{RAIL, Route, Track};
 use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush};
-use glam::{IVec3, Mat3, Vec3, Vec3Swizzles};
+use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
@@ -1322,54 +1322,41 @@ impl Flap {
 pub enum FirePart {
     Ash,
     Stone,
-    /// The ends of logs, and the rest of them, which is burnt.
+    /// The feet of logs, and the rest of them, which is burnt.
     Bark,
     Burnt,
 }
 
-/// A ring of stones, with ash and logs that lie across each other in it.
-pub fn fire_parts(at: IVec3) -> Vec<(FirePart, Part)> {
+/// A ring of stones that don't touch, with ash in it, and burnt logs that climb in steps to the middle.
+pub fn fire_parts() -> Vec<(FirePart, Part)> {
     // From the corner of each stone to the other, seen from above.
-    const STONES: [[f32; 4]; 12] = [
-        [5.0, 1.0, 8.0, 3.0],
-        [8.0, 1.0, 11.0, 3.0],
-        [11.0, 3.0, 13.0, 5.0],
-        [13.0, 5.0, 15.0, 8.0],
-        [13.0, 8.0, 15.0, 11.0],
-        [11.0, 11.0, 13.0, 13.0],
-        [8.0, 13.0, 11.0, 15.0],
-        [5.0, 13.0, 8.0, 15.0],
-        [3.0, 11.0, 5.0, 13.0],
-        [1.0, 8.0, 3.0, 11.0],
-        [1.0, 5.0, 3.0, 8.0],
-        [3.0, 3.0, 5.0, 5.0],
+    const STONES: [[f32; 4]; 8] = [
+        [6.0, 1.0, 10.0, 3.0],
+        [11.0, 2.0, 14.0, 5.0],
+        [13.0, 6.0, 15.0, 10.0],
+        [11.0, 11.0, 14.0, 14.0],
+        [6.0, 13.0, 10.0, 15.0],
+        [2.0, 11.0, 5.0, 14.0],
+        [1.0, 6.0, 3.0, 10.0],
+        [2.0, 2.0, 5.0, 5.0],
     ];
-    let stones = STONES.into_iter().enumerate().map(|(i, [x, z, to_x, to_z])| {
-        // At least one is as high as the ring is.
-        let high = if i == 0 { FIRE_RING } else { FIRE_RING - pick(0xCA00 + i as u32, at, 2) };
-        (FirePart::Stone, Part::pixels([x, 0.0, z], [to_x, high, to_z]))
-    });
+    let stones = STONES.map(|[x, z, to_x, to_z]| (FirePart::Stone, Part::pixels([x, 0.0, z], [to_x, FIRE_RING, to_z])));
     let ash = round([3.0, 0.0, 3.0], [13.0, 1.0, 13.0], [(2.0, 2.0); 2]);
-    // Whether each lies along x, how far across it is and how high, and where it starts.
-    let logs = [
-        (true, 5.0, 1.0, 4.0),
-        (true, 9.0, 1.0, 4.0),
-        (false, 5.0, 3.0, 4.0),
-        (false, 9.0, 3.0, 4.0),
-        (true, 7.0, 5.0, 5.0),
+    // The steps of a log from the west, and of one from the north, which ends below it. None is level with
+    // snow, whose layers are 2 pixels high: that would flicker.
+    let west = [
+        (FirePart::Bark, [3.0, 1.0, 6.0], [5.0, 3.0, 8.0]),
+        (FirePart::Burnt, [5.0, 2.0, 6.0], [7.0, 5.0, 8.0]),
+        (FirePart::Burnt, [7.0, 4.0, 6.0], [9.0, 7.0, 8.0]),
     ];
-    let logs = logs.into_iter().flat_map(|(along_x, across, up, start)| {
-        let end = 16.0 - start;
-        [
-            (FirePart::Bark, start, start + 2.0),
-            (FirePart::Burnt, start + 2.0, end - 2.0),
-            (FirePart::Bark, end - 2.0, end),
-        ]
-        .map(|(kind, from, to)| {
-            let (min, max) = (Vec3::new(from, up, across), Vec3::new(to, up + 2.0, across + 2.0));
-            let turned = |p: Vec3| if along_x { p } else { p.zyx() }.to_array();
-            (kind, Part::pixels(turned(min), turned(max)))
-        })
+    let north =
+        [(FirePart::Bark, [8.0, 1.0, 3.0], [10.0, 3.0, 5.0]), (FirePart::Burnt, [8.0, 2.0, 5.0], [10.0, 5.0, 8.0])];
+    // And what has fallen off between them.
+    let fallen = [(FirePart::Burnt, [5.0, 1.0, 4.0], [7.0, 3.0, 6.0])];
+    // The same from the other side.
+    let logs = west.into_iter().chain(north).chain(fallen).flat_map(|(kind, min, max)| {
+        let across = Part::pixels([16.0 - max[0], min[1], 16.0 - max[2]], [16.0 - min[0], max[1], 16.0 - min[2]]);
+        [(kind, Part::pixels(min, max)), (kind, across)]
     });
     ash.map(|part| (FirePart::Ash, part)).into_iter().chain(stones).chain(logs).collect()
 }
@@ -1379,12 +1366,19 @@ const FIRE_RING: f32 = 3.0;
 
 /// The ring, and what sticks out of it.
 fn campfire() -> Vec<Part> {
-    vec![Part::pixels([1.0, 0.0, 1.0], [15.0, FIRE_RING, 15.0]), Part::pixels([4.0, FIRE_RING, 4.0], [12.0, 7.0, 12.0])]
+    vec![Part::pixels([1.0, 0.0, 1.0], [15.0, FIRE_RING, 15.0]), Part::pixels([5.0, FIRE_RING, 5.0], [11.0, 7.0, 11.0])]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_of_a_campfire_is_level_with_snow() {
+        for (kind, part) in fire_parts() {
+            assert_eq!(part.max.y / PIXEL % 2.0, 1.0, "{kind:?}");
+        }
+    }
 
     /// Each of the two rails, also where they bend or go up, and on to the ones in the next cell.
     #[test]
