@@ -6,13 +6,13 @@
 //! and only go down in it where there's no room over it, or if that's where what they want is. Only those that can't walk
 //! somewhere look at the blocks around them, for where to dig.
 
-use crate::animals::{Animal, DECIDES, Kind, RAIDS, SWIMS};
+use crate::animals::{Animal, DECIDES, Kind, RAIDS, SMELLS_FOOD, SWIMS};
 use crate::body::{GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
 use crate::hash::{HashMap, HashSet};
 use crate::heading;
-use crate::overland::{Key, apart};
+use crate::overland::{Key, ShutIn, apart};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
@@ -56,6 +56,17 @@ pub(crate) const LOOKS_QUICKLY: u32 = 20;
 pub(crate) const LOOKS_FOR_OTHERS: u32 = 5 * LOOKS;
 /// And for how long those that need room follow the way they found.
 const LOOKS_FOR_ROOM: u32 = 10 * LOOKS;
+/// And until a rat looks again whether it's shut in.
+pub(crate) const LOOKS_FOR_WAY_OUT: u32 = 10 * LOOKS;
+/// How many areas one gets to at most where it's shut in, or it has room enough there.
+const PEN: usize = 100;
+/// If one gets to fewer than this, nobody can tell yet, even if some of them are where loaded land ends: that may be one half
+/// of a garden.
+const ROOMY: usize = 8;
+/// How far off a rat looks for the other side of what shuts it in, in blocks.
+const BEYOND: i32 = 8;
+/// And how far up or down, as it may be in a cellar: as far off as it smells food there.
+const BEYOND_UP: i32 = SMELLS_FOOD as i32;
 /// How far down they go at once, in blocks.
 pub(crate) const DOWN: i32 = 4;
 /// How much worse than land most find water, in tenths of blocks.
@@ -165,11 +176,13 @@ pub(crate) enum Aim {
     Dark,
     /// On a tree or in a hoard, for a bear.
     Cones,
+    /// Of where it's shut in.
+    Out,
     /// Around a ledge that it's stuck on, or off that: see `ledges`. It isn't one of the `AIMS`, as it knows the way.
     Ledge,
 }
 
-pub(crate) const AIMS: usize = Aim::Cones as usize + 1;
+pub(crate) const AIMS: usize = Aim::Out as usize + 1;
 
 /// The way an animal goes.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -923,9 +936,41 @@ impl World {
     pub(crate) fn are_shut_in(&self, gait: &Gait, all: &[Point]) -> (Vec<bool>, usize) {
         let ground = Ground::new(self, gait);
         let areas: Vec<_> = all.iter().map(|p| ground.treads.area(ground.start(*p, STANDS)?)).collect();
-        let (shut, looked) = self.shut_in(gait, areas.iter().flatten().copied(), MOST_AREAS_FAR);
+        let most = (MOST_AREAS_FAR, MOST_AREAS_FAR);
+        let ShutIn { shut, looked, .. } = self.shut_in(gait, areas.iter().flatten().copied(), most);
         // Who's in the air may still land where there's a way.
         (areas.iter().map(|area| area.is_some_and(|area| shut.contains(&area))).collect(), looked)
+    }
+
+    /// All areas that one here is shut in with, if it is, and there are few of them, and how many were looked at.
+    pub(crate) fn pen_around(&self, gait: &Gait, pos: Point) -> (Option<HashSet<Key>>, usize) {
+        let ground = Ground::new(self, gait);
+        let Some(area) = ground.start(pos, STANDS).and_then(|p| ground.treads.area(p)) else { return (None, 0) };
+        let ShutIn { shut, looked, .. } = self.shut_in(gait, std::iter::once(area), (PEN, PEN));
+        (Some(shut).filter(|pen| pen.contains(&area)), looked)
+    }
+
+    /// Whether one that would turn up here would be shut in, or may be, as too little around it is loaded to tell.
+    pub(crate) fn may_be_shut_in(&self, gait: &Gait, pos: Point) -> bool {
+        let ground = Ground::new(self, gait);
+        let Some(area) = ground.start(pos, STANDS).and_then(|p| ground.treads.area(p)) else { return false };
+        self.cross(gait, area, |_, _| false, |_, _| 0.0, ROOMY).knows || self.pen_around(gait, pos).0.is_some()
+    }
+
+    /// The spots near one that's in a pen from where it could go anywhere, so not in the pen next to it, and how many areas
+    /// were looked at.
+    pub(crate) fn beyond(&self, gait: &Gait, pos: Point, pen: &HashSet<Key>) -> (PlaceSet<IVec3>, usize) {
+        let treads = Treads::new(self);
+        let here = pos.floor().as_ivec3();
+        let columns = (-BEYOND..=BEYOND).flat_map(|x| (-BEYOND..=BEYOND).map(move |z| here + IVec3::new(x, 0, z)));
+        // Not on top of the fence itself.
+        let is_level = |spot: &&Spot| spot.height() == spot.y() as f32;
+        let level = |p: IVec3| treads.column(p.x, p.z).iter().filter(is_level).map(move |spot| p.with_y(spot.y()));
+        let spots = columns.flat_map(level);
+        let near = spots.filter(|p| (p.y - here.y).abs() <= BEYOND_UP);
+        let spots: Vec<_> = near.filter_map(|p| Some((p, treads.area(p)?))).filter(|(_, a)| !pen.contains(a)).collect();
+        let ShutIn { open, looked, .. } = self.shut_in(gait, spots.iter().map(|spot| spot.1), (PEN, MOST_AREAS));
+        (spots.into_iter().filter(|(_, area)| open.contains(area)).map(|(p, _)| p).collect(), looked)
     }
 
     /// Where something stands, floats or is about to land: the cell that others go to.

@@ -506,8 +506,9 @@ fn holes_let_out_heat() {
         assert_eq!(sim.heat.room().unwrap().holes.len(), holes.len());
         sim.heat.room().unwrap().temperature - sim.heat.here.outdoors
     };
-    let wall: Vec<_> = (0..6).map(|i| IVec3::new(-1, i % 2, i / 2)).collect();
-    let [none, one, all] = [0, 1, 6].map(|n| warmer(&wall[6 - n..]));
+    // With one more, it's no longer a room.
+    let wall: Vec<_> = (0..4).map(|i| IVec3::new(-1, i % 2, i / 2)).collect();
+    let [none, one, all] = [0, 1, 4].map(|n| warmer(&wall[..n]));
     println!("{none} {one} {all}");
     assert!(none > one && one > all, "{none} {one} {all}");
     assert!(one > 15.0 && all < 10.0, "{one} {all}");

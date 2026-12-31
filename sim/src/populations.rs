@@ -177,6 +177,9 @@ pub struct Populations {
     saving: Squares,
     /// Those that are real, but have no room where they'd be yet.
     waiting: Vec<Head>,
+    /// How many of the first of those are yet to be tried. Only one that walks is in each tick: the land around it has to be
+    /// looked at to tell whether it would be shut in there, which takes long where nobody did yet.
+    untried: usize,
     /// Until when they've lived, and those on loaded land.
     time: Option<f64>,
     passed: Option<f64>,
@@ -228,6 +231,7 @@ impl Populations {
             squares: Squares::new(),
             saving: Squares::new(),
             waiting: Vec::new(),
+            untried: 0,
             time: None,
             passed: None,
             saved: None,
@@ -846,7 +850,7 @@ impl Sim {
         let leaves = |a: &&Animal| a.kind.lives_in_caves() && a.bound.is_some() && !self.would_see(a.middle());
         let slip_off: HashSet<_> = self.animals.all.iter().filter(leaves).map(|a| a.tag).collect();
         let tries_again = self.is_due(Job::TurnUp);
-        let Populations { regions, changed, waiting, loading, .. } = &mut self.populations;
+        let Populations { regions, changed, waiting, untried, loading, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return logs };
         let (chunks, time) = (&self.world.chunks, self.time);
@@ -906,7 +910,7 @@ impl Sim {
             // Nobody sees its log get to its pile.
             logs.extend(self.animals.ecology.lodges.home(animal.pos.xz()).filter(|_| animal.brings_log()));
         }
-        if !tries {
+        if !tries && *untried == 0 {
             return logs;
         }
         // A cave may have been filled in before they got there.
@@ -918,12 +922,23 @@ impl Sim {
             regions.leave(head);
         }
         let waiting = std::mem::take(waiting);
-        for head in waiting {
-            match self.turn_up(&head) {
-                Some(animal) => self.animals.all.push(animal),
-                None => self.populations.waiting.push(head),
+        let tried = if tries { waiting.len() } else { (*untried).min(waiting.len()) };
+        let (mut later, mut roomless, mut has_walker) = (Vec::new(), Vec::new(), false);
+        for (i, head) in waiting.into_iter().enumerate() {
+            let walks = !head.kind.swims() && !head.kind.flies() && !head.kind.lives_in_caves();
+            if i >= tried {
+                roomless.push(head);
+            } else if walks && std::mem::replace(&mut has_walker, true) {
+                later.push(head);
+            } else if let Some(animal) = self.turn_up(&head) {
+                self.animals.all.push(animal);
+            } else {
+                roomless.push(head);
             }
         }
+        // Those that found no room are tried last the next time, so that all get their turn.
+        self.populations.untried = later.len();
+        self.populations.waiting.extend(later.into_iter().chain(roomless));
         logs
     }
 
@@ -1015,6 +1030,35 @@ mod tests {
         // Land is only read once nests were looked for.
         while sim.find_hives() {}
         sim.tick_numbers();
+        // Until all had their turn to turn up. In this tick, some do, but no new turn starts.
+        let ticks = std::mem::take(&mut sim.ticks);
+        while sim.populations.untried > 0 {
+            sim.tick_numbers();
+        }
+        sim.ticks = ticks;
+    }
+
+    #[test]
+    fn only_one_that_walks_turns_up_in_a_tick_and_the_rest_soon_after() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        sim.animals.all.clear();
+        sim.populations.waiting.clear();
+        sim.player.pos.x += 1000.0;
+        let at = Point::from(glam::Vec3::new(x, 0.0, sim.player.pos.z.raw())).xz();
+        sim.populations.let_come(Kind::Hare, at, 3);
+        sim.populations.let_come(Kind::Jay, at, 2);
+        sim.ticks = 24;
+        let there: Vec<_> = (0..3)
+            .map(|_| {
+                sim.tick_numbers();
+                sim.ticks += DECIDES;
+                [Kind::Hare, Kind::Jay].map(|kind| sim.animals.living().filter(|a| a.kind == kind).count())
+            })
+            .collect();
+        assert_eq!(there, [[1, 2], [2, 2], [3, 2]]);
     }
 
     #[test]
