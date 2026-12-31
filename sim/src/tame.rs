@@ -290,9 +290,10 @@ impl Sim {
         let feeder = animal.nearest(others, |c| owns(c) && near(c)).or_else(|| animal.nearest(others, near))?;
         let (feeder, seen_at) = (feeder.pos, feeder.seen_at);
         let to = (feeder - animal.pos).with_y(0.0);
-        // Farther off, only where they can feed it: not behind a wall. Its back is what sticks out of deep snow.
-        let back = animal.pos + Vec3::Y * (animal.size().1 - 0.1);
-        let is_there = |far: f32| far < COMES_TO || is_clear(&self.world, seen_at, back);
+        // Farther off, only where they can feed it: not behind a wall. They look straight across, as under
+        // a low ceiling, or down at its back, which sticks out of deep snow.
+        let side = animal.pos + Vec3::Y * (seen_at.y - animal.pos.y).min(animal.size().1 - 0.1);
+        let is_there = |far: f32| far < COMES_TO || is_clear(&self.world, seen_at, side);
         if to.length() < animal.comes_to() && is_there(to.length()) && (feeder.y - animal.pos.y).abs() < 2.0 {
             animal.turn_to(to);
             return Some(Vec3::ZERO);
@@ -731,19 +732,20 @@ mod tests {
 
     #[test]
     fn a_moose_stops_early_only_where_it_can_be_fed() {
-        // Whether it does, with so many blocks of something in front of the player, and its feet so far up.
-        let stops = |block, high, up| {
+        // Whether it does, with something in front of the player from one height to another, and its feet so far up.
+        let stops = |block, high: std::ops::Range<i32>, up| {
             let (mut sim, mut moose) = with(Kind::Moose, 0.5);
             let feet = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
             (sim.player.pos, moose.pos) = (paths::center(feet), paths::center(feet) + Vec3::new(0.0, up, -3.0));
-            (0..high).for_each(|y| sim.world.set(feet + IVec3::new(0, y, -1), block));
+            high.for_each(|y| sim.world.set(feet + IVec3::new(0, y, -1), block));
             let feeder = Creature { offers: Some(Item::Fiber), ..Creature::player(sim.everyone().next().unwrap()) };
             sim.follow_feeder(&mut moose, &[feeder]) == Some(Vec3::ZERO)
         };
-        assert!(stops(Block::Air, 0, 0.0));
-        assert!(!stops(Block::Stone, 3, 0.0), "it goes around a wall");
-        assert!(stops(Block::Snow, 1, -1.0), "it stands deep in snow, with only its back out of it");
-        assert!(!stops(Block::Snow, 3, 1.0), "they're in a pit in the snow");
+        assert!(stops(Block::Air, 0..1, 0.0));
+        assert!(!stops(Block::Stone, 0..3, 0.0), "it goes around a wall");
+        assert!(stops(Block::Stone, 2..3, 0.0), "they're under a low ceiling");
+        assert!(stops(Block::Snow, 0..1, -1.0), "it stands deep in snow, with only its back out of it");
+        assert!(!stops(Block::Snow, 0..3, 1.0), "they're in a pit in the snow");
     }
 
     #[test]
