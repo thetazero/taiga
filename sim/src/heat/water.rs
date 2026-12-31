@@ -76,7 +76,7 @@ impl Water {
     /// shines on it, per second.
     pub(crate) fn pass(&mut self, air: f32, sun: f32, depth: i32, snow: f32, seconds: f32) {
         let takes = match () {
-            _ if self.ice == 0.0 => 1.0,
+            _ if self.ice == 0.0 => sun::stays_in(self.top),
             _ if snow > 0.0 => sun::SNOW_TAKES,
             _ => sun::ICE_TAKES,
         };

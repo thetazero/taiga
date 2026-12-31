@@ -76,7 +76,8 @@ impl Column {
 
     /// Let heat through for a while, from air and the sun over it, through layers of snow.
     fn pass_air(&mut self, air: f32, sun: f32, snow: f32, seconds: f32) {
-        let over = air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { 1.0 });
+        let over =
+            air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { sun::stays_in(self.layers[0]) });
         self.pass(over, under_snow(snow), seconds);
     }
 
@@ -439,6 +440,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::YEAR;
+    use taiga_matter::latitude::SOUTH_RING;
 
     #[test]
     fn it_follows_the_seasons_less_and_later_the_deeper_it_is() {
@@ -498,5 +500,20 @@ mod tests {
         // Nor are planks over a hole.
         world.set(IVec3::new(8, top, 8), Block::Planks);
         assert!(world.ground_at(IVec3::new(8, top, 8)).is_none());
+    }
+
+    /// The sun warms the ground, but in the south, most of its heat goes into drying it.
+    #[test]
+    fn it_is_little_warmer_than_the_air_in_the_far_south_at_any_depth() {
+        let p = Vec3::new(0.0, 60.0, SOUTH_RING as f32);
+        let past = Past::new(1, 2.0 * YEAR);
+        let air: Vec<_> = past.weather.iter().map(|w| w.at(p).temperature).collect();
+        let mean = |all: &[f32]| all.iter().sum::<f32>() / all.len() as f32;
+        let year = past.ground(p, false).history;
+        for (i, depth) in MIDDLES.into_iter().enumerate() {
+            let layer: Vec<_> = year.iter().map(|layers| layers[i]).collect();
+            let warmer = mean(&layer) - mean(&air);
+            assert!((0.0..3.0).contains(&warmer), "{warmer} degrees warmer at {depth}");
+        }
     }
 }
