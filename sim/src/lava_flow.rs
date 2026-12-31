@@ -146,8 +146,9 @@ impl Sim {
         }
         self.run_down();
         for p in std::mem::take(&mut self.world.lava.fires) {
-            if self.world.is_by_lava(p) && self.world.at(p).is_some_and(Block::is_campfire) {
-                self.fires.entry(p).or_insert(FADES);
+            if self.world.is_by_lava(p) && self.world.at(p) == Some(Block::Campfire) {
+                self.fires.insert(p, 2.0 * FADES);
+                self.world.set(p, Block::of_fire(2.0 * FADES));
             }
         }
     }
