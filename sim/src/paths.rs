@@ -158,7 +158,6 @@ pub(crate) enum Aim {
     Anywhere,
     Around,
     Meal,
-    Crop,
     Store,
     Mother,
     Flock,
