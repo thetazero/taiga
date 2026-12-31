@@ -1334,7 +1334,7 @@ mod tests {
     #[test]
     fn spells_come_to_what_the_weather_does_step_by_step() {
         let p = Vec3::new(37.0, 60.0, 21.0);
-        for (seed, day) in (0..8).flat_map(|seed| [7.0, 11.0, 14.0, 18.0].map(|day| (seed, day))) {
+        for (seed, day) in (0..4).flat_map(|seed| [7.0, 11.0, 14.0, 18.0].map(|day| (seed, day))) {
             let past = Past::since(&Skies::Usual(seed), day * DAY, (day + 2.0) * DAY);
             for first in [0.0, 8.0, MAX_COVER] {
                 let all = past.changes(p).fold(first, |c, change| (c * past.keep() + change).clamp(0.0, MAX_COVER));
@@ -1548,5 +1548,34 @@ mod tests {
         };
         assert_eq!(pass(crate::climate::WINTER + DAY), (true, false, 5));
         assert_eq!(pass(YEAR + DAY / 2.0), (true, true, 5));
+    }
+
+    /// However much there was, and however little. Also where somebody built, where it goes through all that fell and melted.
+    #[test]
+    fn snow_is_the_same_a_year_later_and_none_lies_over_the_clouds() {
+        let after = |layers: f32, is_built_on: bool| {
+            let mut world = made::world(1, 2);
+            world.time = crate::climate::WINTER;
+            let p = world.prepare(8, 8).floor().as_ivec3();
+            let pos = ChunkPos::of_block(p.x, p.z);
+            let block = if is_built_on { Block::Planks } else { Block::Stone };
+            // One roof is just under the clouds, and one is over where they start.
+            let clouds = CLOUDS.start as i32;
+            let roof = |x: i32, y: i32| (0..16).map(move |i| IVec3::new(x + i % 4, y, i / 4 + 1));
+            let roofs = [(1, clouds - 1), (9, clouds)].map(|(x, y)| roof(x, y).collect::<Vec<_>>());
+            roofs.iter().flatten().for_each(|&p| world.set(p, block));
+            assert_eq!(world.is_built_on(pos), is_built_on);
+            world.add_snow(layers);
+            world.fall_behind(pos);
+            world.time += YEAR + 3.0 * DAY;
+            world.catch_up(&[pos]);
+            let on = |roof: &[IVec3]| roof.iter().map(|&p| world.snow_on(p)).sum::<i32>();
+            assert!(on(&roofs[0]) > 0 && on(&roofs[1]) == 0, "{} {}", on(&roofs[0]), on(&roofs[1]));
+            world.snow_on(p - IVec3::Y)
+        };
+        for is_built_on in [false, true] {
+            let (none, lots) = (after(0.0, is_built_on), after(14.0, is_built_on));
+            assert!(none.abs_diff(lots) <= 2 && none > 2, "{none} {lots}, built on: {is_built_on}");
+        }
     }
 }

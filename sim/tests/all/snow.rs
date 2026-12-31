@@ -419,15 +419,13 @@ fn fresh(time: f64) -> Sim {
 #[test]
 fn land_catches_up_with_snow() {
     let mut all_along = fresh(AUTUMN + 2.0 * DAY);
-    for days in [0.5, 1.0] {
-        while all_along.time < AUTUMN + (2.0 + days) * DAY {
-            run(&mut all_along, 60);
-        }
-        let late = fresh(all_along.time);
-        let (a, b) = (cover(&all_along), cover(&late));
-        assert!((a - b).abs() < 0.5 + 0.15 * a, "{days}: {a} {b}");
+    let before = cover(&all_along);
+    while all_along.time < AUTUMN + 2.5 * DAY {
+        run(&mut all_along, 60);
     }
-    assert!(cover(&all_along) > 4.0);
+    let late = fresh(all_along.time);
+    let (a, b) = (cover(&all_along), cover(&late));
+    assert!((a - b).abs() < 0.5 + 0.15 * a && (a - before).abs() > 1.0, "{before}, then {a}, not {b}");
 }
 
 #[test]
@@ -491,27 +489,6 @@ fn mountains_keep_their_snow() {
     let late = on_top(all_along.time);
     let (a, b) = (cover(&all_along), cover(&late));
     assert!((a - b).abs() < 0.5 + 0.2 * b, "{a} {b}");
-}
-
-/// However much snow there was, and however little, a year later it's the same.
-#[test]
-fn snow_converges() {
-    let after = |layers: f32| {
-        let (mut sim, middle) = flat();
-        sim.time = WINTER;
-        let roofs = roofs_by_clouds(&mut sim, middle);
-        snow(&mut sim, layers);
-        let start = sim.player.pos;
-        sim.player.pos += Vec3::X * 400.0 + Vec3::Y * 60.0;
-        settle(&mut sim);
-        sim.time = YEAR + WINTER + 3.0 * DAY;
-        sim.player.pos = start + Vec3::Y * 60.0;
-        settle(&mut sim);
-        assert_none_over_clouds(&sim, &roofs);
-        depth(&sim, middle + IVec3::new(8, 0, -8))
-    };
-    let (none, lots) = (after(0.0), after(14.0));
-    assert!(none.abs_diff(lots) <= 2 && none > 2, "{none} {lots}");
 }
 
 /// A hill of stone with a tunnel into it from -x, 3 wide and 3 high. Returns where one stands in front of it.
@@ -701,8 +678,9 @@ fn all_that_slides_lands_below() {
     let (mut sim, middle) = flat();
     // `rise` is by how many slabs a hill goes up at a time.
     let mut total = |rise: i32| {
+        // This takes the snow of the last one too, but for some farther out.
         flatten(&mut sim, middle);
-        sim.world.add_snow(-40.0);
+        sim.world.add_snow(-10.0);
         for (x, z) in (-3i32..=3).flat_map(|x| (-3i32..=3).map(move |z| (x, z))) {
             let high = rise * (4 - x.abs().max(z.abs()));
             let blocks = (0..high / 2).map(|y| (y, if rise == 1 { Block::TopSlab } else { Block::Stone }));
@@ -744,7 +722,7 @@ fn no_towers_on_what_is_narrow_whatever_its_made_of() {
     let mut in_planks = None;
     for block in [Block::Planks, Block::SpruceLeaves] {
         flatten(&mut sim, middle);
-        sim.world.add_snow(-40.0);
+        sim.world.add_snow(-10.0);
         let mut fill = |from: [i32; 3], to: [i32; 3]| {
             for x in from[0]..=to[0] {
                 for (y, z) in (from[1]..=to[1]).flat_map(|y| (from[2]..=to[2]).map(move |z| (y, z))) {

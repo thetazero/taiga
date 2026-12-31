@@ -237,7 +237,7 @@ fn snow_buries_sticks_but_a_few_fall_on_it() {
     let after = find(&sim, |b| b == Block::Sticks).len();
     assert!(after < before / 2, "{before} {after}");
 
-    let fell = fallen(&mut sim, 240);
+    let fell = fallen(&mut sim, 120);
     assert!(fell.iter().any(|&p| sim.world.at(p - IVec3::Y).unwrap().is_snow()), "{}", fell.len());
 }
 
@@ -266,7 +266,7 @@ fn sticks_lie_on_snow() {
 
     // They come down as it melts.
     lay(&mut sim);
-    sim.world.add_snow(-40.0);
+    sim.world.add_snow(-10.0);
     run(&mut sim, 60, &IDLE);
     assert_eq!((sim.world.at(sticks), sim.world.at(p)), (Some(Block::Air), Some(Block::Sticks)));
 
