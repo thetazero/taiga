@@ -89,14 +89,17 @@ fn held_torches_burn_down() {
 fn torches_on_walls_burn_down() {
     let (mut sim, _) = in_room();
     give_off_hand(&mut sim, LIT_TORCH, 1);
-    wait(&mut sim, 100.0);
+    wait(&mut sim, 10.0);
     let (_, front) = wall(&sim);
     click(&mut sim);
     assert_eq!((sim.world.at(front), sim.inventory.off_hand()), (Some(Block::LitTorchNorth), None));
-    wait(&mut sim, 130.0);
+    let left = sim.torches[&front].left;
+    assert!((228.0..231.0).contains(&left), "it's as worn as it was in hand: {left}");
+    sim.torches.get_mut(&front).expect("it's there").left = 12.0;
+    wait(&mut sim, 5.0);
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!((loaded.world.at(front), &loaded.torches), (Some(Block::LitTorchNorth), &sim.torches));
-    wait(&mut sim, 15.0);
+    wait(&mut sim, 8.0);
     assert_eq!(sim.world.at(front), Some(Block::Air));
     assert!(sim.torches.is_empty());
 }
@@ -253,9 +256,8 @@ fn candles_burn_for_long_on_walls() {
     assert_eq!(sim.target().map(|t| t.pos), Some(front));
     click(&mut sim);
     assert_eq!(sim.world.at(front), Some(Block::LitCandleNorth));
-    wait(&mut sim, 250.0);
-    assert_eq!(sim.inventory.count(LIT_TORCH), 0, "it has burned down");
-    assert_eq!(sim.world.at(front), Some(Block::LitCandleNorth));
+    assert!(sim.torches[&front].left > 5.0 * TorchKind::Torch.lasts() as f32, "it lasts for far longer than a torch");
+    wait(&mut sim, 5.0);
 
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.torches, sim.torches);

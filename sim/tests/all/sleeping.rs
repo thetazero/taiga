@@ -103,16 +103,17 @@ fn a_bed_is_placed_and_taken_whole() {
 
 #[test]
 fn sleeping_lasts_until_morning_and_uses_up_fuel_and_food() {
-    let (mut sim, feet) = cabin(21.0);
+    // At 2 in the night.
+    let (mut sim, feet) = cabin(26.0);
     let fire = feet + IVec3::new(3, 0, 3);
     light_fire(&mut sim, fire, 900.0);
     make_bed(&mut sim);
     lie_down(&mut sim);
     let hours = sleep(&mut sim);
-    assert!((8.9..9.1).contains(&hours), "{hours}");
+    assert!((3.9..4.1).contains(&hours), "{hours}");
     assert!((sim.day() - 1) % 24 == 1 && (sim.hour() - 6.0).abs() < 0.1 && sim.death.is_none());
-    assert!((530.0..545.0).contains(&sim.fires[&fire]), "{}", sim.fires[&fire]);
-    assert!((60.0..66.0).contains(&sim.vitals.food), "{:?}", sim.vitals);
+    assert!((730.0..745.0).contains(&sim.fires[&fire]), "{}", sim.fires[&fire]);
+    assert!((81.0..86.0).contains(&sim.vitals.food), "{:?}", sim.vitals);
 }
 
 #[test]
