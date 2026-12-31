@@ -516,7 +516,7 @@ impl World {
         }
         self.chunks.survey_later(pos);
         self.chunks.note_change(pos, here, block);
-        self.tread(p, here, block);
+        self.footing.block_changed(&self.chunks, p, here, block);
         self.log_change(p, here.lit_differently(block));
         self.touch_water(p, Some(here), block);
     }

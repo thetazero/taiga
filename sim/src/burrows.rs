@@ -691,7 +691,7 @@ impl Sim {
             return Some((start, bed.into()));
         }
         // Nor in a fenced garden: it would be shut in there.
-        if self.world.may_be_shut_in(&Animal::at(kind, pos).gait(), center(start)) {
+        if self.world.paths().may_be_shut_in(&Animal::at(kind, pos).gait(), center(start)) {
             return None;
         }
         // Not if something was built in there.

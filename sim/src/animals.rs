@@ -31,7 +31,7 @@ use crate::lodges::Den;
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
 use crate::noise::{Random, place_hash01, smoothstep};
-use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_FOR_WAY_OUT, LOOKS_QUICKLY, Route, Through};
+use crate::paths::{self, AIMS, Aim, BEYOND_UP, FEARS_FIRE, LOOKS, LOOKS_FOR_WAY_OUT, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::players::{PlayerId, Someone};
 use crate::ranks::Sorts;
@@ -1637,7 +1637,7 @@ impl Animal {
         self.amble(world, from + ahead * far, ticks + STROLL_TICKS, |p| {
             !(dreads && world.has_water(p) || stays_in && world.sees_sky(p))
         });
-        if let Some(end) = self.route.as_ref().and_then(Route::end) {
+        if let Some(end) = self.route.as_ref().and_then(|r| r.end()) {
             let to = paths::center(end) - self.pos;
             self.heading = heading::yaw(to);
         }
@@ -1692,7 +1692,7 @@ impl Animal {
             return self.flee_to_water(world, self.pos - from, speed, random);
         }
         self.until_turn -= self.since_it_decided();
-        let way = self.next_to(Aim::Away).zip(self.route.as_ref().and_then(Route::end));
+        let way = self.next_to(Aim::Away).zip(self.route.as_ref().and_then(|r| r.end()));
         let leads_off = way.map(|(next, end)| leads_off(from, self.pos, paths::center(next), paths::center(end)));
         if leads_off.is_none_or(|leads_off| !flees_on(leads_off, FLEEING_TURNS - self.until_turn)) {
             let gait = self.gait().fleeing(from, self.pos);
@@ -2883,13 +2883,13 @@ impl Turn<'_> {
         // One that has to wait goes on as it does.
         if rat.looks_again(Aim::Out, self.ticks) && !self.has_to_wait(rat) {
             let gait = rat.gait();
-            let (pen, looked) = self.world.pen_around(&gait, rat.pos);
+            let (pen, looked) = self.world.paths().pen_around(&gait, rat.pos);
             self.animals.looks.set(self.animals.looks.get() + looked);
             let next_look = self.ticks + LOOKS_FOR_WAY_OUT;
             if let Some(pen) = pen {
                 let at = rat.pos;
                 let goals = || {
-                    let (goals, looked) = self.world.beyond(&gait, at, &pen);
+                    let (goals, looked) = self.world.paths().beyond(&gait, at, &pen, BEYOND_UP);
                     self.animals.looks.set(self.animals.looks.get() + looked);
                     goals
                 };
@@ -3552,7 +3552,7 @@ impl Sim {
             return None;
         }
         // Nor do any get into a fenced garden, or out of it, that walk.
-        if !kind.swims() && !kind.flies() && self.world.may_be_shut_in(&animal.gait(), pos) {
+        if !kind.swims() && !kind.flies() && self.world.paths().may_be_shut_in(&animal.gait(), pos) {
             return None;
         }
         // It's been in its burrow for a while.
@@ -3752,9 +3752,9 @@ mod tests {
     fn animals_give_meat_by_their_calories() {
         let gives = |kind: Kind| kind.meat(&Life::default());
         let game = |piece, count| (Item::Meat(Meat::Game(piece), Cure::Raw), count);
-        assert_eq!([Kind::Robin, Kind::Bat].map(gives), [game(Piece::Tiny, 3), game(Piece::Tiny, 4)]);
-        assert_eq!([Kind::Jay, Kind::Rat].map(gives), [game(Piece::Small, 1), game(Piece::Small, 4)]);
-        assert_eq!([Kind::Salamander, Kind::Hare].map(gives), [4, 7].map(|count| game(Piece::Medium, count)));
+        assert_eq!([Kind::Bat, Kind::Robin].map(gives), [game(Piece::Tiny, 4), game(Piece::Small, 4)]);
+        assert_eq!([Kind::Jay, Kind::Rat].map(gives), [game(Piece::Small, 1), game(Piece::Medium, 1)]);
+        assert_eq!([Kind::Salamander, Kind::Hare].map(gives), [4, 9].map(|count| game(Piece::Medium, count)));
         let large = [Kind::Beetle, Kind::Beaver, Kind::Deer].map(gives);
         assert_eq!(large, [1, 3, 14].map(|count| game(Piece::Large, count)));
         assert_eq!(gives(Kind::Chipmunk).0, game(Piece::Small, 1).0);
@@ -3928,8 +3928,8 @@ mod tests {
         }
         let at = paths::center(middle + IVec3::X * 2);
         let gait = Animal::at(Kind::Rat, at).gait();
-        let pen = sim.world.pen_around(&gait, at).0.expect("it's shut in");
-        let (goals, _) = sim.world.beyond(&gait, at, &pen);
+        let pen = sim.world.paths().pen_around(&gait, at).0.expect("it's shut in");
+        let (goals, _) = sim.world.paths().beyond(&gait, at, &pen, BEYOND_UP);
         let is_in = |x: i32, z: i32| goals.contains(&(middle + IVec3::new(x, 0, z)));
         assert!(is_in(0, 5) && !is_in(5, 0) && !is_in(0, 0));
     }

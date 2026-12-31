@@ -154,7 +154,7 @@ pub(crate) struct Roll {
     expect: [Expect; ANIMAL],
     slots: Vec<Slot>,
     free: Vec<usize>,
-    /// By tag, and by where it was in `Animals::all`, as they mostly stay in the same order.
+    /// By tag, and by where it was in `Entities::animals`, as they mostly stay in the same order.
     places: HashMap<u32, usize>,
     order: Vec<usize>,
     /// Those that there's something to tell of since the last time, by place: they did something, came, are gone, or have
