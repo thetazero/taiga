@@ -1,0 +1,12 @@
+[package]
+name = "taiga-paths"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "How to get somewhere: given the ground and a body, the way there."
+
+[dependencies]
+glam = { version = "0.34", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+taiga-chunks = { path = "../chunks" }
+taiga-matter = { path = "../matter" }

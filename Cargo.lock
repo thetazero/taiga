@@ -3078,6 +3078,16 @@ name = "taiga-metrics"
 version = "0.1.0"
 
 [[package]]
+name = "taiga-paths"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "taiga-chunks",
+ "taiga-matter",
+]
+
+[[package]]
 name = "taiga-say"
 version = "0.1.0"
 
@@ -3112,6 +3122,7 @@ dependencies = [
  "taiga-entities",
  "taiga-matter",
  "taiga-metrics",
+ "taiga-paths",
  "taiga-say",
  "zstd",
 ]
