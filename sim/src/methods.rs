@@ -6,7 +6,7 @@ use crate::charcoal::CHARS_AT;
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::item::{BURNT, Kinds};
 use crate::wool::PIECES;
-use crate::{Block, Cure, Group, Item, Metal, Need};
+use crate::{Block, Group, Item, Metal, Need};
 use std::sync::LazyLock;
 
 /// Where or how something is made.
@@ -63,8 +63,6 @@ impl Way {
                 let snow = Some((Item::Block(Block::Snow1), 1));
                 Some(Made { count: FLOUR_PER_DOUGH, with: snow, ..one(Item::Dough) })
             }
-            // What's preserved can be roasted too, but nobody would look for that.
-            Way::Fire | Way::Boiling if matches!(item, Item::Meat(_, cure) if cure != Cure::Raw) => None,
             Way::Fire => {
                 let roast = (item.roasted()?, item.roasts_into());
                 Some(Made { gives: [roast].into_iter().chain(item.emptied().map(|e| (e, 1))).collect(), ..one(item) })

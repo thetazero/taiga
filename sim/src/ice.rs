@@ -5,12 +5,12 @@
 
 use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
-use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
+use crate::chunk::{ChunkPos, in_chunk};
 use crate::hash::HashMap;
 use crate::heat::{DEEPEST, MELTING, Water};
 use crate::snow::Past;
 use crate::stress::{ICE_WEIGHS, Load};
-use crate::water::FLOODS;
+use crate::water::{FLOODS, Traded};
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
 pub use taiga_matter::ice::*;
@@ -32,8 +32,16 @@ impl World {
         self.chunks.ice_thickness(p)
     }
 
+    /// Have the water in a column be like this, by its topmost cell, after so much ice was put on it, or was taken away if
+    /// that's less than 0: see `trade_ice`.
+    pub(crate) fn set_ice(&mut self, p: IVec3, becomes: Water, put: f32) {
+        let Traded { water, melted } = self.trade_ice(p, becomes, put);
+        self.show_ice(p, water);
+        self.drip(p, melted);
+    }
+
     /// Put the ice there is on this water, by its topmost block.
-    pub(crate) fn show_ice(&mut self, p: IVec3, water: Water) {
+    fn show_ice(&mut self, p: IVec3, water: Water) {
         let thick = self.ice_at(p, water);
         let block = frozen(thick);
         let top = if block.is_frozen() { self.freezes_at(p) } else { p };
@@ -82,7 +90,7 @@ impl World {
                 let (x, z) = in_chunk(p.x, p.z);
                 let was = chunk.get(x, p.y, z);
                 chunk.set(x, p.y, z, block);
-                world.tread(p, was, block);
+                world.footing.block_changed(&world.chunks, p, was, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
                 world.log_change(p, false);
             }
@@ -92,6 +100,10 @@ impl World {
             let above = p + IVec3::Y;
             if block.is_frozen() && world.at(above) == Some(Block::Water) {
                 set(world, above, Block::Air);
+                // It was full, with more on top.
+                if world.has_fill(above) && !world.has_fill(p) {
+                    world.set_fill(p, Some(16));
+                }
             } else if block == Block::Water && world.has_fill(above) && world.at(above) == Some(Block::Air) {
                 set(world, above, Block::Water);
             }
@@ -166,16 +178,15 @@ impl World {
 
     /// The same, as if there had been no ice before: a chunk isn't saved because of it.
     pub(crate) fn open_ice(&mut self, p: IVec3) {
-        if let Some(waters) = self.chunks.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
-            let water = &mut waters[nth_column(p.x, p.z)];
-            *water = Water { top: 0.0, ice: 0.0, ..*water };
-        }
+        // It melts there.
+        let Traded { melted, .. } = self.trade_ice(p, Water { top: 0.0, ice: 0.0, ..self.water_in(p) }, 0.0);
         self.freeze(p, Block::Water);
         let mut below = p - IVec3::Y;
         while self.ice_in(below).is_some() {
             self.freeze(below, Block::Water);
             below.y -= 1;
         }
+        self.drip(p, melted);
     }
 
     /// The topmost cell with water in a column, frozen or not, with a block in it or not.
@@ -195,21 +206,17 @@ impl World {
     }
 
     /// Take a block of ice off water, or what there is of one. If there's more, that floats up. Returns how many layers
-    /// it is.
+    /// it is. The water that froze to it is gone from there.
     pub fn mine_ice(&mut self, p: IVec3) -> u8 {
-        let Some(&mut water) = self.water_at(p) else {
-            self.break_ice(p);
-            return 8;
-        };
         // Not by how patchy it looks, or else putting it back and mining it again would make more.
-        let layers = (water.ice * 8.0).round().clamp(1.0, 8.0) as u8;
-        if water.ice <= 1.0 {
+        let layers = self.water_at(p).map_or(8, |water| (water.ice * 8.0).round().clamp(1.0, 8.0) as u8);
+        let (water, taken) = (self.water_in(p), f32::from(layers) / 8.0);
+        if water.ice > 1.0 {
+            self.set_ice(self.surface_in(p.x, p.z), Water { ice: water.ice - taken, ..water }, -taken);
+        } else {
+            self.trade_ice(p, Water { ice: 0.0, ..water }, -taken);
             self.break_ice(p);
-            return layers;
         }
-        let water = Water { ice: water.ice - 1.0, ..water };
-        *self.water_at(p).expect("it was just there") = water;
-        self.show_ice(self.surface_in(p.x, p.z), water);
         layers
     }
 
@@ -236,12 +243,20 @@ impl World {
         if !joins {
             return self.set(to, Block::of_ice(layers));
         }
-        let pos = ChunkPos::of_block(to.x, to.z);
-        self.chunks.waters.or_default(pos).resize((SIZE * SIZE) as usize, Water::default());
-        let Some(water) = self.water_at(to) else { return };
-        *water = Water { top: 0.0, ice: water.ice + f32::from(layers) / 8.0, ..*water };
-        let water = *water;
-        self.show_ice(to, water);
+        let (water, more) = (self.water_in(to), f32::from(layers) / 8.0);
+        self.know_water(ChunkPos::of_block(to.x, to.z));
+        self.set_ice(to, Water { top: 0.0, ice: water.ice + more, ..water }, more);
+    }
+
+    /// Freeze up to a block more of the water in a column, as much as there is, unless something lies over that.
+    pub(crate) fn freeze_over(&mut self, p: IVec3) {
+        let (p, is_open) = self.floats_to(p);
+        if !is_open {
+            return;
+        }
+        let water = self.water_in(p);
+        self.know_water(ChunkPos::of_block(p.x, p.z));
+        self.set_ice(p, Water { top: 0.0, ice: water.ice + 1.0, ..water }, 0.0);
     }
 }
 

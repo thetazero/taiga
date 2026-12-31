@@ -79,7 +79,7 @@ fn there_is_something_to_forage() {
             }
         }
         assert!(
-            food > 18_000.0 && rocks > 60 && sticks > 200,
+            food > 2000.0 && rocks > 60 && sticks > 200,
             "seed {seed}: {food} kcal, {rocks} rocks, {sticks} sticks"
         );
     }

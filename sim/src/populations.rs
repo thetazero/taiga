@@ -1671,7 +1671,7 @@ mod tests {
         let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Cones);
         comes(&mut sim, x);
         let (stood, borne) = hang(&sim, here);
-        assert!(stood > 1000.0 && stood == borne, "{stood} of {borne}");
+        assert!(stood > 100.0 && stood == borne, "{stood} of {borne}");
         go(&mut sim, x + 2000.0);
         let whole = has(&sim);
         // Some are eaten where the player is.
@@ -1705,7 +1705,7 @@ mod tests {
         sim.world.forage.shares = sim.populations.shares(&there.within(4));
         go(&mut sim, x + 2000.0);
         let (some, all) = hang(&sim, there);
-        assert!(all > 1000.0 && (0.3..0.7).contains(&(some / all)), "{some} of {all}");
+        assert!(all > 100.0 && (0.3..0.7).contains(&(some / all)), "{some} of {all}");
     }
 
     #[test]

@@ -103,6 +103,27 @@ pub fn stone_tool_time(block: Block) -> f32 {
     tool.map_or(by_hand, |t| t.1)
 }
 
+/// How an animal digs.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Claws {
+    /// How fast it is, of someone with tools of stone.
+    pub strength: f32,
+    /// The hardest that it gets through.
+    pub tier: Tier,
+    /// Whether it also gnaws through logs, and through the ice on water.
+    pub gnaws: bool,
+}
+
+impl Claws {
+    /// Seconds to dig a block, or a layer of snow, if it can.
+    pub fn time(&self, block: Block) -> Option<f32> {
+        let can =
+            block.is_in_the_way() && (block.tier() <= self.tier || (self.gnaws && (block.is_log() || block.is_ice())));
+        // Nobody ever gets through a spring.
+        can.then(|| stone_tool_time(block) / self.strength).filter(|time| time.is_finite())
+    }
+}
+
 /// Whether digging it wears the tool that helps. Snow is too soft to.
 pub fn wears_tools(block: Block) -> bool {
     !block.is_snow()

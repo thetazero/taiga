@@ -146,6 +146,11 @@ fn ice_at(pos: vec2f) -> vec4f {
     return textureSampleLevel(cover, weather_sampler, uv, 0.0) * vec4f(1.0, 1.0, 1.0, MAX_COVER);
 }
 
+// How thick it is on water of a kind, as `far::ice_on`.
+fn ice_on(kind: u32, ice: vec4f) -> f32 {
+    return select(ice[min(kind, 2u)], min(ice.x, STANDS), kind == SHALLOW);
+}
+
 // How many of the blocks between the eye and something are indoors.
 fn indoor_length(from_eye: vec3f) -> f32 {
     let low = globals.shelter_from.xyz;
@@ -1613,7 +1618,7 @@ fn far_look(in: FarVertex) -> vec4f {
     if in.color.a < 0.5 {
         // It freezes over in stages.
         let ice = ice_at((globals.eye + in.from_eye).xz);
-        let thickness = ice[min(kind % WATER_SIDE, 2u)];
+        let thickness = ice_on(kind % WATER_SIDE, ice);
         // Where it steps down, it's darker, like the sides of the land.
         let light = select(1.0, 0.7, kind >= WATER_SIDE);
         let thin = smoothstep(ICE_THIN.x, ICE_THIN.y, thickness);
@@ -1628,7 +1633,7 @@ fn far_look(in: FarVertex) -> vec4f {
     }
     if is_thermal() {
         var temperature = outdoor_temperature(globals.eye.y + in.from_eye.y);
-        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind % WATER_SIDE, 2u)] < 0.02 {
+        if in.color.a < 0.5 && ice_on(kind % WATER_SIDE, ice_at((globals.eye + in.from_eye).xz)) < 0.02 {
             temperature = max(temperature, 0.0);
         }
         // Like blocks, whose sides are darker too.

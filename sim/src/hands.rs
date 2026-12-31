@@ -27,6 +27,7 @@ use std::f32::consts::PI;
 pub use taiga_matter::digging::*;
 pub use taiga_matter::feeding::FLOUR_PER_DOUGH;
 pub use taiga_matter::placing::*;
+pub(crate) use taiga_matter::rays::{Step, march};
 
 /// How far the player can reach, in blocks.
 pub(crate) const REACH: f32 = 5.0;
@@ -45,7 +46,7 @@ const GRIND_INTERVAL: f32 = SWING;
 /// time, as it sounds.
 const EAT_TIME: f32 = 1.0;
 /// How many kcal of small things, like berries, are eaten at once, and how many of them at most.
-const MOUTHFUL: (f32, f32) = (600.0, 5.0);
+const MOUTHFUL: (f32, f32) = (67.0, 5.0);
 const CHEW_FROM: f32 = 0.25;
 const CHEW_TIME: f32 = 0.2;
 const CHEWS: f32 = 3.0;
@@ -363,41 +364,6 @@ impl Click {
     fn is_done_ahead(&self) -> bool {
         matches!(self, Click::Place(..) | Click::Toggle(..))
     }
-}
-
-/// A ray passing through a cell.
-pub(crate) struct Step {
-    pub pos: IVec3,
-    /// The cell it comes from.
-    pub front: IVec3,
-    /// How far along the ray it enters and leaves.
-    pub enters: f32,
-    pub leaves: f32,
-}
-
-/// The cells that a ray enters.
-pub(crate) fn march(from: impl Into<Vec3>, direction: Vec3, reach: f32) -> impl Iterator<Item = Step> {
-    let from = from.into();
-    let mut pos = from.floor().as_ivec3();
-    let step = direction.signum().as_ivec3();
-    let per_cell = direction.abs().max(Vec3::splat(1e-6)).recip();
-    // How far along the ray the next cell begins, for each axis.
-    let mut next = Vec3::ZERO;
-    for a in 0..3 {
-        let into = from[a] - pos[a] as f32;
-        next[a] = per_cell[a] * if step[a] > 0 { 1.0 - into } else { into };
-    }
-    std::iter::from_fn(move || {
-        let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
-        let enters = next[axis];
-        if enters > reach {
-            return None;
-        }
-        let front = pos;
-        pos[axis] += step[axis];
-        next[axis] += per_cell[axis];
-        Some(Step { pos, front, enters, leaves: next.min_element() })
-    })
 }
 
 impl Sim {
@@ -1810,7 +1776,7 @@ mod tests {
             (bucketful, &[(Item::Cheese, 2), (bucket, 1)]),
             (Item::Turnip, &[(Item::RoastTurnip, 1)]),
             (Item::Meat(Meat::Game(Piece::Small), Cure::Raw), &[(ROAST_MEAT, 1)]),
-            (Item::Meat(Meat::Game(Piece::Small), Cure::Smoked), &[(ROAST_MEAT, 1)]),
+            (Item::Meat(Meat::Game(Piece::Small), Cure::Salted), &[(ROAST_MEAT, 1)]),
         ] {
             let Some(Tending::Roast(roast)) = Block::LitCampfire.tended_with(from) else { panic!("{from:?}") };
             let mut inventory = Inventory::default();

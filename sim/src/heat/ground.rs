@@ -120,6 +120,7 @@ impl Past {
                         here.sun,
                         true,
                         DEPTH,
+                        1.0,
                         if water.ice > 0.0 { snow } else { 0.0 },
                         self.step,
                     );

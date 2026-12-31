@@ -22,9 +22,8 @@ use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
-use crate::birds::stops_flight;
 use crate::body::{Body, InSnow, cells_between, columns_between};
-use crate::ecology::would_hunt;
+use crate::ecology::HUNTS_FROM;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::kills::{Grip, Kill};
@@ -40,6 +39,7 @@ use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_chunks::lairs::size;
 pub(crate) use taiga_chunks::lairs::{LIVES, RANGE};
+use taiga_paths::stops_flight;
 
 pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
 
@@ -516,11 +516,9 @@ impl Sim {
             foe.at = rival.seen.pos;
         }
         // Its mother feeds it in its first year.
-        let hungry = !dragon.is_young()
-            && !dragon.too_warm
-            && dragon.gives_way <= 0.0
-            && would_hunt(dragon.kind, dragon.food, self.time);
-        if !hungry {
+        let hungry = !dragon.is_young() && !dragon.too_warm && dragon.gives_way <= 0.0 && dragon.would_hunt(self.time);
+        // Once it ate, it chooses again by how hungry it still is.
+        if !hungry || dragon.kill.is_some() {
             dragon.hunts_at = None;
         }
         let too_far = |f: &Foe| !hungry && rival.is_none() && f.at.distance(home) > LEASH;
@@ -599,8 +597,10 @@ impl Sim {
     /// The closest that it would eat, of what it notices, and gets at from the air. It doesn't wait over a roof.
     fn game_of(&self, dragon: &mut Animal, others: &[Creature], prey: &[Creature]) -> Option<Target> {
         let from = dragon.middle();
-        let players = others.iter().filter(|c| c.as_player().is_some());
-        let nearest = dragon.picks(players.chain(prey), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
+        let hungry = dragon.food < HUNTS_FROM;
+        let players = others.iter().filter(|c| hungry && c.as_player().is_some());
+        let game: Vec<_> = players.chain(prey).filter(|c| dragon.has_room_for(c)).collect();
+        let nearest = dragon.picks(game.into_iter(), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
         nearest.map(Target::of)
     }
 
@@ -855,7 +855,7 @@ impl Sim {
             if self.world.at(p) == Some(Block::Water) {
                 // Only what's on top freezes.
                 if !self.world.at(p + IVec3::Y).is_some_and(Block::is_water) {
-                    self.world.float_ice(p, 8);
+                    self.world.freeze_over(p);
                 }
             } else if sides.iter().any(holds) {
                 self.world.set(p, Block::IceBlock);
@@ -913,6 +913,7 @@ impl Sim {
                     (new.food, new.health, new.life) = (dragon.food, dragon.health, dragon.life);
                     (new.hunts_at, new.drives_out, new.gives_way) =
                         (dragon.hunts_at, dragon.drives_out, dragon.gives_way);
+                    new.unsated = dragon.unsated;
                     new.gives_up_nest = dragon.gives_up_nest;
                     if let Some(mut prey) = dragon.carcass {
                         prey.pos = new.in_claws(&prey);
@@ -993,11 +994,8 @@ impl Sim {
     /// Those that are there think about where to hunt, too.
     pub(crate) fn plan_hunts(&mut self, seconds: f32) {
         let is_out = |a: &Animal| {
-            a.kind == Kind::IceDragon
-                && !a.is_dead()
-                && !a.is_young()
-                && !a.too_warm
-                && would_hunt(a.kind, a.food, self.time)
+            let is_free = !a.is_dead() && !a.is_young() && !a.too_warm && a.kill.is_none();
+            a.kind == Kind::IceDragon && is_free && a.would_hunt(self.time)
         };
         let mut hunt: Vec<usize> = (0..self.animals.all.len()).filter(|&i| is_out(&self.animals.all[i])).collect();
         hunt.retain(|&i| {
@@ -1027,7 +1025,7 @@ impl Sim {
             caught: Vec::new(),
         };
         for i in hunt {
-            let at = wilds.choose(wilds.real[i].pos.xz());
+            let at = wilds.choose(&wilds.real[i]);
             (wilds.real[i].hunts_at, wilds.real[i].until_meal) = (at, SEARCHES);
         }
     }
@@ -1128,6 +1126,34 @@ mod tests {
         dragon.pos.x += 2000.0;
         sim.tick(&crate::Input::default());
         assert_eq!(sim.animals.ecology.dragons.len(), 1);
+    }
+
+    #[test]
+    fn it_only_goes_for_players_when_it_is_quite_hungry() {
+        let sim = crate::made::sim(1, 1);
+        let players: Vec<_> = sim.everyone().map(Creature::player).collect();
+        let hunts = |food: f32| {
+            let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::Y * 6.0);
+            (dragon.food, dragon.unsated, dragon.life) = (food, true, Life::aged(100.0));
+            sim.game_of(&mut dragon, &players, &[]).is_some()
+        };
+        assert_eq!([0.4, 0.6].map(hunts), [true, false]);
+    }
+
+    #[test]
+    fn it_forgets_where_it_was_off_to_once_it_caught_something() {
+        let mut sim = crate::made::sim(1, 1);
+        // Or it's too warm to hunt.
+        sim.time = crate::climate::WINTER + 4.5 * DAY;
+        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::Y * 6.0);
+        (dragon.food, dragon.life) = (0.4, Life::aged(100.0));
+        let deer = Animal::at(Kind::Deer, dragon.pos + Vec3::X * 20.0);
+        let mut stays = |kill| {
+            (dragon.kill, dragon.hunts_at) = (kill, Some(sim.player.pos.xz()));
+            sim.tick_dragon(&mut dragon, &[], &[], &[]);
+            dragon.hunts_at.is_some()
+        };
+        assert_eq!([None, Some(Kill::of(&deer))].map(&mut stays), [true, false]);
     }
 
     #[test]

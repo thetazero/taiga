@@ -9,9 +9,8 @@ use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, OFF_HAND, Piece, Po
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Roast);
-const SMALL_MEAT: Item = Item::Meat(Meat::Game(Piece::Small), Cure::Raw);
 const MEDIUM_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
-const SMALL_ROAST: Item = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
+const MEDIUM_ROAST: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Roast);
 
 const NIGHT: f64 = 23.0 / 24.0 * DAY;
 const DAYTIME: f64 = 12.0 / 24.0 * DAY;
@@ -230,6 +229,7 @@ fn wolves_hunt_deer_and_hares() {
         sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
         add(&mut sim, kind, feet, 8.0, 4.0);
         add(&mut sim, Kind::Wolf, feet, 8.0, -4.0);
+        sim.animals.all[1].food = 0.4;
         let wolf = |sim: &Sim| sim.animals.all.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
         let before = wolf(&sim).unwrap();
         wait(&mut sim, 60);
@@ -292,14 +292,14 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     sim.tick(&Input { dig: true, ..Default::default() });
     wait(&mut sim, 3);
     butcher(&mut sim);
-    assert_eq!(sim.inventory.count(SMALL_MEAT), 4);
+    assert_eq!(sim.inventory.count(MEDIUM_MEAT), 1);
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     sim.player.pitch = -0.7;
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!((sim.inventory.count(SMALL_MEAT), sim.inventory.count(SMALL_ROAST)), (3, 1));
+    assert_eq!((sim.inventory.count(MEDIUM_MEAT), sim.inventory.count(MEDIUM_ROAST)), (0, 1));
     sim.world.set(fire, Block::Air);
     sim.fires.clear();
 
@@ -627,7 +627,7 @@ fn a_grouse_can_be_speared() {
     sim.tick(&Input { dig: true, ..Default::default() });
     assert!(wait(&mut sim, 4));
     butcher(&mut sim);
-    assert_eq!((sim.inventory.count(MEDIUM_MEAT), sim.inventory.count(Item::Feather)), (1, 3));
+    assert_eq!((sim.inventory.count(MEDIUM_MEAT), sim.inventory.count(Item::Feather)), (2, 3));
 }
 
 #[test]
@@ -934,7 +934,7 @@ fn a_bow_is_not_shot_by_accident() {
 
 #[test]
 fn bears_hunt_deer_until_they_are_fat() {
-    for (food, hunts) in [(0.3, true), (0.95, false)] {
+    for (food, hunts) in [(0.2, true), (0.6, false)] {
         let (mut sim, feet) = flat(DAYTIME, Block::Stone);
         // Out of sight, on a pillar, and farther from the bear than the deer is.
         let pillar = IVec3::new(13, 0, 13);

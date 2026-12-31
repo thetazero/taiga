@@ -5,8 +5,9 @@ use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::skeletons::KILLED_BY_SKELETON;
 use crate::spiders::KILLED_BY_SPIDER;
-use crate::{Item, TICK};
+use crate::{DAY, Item, TICK};
 use serde::{Deserialize, Serialize};
+use taiga_matter::bodies::SAFE_FALL;
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
@@ -57,8 +58,7 @@ const BURNING_HURTS: f32 = 10.0;
 const SUFFOCATING_HURTS: f32 = 10.0;
 /// The same for breathing smoke.
 const SMOKE_HURTS: f32 = 2.0;
-/// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
-pub(crate) const SAFE_FALL: f32 = 4.0;
+/// How much health each block takes that someone falls farther than `SAFE_FALL`.
 const FALL_HURTS: f32 = 7.0;
 /// The same as `SAFE_FALL` for a crash.
 const SAFE_CRASH: f32 = 1.0;
@@ -81,10 +81,9 @@ pub(crate) fn dangers(burning: bool, smothered: bool, smoke: bool) -> impl Itera
     all.into_iter().filter(|d| d.0).map(|(_, rate, death)| (rate, death))
 }
 
-/// How many kcal a player who's full has, and how many just living takes, per second: that's 17,280 in a day. A
-/// year has only 24 days, so in each they eat for more than a week.
-const FULL: f32 = 18_000.0;
-const LIVING: f32 = 18.0;
+/// How many kcal a player who's full has, and how many just living takes, per second: that's 2,000 in a day.
+const FULL: f32 = 2000.0;
+const LIVING: f32 = 2000.0 / DAY as f32;
 
 /// Each 0 to 100, in percent. Food is how full they are, of `FULL`.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -155,7 +154,7 @@ mod tests {
 
     #[test]
     fn no_piece_of_meat_is_more_than_a_player_can_eat() {
-        let most = Meat::Game(Piece::Large).food(Cure::Roast);
+        let most = Meat::Game(Piece::Large).food(Cure::Smoked);
         assert!(Vitals::filled_by(most) < 60.0);
     }
 
