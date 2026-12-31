@@ -35,6 +35,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{PlayerId, Someone};
 use crate::ranks::Sorts;
+use crate::regions::kinds::Food as Wild;
 use crate::regions::real;
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
@@ -277,7 +278,7 @@ kinds! {
     // One that has just hatched. It grows: see `dragons`. It's as cold as what's around it, as are all in caves but bats.
     IceDragon = 19, "ice dragon",      (1.0, 1.3), 120.0, 0.0, dragons::FLIES, 1.0, 0.01, 8;
     // All but its legs. It fits in a cell, whichever side of that it holds on to.
-    CaveSpider = 20, "cave spider",    (0.9, 0.7), 120.0, 0.0, spiders::RUNS, 1.0, 0.01, 0;
+    CaveSpider = 20, "cave spider",    (0.9, 0.7), 175.0, 0.0, spiders::RUNS, 1.0, 0.01, 0;
     // Those that hardly see aren't wary. The next two can be walked away from.
     Bat = 21, "bat",                   (0.4, 0.5), 3.0, 0.3, 7.5, 0.5, 0.02, 1;
     // Its shell is as good as a bone.
@@ -485,7 +486,7 @@ pub struct Animal {
     pub(crate) until_nest: f32,
     /// Whether it sits in it.
     pub in_nest: bool,
-    /// Whether it has chicks that walk after it.
+    /// Whether it has chicks that walk after it, as their nest is gone.
     pub(crate) leads_chicks: bool,
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
     pub leap: Option<f32>,
@@ -1918,7 +1919,7 @@ fn hit_with(weapon: Option<Item>) -> (f32, f32) {
     let (damage, reach) = match weapon.and_then(Item::tool) {
         Some(Tool::Spear) => (20.0, 4.0),
         Some(Tool::Axe) => (14.0, 3.0),
-        // 30 of copper.
+        // 36 of copper.
         Some(Tool::Sword) => (25.0, 3.0),
         Some(Tool::Knife) => (8.0, 3.0),
         _ => (5.0, 3.0),
@@ -2038,7 +2039,7 @@ impl Sim {
             let at = animal.middle();
             for (hunter, prey) in HUNTERS.into_iter().zip(&mut around.prey) {
                 let in_reach = || hunter.swims() || !kind.swims() || self.world.is_in_shallows(at);
-                if hunter.preys_on(kind, &animal.life).is_some() && in_reach() {
+                if kind.is_hunted_by(hunter) && in_reach() {
                     prey.push(Creature::animal(i, animal));
                 }
             }
@@ -2178,8 +2179,10 @@ impl Sim {
                     bitten.extend(bites.map(|i| caught(animal, i)));
                 }
                 self.hear_paws(animal, walked);
+            } else if self.stays_in_nest(animal) {
             } else if animal.is_chick() && animal.kind != Kind::Goose {
-                self.tick_chick(animal, &feared);
+                animal.flight = None;
+                self.tick_prey(animal, &feared);
             } else if animal.kind == Kind::Goose {
                 self.tick_goose(animal, &feared);
             } else if animal.kind.is_raptor() {
@@ -2246,11 +2249,11 @@ impl Sim {
         let prey = &mut all[i];
         // What it's hunting itself doesn't scare it until it's badly hurt.
         let is_kick = hunter == Kind::Moose;
-        if !is_kick && prey.kind.preys_on(hunter, &life).is_some() && prey.health > prey.kind.health() / 2.0 {
+        if !is_kick && hunter.is_hunted_by(prey.kind) && prey.health > prey.kind.health() / 2.0 {
             prey.fear = 0.0;
         }
         // It only eats what it hunts, and leaves who just fought it.
-        let caught_it = prey.is_dead() && hunter.preys_on(prey.kind, &prey.life).is_some();
+        let caught_it = prey.is_dead() && prey.kind.is_hunted_by(hunter);
         // Dragons eat at home.
         let brings_it_home = hunter == Kind::IceDragon;
         let pos = prey.middle();
@@ -2486,9 +2489,9 @@ impl Sim {
         if meal == Meal::Tree {
             return self.world.eat_bark(p, used_up);
         }
-        let food = Food::of(self.world.plant_at(p));
+        let plant = self.world.plant_at(p);
         let eaten = self.world.eat_plant(p, used_up);
-        if !animal.kind.fattens_on(food) {
+        if !animal.kind.fattens_on(plant) {
             animal.grazed += eaten.kcal();
         }
         eaten
@@ -2594,9 +2597,8 @@ impl Sim {
         let deepest = kind.species().digs;
         let grazed = animal.grazed;
         let wants = |plant: Plant| {
-            let food = Food::of(plant);
             // It gets at cones in another way.
-            kind.eats(food) && food != Food::Cones && (grazed <= 0.0 || kind.fattens_on(food))
+            kind.grazes_on(plant) && plant != Plant::Cones && (grazed <= 0.0 || kind.fattens_on(plant))
         };
         let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
         let wants_bark = kind.wants_bark(animal.food);
@@ -2621,8 +2623,8 @@ impl Sim {
         // What it likes best comes first.
         let far = kind.goes_far_for().map(|food| -> (bool, Meal, Search) {
             match food {
-                Food::Honey => (true, Meal::Nest, &nests),
-                Food::Cones => (true, Meal::Cones, &cones),
+                Wild::Honey => (true, Meal::Nest, &nests),
+                Wild::Cones => (true, Meal::Cones, &cones),
                 _ => (true, Meal::Plant, &berries),
             }
         });
@@ -3308,7 +3310,7 @@ impl Sim {
                 |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
-                world.borrow().place_for_nest(kind, at, others, &up, false, random)
+                world.borrow().place_for_nest(kind, at, others, &up, crate::nests::Keeps::Away, random)
             };
             let around = Around { is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place };
             let born = ecology.advance(all, &around, self.time);
@@ -3575,7 +3577,7 @@ mod tests {
         sim.inventory.add(Item::Armor(Metal::Copper), 1);
         sim.inventory.send_across(0);
         let armored = hurts(&mut sim);
-        assert!((bare / armored - 1.2).abs() < 0.01, "{bare} {armored}");
+        assert!((bare / armored - 1.44).abs() < 0.01, "{bare} {armored}");
         assert!(sim.inventory.condition_in(crate::ARMOR) < Some(1.0));
         for block in [Block::PackedSnow, Block::Planks] {
             sim.world.set(there + IVec3::Y, block);

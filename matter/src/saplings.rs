@@ -1,4 +1,4 @@
-//! Saplings, and what trees and bushes grow on and through.
+//! Saplings, and what trees, bushes and clover grow on and through.
 
 use crate::Block;
 
@@ -10,10 +10,10 @@ impl Block {
 
     /// Whether it can only be planted where there's enough soil for its roots.
     pub fn has_to_root(self) -> bool {
-        self.is_sapling() || self.is_bush()
+        self.is_sapling() || self.regrows()
     }
 
-    /// Whether trees and bushes grow on it.
+    /// Whether trees, bushes and clover grow on it.
     pub fn is_soil(self) -> bool {
         use Block::*;
         self.earth().is_some() || matches!(self, BogMoss | Peat)

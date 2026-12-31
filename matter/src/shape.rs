@@ -115,6 +115,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()).into_iter().map(|(_, part)| part).collect(),
         Block::Pot => pot(),
+        Block::PotOfWater => pot_of_water().to_vec(),
         Block::PaleLantern => pale_lantern(),
         _ if let Some((_, count)) = block.ingots() => crate::ingots::stack(count),
         Block::DragonNest | Block::DragonNest1 => {
@@ -500,6 +501,8 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
             (Berry::Lingonberry, _) => (8.0, 8.0),
             (Berry::Raspberry, _) => (8.0, 14.0),
         },
+        Block::SmallClover => (6.0, 6.0),
+        Block::Clover => (8.0, 10.0),
         Block::Mushroom => (6.0, 10.0),
         Block::CaveFungus => (8.0, 12.0),
         Block::Shrub => (8.0, 6.0),
@@ -983,6 +986,51 @@ fn pot() -> Vec<Part> {
         ring(4.0, 11.0, 13.0),
         ring(5.0, 13.0, 14.0),
         ring(1.0, 14.0, 16.0),
+    ]
+}
+
+/// How high the water in a pot is, in pixels, and how far its edge is from the middle.
+pub const POT_WATER: (f32, f32) = (11.0, 4.0);
+
+pub fn water_in_pot() -> Part {
+    let (top, wide) = POT_WATER;
+    Part::pixels([8.0 - wide, top - 1.0, 8.0 - wide], [8.0 + wide, top, 8.0 + wide])
+}
+
+/// The same without its lid, open enough to see what's in it: its foot, its belly, what the water stands on, and its rim.
+fn pot_of_water() -> [Part; 8] {
+    let ring = |half: f32, bottom: f32, top: f32| {
+        Part::pixels([8.0 - half, bottom, 8.0 - half], [8.0 + half, top, 8.0 + half])
+    };
+    let rim = |x: (f32, f32), z: (f32, f32)| Part::pixels([x.0, 10.0, z.0], [x.1, 13.0, z.1]);
+    [
+        ring(4.0, 0.0, 2.0),
+        ring(6.0, 2.0, 4.0),
+        ring(7.0, 4.0, 9.0),
+        ring(6.0, 9.0, 10.0),
+        rim((3.0, 13.0), (3.0, 4.0)),
+        rim((3.0, 13.0), (12.0, 13.0)),
+        rim((3.0, 4.0), (4.0, 12.0)),
+        rim((12.0, 13.0), (4.0, 12.0)),
+    ]
+}
+
+/// What a pot over a fire stands on, from its own cell down to the ground beside the fire: four legs, a frame and two bars.
+pub fn pot_stand() -> [Part; 10] {
+    let part = |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::pixels([x.0, y.0, z.0], [x.1, y.1, z.1]);
+    let (near, far, all, between) = ((1.0, 2.0), (14.0, 15.0), (1.0, 15.0), (2.0, 14.0));
+    let (legs, top) = ((-16.0, -1.0), (-1.0, 0.0));
+    [
+        part(near, legs, near),
+        part(near, legs, far),
+        part(far, legs, near),
+        part(far, legs, far),
+        part(all, top, near),
+        part(all, top, far),
+        part(near, top, between),
+        part(far, top, between),
+        part(between, top, (5.0, 6.0)),
+        part(between, top, (10.0, 11.0)),
     ]
 }
 
