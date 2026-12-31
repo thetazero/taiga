@@ -7,6 +7,7 @@ use crate::animals::{
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
+use crate::lava_life::{KILLED_BY_CRAB, KILLED_BY_WORM};
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
 use crate::skeletons::KILLED_BY_SKELETON;
@@ -14,7 +15,7 @@ use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::stats::{PLAYER, Stat};
 use crate::tally::Why;
-use crate::vitals::{self, AGED, BURNED, FELL, FROZE, STARVED};
+use crate::vitals::{self, AGED, BURNED, FELL, FROZE, STARVED, SUFFOCATED};
 use crate::{Inventory, Point, Sim, TICK, TICK_RATE};
 use glam::Vec3;
 
@@ -78,6 +79,8 @@ impl By {
                 Kind::CaveSpider => KILLED_BY_SPIDER,
                 Kind::IceDragon => KILLED_BY_DRAGON,
                 Kind::Skeleton => KILLED_BY_SKELETON,
+                Kind::MagmaWorm => KILLED_BY_WORM,
+                Kind::ObsidianCrab => KILLED_BY_CRAB,
                 _ => KILLED_BY_WOLVES,
             },
         }
@@ -332,7 +335,8 @@ impl Sim {
         for (rate, death) in
             vitals::dangers(self.world.burning_at(&animal.body()), animal.is_smothered(&self.world), smoke)
         {
-            if !animal.is_dead() {
+            // What comes out of lava is at home in it.
+            if !animal.is_dead() && !(animal.kind.is_of_lava() && death != SUFFOCATED) {
                 let from = fire.filter(|_| death == BURNED).map(|p| Point::from(p.as_vec3() + 0.5));
                 self.wound(animal, &Harm::accident(Damage::Pure, rate * TICK_RATE as f32 * TICK, death, from));
             }

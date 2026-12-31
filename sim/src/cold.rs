@@ -223,8 +223,7 @@ mod tests {
 
     #[test]
     fn the_colder_it_is_the_more_food_animals_use_up() {
-        for kind in Kind::ALL.into_iter().filter(|k| !matches!(k, Kind::IceDragon | Kind::FrostWalker | Kind::Skeleton))
-        {
+        for kind in Kind::ALL.into_iter().filter(|k| k.lives() && *k != Kind::IceDragon) {
             let stands = kind.species().stands;
             let burns = [30.0, COMFORTABLE, 0.0, stands, stands - 10.0].map(|feels| kind.burns(feels));
             assert_eq!(burns[..2], [1.0; 2], "{kind:?}");

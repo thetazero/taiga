@@ -26,6 +26,7 @@ use crate::item::Item;
 use crate::jobs::Job;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
+use crate::lava_life;
 use crate::lodges::Den;
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
@@ -294,6 +295,10 @@ kinds! {
     Moose = 27, "moose",               (0.95, 2.45), 110.0, 100.0, 9.5, 0.8, 0.012, 10;
     // Undead: see `skeletons`.
     Skeleton = 28, "skeleton miner", skeletons::SIZE, 150.0, 0.0, skeletons::SPEED, 1.0, 0.04, 4;
+    // The next two are of lava, and come and go with that: see `lava_life`.
+    MagmaWorm = 29, "magma worm", (1.0, 0.7), 70.0, 0.0, lava_life::SWIMS, 1.0, 0.0, 0;
+    // Slower than a player who walks.
+    ObsidianCrab = 30, "obsidian crab", (0.9, 0.6), 55.0, 0.0, 3.9, 1.0, 0.03, 0;
 }
 
 impl Kind {
@@ -337,6 +342,7 @@ impl Kind {
             Kind::IceDragon => (Item::Hide, 4),
             Kind::Moose => (Item::Hide, 5),
             Kind::CaveSpider => (Item::Fiber, 5),
+            Kind::ObsidianCrab => (Item::Block(Block::Obsidian), 2),
             Kind::Beaver => (Item::Fur, 1),
             Kind::Bear => (Item::Fur, 5),
             _ => (Item::Hide, 0),
@@ -361,6 +367,8 @@ impl Kind {
             Kind::Beetle => cave_life::BEETLE_BITE,
             Kind::CaveSpider => spiders::BITE,
             Kind::Skeleton => skeletons::PICK,
+            Kind::MagmaWorm => lava_life::LUNGE,
+            Kind::ObsidianCrab => lava_life::PINCH,
             _ => 16.0,
         }
     }
@@ -392,7 +400,7 @@ impl Kind {
             Kind::Rat | Kind::Wolf | Kind::Owl | Kind::Bat => (7.0..17.0).contains(&hour),
             // It's always dark where they are.
             Kind::Beetle | Kind::Salamander => false,
-            Kind::FrostWalker | Kind::Skeleton => false,
+            Kind::FrostWalker | Kind::Skeleton | Kind::MagmaWorm | Kind::ObsidianCrab => false,
             _ => !(5.0..21.0).contains(&hour),
         }
     }
@@ -639,7 +647,8 @@ pub struct Animal {
     pub(crate) closes_in: bool,
     /// How a spider gets about.
     pub crawl: Crawl,
-    /// How tall a frost walker stands, in blocks: less where it has to stoop. A skeleton does as it rises.
+    /// How tall a frost walker stands, in blocks: less where it has to stoop. A skeleton does as it rises. Of what comes out of
+    /// lava, it's how far it has come, 0 to 1.
     pub stands: f32,
     /// Whether a skeleton still has its helmet on, as few do.
     pub helmet: bool,
@@ -2069,6 +2078,9 @@ impl Sim {
         if self.is_due(Job::Hearts) {
             self.tick_hearts();
         }
+        if self.animals.spawning && self.is_due(Job::LavaLife) {
+            self.spawn_from_lava();
+        }
         if self.is_due(Job::Burrows) {
             self.tick_burrows();
         }
@@ -2180,6 +2192,8 @@ impl Sim {
                 self.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 self.tick_walker(animal, warm);
+            } else if animal.kind.is_of_lava() {
+                self.tick_lava_creature(animal, &players);
             } else if animal.kind == Kind::Skeleton {
                 bitten.extend(self.tick_skeleton(animal, &players, living, undead));
                 self.hear_paws(animal, walked);
@@ -3316,8 +3330,11 @@ impl Sim {
     pub(crate) fn cry_out(&mut self, kind: Kind, at: Point) {
         match kind {
             Kind::Wolf => self.make_noise(Sound::Yelp, at),
+            Kind::MagmaWorm => self.make_noise(Sound::Hiss, at),
             Kind::Bear | Kind::IceDragon => self.make_noise(Sound::BearGrowl, at),
-            Kind::FrostWalker | Kind::Skeleton => self.make_noise(Sound::Creak(Material::Stone), at),
+            Kind::FrostWalker | Kind::Skeleton | Kind::ObsidianCrab => {
+                self.make_noise(Sound::Creak(Material::Stone), at)
+            }
             _ => {}
         }
     }

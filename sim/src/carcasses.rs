@@ -54,6 +54,8 @@ impl Animal {
         let lasts = match self.kind {
             Kind::FrostWalker => 0.0,
             Kind::Skeleton => CRUMBLES,
+            // It sinks.
+            Kind::MagmaWorm => CRUMBLES,
             _ if self.eaten => EATEN,
             _ => LASTS,
         };
@@ -78,8 +80,12 @@ impl Sim {
     /// before it could be cut up.
     pub fn carcass_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let dead =
-            self.animals.all.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten && a.kind != Kind::Skeleton);
+        let dead = self
+            .animals
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.is_dead() && !a.eaten && !matches!(a.kind, Kind::Skeleton | Kind::MagmaWorm));
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (distance <= REACH && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)

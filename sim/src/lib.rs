@@ -80,6 +80,7 @@ pub mod ladders;
 pub mod land;
 pub mod lava;
 mod lava_flow;
+pub mod lava_life;
 mod limits;
 pub mod litter;
 mod load;

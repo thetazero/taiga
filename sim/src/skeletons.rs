@@ -82,9 +82,9 @@ fn blow(skeleton: &Animal, way: Vec3) -> Harm {
 }
 
 impl Kind {
-    /// Whether it's alive, unlike the undead and what's only snow.
+    /// Whether it's alive, unlike the undead and what's only snow or lava.
     pub(crate) fn lives(self) -> bool {
-        !matches!(self, Kind::Skeleton | Kind::FrostWalker)
+        !matches!(self, Kind::Skeleton | Kind::FrostWalker) && !self.is_of_lava()
     }
 }
 
