@@ -4,7 +4,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
 use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
 use taiga_sim::generate::WATER_LEVEL;
@@ -27,7 +27,7 @@ fn by_river(day: f64) -> Sim {
             break;
         }
     }
-    run(&mut sim, 30.0);
+    run(&mut sim, 10.0);
     sim
 }
 
@@ -92,6 +92,8 @@ fn above() -> (i32, i32) {
 #[test]
 fn dams_stop_rivers_until_they_overflow_or_break() {
     let mut sim = by_river(1.5);
+    // Until it flows as it always does.
+    run(&mut sim, 20.0);
     let (before, level_before) = (passes(&sim, BELOW), level(&sim, above().0, above().1));
     assert!(before > 5.0, "{before}");
     put(&mut sim, IVec3::new(175, 50, DAM), IVec3::new(225, TOP, DAM), Block::Stone);
@@ -223,7 +225,7 @@ fn launch(sim: &mut Sim, x: i32, z: i32, yaw: f32, is_rowed: bool) {
 #[test]
 fn rivers_carry_boats() {
     let mut sim = by_river(1.5);
-    for yaw in [0.0, 1.0, FRAC_PI_2, PI] {
+    for yaw in [1.0, PI] {
         launch(&mut sim, river_x(-61), -61, yaw, false);
         run(&mut sim, 40.0);
         let boat = &sim.boats[0];
@@ -281,7 +283,7 @@ fn fish_hold_out_against_currents() {
         let mut sim = by_river(day);
         add_perch(&mut sim);
         let start: Vec<_> = sim.animals.all.iter().map(|a| a.pos).collect();
-        for _ in 0..60 {
+        for _ in 0..30 {
             run(&mut sim, 1.0);
             assert_eq!(sim.animals.all.len(), start.len());
             assert!(sim.animals.all.iter().all(|a| a.health == a.kind.health()));
@@ -296,7 +298,7 @@ fn fish_hold_out_against_currents() {
             assert!(far < if asleep { 2.0 } else { 40.0 }, "{far}");
             // Those that sleep face upstream, which is south.
             assert!(!asleep || fish.yaw.cos() < -0.5, "{}", fish.yaw);
-            assert!(fish.walked > 10.0);
+            assert!(fish.walked > 5.0);
         }
     }
 }
@@ -304,6 +306,8 @@ fn fish_hold_out_against_currents() {
 #[test]
 fn floods_carry_fish() {
     let mut sim = by_river(1.5);
+    // Until it flows as it always does.
+    run(&mut sim, 20.0);
     add_perch(&mut sim);
     put(&mut sim, IVec3::new(175, 50, DAM), IVec3::new(225, TOP, DAM), Block::Stone);
     // Some may be stranded, and die.

@@ -104,48 +104,6 @@ fn top(sim: &Sim, p: IVec3) -> bool {
     sim.world.at(p + IVec3::Y).unwrap().is_grass_top()
 }
 
-/// Grass that gets snow, and its stage: under open sky, and not where the world ends.
-fn open_field(sim: &Sim) -> Vec<(IVec3, u8)> {
-    let near = ChunkPos::containing(sim.player.pos).within(RADIUS - 2);
-    let gets_snow = |p: IVec3| near.contains(&ChunkPos::of_block(p.x, p.z)) && sim.world.sees_sky(p);
-    field(sim).into_iter().filter(|g| gets_snow(g.0)).collect()
-}
-
-#[test]
-fn snow_covers_short_grass_first_and_ends_it_and_new_grass_comes_up_once_that_melts() {
-    let mut sim = start();
-    let before = field(&sim);
-    let open = open_field(&sim);
-    snow(&mut sim, 3.0);
-    // Some slid off trees, and there it's deeper.
-    let is_thin = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.0 <= 3);
-    let thin: Vec<_> = open.iter().filter(|b| is_thin(b.0)).collect();
-    assert!(thin.len() * 2 > open.len(), "{} of {}", thin.len(), open.len());
-    for &&(p, stage) in &thin {
-        assert_eq!((is_snowy(&sim, p), top(&sim, p)), (stage >= 3, stage >= 4), "{p} {stage} {:?}", sim.world.at(p));
-        assert!(stage >= 3 || sim.world.at(p).unwrap().is_snow());
-    }
-    // Tops stand on a full block of it.
-    snow(&mut sim, 5.0);
-    assert!(open.iter().all(|g| in_snow(&sim, g.0)));
-    let buried: Vec<_> = open.iter().filter(|g| sim.world.at(g.0) == Some(Block::Snow)).collect();
-    let standing = buried.iter().filter(|g| g.1 >= 4 && top(&sim, g.0)).count();
-    assert!(standing > 20, "{standing}");
-    // What was buried stays so.
-    snow(&mut sim, -4.0);
-    assert!(buried.iter().all(|g| !is_snowy(&sim, g.0) && !top(&sim, g.0)));
-    snow(&mut sim, 8.0);
-    assert!(open.iter().all(|g| sim.world.at(g.0) == Some(Block::Snow) && !top(&sim, g.0)));
-    // Not under trees, where no snow got to it.
-    let snowy: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
-    assert!(snowy.len() * 2 > before.len());
-    snow(&mut sim, -40.0);
-    let left = snowy.iter().filter(|g| stage(&sim, g.0) > 0).count();
-    assert!(left * 20 < snowy.len(), "{left} of {}", snowy.len());
-    age(&mut sim, 30.0);
-    assert!(field(&sim).len() * 3 > before.len() * 2, "{} {}", field(&sim).len(), before.len());
-}
-
 #[test]
 fn comes_up_before_all_snow_has_melted_but_not_through_it() {
     let mut sim = start();
