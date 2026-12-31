@@ -1481,7 +1481,7 @@ impl World {
     }
 
     /// The pool that a cell is in, if its water comes and goes.
-    fn free_pool(&mut self, p: IVec3) -> Option<&mut Pool> {
+    pub(crate) fn free_pool(&mut self, p: IVec3) -> Option<&mut Pool> {
         let i = self.flow.pool_at(p)?;
         Some(&mut self.flow.pools[i as usize]).filter(|pool| pool.kind == Kind::Free)
     }

@@ -296,11 +296,13 @@ impl World {
             if springs.iter().any(from_spring) {
                 *water = Water { top: water.top.max(UNFROZEN), ice: 0.0, ..*water };
             }
-            if water.ice != was.ice {
-                // Its ice may hide some of it. Where it moves, that's noted as it does.
-                if self.flow.pool_at(p).is_none() && self.has_fill(p) {
-                    water.holds = self.held(p, was);
-                }
+            let moves = self.free_pool(p).is_some();
+            // Its ice may hide some of it. Where it moves, that's noted as it does.
+            if water.ice != was.ice && !moves && self.has_fill(p) {
+                water.holds = self.held(p, was);
+            }
+            // Ice from before freezing used up water may be thicker than there is water for.
+            if water.ice != was.ice || moves {
                 water.ice = self.trade_ice(p, was, water.ice);
             }
             let water = *water;
@@ -361,7 +363,9 @@ mod tests {
     use super::*;
     use crate::DAY;
     use crate::ice::frozen;
+    use crate::rivers::STANDS;
     use crate::skies::Skies;
+    use crate::water::Kind;
 
     /// Staying there as it freezes goes through the same stages, in order, as coming back later does.
     #[test]
@@ -515,21 +519,46 @@ mod tests {
 
     #[test]
     fn ice_that_forms_under_the_surface_before_anything_moves_uses_up_no_more_than_it_is() {
+        // It may be beside a chunk where water moves already.
+        for at_edge in [false, true] {
+            let (mut sim, p) = pit();
+            for p in [p, p + IVec3::X] {
+                let i = sim.world.flow.pool_at(p).unwrap();
+                sim.world.flow.pools[i as usize].water = 1.3;
+                sim.world.set_fill(p - IVec3::Y, None);
+            }
+            flow(&mut sim);
+            let (before, _) = held(&sim, p);
+            if at_edge {
+                sim.world.flow.pools.iter_mut().for_each(|pool| pool.kind = Kind::Edge);
+            } else {
+                reload(&mut sim);
+            }
+            freeze_to(&mut sim, 0.75);
+            assert!(sim.world.ice_in(p - IVec3::Y).is_some());
+            reload(&mut sim);
+            flow(&mut sim);
+            freeze_to(&mut sim, 0.75);
+            let (after, frozen) = held(&sim, p);
+            assert!((before - after).abs() < 0.15 && frozen == 1.5, "{at_edge}: {before}, {after}, {frozen}");
+        }
+    }
+
+    #[test]
+    fn ice_from_before_it_used_up_water_gets_as_thin_as_there_is_water_for() {
         let (mut sim, p) = pit();
         for p in [p, p + IVec3::X] {
-            let i = sim.world.flow.pool_at(p).unwrap();
-            sim.world.flow.pools[i as usize].water = 1.3;
+            sim.world.set(p, Block::Air);
             sim.world.set_fill(p - IVec3::Y, None);
         }
-        flow(&mut sim);
-        let (before, _) = held(&sim, p);
+        freeze_to(&mut sim, 0.0);
         reload(&mut sim);
-        freeze_to(&mut sim, 0.75);
-        assert!(sim.world.ice_in(p - IVec3::Y).is_some());
+        sim.world.water_at(p).unwrap().ice = 1.0;
+        sim.world.freeze(p - IVec3::Y, Block::ThickIce);
         flow(&mut sim);
-        freeze_to(&mut sim, 0.75);
-        let (after, frozen) = held(&sim, p);
-        assert!((before - after).abs() < 0.15 && frozen == 1.5, "{before}, {after}, {frozen}");
+        freeze_to(&mut sim, 1.0);
+        let ice = sim.world.water_in(p).ice;
+        assert!((0.1..STANDS + 0.01).contains(&ice), "{ice}");
     }
 
     #[test]
