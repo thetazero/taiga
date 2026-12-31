@@ -107,17 +107,12 @@ fn hunt(food: f32, kind: Kind, young: bool) -> (usize, f32) {
 }
 
 #[test]
-fn hungry_pike_hunt_perch_and_young_salmon() {
-    for (kind, young) in [(Kind::Perch, false), (Kind::Salmon, true)] {
-        let (left, food) = hunt(0.2, kind, young);
-        assert!(left < 2 && food > 0.5, "{kind:?} {left} {food}");
-        assert_eq!(hunt(0.95, kind, young), (2, 0.95));
-    }
-}
-
-#[test]
-fn pike_leave_grown_salmon_alone() {
-    assert_eq!(hunt(0.2, Kind::Salmon, false), (2, 0.2));
+fn hungry_pike_hunt_perch_and_no_salmon() {
+    let (left, food) = hunt(0.2, Kind::Perch, false);
+    assert!(left < 2 && food > 0.5, "{left} {food}");
+    assert_eq!(hunt(0.95, Kind::Perch, false), (2, 0.95));
+    // Not even young ones.
+    assert_eq!(hunt(0.2, Kind::Salmon, true), (2, 0.2));
 }
 
 #[test]

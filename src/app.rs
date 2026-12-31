@@ -1742,6 +1742,7 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use crate::roster;
+    use crate::sounds::Library;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use taiga_sim::server::Host;
     use taiga_sim::{Guard, Key, Waiting};
@@ -1782,7 +1783,7 @@ mod tests {
         let mut app = App::new(
             Settings::default(),
             Identity { key: key(player), was: UNNAMED, address: String::new(), character: None, file },
-            Audio::silent(),
+            Audio::of(Library::silent()),
             Start::Made(1),
             1,
         );

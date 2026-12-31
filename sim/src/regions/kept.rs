@@ -559,7 +559,7 @@ mod tests {
         const RIVER: i32 = 14;
         let mut ways = Ways::all_land();
         (0..SIDE).for_each(|x| ways.set(ChunkPos { x, z: RIVER }, false, true));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         let (here, there) = (ChunkPos { x: 3, z: RIVER + 1 }, ChunkPos { x: 3, z: 3 });
         let seeds = world.at(here, false).unwrap().full[Food::SmallSeeds as usize];
         (RIVER + 1..SIDE).for_each(|z| (0..SIDE).for_each(|x| _ = world.load(ChunkPos { x, z }, |_| false)));
@@ -603,7 +603,7 @@ mod tests {
     fn salmon_saved_in_a_herd_are_still_there_and_find_food() {
         let mut ways = Ways::all_land();
         ways.set(ChunkPos { x: 5, z: 5 }, false, true);
-        let mut new = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut new = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         let lake = new.of_chunk[1][index(5, 5)] as usize;
         let mut old = new.clone();
         old.all[lake].set_count(SALMON, 30.0);

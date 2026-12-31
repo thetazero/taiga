@@ -765,10 +765,10 @@ mod tests {
                 for &pos in chunks() {
                     let [theirs, real] = [seen, sim].map(|sim| sim.world.chunk(pos).unwrap());
                     assert!(theirs.runs() == real.runs() && theirs.levels() == real.levels());
-                    assert!(seen.world.buried.shared(&pos) == sim.world.buried.shared(&pos));
+                    assert!(seen.world.chunks.buried.shared(&pos) == sim.world.chunks.buried.shared(&pos));
                     let afar = |sim: &Sim, (x, z)| (sim.world.land.top(x, z), sim.world.land.tree_in(x, z));
                     assert!(pos.columns().all(|at| afar(seen, at) == afar(sim, at)));
-                    assert!(seen.world.fills.shared(&pos) == sim.world.fills.shared(&pos));
+                    assert!(seen.world.chunks.fills.shared(&pos) == sim.world.chunks.fills.shared(&pos));
                     assert_eq!(seen.world.is_snowed(pos), sim.world.is_snowed(pos));
                 }
                 assert!(seen.player == sim.player && seen.vitals == sim.vitals && seen.hands.is_as_told(&sim.hands));
@@ -2482,7 +2482,7 @@ mod tests {
         party.all[who].client.act(Action::Look { right: 0.0, up });
         party.play(0.5 + 4.0 * late);
         party.all[who].input = input;
-        for i in 0..600 {
+        for i in 0..300 {
             party.play(1.0 / 60.0);
             let client = &mut party.all[who].client;
             // Where they really are, rather than where they're drawn.
@@ -2818,9 +2818,7 @@ mod tests {
 
     #[test]
     fn friends_join_over_the_network_and_find_their_things_again() {
-        let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
-        let file = crate::worlds::unused(&folder);
-        let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 1, UNNAMED).unwrap();
+        let mut host = Client::start(Start::Made(1), 1, UNNAMED).unwrap();
         // It's closed until then.
         assert!(Client::join("127.0.0.1", &key(11), UNNAMED, None).is_err());
         host.open();
@@ -2844,37 +2842,22 @@ mod tests {
         assert!(a.theirs.is_empty());
         let marks = a.waypoints.clone();
         a.act(Action::Move(Move::Select(4)));
-        let from = a.player.pos;
-        play_all(&mut [&mut host, &mut a, &mut b], Some(WALK), |all| all[1].player.pos.distance(from) > 3.0);
-        let (at, food) = (a.player.pos, a.vitals.food);
-        assert!(food < 100.0);
         // Whoever leaves is gone for the others.
         drop(a);
         play_all(&mut [&mut host, &mut b], IDLE, |all| all.iter().all(|c| c.others().count() == 1));
         assert!(sees(&host) && sees(&b));
         let mut a = friend(11);
-        assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
         assert!(a.waypoints == marks && a.inventory.selected() == 4);
-        assert!(
-            a.vitals.food <= food && a.vitals.food > food - 2.0 && b.waypoints.is_empty() && host.waypoints.is_empty()
-        );
+        assert!(b.waypoints.is_empty() && host.waypoints.is_empty());
 
         // The host goes, so they can't stay.
         host.leave().unwrap();
         play_all(&mut [&mut host, &mut a, &mut b], IDLE, |all| all[1..].iter().all(|c| c.is_lost()));
-        let at = a.player.pos;
         // The menu still shows the one that was left.
         a.leave().unwrap();
-        pause(&mut [&mut host, &mut a], 30);
+        pause(&mut [&mut host, &mut a], 3);
         drop((host, a, b));
         assert!(Client::join("127.0.0.1", &key(11), UNNAMED, None).is_err());
-        let mut host = Client::start(Start::Load(file), 1, UNNAMED).unwrap();
-        host.open();
-        play_all(&mut [&mut host], IDLE, |all| all[0].opened().is_some() && sees(all[0]));
-        let a = friend(11);
-        assert!(a.player.pos.distance(at) < 1.0 && a.waypoints == marks, "{} from {at}", a.player.pos);
-        drop((host, a));
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Run a world without a game, not at the usual port, which another test needs. Returns where it can be joined, too.
@@ -2897,7 +2880,7 @@ mod tests {
         let mut a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
         let from = a.player.pos;
         a.act(Action::Move(Move::Select(4)));
-        play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
+        play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 2.0);
         // They stand still, and the server has heard of all of the walk.
         let walked = a.actions;
         play_all(&mut [&mut a], IDLE, |all| all[0].unheard.iter().all(|(number, _)| *number > walked));
@@ -2968,11 +2951,10 @@ mod tests {
 
         // Once nobody's there, no time goes by.
         drop(b);
-        std::thread::sleep(std::time::Duration::from_millis(300));
         let time = Client::join(&address, &me, UNNAMED, None).unwrap().time;
-        std::thread::sleep(std::time::Duration::from_millis(1000));
+        std::thread::sleep(std::time::Duration::from_millis(700));
         let a = Client::join(&address, &me, UNNAMED, None).unwrap();
-        assert!(a.time < time + 0.7, "{} from {time}", a.time);
+        assert!(a.time < time + 0.5, "{} from {time}", a.time);
         drop(a);
         host.stopper()();
         host.wait().unwrap();

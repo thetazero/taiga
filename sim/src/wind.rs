@@ -2,7 +2,6 @@
 
 use crate::chunk::{SIZE, all_columns};
 use crate::hash::HashMap;
-use crate::heat::is_indoors;
 use crate::noise::{noise, place_hash01};
 use crate::places::Places;
 use crate::shape::Hung;
@@ -131,7 +130,7 @@ impl Moved {
         // What's around them may have changed.
         for (&p, door) in self.doors.iter_mut().filter(|(p, _)| is_here(p)) {
             let out = hung(world, p, world.at(p).unwrap_or_default()).out;
-            door.exposed = [out, -out].into_iter().any(|side| !is_indoors(world, p + side));
+            door.exposed = [out, -out].into_iter().any(|side| !world.chunks.is_indoors(p + side));
         }
     }
 }

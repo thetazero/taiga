@@ -1,12 +1,13 @@
 //! Heat that passes sideways between columns of ground and water beside each other. What's at the same height touches, be
 //! it ground or water, and heat passes by how much of it does, and by what both keep in.
 
-use super::ground::{Column, Ground, LAYERS, THICK, between};
-use super::water::{DEEPEST, Water, mass_below};
+use super::ground::between;
+use super::water::{DEEPEST, Warms, Water, mass_below};
 use crate::World;
 use crate::chunk::{ChunkPos, SIZE, nth_column};
 use glam::IVec3;
 use std::ops::Range;
+use taiga_chunks::chunk_manager::ground::{Column, LAYERS, THICK};
 use taiga_matter::passing::{EARTH, EARTH_MASS, TOUCHING, WATER_MASS, passes};
 
 /// How far around a chunk matters to how warm its ground is at first, in blocks.
@@ -241,7 +242,7 @@ impl World {
         if y <= ground || !self.is_wet_at(p) {
             return None;
         }
-        let Water { top, bottom, ice, .. } = match self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
+        let Water { top, bottom, ice, .. } = match self.chunks.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
             true => self.water_in(p),
             false => usual,
         };
@@ -276,16 +277,16 @@ impl World {
     pub(super) fn pass_sideways(
         &mut self,
         pos: ChunkPos,
-        ground: &mut Ground,
+        ground: &mut Vec<Column>,
         steps: usize,
         seconds: f32,
-        down: impl Fn(&mut Ground, usize),
+        down: impl Fn(&mut Vec<Column>, usize),
     ) {
         let mut columns = Columns::default();
         for (x, z) in around(pos, 1) {
             let there = ChunkPos::of_block(x, z);
-            let known = if there == pos { Some(&*ground) } else { self.grounds.get(&there) };
-            let column = known.map(|g| &g.columns[nth_column(x, z)]);
+            let known = if there == pos { Some(&*ground) } else { self.chunks.grounds.get(&there) };
+            let column = known.map(|g| &g[nth_column(x, z)]);
             columns.add(column.map(|c| (c, self.wet_in(x, z, c.top, Water::default()))));
             if there != pos {
                 // It stays as warm as it is.
@@ -297,9 +298,9 @@ impl World {
         let mut got = vec![0.0; columns.parts.len()];
         for step in 0..steps {
             down(ground, step);
-            ground.columns.iter().zip(own(1)).for_each(|(column, i)| columns.set_layers(i, column.layers));
+            ground.iter().zip(own(1)).for_each(|(column, i)| columns.set_layers(i, column.layers));
             columns.pass(&links, seconds, &mut got);
-            ground.columns.iter_mut().zip(own(1)).for_each(|(column, i)| column.layers = columns.layers(i));
+            ground.iter_mut().zip(own(1)).for_each(|(column, i)| column.layers = columns.layers(i));
         }
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let waters: Vec<_> = (0..SIZE * SIZE)

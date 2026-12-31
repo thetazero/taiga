@@ -753,7 +753,11 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
     if block.ingots().is_some() {
         return add_ingots(mesh, blocks, origin, p, block);
     }
-    if matches!(block.in_spruce(), Block::Rack | Block::Pot)
+    if block.is_pot() {
+        add_pot(mesh, blocks, origin, p, block);
+    }
+    if block.in_spruce() == Block::Rack
+        || block.is_pot()
         || block.in_fence()
         || block.is_dug_out()
         || block == Block::Stump
@@ -1094,8 +1098,8 @@ fn add_wood(
     }
 }
 
-/// Fences, gates, chairs, racks, casts, pots, stumps, ladders, trophies, mounds and low ice, with some snow on top if there's any around.
-/// What's on racks and in casts is drawn by `crates.rs`.
+/// Fences, gates, chairs, racks, pots, stumps, ladders, trophies, mounds and low ice, with some snow on top if there's any around.
+/// What's on racks and in casts and pots is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
@@ -1110,6 +1114,21 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
             let (min, max) = (min.with_y(max.y), max + Vec3::Y * shape::CAP);
             add_box(&mut mesh.solid, min, max, snow, light, |p| base + p);
         }
+    }
+}
+
+/// The water in a pot, and what it stands on over a fire. The rest is drawn by `add_parts`.
+fn add_pot(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+    let layer = textures::layer(block, 0);
+    if blocks.get(p - IVec3::Y).is_campfire() {
+        for part in shape::pot_stand() {
+            add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        }
+    }
+    if block == Block::PotOfWater {
+        let water = shape::water_in_pot();
+        add_box(&mut mesh.solid, water.min, water.max, textures::layer(Block::Water, 0), light, |p| base + p);
     }
 }
 
@@ -1251,28 +1270,34 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// A torch. Its flame is drawn by `flames.rs`.
+/// A torch, and what holds it on a wall. Its flame is drawn by `flames.rs`.
 fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
-    let (foot, turn) = shape::torch_pose(torch);
-    let base = (origin + p).as_vec3() + foot;
-    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, plain_light(blocks, p), |p| base + turn * p);
+    let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+    let foot = shape::torch_foot(torch);
+    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, light, |p| base + foot + p);
+    if let Some(holder) = shape::torch_holder(torch) {
+        let bark = textures::layer(Block::SpruceLog, 0);
+        add_box(&mut mesh.solid, holder.min, holder.max, bark, light, |p| base + p);
+    }
 }
 
 /// A torch or a candle, from the middle of its bottom, upright.
 pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let layers = match kind {
+    let [stick, end] = match kind {
         TorchKind::Torch => [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)],
         TorchKind::Candle => [textures::layer(Block::Candle, 0), textures::CHAR],
         TorchKind::Tallow => [textures::layer(Block::TallowCandle, 0), textures::CHAR],
     };
-    for ((min, max), layer) in kind.parts().into_iter().zip(layers) {
-        add_box(out, min, max, layer, light, &place);
-    }
-    // Its end glows.
-    if lit {
-        let (half, tip) = (kind.parts()[1].1.x * 0.8, kind.tip());
-        let (min, max) = (Vec3::new(-half, tip, -half), Vec3::new(half, tip + 0.02, half));
-        add_box(out, min, max, textures::EMBERS, light, &place);
+    // The last pixel of its end glows.
+    let glows_from = if lit { kind.tip() - PIXEL } else { kind.tip() };
+    for (i, &(min, max)) in kind.parts().iter().enumerate() {
+        let top = max.y.min(glows_from);
+        if top > min.y {
+            add_box(out, min, max.with_y(top), if i == 0 { stick } else { end }, light, &place);
+        }
+        if max.y > top {
+            add_box(out, min.with_y(top), max, textures::EMBERS, light, &place);
+        }
     }
 }
 
@@ -1839,6 +1864,7 @@ pub fn wave(time: f64, quickness: f32, start: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::flicker;
+    use std::cell::RefCell;
     use std::sync::LazyLock;
     use taiga_sim::block::Stairs;
     use taiga_sim::chunk::all_columns;
@@ -1870,33 +1896,31 @@ mod tests {
 
     /// What's drawn of a block that's at `P`.
     fn drawn(block: Block, around: &[(IVec3, Block)], buried: u8) -> Vec<Vertex> {
-        let mut chunk = Chunk::default();
-        chunk.set(P.x, P.y, P.z, block);
-        for &(to, block) in around {
-            let p = P + to;
-            chunk.set(p.x, p.y, p.z, block);
+        thread_local! {
+            // As high as the world, so it takes long to make.
+            static EMPTY: RefCell<Padded> = RefCell::new(Padded::of_column(P, [Block::Air; 3]));
         }
-        let air = &*AIR;
-        let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
-        chunks[4] = Arc::new(chunk);
-        let pos = ChunkPos::new(0, 0);
-        let around = Neighborhood {
-            pos,
-            chunks,
-            buried: Places::default(),
-            fills: Places::default(),
-            stripped: PlaceSet::default(),
-        };
-        let blocks = Padded::new(&around, Light::unlit(&around.chunks));
-        let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
-        add_block(&mut mesh, &blocks, pos, P, block, buried);
-        mesh.solid
+        EMPTY.with_borrow_mut(|blocks| {
+            let all = || around.iter().copied().chain([(IVec3::ZERO, block)]);
+            let index = |to: IVec3| (Padded::column(P + to) * HEIGHT + P.y + to.y) as usize;
+            all().for_each(|(to, block)| blocks.blocks[index(to)] = block);
+            let mut light = Light::default();
+            for (to, block) in all().filter(|b| light::is_cut(b.1)) {
+                light.cut_at(P + to, block, |next| blocks.get(P + to + next));
+            }
+            blocks.light = light;
+            let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: ChunkLight::default() };
+            add_block(&mut mesh, blocks, ChunkPos::new(0, 0), P, block, buried);
+            all().for_each(|(to, _)| blocks.blocks[index(to)] = Block::Air);
+            mesh.solid
+        })
     }
 
-    /// What's seen of a block, from its corner: the corners of every filled pixel.
-    fn seen(block: Block, around: &[(IVec3, Block)], buried: u8) -> Vec<Vec3> {
-        let mut points = Vec::new();
-        for face in drawn(block, around, buried).chunks_exact(4) {
+    /// What's seen of the faces of a block, from its corner: the corners of every filled pixel.
+    fn seen(faces: &[Vertex]) -> Vec<Vec3> {
+        // No room for them all at first makes it copy them many times.
+        let mut points = Vec::with_capacity(faces.len() / 4 * 17 * 17);
+        for face in faces.chunks_exact(4) {
             let picture = |i: usize| textures::from_corner([face[i].tex[0], face[i].tex[1], face[i].tex[2]]);
             let corner = |i: usize| {
                 let [u, v] = picture(i).0;
@@ -1922,17 +1946,25 @@ mod tests {
         points
     }
 
-    /// Check that the parts of a block are as big as what's seen of it.
-    fn check(block: Block, around: &[(IVec3, Block)], buried: u8) {
+    /// The parts of a block, and what's drawn of it: where each corner is, and what of which picture is there.
+    type Look = (Vec<Part>, Vec<([f32; 3], [u8; 4])>);
+
+    /// Check that the parts of a block are as big as what's seen of it, unless it's `known` to look like that.
+    fn check(block: Block, around: &[(IVec3, Block)], buried: u8, known: &mut Vec<Look>) {
         // Hardly any.
         const GAP: f32 = 0.02;
         // Such as a door's latch.
         const STICKS_OUT: f32 = 2.0 * PIXEL + 0.001;
         let next = |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1);
         let parts = in_snow(shape::parts(block, P, next), buried);
-        let points = seen(block, around, buried);
+        let faces = drawn(block, around, buried);
+        let look = (parts, faces.iter().map(|v| (v.pos, v.tex)).collect());
+        if known.contains(&look) {
+            return;
+        }
+        let (parts, points) = (&look.0, seen(&faces));
         let within = |p: Vec3, part: &Part, by: f32| p.cmpge(part.min - by).all() && p.cmple(part.max + by).all();
-        for part in &parts {
+        for part in parts {
             let inside = points.iter().filter(|&&p| within(p, part, GAP));
             let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
@@ -1951,6 +1983,7 @@ mod tests {
                 "{block:?} sticks out of its parts at {p}; next to {around:?} in {buried} snow; see matter/src/shape.rs"
             );
         }
+        known.push(look);
     }
 
     /// All blocks, but of one wood only: the others are drawn the same.
@@ -1966,8 +1999,7 @@ mod tests {
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
-        let is_to_do = block.torch().is_some();
-        is_x || block.turner().is_some() || block.is_water() || is_to_do
+        is_x || block.turner().is_some() || block.is_water()
     }
 
     #[test]
@@ -2052,19 +2084,9 @@ mod tests {
     /// and outlined cell by cell.
     #[test]
     fn blocks_look_as_big_as_they_are() {
-        look_as_big_as_they_are(0);
-    }
-
-    #[test]
-    fn other_blocks_look_as_big_as_they_are() {
-        look_as_big_as_they_are(1);
-    }
-
-    /// Every other block, as all of them take long.
-    fn look_as_big_as_they_are(part: usize) {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
-        for block in shapes().skip(part).step_by(2) {
+        for block in shapes() {
             // What turns is never the same for long.
             if block == Block::Air
                 || block.is_water()
@@ -2076,9 +2098,15 @@ mod tests {
             {
                 continue;
             }
-            check(block, &[], 0);
+            // Next to most blocks, it looks the same as by itself.
+            let mut known = Vec::new();
+            check(block, &[], 0, &mut known);
             // What's next to whole blocks and snow hides some of them.
             if block.is_thin_snow() || shape::parts(block, P, |_| Block::Air) == [Part::CELL] {
+                continue;
+            }
+            // Stairs of all materials are alike.
+            if block.stairs().is_some_and(|stairs| Block::Stairs.put_as(stairs) != block) {
                 continue;
             }
             // Stairs of another material, around a corner.
@@ -2089,12 +2117,12 @@ mod tests {
                     // What's right over them hides the snow on top.
                     let in_snow = other.is_stairs() && block.has_step() && !places.contains(&IVec3::Y);
                     let most = if in_snow { 8 } else { 0 };
-                    (0..=most).for_each(|layers| check(block, &around, layers));
+                    (0..=most).for_each(|layers| check(block, &around, layers, &mut known));
                 }
             }
             if block.stands_in_snow() {
                 for layers in 1..=8 {
-                    check(block, &[], layers);
+                    check(block, &[], layers, &mut known);
                 }
             }
         }
@@ -2404,31 +2432,9 @@ mod tests {
         assert!(!logs.is_empty() && logs.iter().all(|v| loose(v).is_none()));
     }
 
-    /// All blocks take long, so each of these tests has every fourth.
     #[test]
-    fn blocks_do_not_flicker_1() {
-        do_not_flicker(0);
-    }
-
-    #[test]
-    fn blocks_do_not_flicker_2() {
-        do_not_flicker(1);
-    }
-
-    #[test]
-    fn blocks_do_not_flicker_3() {
-        do_not_flicker(2);
-    }
-
-    #[test]
-    fn blocks_do_not_flicker_4() {
-        do_not_flicker(3);
-    }
-
-    const FLICKER_PARTS: usize = 4;
-
-    fn do_not_flicker(part: usize) {
-        let failed = flickering(part);
+    fn blocks_do_not_flicker() {
+        let failed = flickering();
         assert!(failed.is_empty(), "{} {}", failed.len(), failed.join("\n"));
     }
 
@@ -2443,31 +2449,36 @@ mod tests {
     }
 
     impl Setting {
-        /// Every one of a part of all blocks.
-        fn all(part: usize) -> Vec<Self> {
+        /// All of them that may flicker in a way that none before did.
+        fn all() -> Vec<Self> {
             const X: [IVec3; 2] = [IVec3::X, IVec3::NEG_X];
             const Y: [IVec3; 2] = [IVec3::Y, IVec3::NEG_Y];
             const Z: [IVec3; 2] = [IVec3::Z, IVec3::NEG_Z];
             const PLACES: [&[IVec3]; 9] = [&[], &X, &Z, &Y, &[X[0]], &[Z[0]], &[Y[0]], &[Y[1]], &[IVec3::X, IVec3::Z]];
             let mut all = Vec::new();
-            for block in shapes().skip(part).step_by(FLICKER_PARTS) {
+            for block in shapes() {
                 // Whole blocks can't.
                 let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
                 if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
                     continue;
                 }
+                let mut known = Vec::new();
                 let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
                 let across = block.stairs().map(|s| block.put_to(s.way.cross(IVec3::Y)));
                 for other in others.into_iter().chain(across).filter(|b| b.to_other_half().is_none()) {
                     // By itself, it's the same whatever else there is.
                     for places in PLACES.into_iter().filter(|places| !places.is_empty() || other == Block::Stone) {
                         let most = if block.stands_in_snow() { 8 } else { 0 };
+                        let bare = Self { block, other, places, layers: 0, in_ice: false };
+                        if !bare.is_new(&mut known) {
+                            continue;
+                        }
                         // Not all that there are, which would take long.
                         for layers in [0, 1, 3, 4, 8].into_iter().filter(|&n| n <= most) {
-                            all.push(Self { block, other, places, layers, in_ice: false });
+                            all.push(Self { layers, ..bare });
                             // In ice, it's enough to look at it by itself.
                             if block.holds_water() && places.is_empty() && layers == 0 {
-                                all.push(Self { block, other, places, layers, in_ice: true });
+                                all.push(Self { in_ice: true, ..bare });
                             }
                         }
                     }
@@ -2480,6 +2491,39 @@ mod tests {
         fn alone_at(&self) -> Option<[IVec3; 2]> {
             let is_random = self.block.is_dug_out() || self.block.is_campfire();
             is_random.then_some([P, IVec3::new(5, 8, 10)])
+        }
+
+        /// What's beside the block.
+        fn beside(&self) -> Vec<(IVec3, Block)> {
+            // There's never half a bed.
+            let rest = self.block.bed().map(|bed| {
+                let is_rest = |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
+                (bed.to_other, *Block::ALL.iter().find(is_rest).unwrap())
+            });
+            let rest = rest.or(self.block.large_bed().map(|to| (to, Block::LargeBed.put_to(-to))));
+            let beside = self.places.iter().map(|&to| (to, self.other)).filter(|b| rest.is_none_or(|r| r.0 != b.0));
+            beside.chain(rest).collect()
+        }
+
+        /// Whether to look at it, after others of the same block without snow, whose faces are `known`. Next to most blocks,
+        /// it has the same faces as by itself, or only some of them, also in snow. What's all in its own cell can't flicker
+        /// against what's beside it, and that has settings of its own.
+        fn is_new(&self, known: &mut Vec<HashMap<[IVec3; 4], usize>>) -> bool {
+            const FINE: f32 = 4096.0;
+            let place = |v: &Vertex| ((Vec3::from(v.pos) - P.as_vec3()) * FINE).round().as_ivec3();
+            let faces = drawn(self.block, &self.beside(), self.layers);
+            // Two in the same place are what flickers.
+            let mut count = HashMap::default();
+            for face in faces.chunks_exact(4) {
+                *count.entry([0, 1, 2, 3].map(|i| place(&face[i]))).or_insert(0) += 1;
+            }
+            let is_in_cell = |p: &IVec3| p.min_element() >= 0 && p.max_element() <= FINE as i32;
+            let has_all = |all: &HashMap<_, usize>| count.iter().all(|(face, n)| all.get(face).is_some_and(|m| n <= m));
+            if count.keys().flatten().all(is_in_cell) && known.iter().any(has_all) {
+                return false;
+            }
+            known.push(count);
+            true
         }
 
         /// Put it there. The ground under it isn't drawn, but hides what's there, like whole blocks and snow do.
@@ -2503,14 +2547,7 @@ mod tests {
                 }
             };
             bury(p, block);
-            // There's never half a bed.
-            let rest = block.bed().map(|bed| {
-                let is_rest = |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
-                (bed.to_other, *Block::ALL.iter().find(is_rest).unwrap())
-            });
-            let rest = rest.or(block.large_bed().map(|to| (to, Block::LargeBed.put_to(-to))));
-            let beside = places.iter().map(|&to| (to, other)).filter(|b| rest.is_none_or(|r| r.0 != b.0));
-            for (q, other) in beside.chain(rest).map(|(to, other)| (p + to, other)) {
+            for (q, other) in self.beside().into_iter().map(|(to, other)| (p + to, other)) {
                 chunk.set(q.x, q.y, q.z, other);
                 if other.stands_in_snow() {
                     bury(q, other);
@@ -2523,13 +2560,13 @@ mod tests {
         }
     }
 
-    /// What flickers, of one part of all blocks. As many as fit are in the same chunk, too far apart to change each other: to
+    /// What flickers of all blocks. As many as fit are in the same chunk, too far apart to change each other: to
     /// draw one takes about as long as to draw all of them.
-    fn flickering(part: usize) -> Vec<String> {
+    fn flickering() -> Vec<String> {
         const APART: i32 = 4;
         const ACROSS: i32 = SIZE / APART;
         let place = |i: usize| IVec3::new(i as i32 % ACROSS * APART + 2, P.y, i as i32 / ACROSS * APART + 2);
-        let (random, same): (Vec<_>, Vec<_>) = Setting::all(part).into_iter().partition(|s| s.alone_at().is_some());
+        let (random, same): (Vec<_>, Vec<_>) = Setting::all().into_iter().partition(|s| s.alone_at().is_some());
         let mut failed = Vec::new();
         for settings in same.chunks((ACROSS * ACROSS) as usize) {
             failed.extend(flickering_in(settings.iter().enumerate().map(|(i, s)| (place(i), s)).collect()));
@@ -2634,8 +2671,9 @@ mod tests {
         let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
         for block in [up, x, z] {
             for (to, other) in sides.into_iter().flat_map(|to| [up, x, z].map(|other| (to, other))) {
-                check(block, &[(to, other)], 0);
-                let reaches = seen(block, &[(to, other)], 0).iter().any(|p| (*p - 0.5).dot(to.as_vec3()) > 0.49);
+                check(block, &[(to, other)], 0, &mut Vec::new());
+                let reaches =
+                    seen(&drawn(block, &[(to, other)], 0)).iter().any(|p| (*p - 0.5).dot(to.as_vec3()) > 0.49);
                 let meets = block.axis() == to.abs() || other.axis() == to.abs();
                 assert_eq!(reaches, meets, "{block:?} {other:?} {to}");
             }

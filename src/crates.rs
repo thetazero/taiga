@@ -1,4 +1,4 @@
-//! What's in crates, casts and mills, and on racks, tables and shelves. It lies in rows, and what's small in a heap.
+//! What's in crates, casts, pots and mills, and on racks, tables and shelves. It lies in rows, and what's small in a heap.
 //! Nothing is at random: the same things look the same everywhere.
 
 use crate::light::{Level, Lights};
@@ -8,9 +8,10 @@ use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use taiga_sim::food::{MILL_HOLDS, RACK_HOLDS, Stored};
-use taiga_sim::shape::{BAR, PIXEL, is_rack_along_x};
+use taiga_sim::pots::POT_HOLDS;
+use taiga_sim::shape::{BAR, PIXEL, POT_WATER, is_rack_along_x};
 use taiga_sim::tables::Thing;
-use taiga_sim::{Block, Cure, Item, Point, Sim};
+use taiga_sim::{Block, Cure, Item, Noodles, Point, Sim};
 
 /// How far away it's drawn, in blocks.
 const SEEN: f32 = 48.0;
@@ -24,6 +25,8 @@ const BY_TWO: f32 = INSIDE / 2.0;
 const HANGING: u32 = 4;
 const HUNG_SIZE: f32 = 0.5;
 const HUNG_AT: f32 = 0.52;
+/// How many things are seen in a full pot.
+const FLOATING: u32 = 4;
 /// How far pictures lean back on a shelf, in radians.
 const LEANS: f32 = 0.2;
 /// How many pieces lie on a full mill.
@@ -43,6 +46,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
             // It's closed.
         } else if sim.world.at(p) == Some(Block::Mill) {
             strew(&mut out, stored, p, lit(p));
+        } else if sim.world.at(p) == Some(Block::PotOfWater) {
+            float(&mut out, stored, p, lit(p));
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
             let holds = sim.world.at(p).unwrap_or(Block::Crate).capacity();
@@ -66,7 +71,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
 fn lay(out: &mut Vec<Vertex>, thing: &Thing, on: Block, spot: Vec3, lit: Lit) {
     let at = spot + Vec3::Y * 0.003;
     if let Some(candle) = thing.candle {
-        return torch_boxes(out, candle.kind, candle.lit, lit, |v| at + v);
+        return torch_boxes(out, candle.kind, candle.lit, lit, |v| at + candle.kind.aside() + v);
     }
     let model = Model::of(thing.block().map_or(thing.item(), Item::Block));
     // Away from the back of a shelf.
@@ -132,6 +137,23 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
         Model::of(item).paint(out, lit, |v| at_height + turn * v * HUNG_SIZE);
         let (half, top) = (Vec3::new(0.012, 0.0, 0.012), Vec3::Y * BAR);
         add_box(out, Vec3::Y * HUNG_AT - half, top + half, textures::STRAW, lit, |v| at + v);
+    }
+}
+
+/// Pictures of what's in a pot, flat on the water, two by two.
+fn float(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
+    let (top, half) = (POT_WATER.0 * PIXEL, POT_WATER.1 * PIXEL);
+    let shown = seen(stored, stored.pile.count() as f32 / POT_HOLDS as f32, FLOATING);
+    let turn = Mat3::from_rotation_x(-FRAC_PI_2);
+    for (i, item) in (0u32..).zip(kinds(stored, shown, None)) {
+        let side = |n: u32| (n as f32 - 0.5) * half;
+        // The second one is across from the first.
+        let spot = if shown == 1 { Vec3::ZERO } else { Vec3::new(side(i % 2), 0.0, side((i % 2) ^ (i / 2))) };
+        let model = Model::of(item);
+        let size = if shown == 1 { 2.0 * half } else { half } * 0.9;
+        let scale = Vec3::new(size, size, 0.05 / model.size.z);
+        let at = p.as_vec3() + Vec3::new(0.5, top + 0.015, 0.5) + spot;
+        model.paint(out, lit, |v| at + turn * (v * scale));
     }
 }
 
@@ -245,7 +267,7 @@ impl Lying {
                 Lying::Flat { row: 1, high: 6, size: Vec3::new(0.74, 0.74, 0.05) }
             }
             Item::DriedMushroom => Lying::Flat { row: 2, high: 5, size: Vec3::new(BY_TWO, BY_TWO, 0.04) },
-            Item::Flatbread | Item::Meat(_, Cure::Dried) => {
+            Item::Flatbread | Item::Meat(_, Cure::Dried) | Item::Noodles(_, Noodles::Dried) => {
                 Lying::Flat { row: 2, high: 5, size: Vec3::new(BY_TWO, BY_TWO, 0.05) }
             }
             _ => Lying::Flat { row: 2, high: 3, size: Vec3::new(BY_TWO, BY_TWO, 0.08) },

@@ -116,14 +116,7 @@ impl World {
 
     /// How high in a cell those float who wade through the loose snow in it, if there's any.
     pub(crate) fn floats_at(&self, p: IVec3, sinks: u8) -> Option<f32> {
-        let (layers, packed) = self.snow_at(p)?;
-        // Feet get through the snow on a step, unless it fills the cell.
-        if packed || layers < 8 && self.at(p).is_some_and(Block::has_step) {
-            return None;
-        }
-        // Only into the topmost.
-        let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
-        Some(Block::of_snow(layers).standing_height_with(sinks))
+        self.chunks.floats_at(p, sinks)
     }
 
     /// How high in a cell the loose snow in it holds a body up that's like this in it, if there's any.

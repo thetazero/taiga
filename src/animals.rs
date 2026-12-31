@@ -1752,6 +1752,21 @@ mod tests {
     }
 
     #[test]
+    fn one_that_comes_for_food_does_not_touch_who_holds_it() {
+        let sim = Sim::new(1, 1);
+        for kind in Kind::ALL.into_iter().filter(|kind| kind.is_tamable()) {
+            for age in [0.0, 10.0, 20.0, 40.0, 1000.0] {
+                let mut animal = Animal::at(kind, Vec3::Y * 100.0);
+                (animal.life.age, animal.life.tame) = (age, true);
+                let ahead = outline(&sim, &animal, 1.0).1.into_iter().map(|p| -(p - animal.pos).z).fold(0.0, f32::max);
+                let gap = animal.comes_to() - ahead - taiga_sim::player::WIDTH / 2.0;
+                // It slides on by 0.3.
+                assert!(gap > 0.5, "{kind:?}, {age} days old, stops {gap} from them");
+            }
+        }
+    }
+
+    #[test]
     fn a_fleece_covers_the_sheep_under_it_however_it_lies_and_however_much_is_shorn() {
         let parts = shape(Kind::Sheep).0;
         for (asleep, shorn) in [false, true].into_iter().flat_map(|a| [0.0, 0.3, 0.7, 0.9].map(|shorn| (a, shorn))) {

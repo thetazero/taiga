@@ -2,7 +2,7 @@
 
 Rough guidance for what comes later, not something to build yet.
 
-Copper → iron → steel → titanium → ???. Each is a strict but small upgrade. The point of it all is to motivate building infrastructure.
+Copper → iron → steel → titanium → ???. Each is a strict but small upgrade. Between stone and copper is an empty tier, so that copper is worth making. The point of it all is to motivate building infrastructure.
 
 - **Copper: better hands.** Tools, swords and armor.
 - **Iron: power from nature.** Water wheels, windmills, mills.
