@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn small_animals_eat_only_some_of_a_big_piece() {
         let rat = 1.0 / Kind::Rat.filled_by(1.0);
-        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 2000.0);
+        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 5000.0);
         assert!((Kind::Rat.eats_of(rat, 0.5) - 0.5).abs() < 1e-5);
         assert_eq!([(10.0, 0.0), (rat, 1.0)].map(|(kcal, full)| Kind::Rat.eats_of(kcal, full)), [1.0, 0.0]);
     }

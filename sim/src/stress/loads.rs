@@ -181,13 +181,16 @@ impl Kind {
     /// player does.
     fn weight(self) -> f32 {
         match self {
-            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.02,
             Kind::Bat => 0.002,
             Kind::Jay => 0.01,
-            Kind::Rat | Kind::Chipmunk | Kind::Squirrel => 0.03,
-            Kind::Perch => 0.05,
-            Kind::Grouse | Kind::Owl => 0.1,
-            Kind::Hare | Kind::Goose | Kind::Salamander => 0.4,
+            Kind::Chipmunk => 0.03,
+            Kind::Rat => 0.07,
+            Kind::Owl => 0.1,
+            Kind::Squirrel | Kind::Perch => 0.12,
+            Kind::Grouse => 0.2,
+            Kind::Hare => 0.5,
+            Kind::Goose | Kind::Salamander => 0.4,
             Kind::Eagle => 0.5,
             Kind::Salmon => 0.7,
             Kind::Pike | Kind::Beetle => 0.8,

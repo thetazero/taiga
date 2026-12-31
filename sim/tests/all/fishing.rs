@@ -73,7 +73,7 @@ fn a_click_in_time_catches_a_fish() {
         let fish = sim.animals.all.iter().find(|a| a.is_dead()).unwrap();
         assert!(fish.pos.distance(sim.player.pos) < 1.0, "{}", fish.pos);
         butcher(&mut sim);
-        assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (1, Some((bait, 1))));
+        assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (2, Some((bait, 1))));
         assert_eq!(sim.animals.all.len(), 3);
         assert!(sim.inventory.condition(Item::FishingRod).unwrap() < 1.0);
     }
