@@ -11,11 +11,9 @@ use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::climate::Weather;
 use crate::hash::HashSet;
 use crate::jobs::Job;
-use crate::paths::center;
 use crate::places::PlaceSet;
 use crate::plants::{self, Growth, Needs};
-use crate::torus::near;
-use crate::{Block, ChunkPos, DAY, Point, Sim, TICK_RATE, World};
+use crate::{Block, ChunkPos, DAY, Sim, TICK_RATE, World};
 use glam::IVec3;
 pub use taiga_matter::crops::*;
 
