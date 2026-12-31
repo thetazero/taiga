@@ -1,6 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Forced, Input, PlayerId, Point, Sim, Sound, Vitals};
+use taiga_sim::{Block, Forced, Input, PlayerId, Point, Sim, Sound};
 
 /// On a wide floor in some weather, as in `Forced::named`, with nothing else around.
 fn windy(weather: &str) -> (Sim, IVec3) {

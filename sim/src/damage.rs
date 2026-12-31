@@ -233,7 +233,7 @@ impl Sim {
     }
 
     fn harm_player(&mut self, harm: &Harm) {
-        if self.player.health <= 0.0 {
+        if self.player.is_dead() {
             return;
         }
         // It still shoves them.
@@ -246,7 +246,7 @@ impl Sim {
             && id != self.id
         {
             self.killer = self.someone(id).map(|p| called(p.character).into());
-            if self.player.health <= 0.0 {
+            if self.player.is_dead() {
                 self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, PLAYER, 1.0));
             }
         }
@@ -343,7 +343,7 @@ impl Sim {
     /// else may take any.
     pub(crate) fn damage_player(&mut self, damage: Damage, amount: f32, by: &'static str) {
         // They died of something else already.
-        if self.player.health <= 0.0 {
+        if self.player.is_dead() {
             return;
         }
         let (hurts, broke) = damage.get_through(amount, &mut self.inventory);
