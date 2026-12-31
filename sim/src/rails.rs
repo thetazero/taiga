@@ -134,7 +134,10 @@ impl World {
         let (way, start) = (spot.route.legs[spot.leg].way, spot.pos());
         let axis = if way.x != 0 { 0 } else { 2 };
         // Not to where the world isn't loaded yet, or onto rails that these don't join, like a slope's from its side.
-        let may_leave = self.at(spot.cell + way).is_some_and(|next| next.rails().is_none());
+        // Those that climb from the cell under the next one are in the way too.
+        let next = spot.cell + way;
+        let climbs = self.track(next - IVec3::Y).is_some_and(|under| !under.is_level());
+        let may_leave = !climbs && self.at(next).is_some_and(|block| block.rails().is_none());
         let wanted = if may_leave { far } else { far.min((0.5 - GAP - spot.out).max(0.0)) };
         let moved = Body { pos: start, ..body }.free_distance(self, axis, wanted * way[axis] as f32).abs();
         let out = spot.out + moved;
@@ -242,8 +245,9 @@ mod tests {
     #[test]
     fn it_stops_at_the_side_of_a_slope() {
         let line = [([0, 0, 0], X), ([-1, 0, 0], X)];
-        let (foot, top) = ([([1, 0, 0], Z), ([1, 1, 1], Z)], [([1, -1, -1], Z), ([1, 0, 0], Z)]);
-        for slope in [foot, top] {
+        // Its foot is beside the end of the line, then its top, then its foot a block lower.
+        let slopes = [[1, 0, 0], [1, -1, -1], [1, -1, 0]].map(|foot| [(foot, Z), ([1, foot[1] + 1, foot[2] + 1], Z)]);
+        for slope in slopes {
             let (to, rolled) = rolled(&[line, slope].concat(), Vec3::X, 2.0);
             assert!(to.distance(Vec3::X * 0.5) < 0.01 && to.x < 0.5, "{to}");
             assert!(rolled.is_stopped && !rolled.goes_on);
