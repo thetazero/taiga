@@ -550,6 +550,10 @@ impl Spaces<'_, '_> {
         let mut queue = VecDeque::from([start]);
         while let Some(p) = queue.pop_front().filter(|_| !space.is_outdoors) {
             for next in SIDES.map(|side| p + side) {
+                if space.is_outdoors {
+                    // Whoever asks goes by the last cell that `is_known` was asked about.
+                    break;
+                }
                 if self.blocks.at(next).is_none() {
                     space.is_outdoors = true;
                 } else if !is_free(self.blocks, next) || space.cells.contains(&next) {
@@ -1281,9 +1285,9 @@ mod tests {
         let beside = surveys.of[&start];
         assert!(surveys.all[&beside].cells.len() < MAX_ROOM / 2, "it stopped where it's known");
         // That wall is far from where it was asked first.
-        end(&mut world, 12);
+        end(&mut world, 40);
         surveys.pass();
-        assert_eq!(surveys.room(&world, start).map(|room| room.cells.len()), Some(12 * 9));
+        assert_eq!(surveys.room(&world, start).map(|room| room.cells.len()), Some(40 * 9));
     }
 
     /// Two closed rooms with a wall between them, and their middles.
