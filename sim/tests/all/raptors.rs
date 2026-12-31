@@ -152,3 +152,17 @@ fn they_call() {
         assert_eq!(heard.contains(&Sound::Wings), kind == Kind::Eagle, "owls are silent");
     }
 }
+
+#[test]
+fn eagles_hunt_geese_and_songbirds() {
+    for prey in [Kind::Goose, Kind::Robin] {
+        let (mut sim, feet) = clearing(DAYTIME);
+        add(&mut sim, Kind::Eagle, feet, [0, 8, 0], 0.4);
+        add(&mut sim, prey, feet, [-7, 0, -5], 0.9);
+        let caught = (0..40).any(|_| {
+            wait(&mut sim, 1);
+            sim.animals.all.iter().all(|a| a.kind != prey)
+        });
+        assert!(caught && sim.animals.all[0].food > 0.4, "{prey:?}");
+    }
+}
