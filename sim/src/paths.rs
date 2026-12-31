@@ -7,7 +7,7 @@
 //! somewhere look at the blocks around them, for where to dig.
 
 use crate::animals::{Animal, DECIDES, Kind, RAIDS, SWIMS};
-use crate::body::{GAP, STEP, cells_between, columns_between};
+use crate::body::{Body, GAP, InSnow, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
 use crate::hash::{HashMap, HashSet};
@@ -391,8 +391,10 @@ impl<'a> Ground<'a> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
-            let feet = (pos + way * (i as f32 * CHECKS)).floor().as_ivec3().with_y(here.y());
-            if [feet, feet + IVec3::Y].iter().any(|&p| self.world.at(p).is_some_and(Block::burns_bodies)) {
+            // They may not be over lava or a fire, though.
+            let there = (pos + way * (i as f32 * CHECKS)).with_y(here.height());
+            let body = Body { pos: there, width, height: 1.0, in_snow: InSnow::Solid, fits_flaps: false };
+            if self.world.fire_at(&body).is_some() {
                 return None;
             }
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
@@ -1517,6 +1519,22 @@ mod tests {
         let mut deer = Animal::at(Kind::Deer, center(middle + IVec3::X));
         let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 1.0);
         assert!(way.x < 0.1 && way.length() > 0.9, "{way}");
+    }
+
+    #[test]
+    fn a_deer_that_runs_along_lava_keeps_its_sides_out_of_it() {
+        let (mut sim, middle) = bare();
+        for (x, z) in (-5..=12).flat_map(|x| (1..=5).map(move |z| (x, z))) {
+            sim.world.put(middle + IVec3::new(x, -1, z), Block::Lava);
+        }
+        let mut deer = Animal::at(Kind::Deer, center(middle));
+        // Straight on, only its side would get over the lava.
+        let way = deer.run_from(&sim.world, deer.pos + Vec3::new(-5.0, 0.0, -0.8), 3.0);
+        assert!(way.length() > 2.9, "{way}");
+        for part in 0..=10 {
+            let there = Body { pos: deer.pos + way * (part as f32 / 10.0), ..deer.body() };
+            assert_eq!(sim.world.fire_at(&there), None, "{way}");
+        }
     }
 
     #[test]

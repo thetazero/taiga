@@ -1434,7 +1434,7 @@ impl Sim {
         let on_floor = || !in_water && self.world.at(pos - IVec3::Y).is_some_and(Block::is_level);
         match block {
             _ if block.is_ladder() => return self.placed_ladder(block, target, pos).into_iter().collect(),
-            _ if !self.has_room(pos) => return Vec::new(),
+            _ if !self.has_room(pos, block) => return Vec::new(),
             _ if block.is_sign() => return self.placed_sign(block, target, pos).into_iter().collect(),
             _ if block.is_antlers() => return self.placed_antlers(target, pos).into_iter().collect(),
             _ if block.is_tooth() => return self.placed_tooth(target, pos).into_iter().collect(),
@@ -1475,18 +1475,19 @@ impl Sim {
         if self.world.lets_turn(pos, block) { vec![(pos, block)] } else { Vec::new() }
     }
 
-    /// Whether what's looked at is replaced by a block that's put there, rather than built against. Only what's solid can fill in lava.
+    /// Whether what's looked at is replaced by a block that's put there, rather than built against.
     fn gives_way(&self, p: IVec3, block: Block) -> bool {
-        self.world.at(p).is_some_and(|b| b.is_junk() || (b.is_lava() && block.is_solid()))
+        self.world.at(p).is_some_and(|b| b.is_junk() || block.fills_in(b))
     }
 
     /// Whether a block could be built here, if nobody is in the way.
-    pub(crate) fn has_room(&self, p: IVec3) -> bool {
-        (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(|b| b.is_water() || b.is_lava() || b.has_room())
+    pub(crate) fn has_room(&self, p: IVec3, block: Block) -> bool {
+        let is_open = |b: Block| b.is_water() || block.fills_in(b) || b.has_room();
+        (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(is_open)
     }
 
     fn fits(&self, p: IVec3, block: Block) -> bool {
-        self.has_room(p) && !self.is_occupied(p, block)
+        self.has_room(p, block) && !self.is_occupied(p, block)
     }
 
     /// Where a rock or stick would lie: on the ground, or on the snow there. Sticks that fell aren't lost to it.

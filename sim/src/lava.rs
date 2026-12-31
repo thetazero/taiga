@@ -68,6 +68,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::food::Batch;
+    use crate::slides::{STICKS, Slopes};
     use crate::{Item, Player, Target, made};
 
     /// A pool of lava, five wide, in the ground, and the middle of its surface.
@@ -126,12 +127,40 @@ mod tests {
         let (mut sim, middle) = pool();
         let target = Target { pos: middle, front: middle + IVec3::Y };
         sim.player.pos = Point::from((middle + IVec3::X * 3).as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
-        for block in [Block::Torch, Block::Stone] {
+        for block in [Block::Torch, Block::Ladder, Block::Stone] {
             sim.inventory.add(Item::Block(block), 1);
             sim.place(block, target);
             assert_eq!(sim.world.at(middle) == Some(block), block == Block::Stone, "{block:?}");
         }
         assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air));
+    }
+
+    #[test]
+    fn no_ladder_goes_down_into_it() {
+        let (mut sim, middle) = pool();
+        let (edge, wall) = (middle + IVec3::X * 2, middle + IVec3::X * 3);
+        sim.world.set(wall + IVec3::Y, Block::Stone);
+        sim.world.set(edge + IVec3::Y, Block::Ladder.put_to(IVec3::X));
+        sim.player.pos = Point::from(middle.as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
+        let target = Target { pos: edge + IVec3::Y, front: edge + IVec3::Y - IVec3::X };
+        let longer = |sim: &Sim| sim.placed_ladder(Block::Ladder, target, target.front).map(|(p, _)| p);
+        assert_eq!(longer(&sim), None);
+        sim.world.set(edge, Block::Air);
+        assert_eq!(longer(&sim), Some(edge));
+    }
+
+    #[test]
+    fn snow_that_slides_into_it_melts() {
+        let (mut sim, middle) = pool();
+        let world = &mut sim.world;
+        let corner = middle + IVec3::X * 3;
+        (1..=3).for_each(|y| world.set(corner + IVec3::Y * y, Block::Basalt));
+        let top = corner + IVec3::Y * 3;
+        let mut slopes = Slopes::default();
+        slopes.fall(world, top, 40);
+        world.put_slid(slopes);
+        assert!(world.snow_on(top) <= STICKS, "it doesn't pile up");
+        assert_eq!(world.at(middle + IVec3::X * 2), Some(Block::Lava));
     }
 
     #[test]

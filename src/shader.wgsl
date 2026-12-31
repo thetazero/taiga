@@ -1603,12 +1603,16 @@ fn far_look(in: FarVertex) -> vec4f {
     if kind == TURNS || kind == TURNS - TREE_SIDE {
         snowy *= 1.0 - 0.8 * globals.ripples_and_leaves.y;
     }
-    if kind == ROCK_SIDE {
+    if kind == ROCK_SIDE || kind == LAVA {
         snowy = 0.0;
     }
     // The sides of things are darker, snowy or not.
     let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
     var color = mix(rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
+    if kind == LAVA {
+        // It glows, by day or night.
+        color = rgb;
+    }
     if in.color.a < 0.5 {
         // It freezes over in stages.
         let ice = ice_at((globals.eye + in.from_eye).xz);
@@ -1629,6 +1633,9 @@ fn far_look(in: FarVertex) -> vec4f {
         var temperature = outdoor_temperature(globals.eye.y + in.from_eye.y);
         if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind % WATER_SIDE, 2u)] < 0.02 {
             temperature = max(temperature, 0.0);
+        }
+        if kind == LAVA {
+            temperature = FIRE;
         }
         // Like blocks, whose sides are darker too.
         let detail = mix(0.6, 1.0, brightness(mix(rgb, white, snowy)));

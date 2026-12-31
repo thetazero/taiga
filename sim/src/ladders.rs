@@ -126,7 +126,7 @@ impl Sim {
     /// The ladder there would be if one is placed: on the wall that's looked at, or else the one ahead. One that's used
     /// on another makes that longer: up, or else down.
     pub(crate) fn placed_ladder(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let room = |p: IVec3| self.has_room(p);
+        let room = |p: IVec3| self.has_room(p, held);
         let holds = |p: IVec3, on: IVec3| self.world.at(p + on).is_some_and(Block::holds_ladder);
         // Those who are on one look past it, at the wall.
         let ladder = [target.pos, pos].into_iter().find_map(|p| Some((p, self.world.at(p).filter(|b| b.is_ladder())?)));

@@ -24,7 +24,7 @@ const STEEP: i32 = 12;
 enum Kind {
     /// Snow lies on it.
     Ground,
-    /// Snow melts on it, as in water.
+    /// Snow melts on it, as in water or lava.
     Melts,
     /// It doesn't get there.
     Wall,
@@ -297,7 +297,7 @@ impl World {
         let pos = ChunkPos::of_block(under.x, under.z);
         let kind = match self.at(under) {
             _ if !self.is_snowed(pos) => Kind::Unknown,
-            Some(b) if b.is_water() || b.is_spring() || b == Block::RockSalt => Kind::Melts,
+            Some(b) if b.is_water() || b.is_spring() || b.is_lava() || b == Block::RockSalt => Kind::Melts,
             Some(b) if b.is_solid() || b.is_ice() || self.is_iced_with(under, b) => Kind::Ground,
             _ => Kind::Wall,
         };
