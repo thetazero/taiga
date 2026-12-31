@@ -467,6 +467,50 @@ mod tests {
     }
 
     #[test]
+    fn a_heavy_sled_breaks_thin_ice_and_is_hauled_out_once_it_is_empty() {
+        use crate::food::{Batch, Stored};
+        use crate::sleds::{Loaded, Puller};
+        let (mut sim, corner, becomes) = around(Block::Air);
+        let p = corner + IVec3::new(8, 0, 8);
+        for (x, z) in (-5..=5).flat_map(|x| (-8..=5).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
+            let is_edge = i32::max(x.abs(), z.abs()) >= 5;
+            sim.world.set(p + IVec3::new(x, 0, z), if is_edge { Block::Stone } else { Block::Water });
+        }
+        becomes(&mut sim.world, 0.0, 0.4);
+        let top = p.y as f32 + crate::water::FULL;
+        let mut sled = crate::Sled::at(p.as_vec3() + Vec3::new(0.5, crate::water::FULL + crate::body::GAP, 0.5), 0.0);
+        sled.ropes = vec![Puller::Player(sim.id)];
+        sim.sleds = vec![sled];
+        // Out of the way, and near enough to keep the rope.
+        sim.player.pos = (p.as_vec3() + Vec3::new(0.5, 1.0, -1.5)).into();
+        let step = |sim: &mut crate::Sim| {
+            sim.tick_sleds();
+            sim.fall_through_ice();
+            let loads = sim.loads_that_strain();
+            sim.strain_ice(&loads);
+        };
+        let holes = |sim: &crate::Sim| (-1..=1).filter(|&z| sim.world.at(p + IVec3::Z * z).unwrap().is_water()).count();
+        (0..60).for_each(|_| step(&mut sim));
+        assert_eq!((holes(&sim), sim.sleds[0].pos.y >= top), (0, true), "it holds an empty one");
+        let mut logs = Stored::new(crate::Item::Block(Block::SpruceLog));
+        logs.pile.add(Batch { rot: 0.0, count: 60 });
+        sim.sleds[0].crates[..4].fill(Some(Loaded { stored: Some(logs), ..Default::default() }));
+        (0..60).for_each(|_| step(&mut sim));
+        assert!(holes(&sim) > 0 && sim.sleds[0].pos.y < top - 0.5, "it sinks: {} of {top}", sim.sleds[0].pos.y);
+        sim.sleds[0].crates = Default::default();
+        (0..120).for_each(|_| step(&mut sim));
+        // Onto the stone, as ice breaks where it moves.
+        for _ in 0..240 {
+            sim.player.previous_pos = sim.player.pos;
+            sim.player.pos += Vec3::NEG_Z * 0.03;
+            step(&mut sim);
+        }
+        let sled = &sim.sleds[0];
+        assert!(sled.ropes.len() == 1 && sled.pos.z - p.z < -4.0 && sled.pos.y >= top, "{} of {top}", sled.pos);
+    }
+
+    #[test]
     fn nothing_is_put_or_hunted_under_ice_around_a_block() {
         let (mut sim, p, becomes) = around(Block::Fence);
         let under = p - IVec3::Y;

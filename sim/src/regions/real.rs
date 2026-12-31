@@ -712,7 +712,7 @@ mod tests {
     use super::*;
     use crate::regions::GOOD_LAND;
     use crate::regions::lie::Fits;
-    use crate::ways::Ways;
+    use crate::ways::tests::river;
     use crate::young::Life;
 
     fn pos(x: i32, z: i32) -> ChunkPos {
@@ -759,7 +759,7 @@ mod tests {
             2 => with(Food::Roots, 0.5),
             _ => [0.25; FOOD],
         });
-        let world = Regions::of(crate::ways::Ways::all_land(), fits);
+        let world = Regions::on_good_land_with(crate::ways::Ways::all_land(), fits);
         let likes = |i: usize| world.likes(RAT, i) / world.likes(RAT, 0);
         assert!(likes(1) < 1.1 && (likes(2) - 2.0).abs() < 0.01, "{} {}", likes(1), likes(2));
     }
@@ -1005,9 +1005,8 @@ mod tests {
 
     #[test]
     fn fish_are_only_in_water() {
-        let mut ways = Ways::all_land();
-        (5..10).for_each(|x| ways.set(pos(x, 5), false, true));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = GOOD_LAND.clone();
+        (5..10).for_each(|x| _ = world.see(pos(x, 5), &river(None)));
         world.at(pos(5, 5), true).unwrap().set_count(PERCH, 50.0);
         assert!(world.load(pos(0, 0), |_| true).is_empty());
         let fish: Vec<_> = (5..10).flat_map(|x| world.load(pos(x, 5), |_| true)).collect();
@@ -1016,10 +1015,10 @@ mod tests {
 
     #[test]
     fn fish_stay_on_their_side_of_a_dam_while_they_are_real_and_in_a_save() {
-        use crate::ways::tests::river;
-        let mut ways = Ways::all_land();
-        (2..12).for_each(|x| ways.see(pos(x, 5), &river((x == 6).then_some(7))));
-        let new = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut new = GOOD_LAND.clone();
+        (2..12).for_each(|x| _ = new.see(pos(x, 5), &river((x == 6).then_some(7))));
+        // What they eat had time to grow there.
+        new.all.iter_mut().for_each(|region| region.has[..FOOD].copy_from_slice(&region.full));
         let mut world = new.clone();
         // Only above the dam, and none below.
         world.at(pos(11, 5), true).unwrap().set_count(PERCH, 60.0);
@@ -1050,7 +1049,8 @@ mod tests {
         world.all[left].has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let fares = world.fares();
         let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, false, |k, _| k == Kind::Perch)).collect();
-        assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
+        let xs: Vec<_> = came.iter().map(|f| f.at.x.floor() as i32).collect();
+        assert!(!xs.is_empty() && xs.iter().all(|x| *x > dam as i32), "{xs:?}");
         let [below, above] = sides(&mut world);
         assert!(below == 0.0 && (above + near + makes(&came) - 60.0).abs() < 0.01, "{below} {above}");
     }
