@@ -263,13 +263,13 @@ const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 pub struct Sim {
     /// All that moves.
     pub entities: Entities,
-    pub around: Surroundings,
+    pub around: Setting,
 }
 
 /// All of a world but what moves in it. Whoever has their turn gets this and `Entities` apart from each other.
 ///
 /// What's somewhere in the world, like fires and crates, has to come along with schematics, in `schematic.rs`.
-pub struct Surroundings {
+pub struct Setting {
     pub world: World,
     /// Whether nobody's here, so that it's only the turn of who left last. No time may go by then.
     is_empty: bool,
@@ -349,17 +349,17 @@ pub struct Surroundings {
 }
 
 impl Deref for Sim {
-    type Target = Surroundings;
+    type Target = Setting;
 
     #[inline]
-    fn deref(&self) -> &Surroundings {
+    fn deref(&self) -> &Setting {
         &self.around
     }
 }
 
 impl DerefMut for Sim {
     #[inline]
-    fn deref_mut(&mut self) -> &mut Surroundings {
+    fn deref_mut(&mut self) -> &mut Setting {
         &mut self.around
     }
 }
@@ -416,7 +416,7 @@ impl Sim {
         let animals = Animals::new(world.land.clone());
         let populations = Populations::new(world.land.clone());
         let me = Person { player, ..Person::new(UNNAMED, Vec3::ZERO) };
-        let around = Surroundings {
+        let around = Setting {
             world,
             is_empty: false,
             goes_on: false,
