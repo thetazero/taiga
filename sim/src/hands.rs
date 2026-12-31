@@ -275,6 +275,8 @@ enum Click {
     UseBoat(usize, BoatPart),
     /// Of flour, with the water that's looked at.
     MakeDough,
+    /// With the water that's looked at.
+    FillPot,
     /// Open or close a door, a gate or a trapdoor: what it is, and what it becomes.
     Toggle(IVec3, Block, Block),
     Pump(IVec3),
@@ -1108,6 +1110,7 @@ impl Sim {
             _ if item.is_shield() => Click::Guard,
             _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
+            Item::Block(Block::Pot) if self.looks_at_water() => Click::FillPot,
             Item::Rotten => Click::ThrowAway(item),
             Item::Salt => Click::Salt,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
@@ -1147,6 +1150,12 @@ impl Sim {
             Click::UseSled(i, part) => self.use_sled(i, part, pressed),
             Click::UseBoat(i, part) => self.use_boat(i, part, pressed),
             Click::MakeDough => self.make_dough(None),
+            Click::FillPot => {
+                if self.inventory.take(Item::Block(Block::Pot), 1) {
+                    self.inventory.add(Item::Block(Block::PotOfWater), 1);
+                    self.make_noise(Sound::Place(Material::Water), self.player.eye(1.0));
+                }
+            }
             Click::Pump(pos) => self.pump(pos),
             Click::UseStored(pos, block) => self.use_stored(Holder::Block(pos), block, pos, pressed),
             Click::Tend(slot, pos, block, how) => self.tend(slot, pos, block, how, pressed),
@@ -1309,6 +1318,12 @@ impl Sim {
             }
             Tending::MakeDough => self.make_dough(Some(Item::Block(Block::Snow1))),
             _ if !pressed => {}
+            Tending::FillPot => {
+                if self.inventory.take(item, 1) {
+                    self.world.set(pos, Block::PotOfWater);
+                    self.block_noise(Sound::Place, Block::Snow1, pos);
+                }
+            }
             Tending::Fuel(fuel) => {
                 let left = self.fires.get(&pos).map_or(0.0, |left| left.max(0.0));
                 if left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
@@ -1779,7 +1794,7 @@ mod tests {
             (bucketful, &[(Item::Cheese, 2), (bucket, 1)]),
             (Item::Turnip, &[(Item::RoastTurnip, 1)]),
             (Item::Meat(Meat::Game(Piece::Small), Cure::Raw), &[(ROAST_MEAT, 1)]),
-            (Item::Meat(Meat::Game(Piece::Small), Cure::Dried), &[(ROAST_MEAT, 1)]),
+            (Item::Meat(Meat::Game(Piece::Small), Cure::Smoked), &[(ROAST_MEAT, 1)]),
         ] {
             let Some(Tending::Roast(roast)) = Block::LitCampfire.tended_with(from) else { panic!("{from:?}") };
             let mut inventory = Inventory::default();
@@ -1789,6 +1804,22 @@ mod tests {
             assert!(makes.iter().all(|&(item, count)| inventory.count(item) == count), "{from:?}");
         }
         assert!(Item::RoastTurnip.food() > Item::Turnip.food());
+        let dried = Item::Meat(Meat::Game(Piece::Small), Cure::Dried);
+        assert_eq!(Block::LitCampfire.tended_with(dried), None, "drying is final");
+    }
+
+    #[test]
+    fn snow_fills_a_pot_that_was_put_down_and_digging_that_pours_it_out() {
+        let mut sim = looking_at(Block::Pot);
+        let [snow, pot] = [Block::Snow1, Block::Pot].map(Item::Block);
+        sim.inventory = Inventory::default();
+        sim.inventory.add(snow, 2);
+        let at = sim.target().unwrap().pos;
+        for _ in 0..2 {
+            sim.use_held(sim.target(), true);
+            assert_eq!((sim.world.at(at), sim.inventory.count(snow)), (Some(Block::PotOfWater), 1));
+        }
+        assert_eq!(drops(Block::PotOfWater, at, 0), [(pot, 1)]);
     }
 
     #[test]

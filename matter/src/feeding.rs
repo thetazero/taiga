@@ -57,6 +57,8 @@ impl Block {
 
 /// How much flour dough takes, for one flatbread. A grain gives one.
 pub const FLOUR_PER_DOUGH: u32 = 2;
+/// How many kcal a player gets from flour once it's bread, or in noodles.
+pub const FLOUR_KCAL: f32 = 450.0;
 
 impl Item {
     pub fn is_bait(self) -> bool {

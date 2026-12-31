@@ -753,7 +753,11 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
     if block.ingots().is_some() {
         return add_ingots(mesh, blocks, origin, p, block);
     }
-    if matches!(block.in_spruce(), Block::Rack | Block::Pot)
+    if block.is_pot() {
+        add_pot(mesh, blocks, origin, p, block);
+    }
+    if block.in_spruce() == Block::Rack
+        || block.is_pot()
         || block.in_fence()
         || block.is_dug_out()
         || block == Block::Stump
@@ -1094,8 +1098,8 @@ fn add_wood(
     }
 }
 
-/// Fences, gates, chairs, racks, casts, pots, stumps, ladders, trophies, mounds and low ice, with some snow on top if there's any around.
-/// What's on racks and in casts is drawn by `crates.rs`.
+/// Fences, gates, chairs, racks, pots, stumps, ladders, trophies, mounds and low ice, with some snow on top if there's any around.
+/// What's on racks and in casts and pots is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
@@ -1110,6 +1114,21 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
             let (min, max) = (min.with_y(max.y), max + Vec3::Y * shape::CAP);
             add_box(&mut mesh.solid, min, max, snow, light, |p| base + p);
         }
+    }
+}
+
+/// The water in a pot, and what it stands on over a fire. The rest is drawn by `add_parts`.
+fn add_pot(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+    let layer = textures::layer(block, 0);
+    if blocks.get(p - IVec3::Y).is_campfire() {
+        for part in shape::pot_stand() {
+            add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        }
+    }
+    if block == Block::PotOfWater {
+        let water = shape::water_in_pot();
+        add_box(&mut mesh.solid, water.min, water.max, textures::layer(Block::Water, 0), light, |p| base + p);
     }
 }
 
