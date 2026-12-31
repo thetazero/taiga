@@ -151,6 +151,6 @@ fn iron_ingots_make_steel_only_once_an_engine_drives_the_bellows() {
     wall_in(&mut sim, fire, IVec3::new(4, 3, 4));
     sim.fires.insert(fire, FUEL);
     pass(&mut sim, 60.0, true);
-    let big = sim.heat.room_temperature(fire).expect("it's a room");
+    let big = sim.world.room_temperature(fire).expect("it's a room");
     assert!(big < 1085.0 / 2.0, "{big}");
 }

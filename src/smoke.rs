@@ -175,7 +175,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
         if eye.distance(at.as_vec3()) > STEAM_SEEN || !sim.world.has_water(at) {
             continue;
         }
-        let indoors = sim.heat.room_temperature(at + IVec3::Y);
+        let indoors = sim.world.room_temperature(at + IVec3::Y);
         let thick = steaming(water.temperature, indoors.unwrap_or_else(|| weather.outdoors(at.as_vec3())));
         if thick > 0.0 {
             let wind = if indoors.is_some() { Vec3::ZERO } else { wind_at(sim, at.as_vec3().into()) };
@@ -183,7 +183,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
         }
     }
     let seen = |r: &&Room| r.cells.iter().any(|p| eye.distance(p.as_vec3()) < SEEN);
-    for room in sim.heat.rooms().iter().filter(seen) {
+    for room in sim.world.rooms().iter().filter(seen) {
         for (p, thick) in room.smoke() {
             for i in 0..IN_CELL {
                 let random = |n: i32| hash01(n as u32, p.x * 31 + p.z, p.y * IN_CELL + i);
@@ -221,7 +221,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
 fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let middle = |p: IVec3| p.as_vec3() + 0.5;
     let is_free = |p: IVec3| sim.world.at(p).is_some_and(lets_air_by);
-    let (way, gets_out) = sim.heat.smoke_path(&sim.world, fire);
+    let (way, gets_out) = sim.world.smoke_path(fire);
     if !gets_out {
         return way.into_iter().map(middle).collect();
     }

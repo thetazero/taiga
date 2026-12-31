@@ -257,7 +257,7 @@ impl Camera {
             precipitation: Precipitation::around(sim, lights, eye, t, medium != Medium::Air),
             flames: flames::paint(sim, &view, t),
             smoke: smoke::paint(sim, lights, &flow.warm, &view, t),
-            in_smoke: sim.heat.smoke_at(p),
+            in_smoke: sim.world.smoke_at(p),
             light: lights.at(eye),
             torches: friends::torches(sim, seen_from, playing, t),
             creatures: [friends::paint(sim, lights, &view, t), dragons::bolts(sim, lights, t)].concat(),

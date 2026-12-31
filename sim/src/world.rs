@@ -54,8 +54,9 @@ pub struct World {
     pub(crate) unslid: HashSet<ChunkPos>,
     /// The ground in front of openings in and around loaded chunks, as of when it last snowed. See `World::openings`.
     pub(crate) windswept: HashMap<ChunkPos, PlaceSet<IVec3>>,
-    /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
+    /// Until when the past of the ground in loaded chunks is known. How warm it is is in `ChunkManager::grounds`.
     pub(crate) ground_until: HashMap<ChunkPos, f64>,
+    /// The same for columns that matter elsewhere, and the snow on them. How warm those are is in `ChunkManager::far_grounds`.
     pub(crate) far_grounds: Places<IVec2, Far>,
     /// How warm the soil in loaded chunks was.
     pub(crate) soils: HashMap<ChunkPos, Soils>,

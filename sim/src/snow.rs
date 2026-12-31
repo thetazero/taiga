@@ -571,7 +571,7 @@ impl World {
         let melts = |world: &Self, p: IVec3| {
             let sun = sunny.at(p.y);
             let sun = if sun > 0.0 && !world.has_roof(p) { sun } else { 0.0 };
-            let warmth = heat.temperature_by(world, || outdoors.at(p.y), p) + heat.radiation_on_snow(world, p) + sun;
+            let warmth = world.chunks.temperature_by(|| outdoors.at(p.y), p) + heat.radiation_on_snow(world, p) + sun;
             warmth.max(0.0) * MELT_RATE * seconds
         };
         self.note_before_snow(pos);

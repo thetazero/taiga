@@ -15,7 +15,7 @@ use crate::paths::center;
 use crate::places::PlaceSet;
 use crate::plants::{self, Growth, Needs};
 use crate::torus::near;
-use crate::{Block, ChunkPos, DAY, Heat, Point, Sim, TICK_RATE, World};
+use crate::{Block, ChunkPos, DAY, Point, Sim, TICK_RATE, World};
 use glam::IVec3;
 pub use taiga_matter::crops::*;
 
@@ -143,17 +143,17 @@ impl Crop {
         self.ground.map_or(UNSEEN, |ground| ground.feeds().map_or(0.0, |(_, food)| food))
     }
 
-    fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, looks: bool, dt: f32) {
+    fn tick(&mut self, world: &World, weather: &Weather, p: IVec3, looks: bool, dt: f32) {
         if (looks || self.sky.is_none()) && world.at(p).is_some() {
             self.sky = world.open_sky(p);
         }
-        let room = heat.room_temperature(p);
+        let room = world.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
             // After loading a save, its room isn't all there yet.
             return;
         }
         self.indoors = room.is_some();
-        let soil = heat.temperature(world, weather, p - IVec3::Y);
+        let soil = world.temperature(weather, p - IVec3::Y);
         // Where nothing is loaded, nothing else has it freeze.
         self.ground = world.at(p - IVec3::Y).or(self.ground.map(|ground| when(ground, soil)));
         let needs = needs(self.sown).at(p).fertilized(self.ground.is_some_and(Block::is_fertilized));
@@ -173,7 +173,7 @@ impl Sim {
         let weather = self.weather();
         let turns = |&p: &IVec3| {
             let before = self.world.at(p)?;
-            let after = when(before, self.heat.temperature(&self.world, &weather, p));
+            let after = when(before, self.world.temperature(&weather, p));
             (after != before).then_some((p, after))
         };
         let turned: Vec<_> =
@@ -184,7 +184,7 @@ impl Sim {
     pub(crate) fn tick_crops(&mut self, dt: f32) {
         self.freeze_soil();
         let weather = self.weather();
-        let (world, heat) = (&mut self.world, &self.heat);
+        let world = &mut self.world;
         let turn = self.ticks / Job::Crops.ticks();
         self.crops.retain(|&p, crop| {
             // Dug up, eaten, built over or washed away.
@@ -192,7 +192,7 @@ impl Sim {
                 return false;
             }
             let before = world.at(p).unwrap_or(crop.block());
-            crop.tick(world, heat, &weather, p, looks_up(p, turn), dt);
+            crop.tick(world, &weather, p, looks_up(p, turn), dt);
             if crop.block() != before {
                 world.set(p, crop.block());
             }
@@ -365,7 +365,7 @@ mod tests {
         let mut grows = |soil: Block| {
             sim.world.set(p - IVec3::Y, soil);
             let mut crop = crop(Sown::Barley);
-            crop.tick(&sim.world, &sim.heat, &weather, p, false, 10.0);
+            crop.tick(&sim.world, &weather, p, false, 10.0);
             crop.growth.grown
         };
         for soil in [Block::Soil, Block::DarkSoil] {
@@ -411,7 +411,7 @@ mod tests {
         for (soil, dies) in [(Block::Soil, false), (Block::FrozenSoil, true)] {
             sim.world.set(p - IVec3::Y, soil);
             let mut crop = crop(Sown::Barley);
-            crop.tick(&sim.world, &sim.heat, &weather, p, false, plants::FREEZES);
+            crop.tick(&sim.world, &weather, p, false, plants::FREEZES);
             assert_eq!(crop.is_dead(), dies, "{soil:?}");
         }
     }
@@ -460,7 +460,7 @@ mod tests {
         let p = IVec3::new(900, 60, 900);
         let before = Crop { indoors: true, growth: grown(Sown::Barley, 50.0, 0.0), ..crop(Sown::Barley) };
         let mut after = before;
-        after.tick(&sim.world, &sim.heat, &sim.weather(), p, true, 10.0);
+        after.tick(&sim.world, &sim.weather(), p, true, 10.0);
         assert!(after == before);
     }
 }

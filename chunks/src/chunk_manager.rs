@@ -16,7 +16,7 @@
 //! tick, a few of those that nobody can see at all go: see `Unseen`. So how much memory a world takes goes by where its
 //! players are, not by how much of it there is.
 //!
-//! What a player can see or feel about a place is here too: its blocks, the water, snow and ice there, and how warm the ground is. What a simulation only
+//! What a player can see or feel about a place is here too: its blocks, the water, snow and ice there, and how warm it is. What a simulation only
 //! notes for itself is in `World`. That's told first, as soon as chunks were loaded or evicted, by `World::tell_of_chunks`:
 //! what's among those there is let go of along with the chunks.
 
@@ -49,14 +49,17 @@ mod blocks;
 mod filed;
 mod generator;
 pub mod ground;
+pub mod heated;
 mod left;
 mod loaded;
+pub mod rooms;
 mod snow;
 pub mod streams;
 mod water;
 
 pub(crate) use filed::Filed;
 use ground::Column;
+use heated::Heated;
 use left::Left;
 use loaded::Loaded;
 pub use snow::{DEEPEST as DEEPEST_SNOW, falls_past, lets_snow_by};
@@ -625,6 +628,8 @@ pub struct ChunkManager {
     pub grounds: HashMap<ChunkPos, Vec<Column>>,
     /// The same in columns that matter elsewhere.
     pub far_grounds: Places<IVec2, Column>,
+    /// How warm it is where something heats it. Whoever does takes it out for that long.
+    pub heated: Heated,
     /// How often `buried` or `fills` changed in loaded chunks: see `stirred`.
     stirred: HashMap<ChunkPos, u64>,
 }
@@ -699,6 +704,7 @@ impl ChunkManager {
             streams: Streams::default(),
             grounds: HashMap::default(),
             far_grounds: Places::default(),
+            heated: Heated::default(),
             stirred: HashMap::default(),
         };
         (manager, asked, does)

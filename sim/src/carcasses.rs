@@ -107,7 +107,7 @@ impl Sim {
     /// Drop all that a dead animal gives where it lies.
     pub(crate) fn leave(&mut self, animal: &Animal) {
         let at = animal.lying(&self.world).pos;
-        let temperature = self.heat.temperature(&self.world, &self.weather(), at.floor().as_ivec3());
+        let temperature = self.world.temperature(&self.weather(), at.floor().as_ivec3());
         for (item, count) in animal.gives() {
             // It has been going bad since it died.
             let mut batch = Batch { rot: 0.0, count };
