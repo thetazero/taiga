@@ -34,6 +34,7 @@ layers! {
     Limestone,
     Basalt,
     BasaltTop,
+    Scoria,
     Obsidian,
     BlackSand,
     Dirt,
@@ -434,6 +435,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Slate => Slate,
         Block::Limestone => Limestone,
         Block::Basalt => pick(BasaltTop, Basalt, BasaltTop),
+        Block::Scoria => Scoria,
         Block::Obsidian => Obsidian,
         Block::BlackSand => BlackSand,
         Block::Lava => Lava,
@@ -509,6 +511,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
         Block::Pot => Earthenware,
         Block::PaleLantern | Block::PaleHeart | Block::DarkHeart => Stone,
+        Block::LavaHeart => Obsidian,
         _ if block.forge_door().is_some() => Clay,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
@@ -2269,13 +2272,13 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         },
         Lava => {
             // Crust in plates, and cracks between them that shine.
-            let (gap, plate) = tufts(seed, x, y, 5, 1);
-            let hot = 0.65 * gap + 0.35 * fine;
+            let (gap, plate) = tufts(seed, x, y, 3, 1);
+            let hot = 0.9 * gap + 0.1 * fine;
             match () {
-                _ if hot > 0.62 => [255, 196, 78],
-                _ if hot > 0.42 => [250, 128, 28],
-                _ if plate < 0.4 => rough([196, 62, 14], 0.2),
-                _ => rough([226, 86, 18], 0.2),
+                _ if hot > 0.72 => [255, 190, 72],
+                _ if hot > 0.5 => [244, 116, 24],
+                _ if plate < 0.5 => rough([150, 44, 14], 0.16),
+                _ => rough([186, 62, 16], 0.16),
             }
         }
         PaleGlow => match fine {
@@ -2326,6 +2329,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough([66, 65, 69], 0.12), if joint { 0.88 } else { 0.96 + 0.1 * column })
         }
         BasaltTop => shade(rough([64, 63, 67], 0.14), 0.92 + 0.16 * coarse),
+        Scoria => {
+            // Full of holes that gas left.
+            let hole = hash01(seed + 3, x, y) > 0.9;
+            shade(rough([92, 62, 54], 0.14), if hole { 0.78 } else { 0.9 + 0.2 * coarse })
+        }
         Obsidian => {
             // Glass, which breaks into curves that catch the light.
             let curve = ((x as f32 - 3.0).hypot(y as f32 - 19.0) * 0.9 + 2.0 * coarse).sin();

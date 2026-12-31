@@ -1217,6 +1217,7 @@ fn add_heart(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let rock = (textures::layer(block, 0), light);
     let core = match block {
         Block::PaleHeart => (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE }),
+        Block::LavaHeart => (textures::MOLTEN, Lit { shade: 1.0, level: Level::FIRE }),
         _ => (textures::CHAR, light),
     };
     for (i, part) in shape::heart().into_iter().enumerate() {

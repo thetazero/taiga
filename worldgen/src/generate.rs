@@ -952,7 +952,7 @@ pub fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool)
         _ if ground.is_forest_floor() && (0.06..0.06 + MUSHROOM_SHARE).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
         // What there is of basalt hasn't been worn to any.
-        Block::Basalt | Block::Obsidian => None,
+        Block::Basalt | Block::Scoria | Block::Obsidian => None,
         _ if (ground.earth().is_some() || ground.is_stone() || ground == Block::Mud) && chance > 0.99 => {
             Some(Block::Pebbles)
         }

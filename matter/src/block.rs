@@ -937,6 +937,10 @@ blocks! {
     /// Worn-down basalt, on the shores of volcanoes.
     BlackSand = "black sand",
     Lava = "lava",
+    /// Red cinders that volcanoes threw out, light and full of holes.
+    Scoria = "scoria",
+    /// What volcanoes grow around: lava comes out of it for as long as there's room beside it. See `lava_flow` in `sim`.
+    LavaHeart = "lava heart",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1196,7 +1200,11 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        let other = if self.hue() == Hue::Pale { 0.35 } else { f32::from(u8::from(self.is_lava())).max(self.fire()) };
+        let other = if self.hue() == Hue::Pale {
+            0.35
+        } else {
+            f32::from(u8::from(self.is_lava() || self == Block::LavaHeart)).max(self.fire())
+        };
         kind.map_or(other, |kind| 0.8 * kind.brightness())
     }
 
@@ -1631,10 +1639,10 @@ impl Block {
         matches!(self, Block::Cast | Block::Retort)
     }
 
-    /// Whether it's what draws bones together, or does once it's cold again. Nobody gets it out of there, and it needs nothing
+    /// Whether it's the heart of a mine, which draws bones together, or does once it's cold again, or of a volcano. Nobody gets it out of there, and it needs nothing
     /// to hold it.
     pub fn is_heart(self) -> bool {
-        matches!(self, Block::PaleHeart | Block::DarkHeart)
+        matches!(self, Block::PaleHeart | Block::DarkHeart | Block::LavaHeart)
     }
 
     /// The bones of a miner, by luck: few still have their helmet.

@@ -56,7 +56,9 @@ The land is then shaped around it: hills and mountains stay out of lakes and the
 
 A few in each world, each an island by itself in the deep ocean in the south. The first is never far to the east or west of where new players start. They're put on top once all else is planned, only where there's nothing but ocean, so no lake, river or other island depends on them.
 
-Each is up to 100 blocks high, with beaches of black sand, woods on the good soil above those, bare basalt higher up, and a pit in the top with a lake of lava. Smoke rises from it, which shows from far off. Lava shines, burns whoever falls in and whatever is dropped into it, and turns into obsidian where water, ice or snow touches it. See `worldgen/src/volcanoes.rs`.
+Each is a lopsided mountain, up to about 120 blocks high. One side of its crater has slid into the sea, so there's a way in, over a fan of old lava. Gullies and old flows run down the rest, with smaller vents of red scoria, woods on the good soil lower down, beaches of black sand, and broken pillars of rock in the sea. Smoke rises from it, which shows from far off.
+
+In the middle of the crater is the lava heart, which nothing breaks. For as long as there's room, it makes three blocks of lava a second, while players are near. Most go to the lowest place that its lava touches, so lava runs downhill, fills what's hollow, and stops at walls, but never gets higher than the heart. 30 blocks from the heart, it turns to rock, and so in the end dams itself. Solid blocks right around the heart stop it. Lava shines, burns whoever falls in and whatever is dropped into it, and turns into obsidian where water, ice or snow touches it. See `sim/src/lava_flow.rs` and `worldgen/src/volcanoes.rs`.
 
 ## Soil, and what grows
 
