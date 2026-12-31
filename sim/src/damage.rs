@@ -249,7 +249,7 @@ impl Turn<'_> {
             if is_later {
                 animal.put_off_scare(before, self.around.ticks);
             }
-            feed(biter.into_iter().chain(self.entities.animals.iter_mut()), by, caught);
+            feed(self.entities.animals.iter_with(biter), by, caught);
         }
     }
 }

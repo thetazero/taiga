@@ -37,8 +37,9 @@ impl<'a, T> Apart<'a, T> {
         self.before.iter().chain(&*self.after)
     }
 
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.before.iter_mut().chain(&mut *self.after)
+    /// All of them in order, with the one that's missing back in between.
+    pub fn iter_with<'b>(&'b mut self, one: Option<&'b mut T>) -> impl Iterator<Item = &'b mut T> {
+        self.before.iter_mut().chain(one).chain(&mut *self.after)
     }
 }
 
@@ -58,6 +59,8 @@ mod tests {
                 (0..5).map(|j| Some(j).filter(|j| *j != i && *j < 4)).collect::<Vec<_>>()
             });
         }
+        let (one, mut others) = Apart::of(&mut all, 2);
+        assert_eq!(others.iter_with(Some(one)).map(|i| *i).collect::<Vec<_>>(), [0, 1, 2, 3]);
         let mut whole = Apart::all(&mut all);
         assert_eq!([0, 3, 4].map(|i| whole.get_mut(i).copied()), [Some(0), Some(3), None]);
     }
