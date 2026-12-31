@@ -23,7 +23,6 @@ use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
-use crate::birds::stops_flight;
 use crate::body::{Body, InSnow, cells_between, columns_between};
 use crate::ecology::HUNTS_FROM;
 use crate::hands::march;
@@ -41,6 +40,7 @@ use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_chunks::lairs::size;
 pub(crate) use taiga_chunks::lairs::{LIVES, RANGE};
+use taiga_paths::stops_flight;
 
 pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
 

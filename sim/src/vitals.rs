@@ -6,6 +6,7 @@ use crate::dragons::KILLED_BY_DRAGON;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::{DAY, Item, TICK};
 use serde::{Deserialize, Serialize};
+use taiga_matter::bodies::SAFE_FALL;
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
@@ -55,8 +56,7 @@ const BURNING_HURTS: f32 = 10.0;
 const SUFFOCATING_HURTS: f32 = 10.0;
 /// The same for breathing smoke.
 const SMOKE_HURTS: f32 = 2.0;
-/// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
-pub(crate) const SAFE_FALL: f32 = 4.0;
+/// How much health each block takes that someone falls farther than `SAFE_FALL`.
 const FALL_HURTS: f32 = 7.0;
 /// The same as `SAFE_FALL` for a crash.
 const SAFE_CRASH: f32 = 1.0;

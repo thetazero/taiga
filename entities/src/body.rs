@@ -5,17 +5,13 @@ use std::sync::LazyLock;
 use taiga_chunks::chunk_manager::ChunkManager;
 use taiga_chunks::lookup::Lookup;
 use taiga_matter::block::Table;
+pub use taiga_matter::bodies::{GAP, STEP, cells_between, columns_between};
 use taiga_matter::shape::{self, Part};
 use taiga_matter::water::FULL;
 use taiga_matter::{Block, ChunkPos, Point};
 
-/// Kept between a body and what it touches, so rounding never puts it inside.
-pub const GAP: f32 = 0.001;
 /// How close to it what something rests on is.
 const NEAR: f32 = 0.01;
-/// What's walked up without jumping, like snow.
-pub const STEP: f32 = 0.51;
-
 /// How fast whoever wades gets up through loose snow, or down, in blocks per second.
 pub const WADES: f32 = 1.5;
 /// How much slower whoever falls into it gets for each block of it that they go through, in blocks per second. After a jump,
@@ -376,16 +372,6 @@ pub fn risen(chunks: &ChunkManager, y: f32, touched: impl Fn(f32) -> Vec<IVec3>)
         snowed_in = touched.iter().any(|&p| chunks.snow_at(p).is_some());
     }
     None
-}
-
-/// All the cells from the lowest to the highest.
-pub fn cells_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = IVec3> {
-    (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))))
-}
-
-/// The columns that those are in.
-pub fn columns_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = (i32, i32)> {
-    (lo.x..=hi.x).flat_map(move |x| (lo.z..=hi.z).map(move |z| (x, z)))
 }
 
 impl Body {
