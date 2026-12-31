@@ -1123,21 +1123,22 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::PaleLantern),
         ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
     ),
-    (Item::Block(Block::PotOfWater), ["", "  HiiH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    // Without its lid.
+    (Item::Block(Block::PotOfWater), ["", " H[[[[H ", " HH[[HH ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     // A tangle, the same of every egg.
     (
         Item::Noodles(EggOf::Goose, Noodles::Raw),
-        ["", "  cc c  ", " cYcYcc ", "cYccYcYc", "ccYcYccY", " cYccYc ", "  ccYc  ", ""],
+        ["", "  (( (  ", " ()()(( ", "()(()()(", "(()()(()", " ()(()( ", "  (()(  ", ""],
     ),
     // Hung up in a bundle.
     (
         Item::Noodles(EggOf::Goose, Noodles::Dried),
-        [" tttttt ", " tHtHtH ", " tHtHtH ", " tHtHtH ", " tHtHtH ", " tHtHtH ", " t t t  ", ""],
+        [" )))))) ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " ) ) )  ", ""],
     ),
-    // In a bowl.
+    // Loose and swollen.
     (
         Item::Noodles(EggOf::Goose, Noodles::Boiled),
-        ["", "  YcYc  ", " YcYcYY ", "cYcYYcYc", "BBBBBBBB", " BbbbbB ", "  bbbb  ", ""],
+        ["", " ((W((  ", "((()(((W", "()((W)((", "W(()((((", "((((()(W", " (W(((( ", ""],
     ),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
@@ -1586,6 +1587,10 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'=' => [212, 188, 144],
         b'~' => [88, 84, 78],
         b'^' => [128, 124, 116],
+        // Noodles, and water in a pot.
+        b'(' => [246, 220, 142],
+        b')' => [214, 176, 94],
+        b'[' => [66, 104, 140],
         _ => return None,
     })
 }
