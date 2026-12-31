@@ -510,12 +510,8 @@ impl Regions {
     }
 
     /// The large animals that ice dragons hunt here, but for those that hibernate, per square block of what isn't loaded.
-    /// Where all is loaded, only what's too little for one is left, which is none.
     fn game(&self, region: usize) -> f32 {
         let region = &self.all[region];
-        if region.out() == 0 {
-            return 0.0;
-        }
         let each = GAME.iter().filter(|k| region.suits(**k)).map(|k| region.per_chunk(super::FOOD + k, self.winter));
         each.sum::<f32>() / (SIZE * SIZE) as f32
     }
@@ -990,15 +986,6 @@ mod tests {
             assert_eq!(at(WINTER + 100.0), [sleeps; 2], "{food}");
             assert_eq!(at(SPRING + 100.0), [false; 2]);
         }
-    }
-
-    #[test]
-    fn dragons_dont_hunt_for_whats_too_little_for_one_where_all_is_loaded() {
-        let mut world = world(WOLF, 0.4);
-        assert_eq!(world.grounds().len(), 1);
-        square().for_each(|p| _ = world.load(p, |_| true));
-        assert!(world.count(WOLF) > 0.0 && world.grounds().is_empty());
-        assert!(world.lose_game(herds::middle(index(5, 5))).is_none());
     }
 
     #[test]
