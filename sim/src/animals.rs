@@ -2998,6 +2998,10 @@ impl Sim {
             return Some(Quarry::prey(i, at));
         }
         nearest?;
+        // At the end of a way that only got it closer, it looks again before it gives up: they may have come out by now.
+        if hunter.route.as_ref().is_some_and(|r| r.aim == Aim::Player && !r.arrives && r.next().is_none()) {
+            hunter.route = None;
+        }
         let cells = noticed.iter().map(|c| self.world.cell_under(Quarry::noticed(hunter, c, Aim::Player).at));
         let cells: PlaceSet<_> = cells.collect();
         if self.finds_way(hunter, Aim::Player, (Through::Soft, true), || cells) == Some(false) {
@@ -4052,6 +4056,28 @@ mod tests {
                 deer.is_dead()
             });
             assert!(came && caught, "{kind:?} {came} {caught}");
+        }
+    }
+
+    #[test]
+    fn hungry_wolves_and_bears_go_for_who_comes_out_of_a_hut_as_they_get_there() {
+        for kind in [Kind::Wolf, Kind::Bear] {
+            let (mut sim, top) = at_noon();
+            let middle = paths::center(top);
+            let inside = middle + Vec3::X * 5.0;
+            sim.player.pos = inside;
+            wall_in(&mut sim, inside.floor().as_ivec3());
+            sim.animals.all = vec![Animal { food: 0.3, ..Animal::at(kind, middle) }];
+            let mut tick = |sim: &mut Sim| {
+                sim.ticks += 1;
+                sim.tick_animals();
+                assert!(sim.ticks >= sim.animals.all[0].looked[Aim::Player as usize], "{kind:?} gave up");
+            };
+            while !sim.animals.all[0].is_under_way(Aim::Player) {
+                tick(&mut sim);
+            }
+            sim.player.pos = inside + Vec3::Z * 4.0;
+            (0..crate::TICK_RATE as u32).for_each(|_| tick(&mut sim));
         }
     }
 
