@@ -51,12 +51,14 @@ mod generator;
 mod left;
 mod loaded;
 mod snow;
+pub mod streams;
 mod water;
 
 pub(crate) use filed::Filed;
 use left::Left;
 use loaded::Loaded;
 pub use snow::{DEEPEST as DEEPEST_SNOW, falls_past, lets_snow_by};
+use streams::Streams;
 pub use water::{DEEPEST as DEEPEST_WATER, HEAVIEST, UNFROZEN, Water};
 
 const GENERATOR_THREADS: usize = 3;
@@ -615,6 +617,8 @@ pub struct ChunkManager {
     pub fills: ByChunk<Places<IVec3, u8>>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
     pub waters: ByChunk<Vec<Water>>,
+    /// The water that moves. Whoever moves it takes it out for that long.
+    pub streams: Streams,
     /// How often `buried` or `fills` changed in loaded chunks: see `stirred`.
     stirred: HashMap<ChunkPos, u64>,
 }
@@ -686,6 +690,7 @@ impl ChunkManager {
             buried: ByChunk::default(),
             fills: ByChunk::default(),
             waters: ByChunk::default(),
+            streams: Streams::default(),
             stirred: HashMap::default(),
         };
         (manager, asked, does)

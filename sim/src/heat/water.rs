@@ -153,7 +153,7 @@ impl World {
 
     /// How much warmer water is than other water there, because it came from a hot spring.
     pub(super) fn warm_at(&self, p: IVec3) -> f32 {
-        self.flow.warm(p).unwrap_or_else(|| self.water_in(p).warm)
+        self.chunks.warm_at(p)
     }
 
     /// The column of water at a place, to change it, if it's known.
@@ -244,7 +244,7 @@ impl World {
         let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         let springs: Vec<_> = around.flat_map(|pos| self.land.springs(pos)).collect();
         for p in self.surface(pos) {
-            let warm = self.flow.warm(p);
+            let warm = self.chunks.warm_in_stream(p);
             let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
                 if let Some(water) = waters.get_mut(nth_column(p.x, p.z)) {

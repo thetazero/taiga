@@ -224,7 +224,7 @@ impl World {
         if !self.has_water(p) {
             return Some((Vec3::ZERO, 0.0));
         }
-        self.flow.pool_at(p)?;
+        self.chunks.streams.at(p)?;
         // Big lakes stand still.
         Some((self.flowing(p).map_or(Vec3::ZERO, |f| f.velocity), self.fill(p)))
     }
