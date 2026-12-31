@@ -482,6 +482,8 @@ pub struct Animal {
     pub(crate) until_nest: f32,
     /// Whether it sits in it.
     pub in_nest: bool,
+    /// Whether it has chicks that walk after it, as their nest is gone.
+    pub(crate) leads_chicks: bool,
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
     pub leap: Option<f32>,
     pub(crate) until_leap: f32,

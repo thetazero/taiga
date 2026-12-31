@@ -206,6 +206,11 @@ impl Kind {
         empty.plus(eggs.min(self.clutch()))
     }
 
+    /// Whether it nests where its chicks can walk after it, if they have no nest any more.
+    fn nests_low(self) -> bool {
+        matches!(self.nests(), Some(Site::Ground | Site::Shore))
+    }
+
     /// Whether one is a chick, which can't fly yet. Young dragons can.
     pub(crate) fn is_chick(self, life: &Life) -> bool {
         self.nests().is_some_and(|site| site != Site::Lair) && life.grew_for() < FLEDGES
@@ -272,8 +277,8 @@ impl World {
         self.at(p).is_some_and(what)
     }
 
-    /// Whether a place is loaded, and all land this far around it has the snow it should have, or won't get it.
-    fn is_there_around(&self, at: Flat, reach: i32) -> bool {
+    /// Whether a place is loaded, and all chunks this far around it are like this.
+    fn is_all_around(&self, at: Flat, reach: i32, is_so: impl Fn(ChunkPos) -> bool) -> bool {
         let chunk = |p: Flat| ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32);
         if !self.chunks.is_loaded(&chunk(at)) {
             return false;
@@ -281,7 +286,12 @@ impl World {
         // No wider apart than chunks.
         let steps = reach / SIZE + 1;
         let ways = (-steps..=steps).flat_map(|x| (-steps..=steps).map(move |z| IVec2::new(x, z)));
-        ways.map(|way| at + way.as_vec2() * reach as f32 / steps as f32).all(|p| self.is_snowed_if_ever(chunk(p)))
+        ways.map(|way| at + way.as_vec2() * reach as f32 / steps as f32).all(|p| is_so(chunk(p)))
+    }
+
+    /// Whether a place is loaded, and all land this far around it has the snow it should have, or won't get it.
+    fn is_there_around(&self, at: Flat, reach: i32) -> bool {
+        self.is_all_around(at, reach, |pos| self.is_snowed_if_ever(pos))
     }
 
     /// A free place for a nest in a column, once that has the snow it should.
@@ -426,16 +436,19 @@ impl Sim {
         self.settle_in_beds(&mut nests);
         self.adopt_nests(&mut nests);
         let chicks = self.animals.all.iter().filter(|a| a.is_nestling() && !a.is_dead());
-        let chicks: HashSet<_> = chicks.map(|a| a.life.mother).collect();
+        let (in_nest, on_ground): (Vec<_>, Vec<_>) = chicks.partition(|a| a.in_nest);
+        let [in_nest, on_ground] =
+            [in_nest, on_ground].map(|all| all.iter().map(|a| a.life.mother).collect::<HashSet<_>>());
         // The first that each has.
         let nest_of: HashMap<_, _> = nests.iter().rev().filter(|n| n.mother > 0).map(|n| (n.mother, n)).collect();
         for bird in self.animals.all.iter_mut().filter(|a| a.kind.nests().is_some()) {
             let (id, chick) = (bird.life.id, bird.is_chick());
-            let has_chicks = id > 0 && chicks.contains(&id);
+            let has_chicks = id > 0 && (in_nest.contains(&id) || on_ground.contains(&id));
             let mother = if chick { bird.life.mother } else { id };
             let nest = nest_of.get(&mother).copied();
             let busy = |n: &&Nest| !n.built || !n.eggs.is_empty() || has_chicks;
             bird.nest = nest.filter(|n| chick || busy(n)).and_then(|n| n.place);
+            bird.leads_chicks = on_ground.contains(&id) && id > 0 && bird.kind.nests_low();
             if bird.kind.nests() == Some(Site::Lair) {
                 bird.nest = None;
                 // It may only have turned out now where it lies.
@@ -725,13 +738,16 @@ impl Sim {
     }
 
     /// Whether it can be told by now if there's a place for a nest around here: all of the land is there, with its snow.
+    /// At the edge of what's loaded, that's only once a player comes closer.
     pub(crate) fn knows_nest_sites(&self, kind: Kind, at: Flat) -> bool {
-        self.world.is_there_around(at, reach(kind))
+        self.world.is_all_around(at, reach(kind), |pos| self.world.is_snowed(pos))
     }
 
     /// Where a chick is that turns up here with its mother: in her nest, or in a new one if she has none here. `None` if
-    /// there's no place for that.
+    /// there's no place for that, or a player would see it appear.
     pub(crate) fn nest_for_chick(&mut self, kind: Kind, mother: u32, at: Flat) -> Option<IVec3> {
+        let players = self.positions_up();
+        let is_unseen = |p: IVec3| players.iter().all(|player| player.distance(middle(p)) >= TURNS_UP);
         let mut nests = std::mem::take(&mut self.animals.ecology.nests);
         let others: Vec<_> = nests.iter().filter_map(|n| n.place).collect();
         let is_here = |n: &Nest| n.place.is_some_and(|p| self.world.at(p).is_some());
@@ -739,14 +755,14 @@ impl Sim {
             Some(nests.remove(i))
         } else {
             nests.iter_mut().filter(|n| n.mother == mother).for_each(|n| n.mother = 0);
-            let (players, random) = (self.positions_up(), &mut self.animals.random);
+            let random = &mut self.animals.random;
             let place = self.world.place_for_nest(kind, at, &others, &players, false, random);
-            let is_unseen = |p: &IVec3| players.iter().all(|player| player.distance(middle(*p)) >= TURNS_UP);
-            place.filter(is_unseen).map(|p| Nest { built: true, ..Nest::at(kind, mother, p) })
+            place.filter(|p| is_unseen(*p)).map(|p| Nest { built: true, ..Nest::at(kind, mother, p) })
         };
         // Its block has to be there at once, or the chick would walk off.
         let nest = nest.and_then(|mut nest| self.tick_nest(&mut nest, &others, &mut false).then_some(nest));
-        let place = nest.as_ref().and_then(|n| n.place).filter(|p| self.world.is(*p, Block::holds_eggs));
+        let place =
+            nest.as_ref().and_then(|n| n.place).filter(|p| is_unseen(*p) && self.world.is(*p, Block::holds_eggs));
         nests.extend(nest);
         self.animals.ecology.nests = nests;
         place
@@ -827,6 +843,19 @@ mod tests {
             }
             sim.world.set(p, Block::Air);
             assert!(!sim.stays_in_nest(&mut chick), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_grouse_stays_on_the_ground_with_chicks_that_have_no_nest() {
+        for (in_nest, leads) in [(true, false), (false, true)] {
+            let mut sim = made::sim(1, 1);
+            let mut both = [(); 2].map(|_| Animal::at(Kind::Grouse, Vec3::ZERO));
+            both[0].life.id = 1;
+            (both[1].life, both[1].in_nest) = (Life::born(1, false, None), in_nest);
+            sim.animals.all = both.into();
+            sim.tick_nests();
+            assert_eq!(sim.animals.all[0].leads_chicks, leads);
         }
     }
 

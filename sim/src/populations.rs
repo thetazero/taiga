@@ -1164,6 +1164,12 @@ mod tests {
         assert_eq!((chick.life.mother, chick.food, chick.nest), (mother.life.id, 0.8, nests[0].place));
         let p = chick.nest.unwrap();
         assert!(chick.pos.floor().as_ivec3() == p && sim.world.at(p) == Some(Block::Nest));
+
+        // It's hers, but in sight.
+        let id = mother.life.id;
+        sim.player.pos = Point::from(p.as_vec3() + 3.0);
+        assert_eq!(sim.nest_for_chick(kind, id, at), None);
+        assert_eq!((sim.animals.ecology.nests.len(), sim.animals.ecology.nests[0].place), (1, Some(p)));
     }
 
     #[test]
