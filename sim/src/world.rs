@@ -7,7 +7,6 @@ use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gon
 use crate::cover::{self, Cover};
 use crate::crops::Tilled;
 use crate::currents::{Borders, Within};
-use crate::footing::Footing;
 use crate::forage::Forage;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::Far;
@@ -25,6 +24,7 @@ use glam::{IVec2, IVec3, Vec3};
 use std::sync::Arc;
 use taiga_chunks::START;
 use taiga_chunks::restored::Restored;
+use taiga_paths::Footing;
 
 /// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
 /// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
@@ -405,7 +405,7 @@ impl World {
         let before = self.at(p);
         // Loaded or not.
         if let Some(was) = self.chunks.set(p, block) {
-            self.tread(p, was, block);
+            self.footing.block_changed(&self.chunks, p, was, block);
         }
         if let Some(before) = before {
             self.match_reeds_top(p, before, block);

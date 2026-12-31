@@ -1,31 +1,30 @@
-//! Where animals can stand or swim in each loaded chunk, how much room is over that, and which of those spots connect. All
-//! that walk find their way by it, and check it against their own `Gait`: see `paths`, and `overland` for long trips.
+//! Where one can stand or swim in each loaded chunk, how much room is over that, and which of those spots connect. All
+//! that walk find their way by it, and check it against their own `Gait`: see `reach`, and `overland` for long trips.
 //!
-//! It's looked up in the blocks once, and then only for columns where one of them changes: see `World::tread`. Loose snow
+//! It's looked up in the blocks once, and then only for columns where one of them changes: see `Footing::block_changed`. Loose snow
 //! isn't in it, as they get through that any way. Nor is what they could dig.
 //!
 //! Spots in a chunk that all of them get between, both ways, are one `Area`. A `Link` leads from one area to another.
 
-use crate::Block;
-use crate::World;
-use crate::block::Table;
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, nth_column};
-use crate::chunk_manager::{ChunkEvent, ChunkListener};
-use crate::hash::HashMap;
-use crate::paths::Gait;
-use crate::vitals::SAFE_FALL;
-use crate::ways::SIDES;
+use crate::{Gait, Ground};
 use glam::IVec3;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::{LazyLock, OnceLock};
+use taiga_chunks::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
+use taiga_chunks::rivers::SIDES;
+use taiga_matter::Block;
+use taiga_matter::block::Table;
+use taiga_matter::bodies::SAFE_FALL;
+use taiga_matter::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, nth_column};
+use taiga_matter::hash::HashMap;
 
 /// How far up in the topmost block of water they swim.
 const AFLOAT: f32 = 0.55;
 /// Heights and the room over them are kept in such parts of a block, and how far up links are in such.
 const HEIGHTS: f32 = 128.0;
 const RISES: f32 = 64.0;
-/// How much less room than it's tall is enough, for what's lost to that. With that, it's less than `animals::DUCKS`, or
+/// How much less room than it's tall is enough, for what's lost to that. With that, it's less than `animals::DUCKS` in `taiga-sim`, or
 /// they'd get stuck.
 const SPARE: f32 = 0.005;
 /// Under less than this, nobody fits.
@@ -355,7 +354,7 @@ struct Known {
 
 /// What's known of the loaded chunks.
 #[derive(Default)]
-pub(crate) struct Footing {
+pub struct Footing {
     chunks: HashMap<ChunkPos, Known>,
     /// Those that nobody looked at since they were loaded.
     next: VecDeque<ChunkPos>,
@@ -406,50 +405,51 @@ impl ChunkListener for Footing {
     }
 }
 
-impl World {
+impl Footing {
     /// A block that's in a chunk became another. If that matters to those who walk, look at its column again.
-    pub(crate) fn tread(&mut self, p: IVec3, before: Block, now: Block) {
+    pub fn block_changed(&mut self, chunks: &ChunkManager, p: IVec3, before: Block, now: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
         if tread(before) != tread(now)
-            && let Some(chunk) = self.chunks.get(&pos)
+            && let Some(chunk) = chunks.get(&pos)
         {
-            self.footing.change(pos, chunk, nth_column(p.x, p.z));
+            self.change(pos, chunk, nth_column(p.x, p.z));
         }
     }
 
     /// Whether nobody has looked yet at some that were loaded.
-    pub(crate) fn awaits_footing(&self) -> bool {
-        !self.footing.next.is_empty()
+    pub fn is_behind(&self) -> bool {
+        !self.next.is_empty()
     }
 
     /// Look at some chunks that were loaded or changed, before anyone has to wait for that: a long way may go by many.
-    pub(crate) fn look_for_footing(&mut self) {
+    pub fn look_ahead(&mut self, chunks: &ChunkManager) {
         for _ in 0..AHEAD {
-            let Footing { next, again, .. } = &mut self.footing;
-            let Some(pos) = next.pop_front().or_else(|| again.pop_front()) else { return };
-            self.links(pos);
+            let Some(pos) = self.next.pop_front().or_else(|| self.again.pop_front()) else { return };
+            Ground { chunks, footing: self }.links(pos);
         }
     }
+}
 
+impl<'a> Ground<'a> {
     /// The spots in a chunk, if it's loaded.
-    fn spots(&self, pos: ChunkPos) -> Option<&Spots> {
+    fn spots(self, pos: ChunkPos) -> Option<&'a Spots> {
         let (known, chunk) = (self.footing.chunks.get(&pos)?, self.chunks.get(&pos)?);
         Some(known.spots.get_or_init(|| Spots::of(chunk)))
     }
 
-    pub(crate) fn areas(&self, pos: ChunkPos) -> Option<&Areas> {
+    pub(crate) fn areas(self, pos: ChunkPos) -> Option<&'a Areas> {
         let spots = self.spots(pos)?;
         Some(self.footing.chunks.get(&pos)?.areas.get_or_init(|| Areas::of(spots)))
     }
 
     /// The links that start in a chunk, in the order of the areas that they lead from.
-    pub(crate) fn links(&self, pos: ChunkPos) -> Option<&[Link]> {
+    pub(crate) fn links(self, pos: ChunkPos) -> Option<&'a [Link]> {
         let known = self.footing.chunks.get(&pos)?;
         self.spots(pos)?;
         Some(known.links.get_or_init(|| self.find_links(pos)))
     }
 
-    fn find_links(&self, pos: ChunkPos) -> Vec<Link> {
+    fn find_links(self, pos: ChunkPos) -> Vec<Link> {
         let known = |pos| self.spots(pos).zip(self.areas(pos));
         let Some(here) = known(pos) else { return Vec::new() };
         let around: [_; 4] = std::array::from_fn(|side| known(neighbor(pos, side)));
@@ -486,13 +486,13 @@ impl World {
 
 /// Looks up spots. It's quicker for many that are near each other, as it goes by the last one's chunk.
 pub(crate) struct Treads<'a> {
-    pub world: &'a World,
+    pub ground: Ground<'a>,
     last: Cell<Option<(ChunkPos, Option<&'a Spots>)>>,
 }
 
 impl<'a> Treads<'a> {
-    pub fn new(world: &'a World) -> Self {
-        Self { world, last: Cell::default() }
+    pub fn new(ground: Ground<'a>) -> Self {
+        Self { ground, last: Cell::default() }
     }
 
     /// Those in a column, from the bottom up, and which of its chunk the first of them is.
@@ -501,7 +501,7 @@ impl<'a> Treads<'a> {
         let spots = match self.last.get() {
             Some((last, spots)) if last == pos => spots,
             _ => {
-                let spots = self.world.spots(pos);
+                let spots = self.ground.spots(pos);
                 self.last.set(Some((pos, spots)));
                 spots
             }
@@ -523,14 +523,14 @@ impl<'a> Treads<'a> {
         let (first, spots) = self.numbered(p.x, p.z);
         let i = first + spots.iter().position(|spot| spot.y() == p.y)?;
         let pos = ChunkPos::of_block(p.x, p.z);
-        Some((pos, self.world.areas(pos)?.of[i]))
+        Some((pos, self.ground.areas(pos)?.of[i]))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::made;
+    use crate::sky::{Sky, Y};
 
     fn spots(blocks: &[Block]) -> Vec<(f32, f32, bool)> {
         let round = |v: f32| (v * 100.0).round() / 100.0;
@@ -577,56 +577,47 @@ mod tests {
         assert!(tread(Snow) == tread(Air) && tread(PackedSnow) != tread(Air));
     }
 
-    /// A floor of stone in the sky, over the whole chunk at the origin, and the y over it.
-    fn floor() -> (World, i32) {
-        let mut world = made::world(1, 2);
-        world.prepare(8, 8);
-        let y = made::GROUND + 40;
-        all_columns().for_each(|(x, z)| world.set(IVec3::new(x, y - 1, z), Block::Stone));
-        (world, y)
-    }
-
     #[test]
     fn it_changes_only_with_blocks_that_matter_and_is_then_as_if_looked_up_anew() {
-        let (mut world, y) = floor();
+        let (mut sky, y) = (Sky::new(SIZE, 2), Y);
         let pos = ChunkPos::new(0, 0);
-        world.links(pos);
-        let is_known = |world: &World| world.footing.chunks[&pos].links.get().is_some();
-        world.set(IVec3::new(3, y, 3), Block::Snow3);
-        assert!(is_known(&world), "it only snowed");
+        sky.ground().links(pos);
+        let is_known = |sky: &Sky| sky.footing.chunks[&pos].links.get().is_some();
+        sky.put(IVec3::new(3, y, 3), Block::Snow3);
+        assert!(is_known(&sky), "it only snowed");
         for (p, block) in [([4, y, 4], Block::Planks), ([4, y + 3, 4], Block::Planks), ([4, y, 4], Block::Air)] {
-            world.links(pos);
-            world.set(p.into(), block);
-            assert!(!is_known(&world));
-            let (now, anew) = (world.spots(pos).unwrap(), Spots::of(world.chunk(pos).unwrap()));
+            sky.ground().links(pos);
+            sky.put(p.into(), block);
+            assert!(!is_known(&sky));
+            let (now, anew) = (sky.ground().spots(pos).unwrap(), Spots::of(sky.chunks.get(&pos).unwrap()));
             assert!(now.all == anew.all && now.starts == anew.starts);
         }
     }
 
     #[test]
     fn what_changed_is_looked_at_again_before_anyone_asks() {
-        let (mut world, y) = floor();
-        while world.awaits_footing() {
-            world.look_for_footing();
+        let (mut sky, y) = (Sky::new(SIZE, 2), Y);
+        while sky.footing.is_behind() {
+            sky.footing.look_ahead(&sky.chunks);
         }
-        world.set(IVec3::new(4, y, 4), Block::Planks);
-        let is_known = |world: &World| world.footing.chunks[&ChunkPos::new(0, 0)].links.get().is_some();
-        assert!(!is_known(&world) && !world.awaits_footing(), "herds don't wait for that");
+        sky.put(IVec3::new(4, y, 4), Block::Planks);
+        let is_known = |sky: &Sky| sky.footing.chunks[&ChunkPos::new(0, 0)].links.get().is_some();
+        assert!(!is_known(&sky) && !sky.footing.is_behind(), "herds don't wait for that");
         // The ones beside it, too.
-        (0..(1 + SIDES.len()).div_ceil(AHEAD)).for_each(|_| world.look_for_footing());
-        assert!(is_known(&world) && world.footing.again.is_empty());
+        (0..(1 + SIDES.len()).div_ceil(AHEAD)).for_each(|_| sky.footing.look_ahead(&sky.chunks));
+        assert!(is_known(&sky) && sky.footing.again.is_empty());
     }
 
     #[test]
     fn what_all_get_between_is_one_area_and_a_wall_makes_two() {
-        let (mut world, y) = floor();
-        let area = |world: &World, x: i32| Treads::new(world).area(IVec3::new(x, y, 5)).unwrap();
-        assert_eq!(area(&world, 1), area(&world, 14));
-        (0..SIZE).for_each(|z| (0..3).for_each(|up| world.set(IVec3::new(8, y + up, z), Block::Planks)));
-        assert_ne!(area(&world, 1), area(&world, 14));
+        let (mut sky, y) = (Sky::new(SIZE, 2), Y);
+        let area = |sky: &Sky, x: i32| Treads::new(sky.ground()).area(IVec3::new(x, y, 5)).unwrap();
+        assert_eq!(area(&sky, 1), area(&sky, 14));
+        (0..SIZE).for_each(|z| (0..3).for_each(|up| sky.put(IVec3::new(8, y + up, z), Block::Planks)));
+        assert_ne!(area(&sky, 1), area(&sky, 14));
         // What's low enough to jump on leads on from one to the next.
-        (0..SIZE).for_each(|z| (1..3).for_each(|up| world.set(IVec3::new(8, y + up, z), Block::Air)));
-        assert_eq!(area(&world, 1), area(&world, 14));
+        (0..SIZE).for_each(|z| (1..3).for_each(|up| sky.put(IVec3::new(8, y + up, z), Block::Air)));
+        assert_eq!(area(&sky, 1), area(&sky, 14));
     }
 
     #[test]
@@ -640,26 +631,28 @@ mod tests {
     #[test]
     #[ignore = "a report"]
     fn report_time_and_memory() {
+        use std::sync::Arc;
         use std::time::Instant;
+        use taiga_chunks::Land;
         for (name, x, z) in [("start", 0, 0), ("elsewhere", 3000, -2000), ("north", 1000, -9000)] {
-            let mut world = World::new(1, 6);
-            world.waits = true;
-            world.stream(&[ChunkPos::of_block(x, z)]);
-            while !world.is_settled() {
-                world.stream(&[ChunkPos::of_block(x, z)]);
+            let mut sky = Sky { chunks: ChunkManager::new(Arc::new(Land::new(1)), 6), footing: Footing::default() };
+            for pos in ChunkPos::of_block(x, z).within(6) {
+                let made = sky.chunks.make(pos).expect("there's none yet");
+                sky.chunks.load(pos, Arc::new(made.chunk));
             }
-            let all: Vec<_> = world.chunks.loaded().copied().collect();
+            sky.footing.hear(&sky.chunks.events_for_world());
+            let all: Vec<_> = sky.chunks.loaded().copied().collect();
             let count = all.len() as f64;
             let time = |what: &dyn Fn(ChunkPos)| {
                 let start = Instant::now();
                 all.iter().for_each(|pos| what(*pos));
                 start.elapsed().as_secs_f64() * 1e6 / count
             };
-            let spots = time(&|pos| _ = world.spots(pos));
-            let areas = time(&|pos| _ = world.areas(pos));
-            let links = time(&|pos| _ = world.links(pos));
+            let spots = time(&|pos| _ = sky.ground().spots(pos));
+            let areas = time(&|pos| _ = sky.ground().areas(pos));
+            let links = time(&|pos| _ = sky.ground().links(pos));
             let sum = |of: &dyn Fn(&Known) -> usize| {
-                let all = world.footing.chunks.values().map(of);
+                let all = sky.footing.chunks.values().map(of);
                 (all.clone().sum::<usize>() as f64 / count, all.max().unwrap())
             };
             let bytes = |known: &Known| {
@@ -681,14 +674,14 @@ mod tests {
             let (mut change, mut anew) = (0.0, 0.0);
             for pos in &all {
                 let (x, z) = (pos.x * SIZE + 5, pos.z * SIZE + 9);
-                let p = IVec3::new(x, world.top(x, z).unwrap() + 1, z);
-                let was = world.at(p).unwrap();
-                world.chunks.edit(pos).unwrap().set(5, p.y, 9, Block::Planks);
+                let p = IVec3::new(x, sky.chunks.top(x, z).unwrap() + 1, z);
+                let was = sky.chunks.at(p).unwrap();
+                sky.chunks.edit(pos).unwrap().set(5, p.y, 9, Block::Planks);
                 let start = Instant::now();
-                world.tread(p, was, Block::Planks);
+                sky.footing.block_changed(&sky.chunks, p, was, Block::Planks);
                 change += start.elapsed().as_secs_f64() * 1e6 / count;
                 let start = Instant::now();
-                world.links(*pos);
+                sky.ground().links(*pos);
                 anew += start.elapsed().as_secs_f64() * 1e6 / count;
             }
             println!("{name}: {count} chunks; us each: spots {spots:.1}, areas {areas:.1}, links {links:.1}");
