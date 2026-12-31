@@ -117,7 +117,10 @@ fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
         feed(&mut sim, 1);
         // Once it no longer charges from there, it backs off, and they go after it.
         let wolf = sim.animals.all[0].pos;
-        sim.player.pos = wolf + (sim.player.pos - wolf).with_y(0.0).normalize() * 2.0;
+        let to = wolf + (sim.player.pos - wolf).with_y(0.0).normalize() * 2.0;
+        // Not into the walls of the pen, where they'd suffocate.
+        let middle = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        sim.player.pos = middle + (to - middle).clamp(Vec3::new(-1.1, -9.0, -3.1), Vec3::new(1.1, 9.0, 0.1));
         hurt |= sim.vitals.health < 100.0;
         sim.vitals.health = 100.0;
     }

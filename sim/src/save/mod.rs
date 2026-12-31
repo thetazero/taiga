@@ -164,7 +164,7 @@ struct Parts {
 
 /// The water in a chunk, by column, if it's known for all of them.
 pub(crate) fn waters(saved: &[Water]) -> Option<Vec<heat::Water>> {
-    let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
+    let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm, holds: w.holds };
     let all: Vec<_> = saved.iter().flat_map(|w| std::iter::repeat_n(water(w), w.columns.into())).collect();
     (all.len() == (SIZE * SIZE) as usize).then_some(all)
 }
@@ -190,8 +190,8 @@ impl Parts {
         let mut chunk = Chunk { snowed: self.snowed, soaks: true, ..Chunk::default() };
         (chunk.blocks, chunk.lakes) = self.blocks.to_saved();
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
-            let heat::Water { top, bottom, ice, warm } = run[0];
-            chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm });
+            let heat::Water { top, bottom, ice, warm, holds } = run[0];
+            chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm, holds });
         }
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);

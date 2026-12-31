@@ -313,14 +313,15 @@ impl World {
                 Some((p, got[water], got[water + 1] / mass_below(depth)))
             })
             .collect();
-        if waters.is_empty() {
-            return;
-        }
-        let Some(kept) = self.chunks.waters.get_mut(&pos) else { return };
         for (p, top, below) in waters {
-            if let Some(water) = kept.get_mut(nth_column(p.x, p.z)) {
-                water.soak(top);
-                water.bottom += below;
+            let Some(there) = self.water_at(p) else { continue };
+            let mut water = *there;
+            water.soak(top);
+            water.bottom += below;
+            if water.ice == there.ice {
+                *there = water;
+            } else {
+                self.set_ice(p, water, 0.0);
             }
         }
     }
