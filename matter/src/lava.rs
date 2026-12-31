@@ -6,9 +6,10 @@ use crate::Block;
 pub const REACH: f32 = 30.0;
 
 impl Block {
-    /// Whether lava runs into it: what's not solid goes, and water turns it to rock there.
+    /// Whether lava runs into it: what's not solid goes, and water turns it to rock there. Campfires hold it back, and are lit and
+    /// kept burning by it.
     pub fn lets_lava_in(self) -> bool {
-        !self.is_solid() && !self.is_lava()
+        !self.is_solid() && !self.is_lava() && !self.is_campfire()
     }
 
     pub fn is_lava(self) -> bool {
@@ -47,7 +48,7 @@ mod tests {
         for block in [Block::Air, Block::Water, Block::TallGrass1, Block::Torch] {
             assert!(block.lets_lava_in(), "{block:?}");
         }
-        for block in [Block::Lava, Block::Basalt, Block::LavaHeart, Block::StoneBricks] {
+        for block in [Block::Lava, Block::Basalt, Block::LavaHeart, Block::StoneBricks, Block::Campfire] {
             assert!(!block.lets_lava_in(), "{block:?}");
         }
     }

@@ -112,7 +112,7 @@ impl Sim {
         let is_there = block.is_some_and(Block::has_flames);
         // Where it isn't loaded, it warms nothing. Once it's as hot as it gets, it gives off all it gets.
         let heat = self.burns_with(p).map_or(0.0, |burns| self.embers.get(&p).map_or(burns, |ember| ember.gives));
-        let smoke = if flames > 0.0 { burns } else { 0.0 };
+        let smoke = if flames > 0.0 && !self.world.is_by_lava(p) { burns } else { 0.0 };
         Fire { flames, is_there, heat, smoke, ..Self::fire_in(Burns::Campfire, p) }
     }
 

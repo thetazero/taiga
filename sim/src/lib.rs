@@ -890,7 +890,8 @@ impl Sim {
                 return false;
             }
             let before = world.at(p).unwrap_or(Block::of_fire(*fuel));
-            *fuel -= TICK * bellows::burns(blown, p);
+            // Lava keeps it burning, and uses up nothing.
+            *fuel = if world.is_by_lava(p) { fuel.max(2.0 * FADES) } else { *fuel - TICK * bellows::burns(blown, p) };
             let block = Block::of_fire(*fuel);
             if block != before {
                 world.set(p, block);

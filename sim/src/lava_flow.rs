@@ -6,13 +6,15 @@
 //!
 //! Lava that no heart feeds makes no more. It only runs down where there's room for it below.
 //!
+//! A campfire that lava touches burns without any fuel or smoke, as hot as if the strongest bellows blew on it.
+//!
 //! What the lava of a heart touches is only looked up while it flows. Once it's full, it rests until something changes near it.
 
 use crate::hash::HashSet;
 use crate::noise::place_hash01;
 use crate::places::{PlaceSet, Places};
 use crate::torus::off;
-use crate::{Block, Sim, World};
+use crate::{Block, FADES, Sim, World};
 use glam::{IVec3, Vec3Swizzles};
 use taiga_matter::SIDES;
 use taiga_matter::lava::REACH;
@@ -35,6 +37,8 @@ pub(crate) struct LavaFlow {
     fed: Places<IVec3, Fed>,
     /// Lava that something changed next to.
     stirred: PlaceSet<IVec3>,
+    /// Campfires that it may have got to.
+    fires: PlaceSet<IVec3>,
 }
 
 #[derive(Default)]
@@ -73,10 +77,17 @@ impl World {
             fed.rests = by.y > 1 || by.xz().as_vec2().length() > REACH + 2.0;
         }
         for p in [IVec3::ZERO].into_iter().chain(SIDES).map(|by| p + by) {
-            if self.at(p) == Some(Block::Lava) {
-                self.lava.stirred.insert(p);
+            match self.at(p) {
+                Some(Block::Lava) => _ = self.lava.stirred.insert(p),
+                Some(block) if block.is_campfire() => _ = self.lava.fires.insert(p),
+                _ => {}
             }
         }
+    }
+
+    /// Whether lava touches a cell.
+    pub(crate) fn is_by_lava(&self, p: IVec3) -> bool {
+        SIDES.iter().any(|&side| self.at(p + side) == Some(Block::Lava))
     }
 
     fn lava_fits(&self, p: IVec3) -> bool {
@@ -134,6 +145,11 @@ impl Sim {
             self.feed_lava(heart);
         }
         self.run_down();
+        for p in std::mem::take(&mut self.world.lava.fires) {
+            if self.world.is_by_lava(p) && self.world.at(p).is_some_and(Block::is_campfire) {
+                self.fires.entry(p).or_insert(FADES);
+            }
+        }
     }
 
     /// Have a heart make more.
@@ -186,7 +202,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::made;
+    use crate::{Input, Metal, TICK, made};
 
     const FLOOR: i32 = made::GROUND + 10;
 
@@ -270,6 +286,42 @@ mod tests {
         (0..10).for_each(|_| sim.flow_lava());
         assert_eq!(all(&sim, Block::Obsidian).len(), 1);
         assert!(all(&sim, Block::Lava).iter().all(|p| p.x < 4));
+    }
+
+    /// A campfire in a small closed forge of brick with a cast in it, and lava behind the campfire. Returns the campfire.
+    fn forge() -> (Sim, IVec3) {
+        let (mut sim, heart) = on_floor(3, |_, _| 0);
+        (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
+        sim.world.put(heart, Block::Stone);
+        let fire = heart + IVec3::new(0, 0, 9);
+        for (x, y, z) in (-2..=3).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| (x, y, z)))) {
+            sim.world.set(fire + IVec3::new(x, y, z), Block::ClayBricks);
+        }
+        sim.world.set(fire + IVec3::X, Block::Cast);
+        sim.world.set(fire, Block::Campfire);
+        sim.world.set(fire - IVec3::X, Block::Lava);
+        (sim, fire)
+    }
+
+    fn pass(sim: &mut Sim, seconds: f32) {
+        for _ in 0..(seconds / TICK) as u32 {
+            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            sim.tick(&Input::default());
+        }
+    }
+
+    #[test]
+    fn lava_heats_a_forge_without_fuel_until_it_is_rock() {
+        let (mut sim, fire) = forge();
+        pass(&mut sim, 60.0);
+        assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));
+        assert_eq!(sim.world.at(fire - IVec3::X), Some(Block::Lava), "it stays where it is");
+        assert_eq!(sim.all_fires().map(|fire| fire.smoke).sum::<f32>(), 0.0);
+        let hot = sim.temperature(fire + IVec3::X);
+        assert!(hot > Metal::Iron.melts_at().unwrap(), "{hot}");
+        sim.world.set(fire - IVec3::X, Block::Obsidian);
+        pass(&mut sim, 10.0);
+        assert!(sim.fires.get(&fire).is_none_or(|fuel| *fuel < FADES));
     }
 
     #[test]
