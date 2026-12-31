@@ -5,7 +5,6 @@ use crate::animals::{Animal, Kind};
 use crate::body::{GAP, cells_between};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::Tree;
-use crate::hands::march;
 use crate::herding;
 use crate::noise::Random;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
@@ -206,26 +205,15 @@ struct Perch<'a> {
     rival: Option<Point>,
 }
 
-/// Whether nothing flies through a block.
-pub(crate) fn stops_flight(block: Block) -> bool {
-    block.is_solid() && !block.is_leaves()
-}
-
 impl World {
     /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
-        self.at(p).is_none_or(stops_flight)
+        self.paths().stops_flight(p)
     }
 
     /// Whether something of this size, which is less than a block, flies straight from one point to another.
-    pub(crate) fn is_open(&self, from: Point, to: Point, (width, height): (f32, f32)) -> bool {
-        let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
-        let half = Vec3::new(width, height, width) / 2.0 - 0.005;
-        (0..8).all(|corner| {
-            let side = |bit: i32| if corner & bit == 0 { -1.0 } else { 1.0 };
-            let from = from + half * Vec3::new(side(1), side(2), side(4));
-            !march(from, direction, distance).any(|s| self.stops_birds(s.pos))
-        })
+    pub(crate) fn is_open(&self, from: Point, to: Point, size: (f32, f32)) -> bool {
+        self.paths().is_open(from, to, size)
     }
 
     pub(crate) fn is_aloft(&self, pos: Point) -> bool {
