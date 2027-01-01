@@ -90,6 +90,11 @@ impl Animal {
         self.kind.flies() && self.airborne > 0.15 && !self.is_dead()
     }
 
+    /// From where it is to where it's drawn `t` (0 to 1) of the way from the last tick to this one.
+    fn moved(&self, t: f32) -> Vec3 {
+        self.previous_pos.lerp(self.pos, t) - self.pos
+    }
+
     /// All that can be hit of it, if it's turned this way.
     fn hitboxes(&self, yaw: f32) -> Vec<Hitbox> {
         // On a trunk, it isn't level.
@@ -127,11 +132,21 @@ impl Animal {
 }
 
 impl Sim {
-    /// All that there are but the player's own, where they're drawn `t` (0 to 1) of the way from the last tick to this one.
+    /// What of each animal bumps into blocks, which is never turned, where it's drawn `t` (0 to 1) of the way from the last tick
+    /// to this one.
+    pub fn animal_bodies(&self, t: f32) -> Vec<Hitbox> {
+        self.seen_animals().map(|animal| Hitbox::of(animal.body(), animal.moved(t))).collect()
+    }
+
+    /// All that are alive, also those in flocks.
+    fn seen_animals(&self) -> impl Iterator<Item = &Animal> {
+        self.animals.living().chain(self.animals.flocks.iter().flat_map(|flock| &flock.geese))
+    }
+
+    /// All that can be hit but the player's own, where they're drawn `t` (0 to 1) of the way from the last tick to this one.
     pub fn hitboxes(&self, t: f32) -> Vec<Hitbox> {
-        let flying = self.animals.flocks.iter().flat_map(|flock| &flock.geese);
-        let animals = self.animals.living().chain(flying).flat_map(|animal| {
-            let moved = animal.previous_pos.lerp(animal.pos, t) - animal.pos;
+        let animals = self.seen_animals().flat_map(|animal| {
+            let moved = animal.moved(t);
             animal.hitboxes(animal.yaw).into_iter().map(move |b| Hitbox { at: b.at + moved, ..b })
         });
         let players = self.others().filter(|p| p.is_up).flat_map(|p| {
@@ -175,6 +190,20 @@ mod tests {
                 assert_eq!(is_hit_from_above(&wolf, ahead, right), is_hit, "{yaw}: {ahead} ahead, {right} aside");
             }
         }
+    }
+
+    #[test]
+    fn what_bumps_into_blocks_is_seen_apart_from_what_can_be_hit() {
+        let mut sim = crate::made::sim(1, 1);
+        let mut wolf = Animal::at(Kind::Wolf, Vec3::Y * 100.0);
+        (wolf.yaw, wolf.life.age) = (0.8, 1000.0);
+        sim.animals.all = vec![wolf];
+        let bodies = sim.animal_bodies(1.0);
+        let (width, _) = sim.animals.all[0].size();
+        assert_eq!(bodies.len(), 1);
+        assert_eq!((bodies[0].turn, bodies[0].max.z), (Quat::IDENTITY, width / 2.0));
+        // Its body, head and tail.
+        assert_eq!(sim.hitboxes(1.0).len(), 3);
     }
 
     #[test]
