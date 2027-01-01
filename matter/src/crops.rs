@@ -54,7 +54,7 @@ impl Bush {
 }
 
 /// What the player sows on tilled soil.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub enum Sown {
     #[default]
     Barley,
@@ -97,7 +97,7 @@ impl Sown {
     }
 
     /// What's sown to get it.
-    fn seed(self) -> Item {
+    pub fn seed(self) -> Item {
         match self {
             Sown::Barley => Item::Grain,
             Sown::Turnip => Item::TurnipSeeds,

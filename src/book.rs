@@ -6,9 +6,11 @@ use crate::clicks::Button;
 use crate::hud::{
     self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
 };
-use crate::scenes::{self, Frame, LARGE, SMALL, Scene};
+use crate::scenes::{self, AMONG_OTHERS, Frame, LARGE, Of, SMALL, Scene};
 use glam::Vec2;
+use taiga_sim::animals::Kind;
 use taiga_sim::methods::{METHODS, Method};
+use taiga_sim::sources::{SOURCES, Source};
 use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, Need, RECIPES, Sim};
 
@@ -27,27 +29,31 @@ pub struct Book {
     /// How many rows are scrolled past.
     scrolled: usize,
     /// What there's a big picture of, over all else: the last of these. The others led to it.
-    pictured: Vec<Entry>,
+    pictured: Vec<Item>,
 }
 
-/// Something that can be made, or found.
+/// A way to get something.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Entry {
     /// One of `RECIPES`.
     Recipe(usize),
     /// One of `METHODS`, for all that are alike: the first of them.
     Method(usize),
-    /// What can't be made. It's not in the book itself, but other things are made of it.
-    Found(Item),
+    /// One of `SOURCES`. It's not in the book itself, but other things are made of what comes of it.
+    Source(usize),
 }
 
 impl Entry {
-    /// How to make an item: if there are several ways, the first that there's enough for, or else the first. If it can't be
-    /// made, how to find it.
+    /// How to get an item: the first way that there's enough for, or else the first.
     fn of(item: Item, inventory: &Inventory) -> Option<Self> {
-        let all = || Self::all().filter(|entry| entry.makes().0 == item);
-        let made = all().find(|entry| entry.is_makeable(inventory)).or_else(|| all().next());
-        made.or_else(|| item.found().map(|_| Entry::Found(item)))
+        let ways = Self::ways(item);
+        ways.iter().find(|entry| entry.is_makeable(inventory)).or(ways.first()).copied()
+    }
+
+    /// All ways to get an item: first where it comes from, and then how it's made.
+    fn ways(item: Item) -> Vec<Self> {
+        let sources = (0..SOURCES.len()).map(Entry::Source);
+        sources.chain(Self::all()).filter(|entry| entry.makes().0 == item).collect()
     }
 
     /// Metal tools, armor and shields come last, as there are many, and it takes long to get there.
@@ -66,7 +72,7 @@ impl Entry {
         match self {
             Entry::Recipe(i) => Some(RECIPES[i].group),
             Entry::Method(i) => Some(METHODS[i].group),
-            Entry::Found(_) => None,
+            Entry::Source(_) => None,
         }
     }
 
@@ -74,17 +80,24 @@ impl Entry {
         match self {
             Entry::Recipe(i) => RECIPES[i].makes,
             Entry::Method(i) => METHODS[i].makes(),
-            Entry::Found(item) => (item, 1),
+            Entry::Source(i) => (SOURCES[i].0, 1),
         }
     }
 
-    /// What to do, in words. Of what's made by hand, that's only how else to get it, if there's a way.
+    /// What to do, in words, where a picture can't say it.
     fn how(self) -> Option<String> {
-        let found = self.makes().0.found();
         match self {
             Entry::Method(i) => Some(METHODS[i].how()),
-            Entry::Recipe(_) => Some(format!("You can also find it. {}", found?)),
-            Entry::Found(_) => found.map(String::from),
+            Entry::Source(i) if let Source::Found(place) = SOURCES[i].1 => Some(format!("Found {}.", place.name())),
+            Entry::Recipe(_) | Entry::Source(_) => None,
+        }
+    }
+
+    fn steps(self) -> Vec<Step> {
+        match self {
+            Entry::Method(i) => steps(&METHODS[i]),
+            Entry::Recipe(i) => by_hand(i),
+            Entry::Source(i) => from(SOURCES[i].0, &SOURCES[i].1),
         }
     }
 
@@ -99,7 +112,7 @@ impl Entry {
         match self {
             Entry::Recipe(i) => vec![RECIPES[i].needs],
             Entry::Method(i) => METHODS[i].alike().map(|method| &method.needs[..]).collect(),
-            Entry::Found(_) => Vec::new(),
+            Entry::Source(_) => Vec::new(),
         }
     }
 
@@ -123,7 +136,7 @@ impl Entry {
     fn hints(self) -> &'static [&'static str] {
         match self {
             Entry::Recipe(_) => &["click to make", SHOWS],
-            Entry::Method(_) | Entry::Found(_) => &[SHOWS],
+            Entry::Method(_) | Entry::Source(_) => &[SHOWS],
         }
     }
 }
@@ -303,7 +316,7 @@ impl Book {
         if button == Button::Right {
             if let Some(Spot::Entry(entry)) = spot {
                 self.typing = false;
-                self.pictured = vec![entry];
+                self.pictured = vec![entry.makes().0];
             }
             return None;
         }
@@ -333,9 +346,10 @@ impl Book {
         !std::mem::take(&mut self.pictured).is_empty()
     }
 
-    /// Show how an item is made, one step deeper than what's shown.
+    /// Show how to get an item, one step deeper than what's shown.
     pub fn picture(&mut self, item: Item) -> Option<()> {
-        self.pictured.push(Entry::of(item, &Inventory::default())?);
+        Entry::of(item, &Inventory::default())?;
+        self.pictured.push(item);
         Some(())
     }
 
@@ -349,13 +363,13 @@ impl Book {
     ) -> Option<usize> {
         let picture = self.big_picture(layout.size, inventory)?;
         let p = pixel / layout.scale;
-        let shown = picture.entry;
+        let shown = picture.item;
         match picture.link_at(p) {
             Some(Link::Back) => {
                 self.pictured.pop();
             }
             Some(Link::To(entry)) if button == Button::Left => return entry.by_hand(),
-            Some(Link::To(entry)) if entry != shown => self.pictured.push(entry),
+            Some(Link::To(entry)) if entry.makes().0 != shown => self.pictured.push(entry.makes().0),
             Some(Link::To(_)) => {}
             None if is_in(p, picture.at, picture.size) => {}
             None => self.pictured.clear(),
@@ -510,28 +524,33 @@ impl Book {
             ui.text(title.x, title.y, BACK, WHITE);
             title.x += BACK_WIDE;
         }
-        let made = picture.entry.makes().0;
+        let made = picture.item;
         ui.text(title.x, title.y, made.name(), WHITE);
         if let Some(fills) = hud::fills(made) {
             ui.text(at.x + size.x - INSET - fills.len() as f32 * LETTER, title.y, &fills, GREEN);
         }
-        paint_steps(ui, &picture.steps, picture.steps_at, IN_PICTURE);
-        for (i, row) in picture.rows.iter().enumerate() {
-            row.paint(ui, picture.row_at(i));
-        }
-        let how_at = picture.row_at(picture.rows.len()) + Vec2::Y * LINE / 2.0;
-        for (i, line) in picture.how.iter().enumerate() {
-            ui.text(how_at.x, how_at.y + i as f32 * LINE, line, WHITE);
+        for section in &picture.sections {
+            paint_steps(ui, &section.steps, section.steps_at, IN_PICTURE);
+            for (i, row) in section.rows.iter().enumerate() {
+                row.paint(ui, section.row_at(i));
+            }
+            for (i, line) in section.how.iter().enumerate() {
+                let at = section.how_at(i);
+                ui.text(at.x, at.y, line, WHITE);
+            }
         }
         if let Some(Link::To(entry)) = picture.link_at(p) {
             let name = entry.makes().0.name();
             // How what's shown is made is there already.
-            let hints = if entry == picture.entry { &entry.hints()[..1] } else { entry.hints() };
+            let hints = if entry.makes().0 == picture.item { &entry.hints()[..1] } else { entry.hints() };
             let letters = hints.iter().map(|hint| hint.len()).fold(name.len(), usize::max);
             let size = Vec2::new(letters as f32 * LETTER + 12.0, 19.0 + hints.len() as f32 * LINE);
             let at = hud::tip(ui, layout, cursor, size);
             ui.text(at.x + 6.0, at.y + 6.0, name, WHITE);
             paint_hints(ui, hints, at + Vec2::new(6.0, 18.0));
+        } else if let Some(name) = picture.name_at(p) {
+            let at = hud::tip(ui, layout, cursor, Vec2::new(name.len() as f32 * LETTER + 12.0, 19.0));
+            ui.text(at.x + 6.0, at.y + 6.0, name, WHITE);
         }
     }
 }
@@ -549,71 +568,110 @@ enum Link {
     To(Entry),
 }
 
-/// What's in the big picture of how something is made, from the top, and where.
+/// The big picture of an item: all ways to get it, below each other.
 struct Picture<'a> {
-    entry: Entry,
+    item: Item,
     inventory: &'a Inventory,
     at: Vec2,
     size: Vec2,
     /// Whether another picture led to it.
     has_back: bool,
+    sections: Vec<Section>,
+    /// What can be clicked, besides the blocks in the scenes.
+    links: Vec<(Link, Vec2, Vec2)>,
+}
+
+/// One way to get it, from the top, and where that is.
+struct Section {
+    entry: Entry,
+    left: f32,
     steps: Vec<Step>,
     steps_at: Vec2,
     steps_size: Vec2,
     rows: Vec<Row>,
     /// See `Entry::how`, in lines.
     how: Vec<String>,
-    /// What can be clicked, besides the blocks in the scene.
-    links: Vec<(Link, Vec2, Vec2)>,
+}
+
+impl Section {
+    fn new(entry: Entry, inventory: &Inventory) -> Self {
+        let steps = entry.chosen(inventory).steps();
+        let (steps_size, rows) = (size_of(&steps, IN_PICTURE), rows(entry, inventory));
+        Self { entry, left: 0.0, steps, steps_at: Vec2::ZERO, steps_size, rows, how: Vec::new() }
+    }
+
+    fn width(&self) -> f32 {
+        self.rows.iter().map(Row::width).fold(self.steps_size.x, f32::max)
+    }
+
+    fn height(&self) -> f32 {
+        let below = if self.rows.is_empty() && self.how.is_empty() { 0.0 } else { INSET / 2.0 };
+        let text = if self.how.is_empty() { 0.0 } else { LINE / 2.0 + self.how.len() as f32 * LINE };
+        self.steps_size.y + below + self.rows.len() as f32 * ROW + text
+    }
+
+    fn row_at(&self, i: usize) -> Vec2 {
+        Vec2::new(self.left, self.steps_at.y + self.steps_size.y + INSET / 2.0 + i as f32 * ROW)
+    }
+
+    fn how_at(&self, i: usize) -> Vec2 {
+        let at = self.row_at(self.rows.len()) + Vec2::Y * (0.5 + i as f32) * LINE;
+        if !matches!(self.entry, Entry::Source(_)) {
+            return at;
+        }
+        // Right below what's found.
+        let middle = self.steps_at.x + self.steps_size.x / 2.0;
+        at.with_x((middle - self.how[i].len() as f32 * LETTER / 2.0).round())
+    }
 }
 
 impl<'a> Picture<'a> {
     /// In the middle of a window of this size.
-    fn new(entry: Entry, has_back: bool, window: Vec2, inventory: &'a Inventory) -> Self {
-        let steps = match entry.chosen(inventory) {
-            Entry::Method(i) => steps(&METHODS[i]),
-            Entry::Recipe(i) => by_hand(i),
-            Entry::Found(item) => vec![Step::Item(item, 1)],
-        };
-        let steps_size = size_of(&steps, IN_PICTURE);
-        let rows = rows(entry, inventory);
-        let made = entry.makes().0;
+    fn new(item: Item, has_back: bool, window: Vec2, inventory: &'a Inventory) -> Self {
+        let mut sections: Vec<_> = Entry::ways(item).into_iter().map(|entry| Section::new(entry, inventory)).collect();
         let back = if has_back { BACK_WIDE } else { 0.0 };
-        let fills = hud::fills(made).map_or(0, |fills| fills.len() + 2);
-        let title = back + (made.name().len() + fills) as f32 * LETTER;
-        let wide = rows.iter().map(Row::width).fold(steps_size.x.max(WIDE).max(title), f32::max);
-        let how = entry.how().map_or_else(Vec::new, |how| hud::wrapped(&how, (wide / LETTER) as usize));
-        let text = if how.is_empty() { 0.0 } else { LINE / 2.0 + how.len() as f32 * LINE };
-        let high = ROW + steps_size.y + INSET + rows.len() as f32 * ROW + text;
+        let fills = hud::fills(item).map_or(0, |fills| fills.len() + 2);
+        let title = back + (item.name().len() + fills) as f32 * LETTER;
+        let wide = sections.iter().map(Section::width).fold(WIDE.max(title), f32::max);
+        for section in &mut sections {
+            section.how = section.entry.how().map_or_else(Vec::new, |how| hud::wrapped(&how, (wide / LETTER) as usize));
+        }
+        let gaps = sections.len().saturating_sub(1) as f32 * INSET;
+        let high = ROW + gaps + sections.iter().map(Section::height).sum::<f32>();
         let size = Vec2::new(wide, high) + 2.0 * INSET;
         let at = ((window - size) / 2.0).round();
-        let steps_at = at + Vec2::new(((size.x - steps_size.x) / 2.0).round(), INSET + ROW);
-        let links = Vec::new();
-        let mut picture = Self { entry, inventory, at, size, has_back, steps, steps_at, steps_size, rows, how, links };
+        let mut top = at.y + INSET + ROW;
+        for section in &mut sections {
+            section.left = at.x + INSET;
+            section.steps_at = Vec2::new(at.x + ((size.x - section.steps_size.x) / 2.0).round(), top);
+            top += section.height() + INSET;
+        }
+        let mut picture = Self { item, inventory, at, size, has_back, sections, links: Vec::new() };
         picture.links = picture.find_links();
         picture
     }
 
-    fn row_at(&self, i: usize) -> Vec2 {
-        Vec2::new(self.at.x + INSET, self.steps_at.y + self.steps_size.y + INSET + i as f32 * ROW)
-    }
-
-    /// How to make or find an item, unless that's what is shown.
+    /// How to get an item, unless that's what is shown.
     fn link_to(&self, item: Item) -> Option<Link> {
-        let entry = Entry::of(item, self.inventory).filter(|_| item != self.entry.makes().0);
-        entry.map(Link::To)
+        Entry::of(item, self.inventory).filter(|_| item != self.item).map(Link::To)
     }
 
     fn find_links(&self) -> Vec<(Link, Vec2, Vec2)> {
         let back = (Link::Back, self.at + INSET - 4.0, Vec2::new(BACK.len() as f32 * LETTER + 8.0, LETTER + 7.0));
-        let items = placed(&self.steps, self.steps_at, IN_PICTURE).filter_map(|(step, at, size)| match step {
+        let links = self.sections.iter().flat_map(|section| self.links_of(section));
+        self.has_back.then_some(back).into_iter().chain(links).collect()
+    }
+
+    fn links_of(&self, section: &Section) -> Vec<(Link, Vec2, Vec2)> {
+        let steps = || placed(&section.steps, section.steps_at, IN_PICTURE);
+        let items = steps().filter_map(|(step, at, size)| match step {
             Step::Item(item, _) => Some((self.link_to(*item)?, at, size - 2.0)),
             _ => None,
         });
         // What's shown can be made here too, if that's by hand.
-        let made = placed(&self.steps, self.steps_at, IN_PICTURE).last().filter(|_| self.entry.by_hand().is_some());
-        let made = made.map(|(_, at, size)| (Link::To(self.entry), at, size - 2.0));
-        let rows = || self.rows.iter().enumerate().map(|(i, row)| (row, self.row_at(i) - Vec2::new(3.0, 1.0)));
+        let made = steps().last().filter(|_| section.entry.by_hand().is_some());
+        let made = made.map(|(_, at, size)| (Link::To(section.entry), at, size - 2.0));
+        let rows = || section.rows.iter().enumerate().map(|(i, row)| (row, section.row_at(i) - Vec2::new(3.0, 1.0)));
         // Each of all that will do.
         let icons = rows().filter(|(row, _)| row.icons.len() > 1).flat_map(|(row, at)| {
             let links = row.icons.iter().enumerate();
@@ -629,17 +687,33 @@ impl<'a> Picture<'a> {
             let left = if row.icons.len() > 1 { row.icons_width() } else { 0.0 };
             Some((link, at + Vec2::new(left, 0.0), Vec2::new(row.width() + 6.0 - left, ROW - 1.0)))
         });
-        self.has_back.then_some(back).into_iter().chain(items).chain(made).chain(icons).chain(texts).collect()
+        items.chain(made).chain(icons).chain(texts).collect()
+    }
+
+    fn step_at(&self, p: Vec2) -> Option<(&Step, Vec2)> {
+        let steps = self.sections.iter().flat_map(|s| placed(&s.steps, s.steps_at, IN_PICTURE));
+        steps.into_iter().find(|(_, at, size)| is_in(p, *at, *size)).map(|(step, at, _)| (step, p - at))
     }
 
     fn link_at(&self, p: Vec2) -> Option<Link> {
-        let in_scene = || {
-            placed(&self.steps, self.steps_at, IN_PICTURE).find_map(|(step, at, _)| match step {
-                Step::Scene(scene) => self.link_to(Item::Block(scene.block_at(p - at, IN_PICTURE.scene)?.as_carried())),
-                _ => None,
-            })
+        let in_scene = || match self.step_at(p)? {
+            (Step::Scene(scene), p) => self.link_to(Item::Block(scene.block_at(p, IN_PICTURE.scene)?.as_carried())),
+            _ => None,
         };
         self.links.iter().find(|(_, at, size)| is_in(p, *at, *size)).map(|link| link.0).or_else(in_scene)
+    }
+
+    /// What something is called that leads nowhere.
+    fn name_at(&self, p: Vec2) -> Option<&'static str> {
+        match self.step_at(p)? {
+            (Step::Item(item, _), _) => Some(item.name()),
+            (Step::Any(icons), p) => {
+                let is_at =
+                    |i: &usize| is_in(p, place_of(*i, icons.len()) * IN_PICTURE.slot, Vec2::splat(IN_PICTURE.slot));
+                (0..icons.len()).find(is_at).map(|i| icons[i].name())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -655,7 +729,7 @@ struct Row {
 /// isn't the same.
 fn rows(entry: Entry, inventory: &Inventory) -> Vec<Row> {
     let made: Vec<_> = match entry {
-        Entry::Recipe(_) | Entry::Found(_) => vec![entry.makes().1],
+        Entry::Recipe(_) | Entry::Source(_) => vec![entry.makes().1],
         Entry::Method(i) => METHODS[i].alike().map(|method| method.makes().1).collect(),
     };
     let differs = made.iter().any(|count| *count != made[0]);
@@ -699,6 +773,51 @@ enum Step {
     Item(Item, u32),
     Arrow,
     Scene(&'static Scene),
+    /// Any of these, in rows.
+    Any(Vec<Icon>),
+}
+
+/// One of several that something comes from.
+#[derive(Clone, Copy)]
+enum Icon {
+    Item(Item),
+    Animal(Kind),
+}
+
+impl Icon {
+    fn name(self) -> &'static str {
+        match self {
+            Icon::Item(item) => item.name(),
+            Icon::Animal(kind) => kind.name(),
+        }
+    }
+
+    /// With the top left of its slot there.
+    fn paint(self, ui: &mut Painter, at: Vec2, slot: f32) {
+        match self {
+            Icon::Item(item) => ui.item(at + 2.0, slot - 6.0, item, [255; 3]),
+            Icon::Animal(kind) => {
+                let scene = Scene::of(Of::Animal(kind));
+                scene.paint(ui, at + ((slot - scene.size(AMONG_OTHERS)) / 2.0).round(), AMONG_OTHERS);
+            }
+        }
+    }
+}
+
+/// Which column and row one of so many is in.
+fn place_of(i: usize, icons: usize) -> Vec2 {
+    let columns = columns(icons);
+    Vec2::new((i % columns) as f32, (i / columns) as f32)
+}
+
+/// How many of so many are next to each other.
+fn columns(icons: usize) -> usize {
+    match icons {
+        0..=3 => icons.max(1),
+        4 => 2,
+        5..=9 => 3,
+        _ => 5,
+    }
 }
 
 /// How big those are drawn.
@@ -718,7 +837,7 @@ const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0, scene: LARGE };
 fn steps(method: &Method) -> Vec<Step> {
     let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
-    goes_in.chain([Step::Arrow, Step::Scene(Scene::of(method.way)), Step::Arrow]).chain(comes_out).collect()
+    goes_in.chain([Step::Arrow, Step::Scene(Scene::of(Of::Way(method.way))), Step::Arrow]).chain(comes_out).collect()
 }
 
 /// The same for one of `RECIPES`, which takes no place.
@@ -726,6 +845,21 @@ fn by_hand(i: usize) -> Vec<Step> {
     let goes_in = RECIPES[i].needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let (item, count) = RECIPES[i].makes;
     goes_in.chain([Step::Arrow, Step::Item(item, count)]).collect()
+}
+
+/// Where something comes from, and that.
+fn from(item: Item, source: &Source) -> Vec<Step> {
+    let of_scene = |scene| vec![Step::Scene(Scene::of(scene)), Step::Arrow];
+    let before = match source {
+        Source::Animals(kinds) => vec![Step::Any(kinds.iter().copied().map(Icon::Animal).collect()), Step::Arrow],
+        Source::Trees(saplings) => vec![Step::Any(saplings.iter().copied().map(Icon::Item).collect()), Step::Arrow],
+        Source::Sown(sown) => {
+            [Step::Item(sown.seed(), 1), Step::Arrow].into_iter().chain(of_scene(Of::Crop(*sown))).collect()
+        }
+        Source::In(block) => of_scene(Of::Block(*block)),
+        Source::Found(_) => Vec::new(),
+    };
+    before.into_iter().chain([Step::Item(item, 1)]).collect()
 }
 
 /// How much room they take, side by side.
@@ -754,11 +888,20 @@ impl Step {
             Step::Item(..) => Vec2::splat(sizes.slot),
             Step::Arrow => ARROW * sizes.arrow,
             Step::Scene(scene) => scene.size(sizes.scene),
+            Step::Any(icons) => {
+                let columns = columns(icons.len());
+                Vec2::new(columns as f32, icons.len().div_ceil(columns) as f32) * sizes.slot
+            }
         }
     }
 
     fn paint(&self, ui: &mut Painter, at: Vec2, sizes: Sizes) {
         match *self {
+            Step::Any(ref icons) => {
+                for (i, icon) in icons.iter().enumerate() {
+                    icon.paint(ui, at + place_of(i, icons.len()) * sizes.slot, sizes.slot);
+                }
+            }
             Step::Item(item, count) => {
                 ui.item(at + 2.0, sizes.slot - 6.0, item, [255; 3]);
                 if count > 1 {
@@ -920,11 +1063,10 @@ mod tests {
     #[test]
     fn every_big_picture_fits_in_the_smallest_window() {
         let window = Vec2::new(hud::SMALLEST.0 as f32, hud::SMALLEST.1 as f32);
-        let found = Item::all().filter(|item| item.found().is_some()).map(Entry::Found);
-        for entry in Entry::all().chain(found) {
+        for item in Item::all().filter(|&item| !Entry::ways(item).is_empty()) {
             let inventory = Inventory::default();
-            let size = Picture::new(entry, true, window, &inventory).size;
-            assert!(size.cmplt(window).all(), "{entry:?} is {size}");
+            let size = Picture::new(item, true, window, &inventory).size;
+            assert!(size.cmplt(window).all(), "{item:?} is {size}");
         }
     }
 
@@ -957,15 +1099,15 @@ mod tests {
                 assert_eq!(book.click(&layout, at, Button::Left), entry.by_hand());
                 assert!(!book.has_picture());
                 assert_eq!(book.click(&layout, at, Button::Right), None);
-                assert_eq!(book.pictured, [entry]);
+                assert_eq!(book.pictured, [entry.makes().0]);
                 // The same in the picture, also for what it shows.
                 for (link, at, _) in book.big_picture(layout.size, &inventory).unwrap().links {
                     let Link::To(to) = link else { continue };
                     let at = pixel(&layout, at);
                     assert_eq!(book.click_picture(&layout, at, Button::Left, &inventory), to.by_hand());
-                    assert_eq!(book.pictured, [entry]);
+                    assert_eq!(book.pictured, [entry.makes().0]);
                     assert_eq!(book.click_picture(&layout, at, Button::Right, &inventory), None);
-                    assert_eq!(book.pictured.last(), Some(&to));
+                    assert_eq!(book.pictured.last(), Some(&to.makes().0));
                     book.pictured.truncate(1);
                 }
                 book.close_picture();
@@ -974,17 +1116,31 @@ mod tests {
     }
 
     #[test]
-    fn whatever_something_is_made_of_shows_how_to_make_or_find_it() {
+    fn whatever_something_is_made_of_shows_how_to_get_it() {
         let inventory = Inventory::default();
         let needs = Entry::all().flat_map(Entry::needs).flatten();
         for item in needs.flat_map(|(need, _)| need.items()) {
-            // Nobody knows yet where these come from.
-            let is_secret = matches!(item, Item::Ingot(Metal::Titanium | Metal::Mystery));
-            assert_eq!(Entry::of(*item, &inventory).is_none(), is_secret, "{item:?}");
+            // Nobody knows yet where metals like these come from, and birches never get thick.
+            let is_nowhere =
+                matches!(item, Item::Ingot(Metal::Titanium | Metal::Mystery) | Item::Block(Block::BirchLog));
+            assert_eq!(Entry::of(*item, &inventory).is_none(), is_nowhere, "{item:?}");
         }
-        // What's made by hand also says how it's found.
-        let hide = Entry::of(Item::Hide, &inventory).unwrap();
-        assert!(hide.by_hand().is_some() && hide.how().unwrap().ends_with(Item::Hide.found().unwrap()));
+    }
+
+    #[test]
+    fn a_picture_has_all_ways_to_get_something_and_a_click_makes_it_if_it_can_be_made() {
+        let mut inventory = Inventory::default();
+        let [dropped, made] = Entry::ways(Item::Hide)[..] else { panic!("animals, and fur") };
+        assert!(matches!(dropped, Entry::Source(_)) && made.by_hand().is_some());
+        assert_eq!(Entry::of(Item::Hide, &inventory), Some(dropped));
+        inventory.add(Item::Fur, 1);
+        assert_eq!(Entry::of(Item::Hide, &inventory), Some(made));
+        let window = Layout::new((1280, 720)).size;
+        let picture = Picture::new(Item::Hide, false, window, &inventory);
+        assert!(picture.links.iter().any(|link| link.0 == Link::To(made)));
+        // Animals lead nowhere, but have names.
+        let animals = picture.sections[0].steps_at + 5.0;
+        assert_eq!((picture.link_at(animals), picture.name_at(animals)), (None, Some("hare")));
     }
 
     #[test]
@@ -992,7 +1148,7 @@ mod tests {
         let inventory = Inventory::default();
         for entry in Entry::all() {
             let window = Layout::new((1280, 720)).size;
-            let picture = Picture::new(entry, false, window, &inventory);
+            let picture = Picture::new(entry.makes().0, false, window, &inventory);
             // By where they are, as one may hide another.
             let led_to: Vec<_> =
                 picture.links.iter().filter_map(|(_, at, size)| picture.link_at(at + size / 2.0)).collect();
@@ -1007,7 +1163,7 @@ mod tests {
     fn a_right_click_in_the_big_picture_goes_a_step_deeper_and_back_goes_up() {
         let layout = Layout::new((1280, 720));
         let inventory = Inventory::default();
-        let shown = |book: &Book| book.pictured.last().map(|entry| entry.makes().0);
+        let shown = |book: &Book| book.pictured.last().copied();
         let click = |book: &mut Book, to: Item| {
             let picture = book.big_picture(layout.size, &inventory).unwrap();
             let leads = |link| matches!(link, Link::To(entry) if entry.makes().0 == to);
@@ -1021,8 +1177,8 @@ mod tests {
         // The retort, in the scene. It's made by hand.
         let picture = book.big_picture(layout.size, &inventory).unwrap();
         let retort = Link::To(Entry::of(Item::Block(Block::Retort), &inventory).unwrap());
-        let points =
-            (0..layout.size.x as i32).map(|x| Vec2::new(x as f32, picture.steps_at.y + picture.steps_size.y / 2.0));
+        let points = (0..layout.size.x as i32)
+            .map(|x| Vec2::new(x as f32, picture.sections[0].steps_at.y + picture.sections[0].steps_size.y / 2.0));
         let on_retort = points.into_iter().find(|&p| picture.link_at(p) == Some(retort)).expect("it's in the scene");
         book.click_picture(&layout, on_retort * layout.scale, Button::Right, &inventory);
         assert_eq!(shown(&book), Some(Item::Block(Block::Retort)));

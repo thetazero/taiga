@@ -28,7 +28,6 @@ pub mod flowers;
 pub mod fodder;
 pub mod food;
 pub mod forge_doors;
-mod found;
 pub mod grass;
 pub mod ground;
 pub mod hash;
