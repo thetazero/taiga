@@ -38,4 +38,4 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Food:** scarce, and it spoils. Getting through winter means storing it. Each food has one number for how much it feeds, for players and all animals, wherever they get it.
 - **Dangers:** the strongest creatures live where you choose to go, like dragons in the far north, and what lives in rare, deep caves.
 - **Progress:** stone, then metals.
-- **Worlds:** in a hardcore one, dying keeps you out for a while. Cheats, like spectating, are off unless a world allows them, or you're an op on its server.
+- **Worlds:** in a hardcore one, dying keeps you out for a while. Cheats, like spectating, are off unless a world allows them.
