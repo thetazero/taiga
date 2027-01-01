@@ -14,7 +14,7 @@ impl Block {
             Block::SpruceSapling => "likes deep dirt or dark earth",
             Block::BirchSapling => "likes dark earth",
             Block::PineSapling => "likes dry sand or dirt",
-            Block::LarchSapling => "likes damp soil, even peat",
+            Block::LarchSapling => "likes damp dirt or dark earth",
             _ => return None,
         })
     }

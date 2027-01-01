@@ -110,15 +110,18 @@ mod tests {
                 // It does well on all that's named.
                 assert!(!says.contains(name) || fit(block) > 0.6, "{species:?} on {name}");
             }
-            // What it does best on is named, or is damp.
+            // What it does best on is named.
             let best = grounds.map(|(block, _)| fit(block)).into_iter().fold(0.0, f32::max);
-            let damp = says.contains("damp") && fit(Block::Dirt) == best;
-            assert!(damp || grounds.iter().any(|(b, name)| says.contains(name) && fit(*b) == best), "{species:?}");
+            assert!(grounds.iter().any(|(b, name)| says.contains(name) && fit(*b) == best), "{species:?}");
         }
         // What's said of how deep and how wet it is.
-        let by_lake = Soil { water: 0.5 + by_water(0.0), ..of(Block::Dirt, 6.0) };
+        let by_lake = |block| {
+            let soil = of(block, 6.0);
+            Soil { water: soil.water + by_water(0.0), ..soil }
+        };
         assert!(Species::Spruce.fit(of(Block::Dirt, 2.0)) < Species::Pine.fit(of(Block::Dirt, 2.0)));
-        assert!(Species::Pine.fit(by_lake) < BARELY && Species::Larch.fit(by_lake) == 1.0);
+        assert!(Species::Pine.fit(by_lake(Block::Dirt)) < BARELY);
+        assert!([Block::Dirt, Block::DarkEarth].into_iter().all(|block| Species::Larch.fit(by_lake(block)) > 0.99));
     }
 
     #[test]
