@@ -68,7 +68,7 @@ impl Precipitation {
     pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, t: f32, is_covered: bool) -> Self {
         let (time, drifted) = (sim.time + f64::from(t * TICK), sim.drifted(t).air);
         // Over the clouds, what falls under them is still seen.
-        let here = sim.weather().at(under_clouds(sim.player.pos.raw()));
+        let here = sim.weather().at(under_clouds(sim.entities.me.player.pos.raw()));
         let strengths = [here.snowfall, here.storm, here.severity, here.rain, here.rain];
         // Seen from below the water, they'd be as clear as if there were none in between.
         let count = |i: usize| if is_covered { 0 } else { (KINDS[i].count * strengths[i]) as u32 };

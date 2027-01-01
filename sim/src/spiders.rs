@@ -7,19 +7,18 @@
 
 use crate::animals::{Animal, Biter, Kind, is_clear};
 use crate::body::{Body, cells_between};
-use crate::damage::{Harm, Victim};
+use crate::damage::Harm;
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
-use crate::ecology::would_hunt;
 use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::noise::Random;
 use crate::places::PlaceSet;
-use crate::senses::{Creature, Foe};
+use crate::senses::{Creature, Foe, Who};
 use crate::sound::Material;
 use crate::torus::near;
 use crate::young::Life;
-use crate::{Block, Point, Sim, Sound, TICK, World};
+use crate::{Block, Point, Setting, Sim, Sound, TICK, Turn, World};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -229,8 +228,9 @@ impl Animal {
     /// Hold on to a side of a cell at once.
     fn cling_in(&mut self, world: &World, cell: IVec3, up: Vec3) {
         self.crawl.up = world.foothold(cell, up);
-        self.pos += Point::from(self.middle_in(cell, self.crawl.up)) - self.middle();
-        self.previous_pos = self.pos;
+        let by = Point::from(self.middle_in(cell, self.crawl.up)) - self.middle();
+        self.pos += by;
+        self.hold_still();
     }
 
     fn cell(&self) -> IVec3 {
@@ -285,7 +285,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// What it does in a tick. `prey` is what it could hunt, and `crowd` is where the others are. Returns which animal it
     /// bit, if it did.
     pub(crate) fn tick_spider(
@@ -294,8 +294,8 @@ impl Sim {
         players: &[Creature],
         prey: &[Creature],
         crowd: &PlaceSet<IVec3>,
-    ) -> Option<usize> {
-        spider.previous_pos = spider.pos;
+    ) -> Option<u32> {
+        spider.hold_still();
         let was_hit = spider.since_hit == 0.0;
         spider.since_hit += TICK;
         let here = spider.cell();
@@ -337,9 +337,9 @@ impl Sim {
     }
 
     /// Wait for what comes by, if it's hungry, and go and bite it. Returns which animal it bit, if it did.
-    fn lurk(&mut self, spider: &mut Animal, home: IVec3, prey: &[Creature], crowd: &PlaceSet<IVec3>) -> Option<usize> {
+    fn lurk(&mut self, spider: &mut Animal, home: IVec3, prey: &[Creature], crowd: &PlaceSet<IVec3>) -> Option<u32> {
         spider.foe = spider.foe.map(|f| Foe { left: f.left - TICK, ..f }).filter(|f| f.left > 0.0);
-        let hungry = would_hunt(spider.kind, spider.food, self.time);
+        let hungry = spider.would_hunt(self.time);
         let quarry = spider.nearest(prey, |c| {
             let far = spider.middle().distance(c.seen_at);
             let webbed = self.world.at(c.seen_at.floor().as_ivec3()) == Some(Block::Web);
@@ -356,7 +356,7 @@ impl Sim {
             if bites {
                 spider.until_attack = BITES;
             }
-            return quarry.index.filter(|_| bites);
+            return quarry.who.as_animal().filter(|_| bites);
         }
         let to = near(quarry.seen_at.floor().as_ivec3(), here);
         if spider.crawl.until_look <= 0.0 {
@@ -376,7 +376,9 @@ impl Sim {
         }
         None
     }
+}
 
+impl Setting {
     /// Notice who mines, fights, or is near, or who hit it from somewhere. Returns whom it knows to be where they are.
     fn feel(&mut self, spider: &mut Animal, players: &[Creature], hit_by: Option<Point>) -> Option<Creature> {
         let from = spider.middle();
@@ -403,17 +405,19 @@ impl Sim {
         }
         prey
     }
+}
 
+impl Turn<'_> {
     /// Bite someone, if they're in reach, or shoot a web at them. Returns whether it stays where it is for that.
     fn attack_from(&mut self, spider: &mut Animal, prey: &Creature) -> bool {
         let Some(id) = prey.as_player() else { return false };
         let from = spider.middle();
-        let Some(body) = self.someone(id).map(|p| p.body()) else { return false };
-        let Some(nearest) = self.someone(id).map(|p| p.nearest(from)) else { return false };
+        let Some(body) = self.entities.me.someone(id).map(|p| p.body()) else { return false };
+        let Some(nearest) = self.entities.me.someone(id).map(|p| p.nearest(from)) else { return false };
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
             if spider.until_attack <= 0.0 {
                 spider.until_attack = BITES;
-                self.harm(Victim::Player(id), Harm::bite(Biter::of(spider, BITE), Vec3::ZERO));
+                self.harm(Who::Player(id), Harm::bite(Biter::of(spider, BITE), Vec3::ZERO));
             }
             return true;
         }
@@ -422,7 +426,7 @@ impl Sim {
         if shoots && !self.world.is_webbed(&body) && is_clear(&self.world, from, middle) {
             spider.crawl.until_web = self.animals.random.between(WEBS.0, WEBS.1);
             let by = Biter::of(spider, 0.0);
-            self.bolts.push(Bolt::new(Thrown::Web, from, throw(middle - from), 0.3, by));
+            self.entities.bolts.push(Bolt::new(Thrown::Web, from, throw(middle - from), 0.3, by));
             self.make_noise(Sound::Throw, from);
         }
         false
@@ -456,13 +460,13 @@ impl Sim {
         if spider.crawl.way.is_empty() && spider.until_turn <= 0.0 {
             let here = spider.cell();
             let is_away = spider.middle().distance(home.as_vec3() + 0.5) > STRAYS;
-            let random = &mut self.animals.random;
+            let random = &mut self.around.animals.random;
             spider.until_turn = random.between(RESTS.0, RESTS.1);
             spider.crawl.way = if is_away {
                 self.world.crawlway(here, home, false, &PlaceSet::default())
             } else {
                 let steps = random.between(2.0, 7.0) as usize;
-                let way = self.world.stray(here, steps, random);
+                let way = self.around.world.stray(here, steps, random);
                 way.into_iter().take_while(|p| (p - home).as_vec3().length() < STRAYS).collect()
             };
         }
@@ -477,7 +481,9 @@ impl Sim {
             spider.crawl.way.clear();
         }
     }
+}
 
+impl Sim {
     /// Put webs where someone was hit by one, or in an empty cell.
     pub(crate) fn weave(&mut self, cells: impl IntoIterator<Item = IVec3>) {
         for p in cells {
@@ -489,10 +495,10 @@ impl Sim {
 
     /// The same as `cave_comes` for a spider.
     pub(crate) fn spider_comes(&mut self, new: &Animal, floor: IVec3) -> Option<Animal> {
-        let random = &mut self.animals.random;
+        let random = &mut self.around.animals.random;
         let steps = random.between(0.0, 14.0) as usize;
-        let open = Some(floor).filter(|&p| self.world.toll(p, false).is_some())?;
-        let at = self.world.stray(open, steps, random).pop().unwrap_or(open);
+        let open = Some(floor).filter(|&p| self.around.world.toll(p, false).is_some())?;
+        let at = self.around.world.stray(open, steps, random).pop().unwrap_or(open);
         let middle = Point::from(at.as_vec3() + 0.5);
         if self.would_see(middle) {
             return None;
@@ -601,7 +607,7 @@ mod tests {
         sim.animals.spawning = false;
         (sim.collapses, sim.flows) = (false, false);
         made::settle(&mut sim);
-        let middle = sim.player.pos.floor().as_ivec3().with_y(20);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3().with_y(20);
         for p in cells_between(middle - reach - 3, middle + reach + 3) {
             let off = p - middle;
             let is_open = off.x.abs() <= reach && off.z.abs() <= reach && (0..5).contains(&off.y);
@@ -613,7 +619,7 @@ mod tests {
     /// Whether a spider on the floor, this well fed, eats something that's 4 blocks away within some seconds.
     fn eats(kind: Kind, food: f32, web: bool) -> bool {
         let (mut sim, middle) = hollow(5);
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 30.0);
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 30.0);
         let mut spider = put_at(&sim.world, middle, Vec3::Y, Life::default());
         spider.food = food;
         let at = middle + IVec3::X * 4;
@@ -621,11 +627,11 @@ mod tests {
             sim.world.set(at, Block::Web);
         }
         let prey = Animal::at(kind, at.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-        sim.animals.all = vec![spider, prey];
+        sim.entities.animals = vec![spider, prey].into();
         (0..15 * 60).any(|_| {
-            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
-            let spider = &sim.animals.all[0];
+            let spider = &sim.entities.animals[0];
             assert!(!spider.is_roused(), "its own meal roused it");
             spider.food > food
         })
@@ -633,10 +639,10 @@ mod tests {
 
     #[test]
     fn hungry_ones_eat_what_comes_close_and_bats_only_from_webs() {
-        assert!(eats(Kind::Beetle, 0.5, false));
-        assert!(eats(Kind::Salamander, 0.5, true));
-        assert!(eats(Kind::Bat, 0.5, true));
-        assert!(!eats(Kind::Bat, 0.5, false));
+        assert!(eats(Kind::Beetle, 0.4, false));
+        assert!(eats(Kind::Salamander, 0.4, true));
+        assert!(eats(Kind::Bat, 0.4, true));
+        assert!(!eats(Kind::Bat, 0.4, false));
         assert!(!eats(Kind::Beetle, 0.95, false), "it isn't hungry");
     }
 
@@ -681,12 +687,12 @@ mod tests {
     fn webs_hold_whoever_walks_or_jumps() {
         let (mut sim, middle) = hollow(5);
         let goes = |sim: &mut Sim| {
-            sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
-            sim.player.velocity = Vec3::ZERO;
-            let from = sim.player.pos;
+            sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+            sim.entities.me.player.velocity = Vec3::ZERO;
+            let from = sim.entities.me.player.pos;
             let input = Input { walk: glam::Vec2::Y, jump: true, ..Default::default() };
-            (0..30).for_each(|_| sim.player.tick(&sim.world, &input));
-            sim.player.pos.distance(from)
+            (0..30).for_each(|_| sim.entities.me.player.tick(&sim.around.world, &input));
+            sim.entities.me.player.pos.distance(from)
         };
         assert!(goes(&mut sim) > 1.5);
         sim.weave([middle, middle + IVec3::Y]);

@@ -35,11 +35,14 @@ pub struct Water {
     pub ice: f32,
     /// How much warmer than that all of it is, because it came from a hot spring.
     pub warm: f32,
+    /// How much water there is, frozen or not, in blocks, as ice stays where it froze when that sinks. If it's 0, there's as
+    /// much as it looks like.
+    pub holds: f32,
 }
 
 impl Default for Water {
     fn default() -> Self {
-        Self { top: HEAVIEST, bottom: HEAVIEST, ice: 0.0, warm: 0.0 }
+        Self { top: HEAVIEST, bottom: HEAVIEST, ice: 0.0, warm: 0.0, holds: 0.0 }
     }
 }
 

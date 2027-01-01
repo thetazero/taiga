@@ -32,7 +32,7 @@ fn walk(address: &str, n: u8) {
         Err(Refusal::Password { .. }) => give_up(n, "it needs another password"),
         Err(Refusal::Gone(why) | Refusal::Other(why)) => give_up(n, &why),
     };
-    let at = client.player.pos.floor();
+    let at = client.entities.me.player.pos.floor();
     println!("player {n} is at {}, {}", at.x, at.z);
     let mut last = Instant::now();
     while !client.is_lost() {
@@ -40,7 +40,7 @@ fn walk(address: &str, n: u8) {
         last = Instant::now();
         // Each in circles of another size.
         client.act(Action::Look { right: passed * 0.1 * f32::from(n), up: 0.0 });
-        if client.death.is_some() {
+        if client.entities.me.death.is_some() {
             client.act(Action::Respawn);
         }
         let input = Input { walk: glam::Vec2::Y, jump: true, run: true, ..Default::default() };

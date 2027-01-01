@@ -7,38 +7,38 @@ use taiga_sim::{Block, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, Piece
 
 /// Have bait on the rod, as by clicking it in the inventory.
 fn put_bait(sim: &mut Sim, bait: Item, count: u32) {
-    sim.inventory.add(bait, count);
-    let has = |item| sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).unwrap();
+    sim.entities.me.inventory.add(bait, count);
+    let has = |item| sim.entities.me.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).unwrap();
     let (from, rod) = (has(bait), has(Item::FishingRod));
-    sim.inventory.lift(from, false);
-    sim.inventory.put_down(rod, false);
+    sim.entities.me.inventory.lift(from, false);
+    sim.entities.me.inventory.put_down(rod, false);
 }
 
 /// What's on the rod in a slot.
 fn bait_in(sim: &Sim, slot: usize) -> Option<(Item, u32)> {
-    sim.inventory.bait(slot).map(|(item, batch)| (item, batch.count))
+    sim.entities.me.inventory.bait(slot).map(|(item, batch)| (item, batch.count))
 }
 
 /// On a lake, with a rod, this bait, and a school of fish, about where it's cast.
 fn fishing(time: f64, bait: Item) -> (Sim, IVec3) {
     let (mut sim, feet) = lake(time);
-    sim.inventory.add(Item::FishingRod, 1);
+    sim.entities.me.inventory.add(Item::FishingRod, 1);
     put_bait(&mut sim, bait, 2);
     for i in 0..4 {
         add(&mut sim, feet, [i as f32 * 1.5 - 2.0, -2.5, -12.0]);
     }
-    sim.player.look(0.0, -0.2);
+    sim.entities.me.player.look(0.0, -0.2);
     (sim, feet)
 }
 
 fn is_bitten(sim: &Sim) -> bool {
-    sim.line.as_ref().is_some_and(|line| line.bitten.is_some())
+    sim.entities.me.line.as_ref().is_some_and(|line| line.bitten.is_some())
 }
 
 /// Returns whether a fish bites within a time.
 fn bites(sim: &mut Sim, seconds: u32, input: impl Fn(u32) -> Input) -> bool {
     (0..seconds * 60).any(|i| {
-        (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+        (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
         sim.tick(&input(i));
         is_bitten(sim)
     })
@@ -67,15 +67,15 @@ fn a_click_in_time_catches_a_fish() {
         }
         click(&mut sim);
         wait(&mut sim, 1);
-        assert!(sim.line.is_none());
+        assert!(sim.entities.me.line.is_none());
         // It lies at the player's feet.
-        assert_eq!(sim.animals.all.len(), 4);
-        let fish = sim.animals.all.iter().find(|a| a.is_dead()).unwrap();
-        assert!(fish.pos.distance(sim.player.pos) < 1.0, "{}", fish.pos);
+        assert_eq!(sim.entities.animals.len(), 4);
+        let fish = sim.entities.animals.iter().find(|a| a.is_dead()).unwrap();
+        assert!(fish.pos.distance(sim.entities.me.player.pos) < 1.0, "{}", fish.pos);
         butcher(&mut sim);
-        assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (1, Some((bait, 1))));
-        assert_eq!(sim.animals.all.len(), 3);
-        assert!(sim.inventory.condition(Item::FishingRod).unwrap() < 1.0);
+        assert_eq!((sim.entities.me.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (2, Some((bait, 1))));
+        assert_eq!(sim.entities.animals.len(), 3);
+        assert!(sim.entities.me.inventory.condition(Item::FishingRod).unwrap() < 1.0);
     }
 }
 
@@ -84,11 +84,11 @@ const MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 /// Cast, and then have one fish of a kind see the bait.
 fn fishing_for(kind: Kind, bait: Item) -> Sim {
     let (mut sim, feet) = fishing(DAYTIME, bait);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     click(&mut sim);
     wait(&mut sim, 3);
     add_kind(&mut sim, kind, feet, [-2.0, -2.5, -11.0]);
-    sim.animals.all[0].yaw = PI;
+    sim.entities.animals[0].yaw = PI;
     sim
 }
 
@@ -103,14 +103,18 @@ fn pike_and_salmon_can_be_caught() {
         click(&mut sim);
         wait(&mut sim, 1);
         butcher(&mut sim);
-        assert_eq!((sim.inventory.count(raw_fish(piece)), sim.animals.all.len()), (meat, 0), "{kind:?}, {bait:?}");
+        assert_eq!(
+            (sim.entities.me.inventory.count(raw_fish(piece)), sim.entities.animals.len()),
+            (meat, 0),
+            "{kind:?}, {bait:?}"
+        );
     }
 }
 
 #[test]
 fn big_fish_get_at_bait_in_a_corner() {
     let mut sim = fishing_for(Kind::Pike, MEAT);
-    let line = sim.line.as_mut().unwrap();
+    let line = sim.entities.me.line.as_mut().unwrap();
     let float = line.pos.floor().as_ivec3();
     (line.pos.x, line.pos.z) = ((float.x as f32 + 0.99).into(), (float.z as f32 + 0.99).into());
     for y in -5..=0 {
@@ -127,23 +131,27 @@ fn too_late_the_bait_is_gone() {
     click(&mut sim);
     assert!(bites(&mut sim, 60, quietly));
     wait(&mut sim, 2);
-    assert!(!is_bitten(&sim) && sim.line.as_ref().unwrap().on.is_none());
+    assert!(!is_bitten(&sim) && sim.entities.me.line.as_ref().unwrap().on.is_none());
     // Nothing bites without any.
     assert!(!bites(&mut sim, 20, quietly));
     click(&mut sim);
     wait(&mut sim, 1);
-    assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (0, Some((BERRIES, 1))));
-    assert_eq!(sim.animals.all.len(), 4);
+    assert_eq!((sim.entities.me.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (0, Some((BERRIES, 1))));
+    assert_eq!(sim.entities.animals.len(), 4);
 }
 
 #[test]
 fn bait_comes_back_if_nothing_bit() {
     let (mut sim, _) = fishing(DAYTIME, BERRIES);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     click(&mut sim);
     wait(&mut sim, 3);
-    let floats = sim.line.as_ref().unwrap();
-    assert!(floats.floats && floats.pos.distance(sim.player.pos) > 4.0, "{}", floats.pos - sim.player.pos);
+    let floats = sim.entities.me.line.as_ref().unwrap();
+    assert!(
+        floats.floats && floats.pos.distance(sim.entities.me.player.pos) > 4.0,
+        "{}",
+        floats.pos - sim.entities.me.player.pos
+    );
     assert!(!is_bitten(&sim), "there are no fish");
     click(&mut sim);
     wait(&mut sim, 1);
@@ -151,9 +159,9 @@ fn bait_comes_back_if_nothing_bit() {
     // Or if the rod is put away.
     click(&mut sim);
     assert_eq!(bait_in(&sim, 0), Some((BERRIES, 1)));
-    sim.inventory.select(5);
+    sim.entities.me.inventory.select(5);
     wait(&mut sim, 1);
-    assert!(sim.line.is_none() && bait_in(&sim, 0) == Some((BERRIES, 2)));
+    assert!(sim.entities.me.line.is_none() && bait_in(&sim, 0) == Some((BERRIES, 2)));
 }
 
 #[test]
@@ -170,20 +178,20 @@ fn noise_scares_fish_off_the_bait() {
     click(&mut sim);
     assert!(bites(&mut sim, 60, quietly));
     // Jump down from a little higher.
-    sim.player.pos.y += 1.5;
-    sim.animals.all.iter_mut().for_each(|a| a.pos.y = a.pos.y.min(sim.player.pos.y - 2.0));
-    let line = sim.line.as_ref().unwrap().pos;
-    let near = line.distance(sim.player.pos) < 9.0;
+    sim.entities.me.player.pos.y += 1.5;
+    sim.entities.animals.iter_mut().for_each(|a| a.pos.y = a.pos.y.min(sim.entities.me.player.pos.y - 2.0));
+    let line = sim.entities.me.line.as_ref().unwrap().pos;
+    let near = line.distance(sim.entities.me.player.pos) < 9.0;
     for _ in 0..50 {
         sim.tick(&Input::default());
     }
-    assert!(near && !is_bitten(&sim) && sim.line.as_ref().unwrap().on.is_some());
+    assert!(near && !is_bitten(&sim) && sim.entities.me.line.as_ref().unwrap().on.is_some());
 }
 
 #[test]
 fn fish_that_are_awake_bite_through_a_hole_in_ice() {
     let (mut sim, feet) = lake(NIGHT);
-    sim.inventory.add(Item::FishingRod, 1);
+    sim.entities.me.inventory.add(Item::FishingRod, 1);
     put_bait(&mut sim, BERRIES, 1);
     let hole = IVec3::new(0, 0, -2);
     for p in (-7..=7).flat_map(|x| (-7..=7).map(move |z| IVec3::new(x, 0, z))).filter(|p| *p != hole) {
@@ -193,44 +201,44 @@ fn fish_that_are_awake_bite_through_a_hole_in_ice() {
         add(&mut sim, feet, [i as f32 - 2.0, -3.0, -5.0]);
     }
     // They'd see it.
-    sim.animals.all.iter_mut().for_each(|a| a.yaw = PI);
-    sim.player.look(0.0, -0.7);
+    sim.entities.animals.iter_mut().for_each(|a| a.yaw = PI);
+    sim.entities.me.player.look(0.0, -0.7);
     click(&mut sim);
     assert!(!bites(&mut sim, 10, quietly), "they're asleep");
     sim.time = DAYTIME;
-    assert!(bites(&mut sim, 60, quietly), "{}", sim.line.unwrap().pos - feet.as_vec3().into());
+    assert!(bites(&mut sim, 60, quietly), "{}", sim.entities.me.line.as_ref().unwrap().pos - feet.as_vec3().into());
 }
 
 #[test]
 fn bait_is_put_on_and_taken_off() {
     let (mut sim, _) = lake(DAYTIME);
-    sim.inventory.add(Item::FishingRod, 1);
+    sim.entities.me.inventory.add(Item::FishingRod, 1);
     put_bait(&mut sim, BERRIES, 5);
-    assert_eq!((bait_in(&sim, 0), sim.inventory.on_cursor()), (Some((BERRIES, 5)), None));
+    assert_eq!((bait_in(&sim, 0), sim.entities.me.inventory.on_cursor()), (Some((BERRIES, 5)), None));
     // More of it, one by one.
-    sim.inventory.add(BERRIES, 3);
-    sim.inventory.lift(1, false);
-    sim.inventory.put_down(0, true);
-    assert_eq!((bait_in(&sim, 0), sim.inventory.on_cursor()), (Some((BERRIES, 6)), Some((BERRIES, 2))));
-    sim.inventory.put_down(1, false);
+    sim.entities.me.inventory.add(BERRIES, 3);
+    sim.entities.me.inventory.lift(1, false);
+    sim.entities.me.inventory.put_down(0, true);
+    assert_eq!((bait_in(&sim, 0), sim.entities.me.inventory.on_cursor()), (Some((BERRIES, 6)), Some((BERRIES, 2))));
+    sim.entities.me.inventory.put_down(1, false);
     // Another kind is exchanged for it.
     put_bait(&mut sim, MEAT, 2);
-    assert_eq!((bait_in(&sim, 0), sim.inventory.on_cursor()), (Some((MEAT, 2)), Some((BERRIES, 6))));
-    sim.inventory.put_down(1, false);
-    assert_eq!(sim.inventory.count(BERRIES), 8);
+    assert_eq!((bait_in(&sim, 0), sim.entities.me.inventory.on_cursor()), (Some((MEAT, 2)), Some((BERRIES, 6))));
+    sim.entities.me.inventory.put_down(1, false);
+    assert_eq!(sim.entities.me.inventory.count(BERRIES), 8);
     // What isn't bait trades places with the rod.
-    sim.inventory.add(Item::Stick, 1);
-    sim.inventory.lift(2, false);
-    sim.inventory.put_down(0, false);
+    sim.entities.me.inventory.add(Item::Stick, 1);
+    sim.entities.me.inventory.lift(2, false);
+    sim.entities.me.inventory.put_down(0, false);
     assert_eq!((bait_in(&sim, 0), bait_in(&sim, ON_CURSOR)), (None, Some((MEAT, 2))));
-    sim.inventory.put_down(2, false);
-    sim.inventory.lift(2, true);
-    assert_eq!((bait_in(&sim, 2), sim.inventory.on_cursor()), (None, Some((MEAT, 2))));
-    assert_eq!(sim.inventory.count(Item::FishingRod), 1);
+    sim.entities.me.inventory.put_down(2, false);
+    sim.entities.me.inventory.lift(2, true);
+    assert_eq!((bait_in(&sim, 2), sim.entities.me.inventory.on_cursor()), (None, Some((MEAT, 2))));
+    assert_eq!(sim.entities.me.inventory.count(Item::FishingRod), 1);
     // Only what's on the rod is used, not what's in the other hand.
-    sim.inventory.put_down(OFF_HAND, false);
-    sim.inventory.select(2);
+    sim.entities.me.inventory.put_down(OFF_HAND, false);
+    sim.entities.me.inventory.select(2);
     click(&mut sim);
-    assert!(sim.line.as_ref().unwrap().on.is_none());
-    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(MEAT)), (8, 2));
+    assert!(sim.entities.me.line.as_ref().unwrap().on.is_none());
+    assert_eq!((sim.entities.me.inventory.count(BERRIES), sim.entities.me.inventory.count(MEAT)), (8, 2));
 }

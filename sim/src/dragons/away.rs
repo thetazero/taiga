@@ -6,10 +6,11 @@
 
 use super::territory::which;
 use super::{FLIES, HUNTS, KILLED_BY_DRAGON, WARMEST, melts, territory};
+use crate::List;
 use crate::animals::{Animal, Kind};
 use crate::climate::{Weather, YEAR};
 use crate::eating::{Mouthful, eat_prey};
-use crate::ecology::{self, Ecology, feast, would_hunt};
+use crate::ecology::{self, Ecology, HUNTS_FROM, feast};
 use crate::lairs::Lair;
 use crate::latitude::{latitude, latitude_warmth};
 use crate::newcomers::{Body, newcomer};
@@ -115,7 +116,7 @@ impl Forecast {
 pub(super) struct Wilds<'a> {
     pub regions: Option<&'a mut Regions>,
     /// Animals that are real.
-    pub real: &'a mut Vec<Animal>,
+    pub real: &'a mut List<Animal>,
     pub players: &'a [Flat],
     pub forecast: &'a Forecast,
     pub time: f64,
@@ -131,14 +132,17 @@ fn is_game(animal: &Animal) -> bool {
 }
 
 impl Wilds<'_> {
-    pub fn choose(&self, from: Flat) -> Option<Flat> {
+    pub fn choose(&self, dragon: &Animal) -> Option<Flat> {
+        let from = dragon.pos.xz();
         // Going over all there is takes long.
         if !self.forecast.lets_leave(from) {
             return None;
         }
         let mut grounds = self.regions.as_ref().map_or(Vec::new(), |r| r.grounds());
         let real = self.real.iter().filter(|a| is_game(a)).map(|a| a.pos.xz());
-        grounds.extend(real.chain(self.players.iter().copied()).map(|at| Ground { at, dense: 1.0 / LONE }));
+        // It leaves players alone while it only eats its fill.
+        let players = self.players.iter().copied().filter(|_| dragon.food < HUNTS_FROM);
+        grounds.extend(real.chain(players).map(|at| Ground { at, dense: 1.0 / LONE }));
         choose(from, &grounds, |g| is_cold(from, g, |after, z| self.forecast.usual(after, z)))
     }
 
@@ -195,20 +199,20 @@ fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Option<Mouthful
             dragon.health -= dragon.life.health(dragon.kind) * melts(warm, dragon.life.size(dragon.kind), step);
             (dragon.hunts_at, dragon.drives_out) = (None, None);
         }
-        let is_hungry = would_hunt(dragon.kind, dragon.food, wilds.time);
+        let is_hungry = dragon.would_hunt(wilds.time);
         if is_hungry {
             dragon.drives_out = None;
         }
         if dragon.gives_way > 0.0 || dragon.carcass.is_some() || dragon.is_young() || !is_hungry {
             dragon.hunts_at = None;
         } else if dragon.hunts_at.is_none() && dragon.until_meal <= 0.0 && std::mem::take(&mut wilds.may_choose) {
-            dragon.hunts_at = wilds.choose(here);
+            dragon.hunts_at = wilds.choose(dragon);
             dragon.until_meal = WAITS;
         }
         let to = dragon.hunts_at.or(dragon.drives_out.map(|l| l.middle().xz())).unwrap_or(home);
         let way = to - here;
         dragon.pos = (here + way.clamp_length_max(FLIES * step)).with_y(dragon.pos.y);
-        dragon.previous_pos = dragon.pos;
+        dragon.hold_still();
         if way.length() > THERE {
             continue;
         }
@@ -311,7 +315,7 @@ impl Colony {
         for _ in 0..(ecology::STEP / STEP) as u32 {
             let mut wilds = Wilds {
                 regions: Some(&mut *regions),
-                real: &mut Vec::new(),
+                real: &mut List::default(),
                 players: &[],
                 forecast: &forecast,
                 time,
@@ -339,7 +343,7 @@ fn bring(all: &mut [Animal], i: usize, eaten: Mouthful) {
     let life = all[i].life;
     let mut eat: Vec<_> = all.iter_mut().filter(|a| a.kind.shares(&life, &a.life)).collect();
     eat.sort_by_rank(|a| a.food);
-    feast(Kind::IceDragon, eaten, eat.into_iter().map(|a| &mut a.food));
+    feast(Kind::IceDragon, eaten, eat.into_iter());
 }
 
 #[cfg(test)]
@@ -409,11 +413,29 @@ mod tests {
     }
 
     #[test]
+    fn it_only_sets_off_to_players_when_it_is_quite_hungry() {
+        let time = WINTER + 4.0 * DAY;
+        let forecast = Forecast::new(&Weather::new(1, time), time);
+        let player = lair(500).middle().xz();
+        let wilds = Wilds {
+            regions: None,
+            real: &mut List::default(),
+            players: &[player],
+            forecast: &forecast,
+            time,
+            random: &mut Random(1),
+            may_choose: true,
+            caught: Vec::new(),
+        };
+        assert_eq!([0.4, 0.6].map(|food| wilds.choose(&dragon(100.0, food, lair(0)))), [Some(player), None]);
+    }
+
+    #[test]
     fn it_carries_home_what_it_catches_and_eats_it_there() {
-        let mut one = dragon(100.0, 0.5, lair(0));
+        let mut one = dragon(100.0, 0.4, lair(0));
         let prey = Animal::at(Kind::Deer, one.pos + glam::Vec3::X * 1500.0);
         let forecast = Forecast::new(&Weather::new(1, WINTER + 4.0 * DAY), WINTER + 4.0 * DAY);
-        let mut real = vec![prey];
+        let mut real = [prey].into();
         let mut random = Random(1);
         let (mut far, mut caught) = (0.0f32, Vec::new());
         let brought = (0..200).find_map(|_| {

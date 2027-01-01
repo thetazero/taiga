@@ -6,7 +6,7 @@ use crate::charcoal::CHARS_AT;
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::item::{BURNT, Kinds};
 use crate::wool::PIECES;
-use crate::{Block, Cure, Group, Item, Metal, Need};
+use crate::{Block, Group, Item, Metal, Need};
 use std::sync::LazyLock;
 
 /// Where or how something is made.
@@ -17,8 +17,6 @@ pub enum Way {
     Fire,
     /// In a pot of water over a fire.
     Boiling,
-    /// Nowhere in particular: it's the salt in hand that's used, on food that's carried.
-    Salt,
     /// On a rack.
     Drying,
     /// On a rack over a fire.
@@ -37,12 +35,11 @@ const FORGE: &str =
     "Build a cube of clay, 3 blocks wide, around a campfire. In the middle of its sides go bellows, a forge door and";
 
 impl Way {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Way::Mill,
         Way::Water,
         Way::Fire,
         Way::Boiling,
-        Way::Salt,
         Way::Drying,
         Way::Smoke,
         Way::Retort,
@@ -63,14 +60,11 @@ impl Way {
                 let snow = Some((Item::Block(Block::Snow1), 1));
                 Some(Made { count: FLOUR_PER_DOUGH, with: snow, ..one(Item::Dough) })
             }
-            // What's preserved can be roasted too, but nobody would look for that.
-            Way::Fire | Way::Boiling if matches!(item, Item::Meat(_, cure) if cure != Cure::Raw) => None,
             Way::Fire => {
                 let roast = (item.roasted()?, item.roasts_into());
                 Some(Made { gives: [roast].into_iter().chain(item.emptied().map(|e| (e, 1))).collect(), ..one(item) })
             }
             Way::Boiling => item.boiled().map(one),
-            Way::Salt => item.salted().map(|salted| Made { with: Some((Item::Salt, 1)), ..one(salted) }),
             Way::Drying => item.dried().map(one),
             Way::Smoke => item.smoked().map(one),
             Way::Retort => item.chars_into().map(|n| Made { gives: vec![(Item::Charcoal, n)], ..one(item) }),
@@ -133,7 +127,6 @@ impl Method {
                 "Put a pot of water on a burning campfire, and right-click it with the food. It's done once the water boils."
                     .into()
             }
-            Way::Salt => "Right-click with salt in hand. Each time, it salts one piece of food that you carry.".into(),
             Way::Drying => "Hang it on a rack for half a day. Under a roof, it also dries while it rains.".into(),
             Way::Smoke => {
                 "Hang it on a rack over a burning campfire. The thicker the smoke, the sooner it's done.".into()
@@ -210,7 +203,7 @@ fn group(item: Item) -> Group {
         Item::Block(Block::Pot | Block::PotOfWater) => Group::Home,
         Item::Block(_) => Group::Building,
         Item::Rawhide | Item::Leather | Item::Wool => Group::Clothes,
-        _ if item.keeps().is_some() => Group::Food,
+        _ if item.is_food() => Group::Food,
         _ => Group::Tools,
     }
 }

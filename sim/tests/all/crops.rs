@@ -13,7 +13,7 @@ fn field(ground: Block) -> (Sim, IVec3) {
     sim.collapses = false;
     sim.flows = false;
     sim.time = DAY / 2.0;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
         for y in 0..24 {
             sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
@@ -26,7 +26,7 @@ fn field(ground: Block) -> (Sim, IVec3) {
 
 fn run(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -41,12 +41,12 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
     ] {
         let (mut sim, feet) = field(Block::Soil);
         let p = feet + IVec3::X * 2;
-        sim.inventory.add(seed, 1);
+        sim.entities.me.inventory.add(seed, 1);
         hold(&mut sim, seed);
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
         click(&mut sim);
         assert_eq!((sim.world.at(p), sim.crops[&p].sown), (Some(sown.stage(0)), sown));
-        assert_eq!(sim.inventory.count(seed), 0);
+        assert_eq!(sim.entities.me.inventory.count(seed), 0);
         for stage in 1..=3 {
             sim.crops.get_mut(&p).unwrap().growth.grown = [0.0, 0.3, 0.7, 1.0][stage];
             run(&mut sim, 0.6);
@@ -57,7 +57,7 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
         assert_eq!(loaded.crops, sim.crops);
         click(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::Air));
-        assert!(sim.inventory.count(seed) >= 2 && sim.inventory.count(gives) >= 1, "{sown:?}");
+        assert!(sim.entities.me.inventory.count(seed) >= 2 && sim.entities.me.inventory.count(gives) >= 1, "{sown:?}");
         run(&mut sim, 0.6);
         assert!(sim.crops.is_empty());
     }
@@ -68,19 +68,19 @@ fn a_bone_fertilizes_soil_until_a_ripe_crop_is_harvested() {
     let (mut sim, feet) = field(Block::Soil);
     let p = feet + IVec3::X * 2;
     let ground = p - IVec3::Y;
-    sim.inventory.add(Item::Bone, 2);
+    sim.entities.me.inventory.add(Item::Bone, 2);
     hold(&mut sim, Item::Bone);
-    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+    sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
     for _ in 0..2 {
         click(&mut sim);
-        assert_eq!((sim.world.at(ground), sim.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 1));
+        assert_eq!((sim.world.at(ground), sim.entities.me.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 1));
     }
     // At a crop that already grows, too.
     sim.world.set(ground, Block::Soil);
     sim.world.set(p, Sown::Barley.stage(2));
-    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+    sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     click(&mut sim);
-    assert_eq!((sim.world.at(ground), sim.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 0));
+    assert_eq!((sim.world.at(ground), sim.entities.me.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 0));
     for (stage, left) in [(2, Block::FertileSoil), (3, Block::Soil)] {
         sim.world.set(p, Sown::Barley.stage(stage));
         for _ in 0..60 {
@@ -114,29 +114,32 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         let p = feet + IVec3::X * 2;
         sim.world.set(p, ripe);
         let middle = p.as_vec3() + Vec3::new(0.5, 0.2, 0.5);
-        sim.player.look_at(middle);
+        sim.entities.me.player.look_at(middle);
         click(&mut sim);
-        assert_eq!((sim.world.at(p), sim.inventory.count(berries)), (Some(bare), 3));
+        assert_eq!((sim.world.at(p), sim.entities.me.inventory.count(berries)), (Some(bare), 3));
         // Until the bush comes out too.
         for _ in 0..60 {
             sim.tick(&Input { dig: true, ..Default::default() });
         }
         assert_eq!(sim.world.at(p), Some(Block::Air));
         let young = berry.bush(Bush::Young);
-        assert!(sim.drops.iter().any(|d| d.item == Item::Block(young)) || sim.inventory.count(Item::Block(young)) == 1);
-        sim.drops.clear();
-        sim.inventory = Default::default();
+        assert!(
+            sim.entities.drops.iter().any(|d| d.item == Item::Block(young))
+                || sim.entities.me.inventory.count(Item::Block(young)) == 1
+        );
+        sim.entities.drops.clear();
+        sim.entities.me.inventory = Default::default();
 
         // It only grows on soil.
-        sim.inventory.add(Item::Block(young), 1);
+        sim.entities.me.inventory.add(Item::Block(young), 1);
         sim.world.set(p - IVec3::Y, Block::Stone);
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
         click(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::Air));
         sim.world.set(p - IVec3::Y, Block::Dirt);
         click(&mut sim);
-        assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(young))), (Some(young), 0));
-        sim.player.look_at(middle);
+        assert_eq!((sim.world.at(p), sim.entities.me.inventory.count(Item::Block(young))), (Some(young), 0));
+        sim.entities.me.player.look_at(middle);
         for year in 1..=2 {
             run(&mut sim, 1.0);
             assert_eq!(sim.world.at(p), Some(if year == 1 { young } else { bare }), "it takes a while");
@@ -149,7 +152,7 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
             sim = common::load(&sim.save(), 2).unwrap();
             sim.animals.spawning = false;
             click(&mut sim);
-            assert_eq!((sim.world.at(p), sim.inventory.count(berries)), (Some(bare), 3 * year));
+            assert_eq!((sim.world.at(p), sim.entities.me.inventory.count(berries)), (Some(bare), 3 * year));
         }
     }
 }
@@ -176,16 +179,18 @@ fn animals_eat_what_is_planted() {
         let (mut sim, feet) = field(Block::Dirt);
         let p = feet + IVec3::X * 10;
         // Or the bear would mind them.
-        sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
+        sim.entities.me.player.pos -= Vec3::new(12.0, 0.0, 12.0);
         sim.world.set(p, sown.stage(3));
         sim.crops.insert(p, Crop { sown, growth: grown(sown, ripens(sown), 0.0), ..Crop::default() });
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
         for _ in 0..60 {
             if sim.world.at(p) == Some(left) {
                 break;
             }
+            // A hare often leaves it there.
+            sim.entities.animals[0].food = 0.3;
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(left), "{kind:?} {sown:?}");
@@ -198,19 +203,19 @@ fn animals_eat_berries_off_bushes_by_the_house() {
         let (mut sim, feet) = field(Block::Dirt);
         let p = feet + IVec3::X * 10;
         // Or the bear would mind them.
-        sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
+        sim.entities.me.player.pos -= Vec3::new(12.0, 0.0, 12.0);
         sim.world.set(p, berry.bush(Bush::Ripe));
         let mut sim = common::load(&sim.save(), 2).unwrap();
         (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
         for _ in 0..60 {
             if sim.world.at(p) == Some(berry.bush(Bush::Bare)) {
                 break;
             }
             // Also if it found something else first.
-            sim.animals.all[0].food = 0.3;
+            sim.entities.animals[0].food = 0.3;
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(berry.bush(Bush::Bare)), "{kind:?}");

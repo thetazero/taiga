@@ -8,7 +8,7 @@ use crate::shape::torch_foot;
 use crate::torches::TorchKind;
 use crate::torus::off;
 use crate::trains::ENGINE;
-use crate::{Block, FADES, Point, Sim, World};
+use crate::{Block, FADES, Players, Point, Setting, Sim, Sled, Turn, World};
 use glam::{IVec3, Vec3};
 use taiga_matter::embers;
 
@@ -94,12 +94,27 @@ impl From<Fire> for Warm {
 impl Sim {
     /// All that burns, and coals.
     pub fn all_fires(&self) -> impl Iterator<Item = Fire> {
+        self.fires_with(&self.entities.me, &self.entities.sleds)
+    }
+}
+
+impl Turn<'_> {
+    pub(crate) fn all_fires(&self) -> impl Iterator<Item = Fire> {
+        self.fires_with(self.entities.me, self.entities.sleds)
+    }
+}
+
+impl Setting {
+    /// All that burns, also what these have.
+    fn fires_with(&self, players: &Players, sleds: &[Sled]) -> impl Iterator<Item = Fire> {
         let campfires = self.fires.keys().map(|&p| self.campfire(p));
         let engines =
             self.engines.iter().filter(|(_, engine)| engine.burns()).map(|(&p, engine)| self.engine(p, engine));
-        campfires.chain(engines).chain(self.locomotives()).chain(self.all_torches())
+        campfires.chain(engines).chain(Self::locomotives(sleds)).chain(self.all_torches(players))
     }
+}
 
+impl Setting {
     /// One that smokes from its own cell, and has its flames in the middle of that.
     fn fire_in(what: Burns, pos: IVec3) -> Fire {
         let at = Point::from(pos.as_vec3() + 0.5);
@@ -120,7 +135,9 @@ impl Sim {
     fn burns_with(&self, p: IVec3) -> Option<f32> {
         self.world.at(p).map(|block| FIRE_HEAT * self.burns(p) * block.fire()).filter(|&heat| heat > 0.0)
     }
+}
 
+impl Sim {
     /// How hot a campfire is itself, if there's one. One that was just lit or loaded is as hot as it gets.
     pub(crate) fn fire_temperature(&self, p: IVec3) -> Option<f32> {
         let burns = self.burns_with(p)?;
@@ -130,7 +147,10 @@ impl Sim {
     /// How hot the flame of a torch or a candle is that stands there, or on a table there: as that of a campfire is that burns
     /// as well. They're so small that they're always as hot as they get.
     pub(crate) fn flame_temperature(&self, p: IVec3) -> Option<f32> {
-        let flame = self.all_torches().filter(|f| f.pos == p && matches!(f.what, Burns::Torch(_))).map(|f| f.flames);
+        let flame = self
+            .all_torches(&self.entities.me)
+            .filter(|f| f.pos == p && matches!(f.what, Burns::Torch(_)))
+            .map(|f| f.flames);
         flame.reduce(f32::max).map(|flame| embers::settled(FIRE_HEAT * flame, self.temperature(p)))
     }
 
@@ -143,7 +163,9 @@ impl Sim {
         };
         self.embers = self.fires.keys().filter_map(after).collect();
     }
+}
 
+impl Setting {
     fn engine(&self, p: IVec3, engine: &Engine) -> Fire {
         let fire = Fire { flames: (engine.fuel / FADES).min(1.0), ..Self::fire_in(Burns::Engine, p) };
         // Where it isn't loaded, nobody knows how big it is.
@@ -152,9 +174,11 @@ impl Sim {
         let is_free = self.world.at(chimney).is_some_and(lets_air_by);
         Fire { smokes: if is_free { chimney } else { p }, heat: engine.heat(size), smoke: size.burns(), ..fire }
     }
+}
 
-    fn locomotives(&self) -> impl Iterator<Item = Fire> {
-        let lit = self.sleds.iter().filter_map(|sled| Some((sled, sled.motor.filter(|motor| motor.burns())?)));
+impl Setting {
+    fn locomotives(sleds: &[Sled]) -> impl Iterator<Item = Fire> {
+        let lit = sleds.iter().filter_map(|sled| Some((sled, sled.motor.filter(|motor| motor.burns())?)));
         lit.map(|(sled, motor)| Fire {
             smokes: sled.chimney(1.0).floor().as_ivec3(),
             flames: (motor.fuel / FADES).min(1.0),
@@ -165,7 +189,7 @@ impl Sim {
     }
 
     /// Torches and candles that are lit.
-    fn all_torches(&self) -> impl Iterator<Item = Fire> {
+    fn all_torches(&self, players: &Players) -> impl Iterator<Item = Fire> {
         let of = |what, kind: TorchKind, pos, at, flames| {
             let (heat, smoke) = (kind.heat() * flames, kind.smoke() * flames);
             Fire { at, flames, heat, smoke, ..Self::fire_in(what, pos) }
@@ -180,7 +204,7 @@ impl Sim {
             let tip = Point::from(foot + candle.kind.aside() + Vec3::Y * candle.kind.tip());
             of(Burns::Torch(candle.kind), candle.kind, p, tip, candle.flame())
         });
-        let held = self.those_up().flat_map(move |someone| {
+        let held = players.those_up().flat_map(move |someone| {
             let feet = someone.player.pos;
             let lit = TorchKind::ALL.into_iter().map(move |kind| (kind, someone.inventory.flame(kind)));
             lit.filter(|(_, flames)| *flames > 0.0).map(move |(kind, flames)| {
@@ -218,7 +242,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let mut car = Sled::at(AT.as_vec3() + 0.5, 0.0);
         (car.kind, car.motor) = (SledKind::EngineCar, Some(Motor::new(fuel)));
-        sim.sleds.push(car);
+        sim.entities.sleds.push(car);
         sim
     }
 
@@ -235,12 +259,12 @@ mod tests {
         let of = |fuel| engines(fuel).into_iter().chain([with_locomotive(fuel)]);
         let lit = of(100.0).chain([with_campfire(100.0)]).map(|sim| (sim, true));
         let out = of(0.0).chain([with_campfire(-COALS / 4.0)]).map(|sim| (sim, false));
-        for (i, (sim, burns)) in lit.chain(out).enumerate() {
+        for (i, (mut sim, burns)) in lit.chain(out).enumerate() {
             let fires: Vec<_> = sim.all_fires().collect();
             let over = fires.first().map_or(AT, |fire| fire.smokes) + IVec3::Y * 2;
             assert_eq!(sim.burning().count(), usize::from(burns), "{i}");
-            assert_eq!(sim.is_smoked(over), burns, "{i}");
-            assert_eq!(sim.heat.smoke_passing(&sim.world, &fires, over) > 0.0, burns, "{i}");
+            assert_eq!(sim.turn().is_smoked(over), burns, "{i}");
+            assert_eq!(sim.world.smoke_passing(&fires, over) > 0.0, burns, "{i}");
         }
     }
 
@@ -255,7 +279,7 @@ mod tests {
             assert!(gets_to(&sim, chimney) && gets_to(&sim, chimney + IVec3::Y * 4));
             assert!(!gets_to(&sim, chimney + IVec3::Y * 5) && !gets_to(&sim, chimney + IVec3::X));
             assert!(
-                !sim.is_smoked(chimney + IVec3::X) && sim.is_smoked(chimney + IVec3::new(1, 1, 0)),
+                !sim.turn().is_smoked(chimney + IVec3::X) && sim.turn().is_smoked(chimney + IVec3::new(1, 1, 0)),
                 "it rises past"
             );
             sim.world.set(chimney + IVec3::Y, Block::Planks);
@@ -283,14 +307,14 @@ mod tests {
     fn torches_scare_and_only_tallow_smokes_but_not_enough_for_racks_and_bees() {
         for kind in TorchKind::ALL {
             let mut sim = made::sim(1, 1);
-            sim.inventory.add(kind.item(true), 1);
+            sim.entities.me.inventory.add(kind.item(true), 1);
             let fire = sim.all_fires().next().expect("it's in hand");
             assert!(fire.what == Burns::Held(kind) && fire.heat > 0.0, "{kind:?}");
             assert_eq!((fire.scares(), fire.smoke > 0.0), (kind == TorchKind::Torch, kind == TorchKind::Tallow));
             assert_eq!(fire.smoke_to(fire.pos + IVec3::Y), None);
-            sim.inventory.douse_torches();
+            sim.entities.me.inventory.douse_torches();
             assert_eq!(sim.all_fires().count(), 0);
-            sim.animals.all = [Kind::Deer, Kind::Perch].map(|kind| Animal::at(kind, AT.as_vec3())).into();
+            sim.entities.animals = [Kind::Deer, Kind::Perch].map(|kind| Animal::at(kind, AT.as_vec3())).into();
             let warm: Vec<_> = sim.warm().map(|warm| warm.heat).collect();
             assert_eq!(warm, [PLAYER_HEAT, Kind::Deer.heat()], "but no fish");
         }
@@ -342,7 +366,7 @@ mod tests {
         let gap = AT + IVec3::new(1, 2, 0);
         sim.world.set(gap, Block::Air);
         let fires: Vec<_> = sim.all_fires().collect();
-        let passes = |sim: &Sim, p| sim.heat.smoke_passing(&sim.world, &fires, p) > 0.0;
+        let passes = |sim: &Sim, p| sim.world.smoke_passing(&fires, p) > 0.0;
         let rack = gap - IVec3::Y;
         sim.world.set(rack, Block::Rack);
         assert!(passes(&sim, rack));

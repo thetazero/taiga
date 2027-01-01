@@ -41,25 +41,25 @@ impl EggOf {
     /// How many kcal are in one: what its mother put into it, which a test in `sim` checks.
     fn kcal(self) -> f32 {
         match self {
-            EggOf::Songbird => 6.0,
-            EggOf::Jay => 29.0,
-            EggOf::Grouse => 265.0,
-            EggOf::Goose => 500.0,
-            EggOf::Owl => 980.0,
-            EggOf::Eagle => 2350.0,
-            EggOf::Dragon => 380_000.0,
+            EggOf::Songbird => 10.6,
+            EggOf::Jay => 3.2,
+            EggOf::Grouse => 67.0,
+            EggOf::Goose => 55.0,
+            EggOf::Owl => 109.0,
+            EggOf::Eagle => 261.0,
+            EggOf::Dragon => 42_200.0,
         }
     }
 
     /// How many of those a player gets.
     pub fn food(self, roast: bool) -> f32 {
-        // Whole, as it's shown.
-        (self.kcal() * if roast { 1.0 } else { RAW }).round()
+        // Whole, as it's shown, and at least one.
+        (self.kcal() * if roast { 1.0 } else { RAW }).round().max(1.0)
     }
 
     pub fn weight(self) -> f32 {
         match self {
-            EggOf::Songbird => 0.001,
+            EggOf::Songbird => 0.005,
             EggOf::Jay => 0.002,
             EggOf::Grouse | EggOf::Goose => 0.02,
             EggOf::Owl => 0.04,

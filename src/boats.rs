@@ -57,7 +57,7 @@ fn add_sheet(out: &mut Vec<Vertex>, corners: [Vec3; 4], layer: u16, lit: Lit, pl
 /// `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for boat in &sim.boats {
+    for boat in &sim.entities.boats {
         let (pos, yaw) = boat.drawn(t);
         if pos.distance(eye) > SEEN {
             continue;
@@ -93,7 +93,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         let dragged = boat.dragged.and_then(|(id, dragged)| Some((sim.someone(id)?, dragged)));
         if let Some((who, dragged)) = dragged.filter(|(who, _)| !who.is_dead) {
             let end = boat.len() as f32 / 2.0 * if dragged == Dragged::ByBow { -1.0 } else { 1.0 };
-            let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos) + Vec3::Y * HELD;
+            let hand = who.player.drawn_at(t).near(pos) + Vec3::Y * HELD;
             let tied = place(Vec3::new(0.0, DEPTH, end * 0.96));
             add_beam(&mut out, tied, hand, 0.015, textures::STRAW, lit, |p| p);
         }
@@ -105,7 +105,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
 pub fn lids(sim: &Sim, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-    for boat in sim.boats.iter().filter(|b| b.water < 1.0 && b.is_whole()) {
+    for boat in sim.entities.boats.iter().filter(|b| b.water < 1.0 && b.is_whole()) {
         let (pos, yaw) = boat.drawn(t);
         if pos.distance(eye) > SEEN {
             continue;

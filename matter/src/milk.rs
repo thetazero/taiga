@@ -4,7 +4,7 @@ use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
 
 /// How many kcal are in a potful.
-const POTFUL: f32 = 900.0;
+const POTFUL: f32 = 100.0;
 
 /// What milk is carried in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -22,6 +22,14 @@ impl Vessel {
         match self {
             Vessel::Pot => Item::Block(Block::Pot),
             Vessel::Bucket => Item::Bucket,
+        }
+    }
+
+    /// What it's called with milk in it.
+    pub(crate) fn of_milk(self) -> &'static str {
+        match self {
+            Vessel::Pot => "pot of milk",
+            Vessel::Bucket => "bucket of milk",
         }
     }
 

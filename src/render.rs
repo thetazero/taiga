@@ -188,9 +188,9 @@ pub struct Camera {
     /// Other players, animals, and what those throw.
     pub creatures: Vec<Vertex>,
     /// What other players are called, over their heads.
-    pub names: Vec<(Vec3, String)>,
-    /// Where things can be hit, if that's shown.
-    pub hitboxes: Vec<Hitbox>,
+    pub names: Vec<(Vec3, hud::Tag)>,
+    /// Where things can be hit, and what of animals bumps into blocks, if that's shown.
+    pub hitboxes: Vec<(Hitbox, hud::Color)>,
     /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
@@ -217,7 +217,8 @@ impl Camera {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let view = Viewpoint::new(sim, perspective, wider, t);
         let seen_from = view.eye;
-        let screen = needs::Screen::new(&view, field_of_view, window);
+        let looked_at = sim.tame_looked_at().filter(|_| playing && view.is_aimed() && sim.is_up());
+        let screen = needs::Screen::new(&view, field_of_view, window, looked_at);
         let eye = going_on(from, seen_from);
         let mut cold = Cold::of_player(sim, t);
         if !view.is_first() {
@@ -227,7 +228,7 @@ impl Camera {
         let medium = Medium::at(&sim.world, eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
-        let here = weather.at(climate::under_clouds(sim.player.pos.raw()));
+        let here = weather.at(climate::under_clouds(sim.entities.me.player.pos.raw()));
         // Over the clouds, it's always clear.
         let under = sky::under_clouds(eye.y);
         let clouds = here.clouds * under;
@@ -257,14 +258,15 @@ impl Camera {
             precipitation: Precipitation::around(sim, lights, eye, t, medium != Medium::Air),
             flames: flames::paint(sim, &view, t),
             smoke: smoke::paint(sim, lights, &flow.warm, &view, t),
-            in_smoke: sim.heat.smoke_at(p),
+            in_smoke: sim.world.smoke_at(p),
             light: lights.at(eye),
             torches: friends::torches(sim, seen_from, playing, t),
             creatures: [friends::paint(sim, lights, &view, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
                 .into_iter()
-                .chain(if playing { needs::names(sim, &screen, t) } else { Vec::new() })
-                .map(|(from_eye, name)| (eye + from_eye, name))
+                .map(|(from_eye, name)| (from_eye, hud::Tag::Name(name)))
+                .chain(if playing { needs::tags(sim, &screen, t) } else { Vec::new() })
+                .map(|(from_eye, tag)| (eye + from_eye, tag))
                 .collect(),
             hitboxes: Vec::new(),
             items: [
@@ -697,7 +699,7 @@ impl Renderer {
 
     /// Catch up with the world, so many seconds after the last time: which chunks there are to draw. Doesn't block.
     pub fn update(&mut self, sim: &Sim, passed: f32) {
-        let (world, player) = (&sim.world, &sim.player);
+        let (world, player) = (&sim.world, &sim.entities.me.player);
         self.here = going_on(self.here, player.pos);
         let here = ChunkPos::containing(self.here);
         // Others are loaded for what's in them, not to be seen.
@@ -836,12 +838,12 @@ impl Renderer {
             outdated && sim.world.at(b.pos).is_some_and(|block| block != b.block)
         });
         let dug = sim.everyone().filter_map(|someone| Breaking::by(&someone, &sim.world)).collect();
-        self.breaking = shown_breaking(broken, dug, sim.player.pos.floor().as_ivec3());
+        self.breaking = shown_breaking(broken, dug, sim.entities.me.player.pos.floor().as_ivec3());
     }
 
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
-        let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO, self.settings);
+        let map = map::Map::new(sim.entities.me.player.pos.raw(), glam::Vec2::ZERO, self.settings);
         self.draw_land(map.scope(&hud::Layout::new(self.size)), sim, false);
     }
 
@@ -934,7 +936,7 @@ impl Renderer {
         names.retain(|&(at, _)| !camera.is_hidden((at, at)));
         camera.names = names;
         if self.debug.hitboxes {
-            camera.hitboxes = sim.hitboxes(t);
+            camera.hitboxes = debug::boxes(sim, t);
         }
         camera
     }
@@ -961,7 +963,7 @@ impl Renderer {
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
-            let mut out = debug::paint(debug, &card, sim, screen, size, view, &camera.hitboxes);
+            let mut out = debug::paint(debug, &card, sim, screen, size, view, camera.from.raw_eye, &camera.hitboxes);
             out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
             if lists_players {
                 let mut ui = hud::Painter::new(size);

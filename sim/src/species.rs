@@ -200,8 +200,8 @@ const fn game(kind: Kind) -> Food {
 }
 
 const HARE: Species = Species {
-    eats: &[Food::Wild(Wild::Grass, 0.029), Food::Wild(Wild::Twigs, 0.5), Food::Crops],
-    efficiency: 0.37,
+    eats: &[Food::Wild(Wild::Grass, 0.037), Food::Wild(Wild::Twigs, 0.63), Food::Crops],
+    efficiency: 0.46,
     endures: 5.5,
     young: Young { every: 3.0, ..BORN },
     claws: digs_at(0.1),
@@ -211,10 +211,10 @@ const HARE: Species = Species {
 const RAT: Species = Species {
     eats: &[
         Food::Stores,
-        Food::Wild(Wild::Grass, 0.00099),
-        Food::Wild(Wild::Berries, 0.0061),
+        Food::Wild(Wild::Grass, 0.0034),
+        Food::Wild(Wild::Berries, 0.021),
         Food::Crops,
-        Food::Wild(Wild::Roots, 1.1),
+        Food::Wild(Wild::Roots, 3.7),
     ],
     efficiency: 0.28,
     endures: 3.0,
@@ -296,8 +296,8 @@ const CHIPMUNK: Species = Species {
 };
 
 const SQUIRREL: Species = Species {
-    eats: &[Food::Wild(Wild::Cones, 0.95)],
-    efficiency: 0.4,
+    eats: &[Food::Wild(Wild::Cones, 3.9)],
+    efficiency: 1.0,
     young: Young { every: 3.0, ..BORN },
     // In its thick winter coat.
     stands: -35.0,
@@ -306,10 +306,10 @@ const SQUIRREL: Species = Species {
 
 const GROUSE: Species = Species {
     eats: &[
-        Food::Wild(Wild::Grass, 0.0018),
-        Food::Wild(Wild::Berries, 0.011),
+        Food::Wild(Wild::Grass, 0.0041),
+        Food::Wild(Wild::Berries, 0.025),
         Food::Crops,
-        Food::Wild(Wild::Buds, 2.7),
+        Food::Wild(Wild::Buds, 6.0),
     ],
     efficiency: 0.36,
     young: hatched(Site::Ground, 3.0),
@@ -362,7 +362,7 @@ const BEAR: Species = Species {
 };
 
 const PERCH: Species = Species {
-    eats: &[Food::Bait, Food::Wild(Wild::WaterLife, 0.13)],
+    eats: &[Food::Bait, Food::Wild(Wild::WaterLife, 0.29)],
     efficiency: 0.9,
     young: Young { every: 1.5, ..SPAWNED },
     lives: 8.0,
@@ -388,12 +388,12 @@ const OWL: Species = Species {
         Food::Prey(Kind::Rat, 23.0),
         Food::Prey(Kind::Chipmunk, 4.9),
         Food::Prey(Kind::Hare, 0.14),
-        Food::Prey(Kind::Grouse, 0.76),
+        Food::Prey(Kind::Grouse, 0.77),
         Food::Prey(Kind::Jay, 4.2),
-        Food::Prey(Kind::GreatTit, 5.9),
-        Food::Prey(Kind::Warbler, 5.9),
-        Food::Prey(Kind::Chaffinch, 5.9),
-        Food::Prey(Kind::Robin, 5.9),
+        Food::Prey(Kind::GreatTit, 0.43),
+        Food::Prey(Kind::Warbler, 0.43),
+        Food::Prey(Kind::Chaffinch, 0.43),
+        Food::Prey(Kind::Robin, 0.43),
     ],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::Night, pack: false }),
@@ -412,12 +412,12 @@ const EAGLE: Species = Species {
         Food::Prey(Kind::Salmon, 1.2),
         Food::Prey(Kind::Goose, 2.5),
         Food::Prey(Kind::Chipmunk, 0.95),
-        Food::Prey(Kind::Squirrel, 0.92),
+        Food::Prey(Kind::Squirrel, 0.93),
         Food::Prey(Kind::Jay, 1.1),
-        Food::Prey(Kind::GreatTit, 1.2),
-        Food::Prey(Kind::Warbler, 1.2),
-        Food::Prey(Kind::Chaffinch, 1.2),
-        Food::Prey(Kind::Robin, 1.2),
+        Food::Prey(Kind::GreatTit, 0.086),
+        Food::Prey(Kind::Warbler, 0.086),
+        Food::Prey(Kind::Chaffinch, 0.086),
+        Food::Prey(Kind::Robin, 0.086),
     ],
     endures: 6.0,
     hunts: Some(Hunt { hours: Hours::Day, pack: false }),
@@ -433,15 +433,15 @@ const SONGBIRD: Species = Species { stands: -35.0, young: hatched(Site::Branch, 
 
 const GREAT_TIT: Species = Species { eats: &[Food::Wild(Wild::Caterpillars, 1.6)], ..SONGBIRD };
 
-const WARBLER: Species = Species { eats: &[Food::Wild(Wild::Flies, 1.7)], ..SONGBIRD };
+const WARBLER: Species = Species { eats: &[Food::Wild(Wild::Flies, 1.6)], ..SONGBIRD };
 
 const CHAFFINCH: Species = Species { eats: &[Food::Wild(Wild::SmallSeeds, 1.6)], ..SONGBIRD };
 
 /// It finds as much as the others, but gets less out of it: see `regions::kinds::Kind::gets`.
-const ROBIN: Species = Species { eats: &[Food::Wild(Wild::Worms, 3.2)], efficiency: 2.0, ..SONGBIRD };
+const ROBIN: Species = Species { eats: &[Food::Wild(Wild::Worms, 3.3)], efficiency: 2.0, ..SONGBIRD };
 
 const GOOSE: Species = Species {
-    eats: &[Food::Wild(Wild::ShorePlants, 2.7), Food::Wild(Wild::Grass, 0.0056)],
+    eats: &[Food::Wild(Wild::ShorePlants, 2.6), Food::Wild(Wild::Grass, 0.0056)],
     efficiency: 1.78,
     young: hatched(Site::Shore, 5.0),
     yields: LAYS,
@@ -499,7 +499,7 @@ const CAVE_SPIDER: Species = Species {
 const IN_CAVES: Species = Species { stands: -120.0, ..USUAL };
 
 const BAT: Species =
-    Species { eats: &[Food::Wild(Wild::Gnats, 0.11)], young: Young { every: 3.0, ..BORN }, lives: 12.0, ..IN_CAVES };
+    Species { eats: &[Food::Wild(Wild::Gnats, 0.1)], young: Young { every: 3.0, ..BORN }, lives: 12.0, ..IN_CAVES };
 
 const BEETLE: Species = Species {
     eats: &[Food::Wild(Wild::Fungi, 0.056)],
@@ -577,7 +577,7 @@ impl Kind {
     }
 
     pub(crate) fn grazes_on(self, plant: Plant) -> bool {
-        self.finds(grows_as(Some(plant)))
+        if plant == Plant::Crops { self.eats(Food::Crops) } else { self.finds(grows_as(Some(plant))) }
     }
 
     /// Whether it goes and eats plants or bark.
@@ -604,7 +604,7 @@ impl Kind {
 
     /// Whether it can get fat on a plant, and not just live on it.
     pub(crate) fn fattens_on(self, plant: Plant) -> bool {
-        !(self.species().lean && grows_as(Some(plant)) == Wild::Grass)
+        !self.species().lean || plant == Plant::Crops || grows_as(Some(plant)) != Wild::Grass
     }
 
     /// The invisible food that it eats, if it does: it gets that wherever it is. No kind eats more than one.

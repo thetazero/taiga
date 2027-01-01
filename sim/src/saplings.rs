@@ -511,11 +511,11 @@ impl Sim {
     pub(crate) fn tick_trees(&mut self) {
         let players =
             self.everyone().filter(|p| !p.is_dead).map(|p| p.player.stands_at()).collect::<Vec<_>>().into_iter();
-        let animals = self.animals.all.iter().map(|a| a.pos);
-        self.world.bodies.clear();
-        let boats = self.boats.iter().flat_map(|b| b.bodies()).map(|(_, body)| body.pos);
-        let sleds = self.sleds.iter().map(|s| s.pos);
-        self.world.bodies.extend(players.chain(animals).chain(sleds).chain(boats));
+        let animals = self.entities.animals.iter().map(|a| a.pos);
+        self.around.world.bodies.clear();
+        let boats = self.entities.boats.iter().flat_map(|b| b.bodies()).map(|(_, body)| body.pos);
+        let sleds = self.entities.sleds.iter().map(|s| s.pos);
+        self.around.world.bodies.extend(players.chain(animals).chain(sleds).chain(boats));
         self.world.tend_some();
     }
 
@@ -694,7 +694,10 @@ mod tests {
     #[test]
     fn a_tree_that_is_taken_away_has_no_leaves_to_grow_back() {
         let mut sim = crate::made::sim(1, 2);
-        let pos = ChunkPos::of_block(sim.player.pos.floor().as_ivec3().x, sim.player.pos.floor().as_ivec3().z);
+        let pos = ChunkPos::of_block(
+            sim.entities.me.player.pos.floor().as_ivec3().x,
+            sim.entities.me.player.pos.floor().as_ivec3().z,
+        );
         let is_leafy = |t: &Tree| t.species.leaves().is_some() && t.height > 5;
         let trees: Vec<_> = pos.within(1).into_iter().flat_map(|pos| sim.world.trees_in_chunk(pos)).collect();
         let tree = trees.into_iter().find(is_leafy).expect("there are trees");

@@ -48,13 +48,9 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// None if it's made by hand.
-    pub fn of(way: Way) -> Option<&'static Self> {
+    pub fn of(way: Way) -> &'static Self {
         static MADE: LazyLock<Mutex<HashMap<Way, &'static Scene>>> = LazyLock::new(Default::default);
-        if way == Way::Salt {
-            return None;
-        }
-        Some(MADE.lock().unwrap().entry(way).or_insert_with(|| Box::leak(Box::new(Self::new(way)))))
+        MADE.lock().unwrap().entry(way).or_insert_with(|| Box::leak(Box::new(Self::new(way))))
     }
 
     fn new(way: Way) -> Self {
@@ -64,7 +60,6 @@ impl Scene {
         let faces = match way {
             Way::Mill => one(Block::Mill),
             Way::Drying => one(Block::Rack),
-            Way::Salt => Vec::new(),
             Way::Water => {
                 // Between its banks.
                 let banks = [(-1, 0), (1, 0), (-1, -1), (0, -1), (1, -1)];
@@ -195,7 +190,6 @@ pub fn sign(way: Way) -> Option<Item> {
         Way::Water => Block::Water,
         Way::Fire => Block::LitCampfire,
         Way::Boiling => Block::PotOfWater,
-        Way::Salt => return Some(Item::Salt),
         Way::Drying | Way::Smoke => Block::Rack,
         Way::Retort => Block::Retort,
         Way::Cast => Block::Cast,
@@ -210,9 +204,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_way_but_by_hand_has_a_scene_that_fits() {
-        for way in Way::ALL.into_iter().filter(|w| *w != Way::Salt) {
-            let scene = Scene::of(way).expect("there's one");
+    fn every_way_has_a_scene_that_fits() {
+        for way in Way::ALL {
+            let scene = Scene::of(way);
             for frame in [SMALL, LARGE] {
                 assert!(!scene.faces.is_empty() && scene.size(frame).cmple(frame.most).all(), "{way:?}");
             }

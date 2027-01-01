@@ -20,6 +20,22 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 | `advancements` | `"ours.json"` | A file with your own advancements, instead of those that come with the game, for a world that has them on: [how to write one](advancements.md) |
 | `opens` | `"2026-12-31T18:00:00Z"` | Whoever joins before then waits, and time stands still |
 
+## Ops
+
+Ops have cheats, also in a world without them, and can kick and ban. They're in a file next to the world, like `Server.ops.txt` for one called Server, and who's banned is in `Server.banned.txt`: the ID of a player on each line, then the name, and `#` starts a note. Add yourself to the first one. Everyone copies their ID in the game, under “Join a server”. Changes to either work at once.
+
+They type these in the game, and Tab finishes names:
+
+| | |
+|---|---|
+| `/tp Zoë Max` | Moves Zoë to where Max is, or was when they left. Either can be offline. `/tp Max` moves you. Also for everyone, in a world with cheats |
+| `/kill Zoë` | The same goes for this. Only for who's online |
+| `/kick Zoë` | They can come back |
+| `/ban Zoë`, `/unban Zoë` | Also offline |
+| `/op Zoë`, `/deop Zoë` | Also offline |
+
+If several have the same name, use an ID.
+
 ## Where a player is
 
 On the machine where it runs, `taiga-server where Zoë` prints where the player with that name or ID is, or was when they left, as x / y / z. In a container, that's `docker exec NAME taiga-server where Zoë`. With another `ask_port`, add `--port` and that.

@@ -1,7 +1,7 @@
 //! Heat that radiates from flames, to whatever they can see, and from the sun, straight down.
 
 use super::Heat;
-use super::blocks::{section_of, sections_touching};
+use super::blocks::sections_touching;
 use super::rooms::THICKEST_ROOF;
 use crate::chunk::SIZE;
 use crate::hands::{Step, march};
@@ -11,6 +11,7 @@ use crate::snow::DEEPEST;
 use crate::sun::{feels_like, stays_in};
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
+use taiga_chunks::chunk_manager::heated::section_of;
 use taiga_chunks::lookup::Lookup;
 pub(crate) use taiga_matter::FIRE_HEAT;
 pub(super) use taiga_matter::embers::RADIATED;
@@ -224,7 +225,7 @@ impl Heat {
                 // The top of the ground dries, as in `ground.rs`. Roofs are dry, and what dries in a room stays in there, heat
                 // and all.
                 let dries = !self.in_rooms.contains_key(&over) && world.chunks.ground_at(p).is_some();
-                let warm = self.blocks.at(p).filter(|_| dries);
+                let warm = self.heated.blocks.at(p).filter(|_| dries);
                 let heat = heat * warm.map_or(1.0, stays_in);
                 let into = goes_into(world, p, false);
                 *blocks.entry(p).or_default() += heat * into;
@@ -238,8 +239,8 @@ impl Heat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::heat::blocks::cells;
     use crate::made;
+    use taiga_chunks::chunk_manager::heated::cells;
 
     /// A world with nothing for a while around a cell in mid-air, and a flame there.
     fn lit() -> (World, IVec3, Heat) {
@@ -350,7 +351,7 @@ mod tests {
             world.set(p + IVec3::new(x, 12, z), roof);
         }
         let mut heat = Heat::default();
-        heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], &[], &[], weather);
+        heat.blocks.cover(&mut heat.heated.blocks, &world, &[], &[p + IVec3::Y * 10], &[], &[], weather);
         let [blocks, _] = heat.shine_sun(&world, weather);
         let mean = |y: i32| {
             let near = (-4..=4).flat_map(|x| (-4..=4).map(move |z| p + IVec3::new(x, y, z)));
@@ -395,7 +396,7 @@ mod tests {
                 let columns = &mut world.chunks.grounds.get_mut(&ChunkPos::new(0, 0)).expect("it's loaded");
                 columns.iter_mut().for_each(|c| c.layers = [warm; _]);
                 let mut heat = Heat::default();
-                heat.blocks.cover(&world, &[], &[p + IVec3::Y], &[], &[], &weather);
+                heat.blocks.cover(&mut heat.heated.blocks, &world, &[], &[p + IVec3::Y], &[], &[], &weather);
                 heat.shine_sun(&world, &weather)[0].get(&p).copied().unwrap_or(0.0)
             };
             let (cold, warm) = (takes(0.0), takes(30.0));

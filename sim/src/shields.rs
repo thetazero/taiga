@@ -4,7 +4,7 @@
 use crate::damage::{Damage, Harm};
 use crate::players::Someone;
 use crate::sound::Material;
-use crate::{Input, Inventory, Item, OFF_HAND, Sim, Sound, TICK};
+use crate::{Input, Inventory, Item, OFF_HAND, Sim, Sound, TICK, Turn};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -79,38 +79,44 @@ impl Sim {
     /// Move the arm with the shield for a tick, if they have one in hand. `told` is whether the button holds it up, if
     /// their client said so.
     pub(crate) fn move_shield(&mut self, input: &Input, told: Option<bool>) {
-        self.hands.shield_rests = (self.hands.shield_rests - TICK).max(0.0);
-        let pressed = input.use_held && !self.hands.arm.guard.was_down;
-        let has_one = self.inventory.shield().is_some();
+        self.entities.me.hands.shield_rests = (self.entities.me.hands.shield_rests - TICK).max(0.0);
+        let pressed = input.use_held && !self.entities.me.hands.arm.guard.was_down;
+        let has_one = self.entities.me.inventory.shield().is_some();
         let holds = input.use_held
             && match told {
                 Some(told) => told,
                 None if pressed => self.clicks_shield(),
-                None => self.hands.arm.guard.holds,
+                None => self.entities.me.hands.arm.guard.holds,
             };
-        let rises = has_one && holds && !input.dig && !self.hands.arm.hits() && self.hands.shield_rests <= 0.0;
-        let guard = &mut self.hands.arm.guard;
+        let rises = has_one
+            && holds
+            && !input.dig
+            && !self.entities.me.hands.arm.hits()
+            && self.entities.me.hands.shield_rests <= 0.0;
+        let guard = &mut self.entities.me.hands.arm.guard;
         (guard.was_down, guard.holds) = (input.use_held, holds);
         guard.go_on(rises);
     }
 
     /// Whether they hold a shield up, which slows them down.
     pub(crate) fn is_guarding(&self) -> bool {
-        self.hands.arm.guard.is_up() && self.inventory.shield().is_some()
+        self.entities.me.hands.arm.guard.is_up() && self.entities.me.inventory.shield().is_some()
     }
+}
 
+impl Turn<'_> {
     /// Stop a hit with a shield, if one is up and in its way. Returns whether it was.
     pub(crate) fn block(&mut self, harm: &Harm) -> bool {
-        let Some((slot, shield)) = self.inventory.shield() else { return false };
-        let from = harm.comes_from(self.player.pos).filter(|_| harm.damage == Damage::Physical);
-        let is_stopped = |from| self.someone(self.id).is_some_and(|who| stops(&who, from));
+        let Some((slot, shield)) = self.entities.me.inventory.shield() else { return false };
+        let from = harm.comes_from(self.entities.me.player.pos).filter(|_| harm.damage == Damage::Physical);
+        let is_stopped = |from| self.entities.me.someone(self.entities.me.id).is_some_and(|who| stops(&who, from));
         if !from.is_some_and(is_stopped) {
             return false;
         }
-        let middle = self.player.pos + Vec3::Y;
-        self.hands.shield_rests = shield.shield_rests();
+        let middle = self.entities.me.player.pos + Vec3::Y;
+        self.entities.me.hands.shield_rests = shield.shield_rests();
         self.make_noise(BLOCKED, middle);
-        if self.inventory.wear_in(slot, (harm.amount * 10.0).round() as u32) {
+        if self.entities.me.inventory.wear_in(slot, (harm.amount * 10.0).round() as u32) {
             self.make_noise(Sound::Snap, middle);
         }
         true
@@ -128,9 +134,9 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::Victim;
     use crate::hands::HIT_INTERVAL;
     use crate::players::Motion;
+    use crate::senses::Who;
     use crate::{Block, Metal, Point, made};
 
     const HOLDS: Input = Input { use_held: true, ..REST };
@@ -147,14 +153,14 @@ mod tests {
     /// Someone who looks along x at nothing, with these in their hands.
     fn holding(held: Option<Item>, off_hand: Option<Item>) -> Sim {
         let mut sim = made::sim(1, 1);
-        sim.inventory = Inventory::default();
+        sim.entities.me.inventory = Inventory::default();
         for (slot, item) in [(OFF_HAND, off_hand), (0, held)] {
             if let Some(item) = item {
-                sim.inventory.add(item, 1);
-                sim.inventory.swap(0, slot);
+                sim.entities.me.inventory.add(item, 1);
+                sim.entities.me.inventory.swap(0, slot);
             }
         }
-        sim.player.look_along(Vec3::X);
+        sim.entities.me.player.look_along(Vec3::X);
         sim
     }
 
@@ -164,10 +170,10 @@ mod tests {
 
     /// How much health a hit of 10 from there takes.
     fn hurts(sim: &mut Sim, from: Vec3) -> f32 {
-        let was = sim.vitals.health;
-        let from = Some(sim.player.pos + Vec3::Y + from);
-        sim.harm(Victim::Player(sim.id), Harm::accident(Damage::Physical, 10.0, crate::vitals::FELL, from));
-        was - sim.vitals.health
+        let was = sim.entities.me.player.health;
+        let from = Some(sim.entities.me.player.pos + Vec3::Y + from);
+        sim.harm(Who::Player(sim.entities.me.id), Harm::accident(Damage::Physical, 10.0, crate::vitals::FELL, from));
+        was - sim.entities.me.player.health
     }
 
     #[test]
@@ -192,8 +198,8 @@ mod tests {
             assert_eq!(hurts(&mut sim, Vec3::X), 10.0, "it's still down");
             hold(&mut sim, &HOLDS, Item::Shield.shield_rests() - 1.0 + RAISING + TICK);
             assert_eq!([Vec3::NEG_X, Vec3::X].map(|from| hurts(&mut sim, from)), [10.0, 0.0]);
-            let (slot, _) = sim.inventory.shield().unwrap();
-            assert_eq!(sim.inventory.worn()[slot], 200);
+            let (slot, _) = sim.entities.me.inventory.shield().unwrap();
+            assert_eq!(sim.entities.me.inventory.worn()[slot], 200);
         }
     }
 
@@ -201,10 +207,11 @@ mod tests {
     fn a_blow_from_right_ahead_is_stopped_also_by_who_looks_a_little_up() {
         for up in [-0.4_f32, 0.0, 0.45, 0.8] {
             let mut sim = holding(Some(Item::Shield), None);
-            sim.player.look_along(Vec3::new(up.cos(), up.sin(), 0.0));
+            sim.entities.me.player.look_along(Vec3::new(up.cos(), up.sin(), 0.0));
             hold(&mut sim, &HOLDS, 1.0);
             // By the feet of whoever hits them.
-            assert!(sim.block(&Harm::weapon(1.0, sim.id, sim.player.pos + Vec3::X, Vec3::NEG_X)), "{up}");
+            let blow = Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos + Vec3::X, Vec3::NEG_X);
+            assert!(sim.turn().block(&blow), "{up}");
         }
     }
 
@@ -212,9 +219,9 @@ mod tests {
     fn the_server_goes_by_whether_a_client_raised_it() {
         for guards in [false, true] {
             let mut sim = holding(Some(Item::Shield), None);
-            sim.told_uses = true;
+            sim.entities.me.told_uses = true;
             let did = crate::hands::Did { guards, ..Default::default() };
-            (0..30).for_each(|_| sim.use_hands_as(&HOLDS, &did, Motion::of(&sim.player), 0));
+            (0..30).for_each(|_| sim.use_hands_as(&HOLDS, &did, Motion::of(&sim.entities.me.player), 0));
             assert_eq!(sim.is_guarding(), guards);
         }
     }
@@ -223,9 +230,10 @@ mod tests {
     fn what_flies_is_stopped_by_the_way_it_comes_wherever_its_thrower_is() {
         let stops = |look: Vec3, way: Vec3, thrower: Vec3| {
             let mut sim = holding(Some(Item::Shield), None);
-            sim.player.look_along(look);
+            sim.entities.me.player.look_along(look);
             hold(&mut sim, &HOLDS, 1.0);
-            sim.block(&Harm::weapon(1.0, sim.id, sim.player.pos + thrower, way).flying(way))
+            let blow = Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos + thrower, way).flying(way);
+            sim.turn().block(&blow)
         };
         // Their own arrow, as it comes down.
         assert!(stops(Vec3::new(0.1, 1.0, 0.0).normalize(), Vec3::NEG_Y, Vec3::ZERO));
@@ -236,12 +244,12 @@ mod tests {
     fn it_can_be_raised_while_the_line_is_yet_to_be_taken_in() {
         let raises = |slot: usize| {
             let mut sim = holding(Some(Item::FishingRod), None);
-            sim.inventory.add(Item::Shield, 1);
+            sim.entities.me.inventory.add(Item::Shield, 1);
             sim.cast();
-            sim.inventory.select(slot);
+            sim.entities.me.inventory.select(slot);
             // As a client does it.
             (0..30).for_each(|_| drop(sim.arm_now(&HOLDS)));
-            assert!(sim.line.is_some());
+            assert!(sim.entities.me.line.is_some());
             sim.is_guarding()
         };
         assert_eq!([0, 1].map(raises), [false, true]);
@@ -251,9 +259,14 @@ mod tests {
     fn it_does_not_help_against_what_is_not_a_hit() {
         let mut sim = holding(Some(Item::Shield), None);
         hold(&mut sim, &HOLDS, 1.0);
-        let from: Option<Point> = Some(sim.player.pos + Vec3::new(1.0, 1.0, 0.0));
+        let from: Option<Point> = Some(sim.entities.me.player.pos + Vec3::new(1.0, 1.0, 0.0));
         let harms = [(Damage::Pure, from), (Damage::Physical, None)];
-        assert!(!harms.iter().any(|&(kind, from)| sim.block(&Harm::accident(kind, 1.0, crate::vitals::FELL, from))));
+        assert!(!harms.iter().any(|&(kind, from)| sim.turn().block(&Harm::accident(
+            kind,
+            1.0,
+            crate::vitals::FELL,
+            from
+        ))));
     }
 
     #[test]
@@ -266,7 +279,7 @@ mod tests {
             assert!(!sim.is_guarding(), "{lowers:?}");
         }
         hold(&mut sim, &HOLDS, 1.0);
-        sim.inventory.swap(OFF_HAND, 5);
+        sim.entities.me.inventory.swap(OFF_HAND, 5);
         assert!(!sim.is_guarding());
     }
 
@@ -274,13 +287,13 @@ mod tests {
     fn it_stays_down_between_quick_hits() {
         let mut sim = holding(None, Some(Item::Shield));
         hold(&mut sim, &HOLDS, 1.0);
-        let mut moose = crate::Animal::at(crate::animals::Kind::Moose, sim.player.pos + Vec3::X * 2.0);
-        moose.tag = 7;
-        sim.player.look_at(moose.middle());
-        sim.animals.all = vec![moose];
+        let mut moose = crate::Animal::at(crate::animals::Kind::Moose, sim.entities.me.player.pos + Vec3::X * 2.0);
+        moose.id = 7;
+        sim.entities.me.player.look_at(moose.middle());
+        sim.entities.animals = vec![moose].into();
         for _ in 0..3 {
             hold(&mut sim, &Input { dig: true, ..HOLDS }, 2.0 * TICK);
-            assert!(sim.hands.arm.hits());
+            assert!(sim.entities.me.hands.arm.hits());
             for _ in 0..(HIT_INTERVAL / TICK) as u32 {
                 hold(&mut sim, &HOLDS, TICK);
                 assert!(!sim.is_guarding());
@@ -295,24 +308,24 @@ mod tests {
         let mut sim = holding(Some(Item::Spear), Some(Item::Shield));
         hold(&mut sim, &HOLDS, 1.0);
         hold(&mut sim, &Input { dig: true, ..HOLDS }, 0.5);
-        assert!(sim.hands.takes_aim() && !sim.is_guarding());
+        assert!(sim.entities.me.hands.takes_aim() && !sim.is_guarding());
         hold(&mut sim, &HOLDS, TICK);
-        assert!(sim.inventory.count(Item::Spear) == 0 && sim.drops.iter().any(|drop| drop.flying));
+        assert!(sim.entities.me.inventory.count(Item::Spear) == 0 && sim.entities.drops.iter().any(|drop| drop.flying));
         // But pressing it keeps them from throwing.
         let mut sim = holding(Some(Item::Spear), Some(Item::Shield));
         hold(&mut sim, &Input { dig: true, ..REST }, 0.5);
         hold(&mut sim, &Input { dig: true, ..HOLDS }, TICK);
-        assert!(!sim.hands.takes_aim());
+        assert!(!sim.entities.me.hands.takes_aim());
     }
 
     #[test]
     fn a_tame_animal_is_not_named_with_a_shield_in_hand() {
         let names = |shield: Option<Item>| {
             let mut sim = holding(None, shield);
-            let mut wolf = crate::Animal::at(crate::animals::Kind::Wolf, sim.player.pos + Vec3::X * 2.0);
-            (wolf.tag, wolf.life.tame) = (7, true);
-            sim.player.look_at(wolf.middle());
-            sim.animals.all = vec![wolf];
+            let mut wolf = crate::Animal::at(crate::animals::Kind::Wolf, sim.entities.me.player.pos + Vec3::X * 2.0);
+            (wolf.id, wolf.life.tame) = (7, true);
+            sim.entities.me.player.look_at(wolf.middle());
+            sim.entities.animals = vec![wolf].into();
             sim.to_name().is_some()
         };
         assert_eq!([None, Some(Item::Shield)].map(names), [true, false]);
@@ -323,20 +336,20 @@ mod tests {
         let places = |raises: bool| {
             let mut sim = holding(None, None);
             for item in [Item::Block(Block::Planks), Item::Shield] {
-                sim.inventory.add(item, 1);
+                sim.entities.me.inventory.add(item, 1);
             }
-            let floor = sim.player.pos.floor().as_ivec3() + glam::IVec3::new(2, -1, 0);
+            let floor = sim.entities.me.player.pos.floor().as_ivec3() + glam::IVec3::new(2, -1, 0);
             sim.world.set(floor, Block::Stone);
             sim.world.set(floor + glam::IVec3::Y, Block::Air);
             if raises {
-                sim.inventory.select(1);
+                sim.entities.me.inventory.select(1);
                 hold(&mut sim, &HOLDS, 0.5);
                 assert!(sim.is_guarding());
             }
-            sim.inventory.select(0);
-            sim.player.look_at(floor.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+            sim.entities.me.inventory.select(0);
+            sim.entities.me.player.look_at(floor.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
             hold(&mut sim, &HOLDS, 0.5);
-            sim.inventory.count(Item::Block(Block::Planks)) == 0
+            sim.entities.me.inventory.count(Item::Block(Block::Planks)) == 0
         };
         assert_eq!([false, true].map(places), [true, false]);
     }
@@ -344,11 +357,11 @@ mod tests {
     #[test]
     fn a_click_that_does_something_else_does_not_raise_it() {
         let mut sim = holding(Some(Item::Block(Block::Planks)), Some(Item::Shield));
-        let floor = sim.player.pos.floor().as_ivec3() + glam::IVec3::new(2, -1, 0);
+        let floor = sim.entities.me.player.pos.floor().as_ivec3() + glam::IVec3::new(2, -1, 0);
         sim.world.set(floor, Block::Stone);
-        sim.player.look_at(floor.as_vec3() + 0.5);
-        sim.use_hands_as(&HOLDS, &Default::default(), Motion::of(&sim.player), 0);
-        assert!(!sim.hands.arm.guard.holds());
+        sim.entities.me.player.look_at(floor.as_vec3() + 0.5);
+        sim.use_hands_as(&HOLDS, &Default::default(), Motion::of(&sim.entities.me.player), 0);
+        assert!(!sim.entities.me.hands.arm.guard.holds());
     }
 
     #[test]
@@ -357,7 +370,7 @@ mod tests {
             let mut sim = holding(Some(Item::Shield), None);
             hold(&mut sim, &Input { use_held, ..REST }, 1.0);
             sim.notice_carried();
-            sim.player.walk_speed(&Input { run: true, use_held, ..REST })
+            sim.entities.me.player.walk_speed(&Input { run: true, use_held, ..REST })
         };
         assert!(walks(true) < 0.5 * walks(false));
     }
@@ -365,9 +378,12 @@ mod tests {
     #[test]
     fn a_worn_out_one_breaks() {
         let mut sim = holding(Some(Item::RimmedShield(Metal::Iron)), None);
-        sim.inventory.set_worn_in(0, u32::MAX);
+        sim.entities.me.inventory.set_worn_in(0, u32::MAX);
         hold(&mut sim, &HOLDS, 1.0);
         assert_eq!(hurts(&mut sim, Vec3::X), 0.0);
-        assert!(sim.inventory.shield().is_none() && sim.inventory.count(Item::Ingot(Metal::Iron)) == 1);
+        assert!(
+            sim.entities.me.inventory.shield().is_none()
+                && sim.entities.me.inventory.count(Item::Ingot(Metal::Iron)) == 1
+        );
     }
 }

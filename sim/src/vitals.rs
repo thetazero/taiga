@@ -4,8 +4,9 @@ use crate::cave_life::KILLED_BY_BEETLE;
 use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::spiders::KILLED_BY_SPIDER;
-use crate::{Item, TICK};
+use crate::{DAY, Item, TICK};
 use serde::{Deserialize, Serialize};
+use taiga_matter::bodies::SAFE_FALL;
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
@@ -29,6 +30,8 @@ pub(crate) const FELL: &str = "You fell to your death.";
 pub(crate) const CRASHED: &str = "You skied into something.";
 pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
+/// By a command.
+pub(crate) const STRUCK_DOWN: &str = "You were struck down.";
 /// Only animals do.
 pub(crate) const AGED: &str = "You died of old age.";
 
@@ -45,7 +48,8 @@ pub(crate) fn death_named(death: &str) -> &'static str {
         KILLED_BY_OWN,
         STUNG,
     ];
-    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRASHED, CRUSHED].into_iter().chain(attacked);
+    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRASHED, CRUSHED, STRUCK_DOWN];
+    let deaths = deaths.into_iter().chain(attacked);
     deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
 }
 
@@ -55,8 +59,7 @@ const BURNING_HURTS: f32 = 10.0;
 const SUFFOCATING_HURTS: f32 = 10.0;
 /// The same for breathing smoke.
 const SMOKE_HURTS: f32 = 2.0;
-/// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
-pub(crate) const SAFE_FALL: f32 = 4.0;
+/// How much health each block takes that someone falls farther than `SAFE_FALL`.
 const FALL_HURTS: f32 = 7.0;
 /// The same as `SAFE_FALL` for a crash.
 const SAFE_CRASH: f32 = 1.0;
@@ -79,22 +82,25 @@ pub(crate) fn dangers(burning: bool, smothered: bool, smoke: bool) -> impl Itera
     all.into_iter().filter(|d| d.0).map(|(_, rate, death)| (rate, death))
 }
 
-/// How many kcal a player who's full has, and how many just living takes, per second: that's 17,280 in a day. A
-/// year has only 24 days, so in each they eat for more than a week.
-const FULL: f32 = 18_000.0;
-const LIVING: f32 = 18.0;
+/// How many kcal a player who's full has, and how many just living takes, per second: that's 2,000 in a day.
+const FULL: f32 = 2000.0;
+const LIVING: f32 = 2000.0 / DAY as f32;
+/// The most that a player eats in a bite, in percent of `FULL`, unless a single piece is more.
+const BITE: f32 = 10.0;
 
-/// Each 0 to 100, in percent. Food is how full they are, of `FULL`.
+/// The most health, warmth and food that a player can have.
+pub const MOST: f32 = 100.0;
+
+/// What of a player isn't seen: each 0 to 100, in percent. Their health is in their `Entity`. Food is how full they are, of `FULL`.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Vitals {
-    pub health: f32,
     pub warmth: f32,
     pub food: f32,
 }
 
 impl Default for Vitals {
     fn default() -> Self {
-        Self { health: 100.0, warmth: 100.0, food: 100.0 }
+        Self { warmth: MOST, food: MOST }
     }
 }
 
@@ -109,10 +115,16 @@ pub fn warming_in_water(water: f32) -> f32 {
     BODY_HEAT - HEAT_LOSS * WATER_TAKES * (BODY - water)
 }
 
+/// How many whole pieces with so many kcal each fit in so many percent of `FULL`.
+fn pieces_in(percent: f32, kcal: f32) -> u32 {
+    // Float sums fall a little short.
+    (percent / Vitals::filled_by(kcal) + 0.01) as u32
+}
+
 impl Vitals {
     /// Whether something to eat or drink does them any good now.
-    pub(crate) fn have_use_for(&self, item: Item) -> bool {
-        if item.heals().is_some() { self.health < 100.0 } else { self.food < 99.0 }
+    pub(crate) fn have_use_for(&self, health: f32, item: Item) -> bool {
+        if item.heals().is_some() { health < MOST } else { self.food < 99.0 }
     }
 
     /// How much fuller so many kcal make a player, in percent.
@@ -120,17 +132,28 @@ impl Vitals {
         kcal / FULL * 100.0
     }
 
+    /// How many pieces with so many kcal each they have room for.
+    pub(crate) fn fits(&self, kcal: f32) -> u32 {
+        pieces_in(100.0 - self.food, kcal)
+    }
+
+    /// How many pieces with so many kcal each they eat in a bite, if they have that many: at least one.
+    pub(crate) fn bite(&self, kcal: f32) -> u32 {
+        self.fits(kcal).min(pieces_in(BITE, kcal)).max(1)
+    }
+
     /// `warming` is how fast warmth changes, per second, and `exertion` is how many calories moving takes, compared to just
     /// living. Returns what hurts the player now: how much health each takes, and what they die of if that's too much.
     pub(crate) fn tick(
         &mut self,
+        health: &mut f32,
         warming: f32,
         burning: bool,
         smoke: bool,
         smothered: bool,
         exertion: f32,
     ) -> Vec<(f32, &'static str)> {
-        self.warmth = (self.warmth + warming * TICK).clamp(0.0, 100.0);
+        self.warmth = (self.warmth + warming * TICK).clamp(0.0, MOST);
         // Moving and being cold take energy.
         let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
         self.food = (self.food - Self::filled_by(LIVING) * effort * TICK).max(0.0);
@@ -140,7 +163,7 @@ impl Vitals {
         let harms = dangers(burning, smothered, smoke).chain(harms);
         let harms: Vec<_> = harms.map(|(rate, death)| (rate * TICK, death)).collect();
         if harms.is_empty() && self.warmth > 40.0 && self.food > 25.0 {
-            self.health = (self.health + 0.5 * TICK).min(100.0);
+            *health = (*health + 0.5 * TICK).min(MOST);
         }
         harms
     }
@@ -152,8 +175,16 @@ mod tests {
     use crate::{Cure, Meat, Piece};
 
     #[test]
+    fn a_bite_is_up_to_a_tenth_of_the_bar_and_no_more_than_there_is_room_for() {
+        let bite = |food, kcal| Vitals { food, ..Vitals::default() }.bite(kcal);
+        assert_eq!([10.0, 20.0, 47.0, 60.0, 120.0, 1000.0].map(|kcal| bite(50.0, kcal)), [20, 10, 4, 3, 1, 1]);
+        assert_eq!(bite(95.0, 10.0), 10, "room for only 10 cones");
+        assert_eq!(bite(98.0, 60.0), 1, "a piece is never cut up");
+    }
+
+    #[test]
     fn no_piece_of_meat_is_more_than_a_player_can_eat() {
-        let most = Meat::Game(Piece::Large).food(Cure::Roast);
+        let most = Meat::Game(Piece::Large).food(Cure::Smoked);
         assert!(Vitals::filled_by(most) < 60.0);
     }
 
@@ -161,7 +192,7 @@ mod tests {
     fn farther_falls_hurt_more_and_kill() {
         let hurt = [5.0, 8.0, 12.0, 16.0, 20.0].map(fall_damage);
         assert!(hurt[0] > 0.0 && hurt.is_sorted_by(|a, b| a < b), "{hurt:?}");
-        let health = Vitals::default().health;
+        let health = MOST;
         assert!(hurt[3] < health && hurt[4] >= health, "{hurt:?}");
         assert_eq!(death_named(FELL), FELL, "it's saved by its name");
     }
@@ -169,9 +200,10 @@ mod tests {
     #[test]
     fn hunger_hurts_and_stops_healing() {
         let lives = |food| {
-            let mut vitals = Vitals { health: 50.0, food, ..Vitals::default() };
-            let hurt_by: Vec<_> = vitals.tick(0.0, false, false, false, 0.0).into_iter().map(|h| h.1).collect();
-            (hurt_by, vitals.health > 50.0)
+            let (mut health, mut vitals) = (50.0, Vitals { food, ..Vitals::default() });
+            let hurt_by: Vec<_> =
+                vitals.tick(&mut health, 0.0, false, false, false, 0.0).into_iter().map(|h| h.1).collect();
+            (hurt_by, health > 50.0)
         };
         assert_eq!((lives(0.0), lives(100.0)), ((vec![STARVED], false), (vec![], true)));
     }
@@ -179,7 +211,7 @@ mod tests {
     #[test]
     fn a_full_player_lives_for_as_long_as_their_kcal_last() {
         let mut vitals = Vitals::default();
-        (0..60 * 100).for_each(|_| _ = vitals.tick(0.0, false, false, false, 0.0));
+        (0..60 * 100).for_each(|_| _ = vitals.tick(&mut 100.0, 0.0, false, false, false, 0.0));
         let used = (100.0 - vitals.food) / Vitals::filled_by(1.0);
         assert!((used / (6000.0 * TICK * LIVING) - 1.0).abs() < 0.01, "{used}");
         assert_eq!(Vitals::filled_by(FULL), 100.0);

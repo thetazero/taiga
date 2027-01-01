@@ -7,7 +7,7 @@ use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Weather};
 
 /// When it's about this cold where the player starts, and for a while after.
 fn when(sim: &Sim, temperature: f32) -> f64 {
-    let at = sim.player.pos;
+    let at = sim.entities.me.player.pos;
     let outdoors = |t: f64| Weather::new(sim.world.seed(), t).outdoors(at);
     let off = |t: f64| {
         let during = (0..5).map(|i| (outdoors(t + f64::from(i) * 15.0) - temperature).abs());
@@ -25,12 +25,12 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     (sim.collapses, sim.flows) = (false, false);
     loop {
-        sim.world.stream(&[ChunkPos::containing(sim.player.pos)]);
+        sim.around.world.stream(&[ChunkPos::containing(sim.entities.me.player.pos)]);
         if sim.world.is_settled() {
             break;
         }
     }
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     // No tree grows on that.
     common::level(&mut sim, feet, 22, -1..12, Block::Stone);
     (sim, feet)
@@ -38,7 +38,7 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
 
 fn run(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -48,12 +48,12 @@ fn middle(p: IVec3) -> Vec3 {
 }
 
 fn add(sim: &mut Sim, at: IVec3) {
-    sim.animals.all.push(Animal::at(Kind::FrostWalker, middle(at)));
+    sim.entities.animals.push(Animal::at(Kind::FrostWalker, middle(at)));
 }
 
 /// How far it is from a cell.
 fn away(sim: &Sim, p: IVec3) -> f32 {
-    sim.animals.all[0].pos.distance(middle(p))
+    sim.entities.animals[0].pos.distance(middle(p))
 }
 
 #[test]
@@ -61,9 +61,9 @@ fn it_melts_when_it_gets_warmer() {
     let (mut sim, feet) = flat(-20.0);
     add(&mut sim, feet + IVec3::X * 15);
     run(&mut sim, 3.0);
-    assert!(sim.animals.all[0].formed() < 0.8);
+    assert!(sim.entities.animals[0].formed() < 0.8);
     run(&mut sim, 6.0);
-    assert!(sim.animals.all.is_empty());
+    assert!(sim.entities.animals.is_empty());
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn walls_and_closed_doors_stop_it() {
         add(&mut sim, feet + IVec3::X * 12);
         let got_in = (0..24).any(|_| {
             run(&mut sim, 0.5);
-            let d = (sim.animals.all[0].pos - middle(feet).into()).abs();
+            let d = (sim.entities.animals[0].pos - middle(feet).into()).abs();
             d.x < 2.5 && d.z < 2.5
         });
         assert_eq!(got_in, gets_in, "{bottom:?}");
@@ -153,10 +153,10 @@ fn a_fire_indoors_draws_it_up_to_the_wall() {
     house(&mut sim, feet);
     sim.world.set(feet, Block::LitCampfire);
     sim.fires.insert(feet, 500.0);
-    sim.player.pos -= Vec3::X * 1.5;
+    sim.entities.me.player.pos -= Vec3::X * 1.5;
     add(&mut sim, feet + IVec3::X * 15);
     run(&mut sim, 8.0);
-    assert_eq!(sim.animals.all[0].formed(), 1.0);
+    assert_eq!(sim.entities.animals[0].formed(), 1.0);
     assert!((3.0..5.0).contains(&away(&sim, feet)), "{}", away(&sim, feet));
 }
 
@@ -165,18 +165,18 @@ fn hits_knock_snow_off_it_that_grows_back_and_do_not_stop_it() {
     let (mut sim, feet) = flat(-50.0);
     add(&mut sim, feet + IVec3::X * 15);
     run(&mut sim, 0.5);
-    sim.animals.all[0].health /= 2.0;
-    sim.animals.all[0].since_hit = 0.0;
+    sim.entities.animals[0].health /= 2.0;
+    sim.entities.animals[0].since_hit = 0.0;
     let before = away(&sim, feet);
     run(&mut sim, 1.0);
-    let formed = sim.animals.all[0].formed();
+    let formed = sim.entities.animals[0].formed();
     assert!((0.7..0.8).contains(&formed) && away(&sim, feet) < before - 2.0, "{formed}");
     run(&mut sim, 1.5);
-    assert_eq!(sim.animals.all[0].formed(), 1.0);
+    assert_eq!(sim.entities.animals[0].formed(), 1.0);
     // Nothing is left of one that's killed.
-    sim.animals.all[0].health = 0.0;
+    sim.entities.animals[0].health = 0.0;
     run(&mut sim, 0.1);
-    assert!(sim.animals.all.is_empty());
+    assert!(sim.entities.animals.is_empty());
 }
 
 #[test]
@@ -185,11 +185,11 @@ fn animals_run_from_it_and_do_not_fight_it() {
     // Even those that are hungry.
     for (kind, z) in [(Kind::Deer, -6), (Kind::Wolf, 0), (Kind::Bear, 6)] {
         let (at, walker) = (feet + IVec3::new(-8, 0, z), feet + IVec3::new(-4, 0, z));
-        sim.animals.all = vec![Animal::at(kind, middle(at)), Animal::at(Kind::FrostWalker, middle(walker))];
-        sim.animals.all[0].food = 0.3;
-        let far = |sim: &Sim| sim.animals.all[0].pos.distance(sim.animals.all[1].pos);
+        sim.entities.animals = vec![Animal::at(kind, middle(at)), Animal::at(Kind::FrostWalker, middle(walker))].into();
+        sim.entities.animals[0].food = 0.3;
+        let far = |sim: &Sim| sim.entities.animals[0].pos.distance(sim.entities.animals[1].pos);
         run(&mut sim, 2.0);
         assert!(far(&sim) > 8.0, "{kind:?} {}", far(&sim));
-        assert_eq!(sim.animals.all[1].since_hit, f32::MAX, "{kind:?}");
+        assert_eq!(sim.entities.animals[1].since_hit, f32::MAX, "{kind:?}");
     }
 }

@@ -6,7 +6,7 @@ use taiga_sim::{Block, Crop, DAY, Input, Point, Sim, Sown, Weather};
 
 /// When the sunniest day begins of a few after some day.
 fn sunny(sim: &Sim, after: u32) -> f64 {
-    let pos = sim.player.pos;
+    let pos = sim.entities.me.player.pos;
     let shines =
         |day: u32, hour: u32| Weather::new(sim.world.seed(), f64::from(day * 24 + hour) / 24.0 * DAY).at(pos).sunshine;
     let all_day = |day: &u32| (7..18).map(|hour| shines(*day, hour)).sum::<f32>();
@@ -21,7 +21,7 @@ fn room() -> (Sim, IVec3, f64) {
     let mut sim = common::new(3);
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     let day = sunny(&sim, 1);
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-30..=30).flat_map(|x| (-30..=30).map(move |z| (x, z))) {
         (0..30).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
         (-3..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt));
@@ -37,14 +37,14 @@ fn room() -> (Sim, IVec3, f64) {
         };
         sim.world.set(feet + IVec3::new(x, y, z), block);
     }
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     (sim, feet, day)
 }
 
 /// Until some hour of a day.
 fn until(sim: &mut Sim, day: f64, hour: f64) {
     while sim.time < day + hour / 24.0 * DAY {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -57,12 +57,12 @@ fn what_grows_under_glass_is_kept_warm_with_nobody_there() {
     sim.world.set(crop, Sown::Barley.stage(0));
     sim.crops.insert(crop, Crop::default());
     // Out of the room.
-    sim.player.pos.x += 12.0;
+    sim.entities.me.player.pos.x += 12.0;
     sim.time = day + 10.0 / 24.0 * DAY;
     until(&mut sim, day, 10.1);
-    let before = sim.heat.room_temperature(crop).expect("it's simulated");
+    let before = sim.world.room_temperature(crop).expect("it's simulated");
     until(&mut sim, day, 13.0);
-    let after = sim.heat.room_temperature(crop).expect("it still is");
+    let after = sim.world.room_temperature(crop).expect("it still is");
     assert!(after > before + 3.0, "{before} to {after}");
     assert!(sim.crops[&crop].sky.is_some() && sim.crops[&crop].growth.grown > 0.0);
 }

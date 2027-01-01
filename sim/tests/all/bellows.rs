@@ -12,15 +12,15 @@ fn by_bellows() -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 9, -4..12, Block::Dirt);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     let bellows = feet + IVec3::X * 2;
     sim.world.set(bellows, Block::Bellows);
     let fire = bellows + IVec3::X;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, FUEL);
-    sim.player.look_at(bellows.as_vec3() + 0.5);
+    sim.entities.me.player.look_at(bellows.as_vec3() + 0.5);
     (sim, fire)
 }
 
@@ -38,7 +38,7 @@ fn wall_in(sim: &mut Sim, fire: IVec3, size: IVec3) {
 
 fn pass(sim: &mut Sim, seconds: f32, pump: bool) {
     for _ in 0..(seconds * 60.0) as u32 {
-        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        (sim.entities.me.vitals.warmth, sim.entities.me.vitals.food) = (100.0, 100.0);
         sim.tick(&Input { use_held: pump, ..Default::default() });
     }
 }
@@ -57,13 +57,13 @@ fn at_forge() -> (Sim, IVec3) {
 
 /// Press the button at a cell, from a few blocks in front of it, and then go back to pump.
 fn use_at(sim: &mut Sim, at: IVec3) {
-    let before = (sim.player.pos, sim.player.yaw, sim.player.pitch);
-    sim.player.pos = Point::from(at.as_vec3() + Vec3::new(0.5, 0.0, 3.6));
-    sim.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+    let before = (sim.entities.me.player.pos, sim.entities.me.player.yaw, sim.entities.me.player.pitch);
+    sim.entities.me.player.pos = Point::from(at.as_vec3() + Vec3::new(0.5, 0.0, 3.6));
+    sim.entities.me.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     sim.tick(&Input::default());
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());
-    (sim.player.pos, sim.player.yaw, sim.player.pitch) = before;
+    (sim.entities.me.player.pos, sim.entities.me.player.yaw, sim.entities.me.player.pitch) = before;
 }
 
 #[test]
@@ -72,16 +72,16 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
         let (mut sim, cast) = at_forge();
         // Logs don't go in there, nor are they put down in front of it.
         let log = Item::Block(Block::SpruceLog);
-        sim.inventory.add(log, 1);
+        sim.entities.me.inventory.add(log, 1);
         use_at(&mut sim, cast);
-        assert_eq!((sim.crates.len(), sim.inventory.count(log)), (0, 1));
-        sim.inventory.take(log, 1);
+        assert_eq!((sim.crates.len(), sim.entities.me.inventory.count(log)), (0, 1));
+        sim.entities.me.inventory.take(log, 1);
         let melts = count.min(CAST_HOLDS);
-        sim.inventory.add(item, count);
+        sim.entities.me.inventory.add(item, count);
         use_at(&mut sim, cast);
         assert_eq!((sim.crates[&cast].item, sim.crates[&cast].pile.count()), (item, melts));
-        assert_eq!(sim.inventory.count(item), count - melts);
-        sim.inventory.take(item, count - melts);
+        assert_eq!(sim.entities.me.inventory.count(item), count - melts);
+        sim.entities.me.inventory.take(item, count - melts);
         // Not without the bellows, which only blow on the fire next to them.
         let fires = [cast - IVec3::Z, cast + IVec3::new(-2, 0, 2)];
         sim.world.set(fires[1], Block::LitCampfire);
@@ -99,15 +99,15 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
         assert_eq!(sim.crates[&cast].molten(), Some(Metal::Copper));
         // It's too hot to be taken out.
         use_at(&mut sim, cast);
-        assert_eq!((sim.crates[&cast].pile.count(), sim.inventory.count(INGOT)), (melts, 0));
+        assert_eq!((sim.crates[&cast].pile.count(), sim.entities.me.inventory.count(INGOT)), (melts, 0));
         pass(&mut sim, 60.0, false);
         assert_eq!((sim.crates[&cast].molten(), sim.blown(fires[0])), (None, 0.0));
         use_at(&mut sim, cast);
-        assert_eq!((sim.crates.len(), sim.inventory.count(INGOT)), (0, melts));
-        sim.inventory.add(Item::Stick, 2);
+        assert_eq!((sim.crates.len(), sim.entities.me.inventory.count(INGOT)), (0, melts));
+        sim.entities.me.inventory.add(Item::Stick, 2);
         let pick = Item::Tool(Tool::Pick, Metal::Copper);
         let recipe = RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one");
-        assert!(sim.inventory.craft(recipe));
+        assert!(sim.entities.me.inventory.craft(recipe));
     }
 }
 
@@ -116,7 +116,7 @@ fn iron_ingots_make_steel_only_once_an_engine_drives_the_bellows() {
     let (iron, steel) = (Item::Ingot(Metal::Iron), Item::Ingot(Metal::Steel));
     let (mut sim, cast) = at_forge();
     let fire = cast - IVec3::Z;
-    sim.inventory.add(iron, 3);
+    sim.entities.me.inventory.add(iron, 3);
     use_at(&mut sim, cast);
     pass(&mut sim, 145.0, true);
     let by_hand = &sim.crates[&cast];
@@ -128,7 +128,7 @@ fn iron_ingots_make_steel_only_once_an_engine_drives_the_bellows() {
     // The fire is down to its last wood by now.
     sim.fires.insert(fire, FUEL);
     let axle = fire - IVec3::X * 2;
-    sim.player.pos = Point::from(axle.as_vec3() + Vec3::new(0.5, 0.0, 4.5));
+    sim.entities.me.player.pos = Point::from(axle.as_vec3() + Vec3::new(0.5, 0.0, 4.5));
     sim.world.set(axle, Block::AxleX);
     sim.world.set(axle - IVec3::X, Block::SmallEngine);
     sim.engines.insert(axle - IVec3::X, Engine::new(IVec3::X, FUEL));
@@ -142,15 +142,15 @@ fn iron_ingots_make_steel_only_once_an_engine_drives_the_bellows() {
     sim.world.set(axle, Block::Air);
     pass(&mut sim, 90.0, false);
     use_at(&mut sim, cast);
-    assert_eq!(sim.inventory.count(steel), 3);
-    sim.inventory.add(Item::Stick, 2);
+    assert_eq!(sim.entities.me.inventory.count(steel), 3);
+    sim.entities.me.inventory.add(Item::Stick, 2);
     let pick = Item::Tool(Tool::Pick, Metal::Steel);
-    assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one")));
+    assert!(sim.entities.me.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one")));
 
     // A bigger one doesn't even get half as hot as copper has to.
     wall_in(&mut sim, fire, IVec3::new(4, 3, 4));
     sim.fires.insert(fire, FUEL);
     pass(&mut sim, 60.0, true);
-    let big = sim.heat.room_temperature(fire).expect("it's a room");
+    let big = sim.world.room_temperature(fire).expect("it's a room");
     assert!(big < 1085.0 / 2.0, "{big}");
 }

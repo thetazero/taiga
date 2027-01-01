@@ -7,7 +7,6 @@ use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gon
 use crate::cover::{self, Cover};
 use crate::crops::Tilled;
 use crate::currents::{Borders, Within};
-use crate::footing::Footing;
 use crate::forage::Forage;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::Far;
@@ -20,11 +19,12 @@ use crate::skies::Skies;
 use crate::sleep::is_bed_head;
 use crate::soils::Soils;
 use crate::turning::Turners;
-use crate::water::{FULL, Flow};
+use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
 use std::sync::Arc;
 use taiga_chunks::START;
 use taiga_chunks::restored::Restored;
+use taiga_paths::Footing;
 
 /// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
 /// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
@@ -54,8 +54,9 @@ pub struct World {
     pub(crate) unslid: HashSet<ChunkPos>,
     /// The ground in front of openings in and around loaded chunks, as of when it last snowed. See `World::openings`.
     pub(crate) windswept: HashMap<ChunkPos, PlaceSet<IVec3>>,
-    /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
+    /// Until when the past of the ground in loaded chunks is known. How warm it is is in `ChunkManager::grounds`.
     pub(crate) ground_until: HashMap<ChunkPos, f64>,
+    /// The same for columns that matter elsewhere, and the snow on them. How warm those are is in `ChunkManager::far_grounds`.
     pub(crate) far_grounds: Places<IVec2, Far>,
     /// How warm the soil in loaded chunks was.
     pub(crate) soils: HashMap<ChunkPos, Soils>,
@@ -404,7 +405,7 @@ impl World {
         let before = self.at(p);
         // Loaded or not.
         if let Some(was) = self.chunks.set(p, block) {
-            self.tread(p, was, block);
+            self.footing.block_changed(&self.chunks, p, was, block);
         }
         if let Some(before) = before {
             self.match_reeds_top(p, before, block);
@@ -603,30 +604,9 @@ impl World {
         self.chunks.is_covered(p)
     }
 
-    /// How much of a cell stops the player, from the bottom. What isn't loaded, and
-    /// what's below the world, stops them, so they can't fall out of it.
+    /// How much of a cell stops the player, from the bottom.
     pub fn standing_height(&self, x: i32, y: i32, z: i32) -> f32 {
-        self.standing_height_with(IVec3::new(x, y, z), 0)
-    }
-
-    /// The same, for someone who sinks this many more layers into loose snow.
-    pub(crate) fn standing_height_with(&self, p: IVec3, sinks: u8) -> f32 {
-        match self.at(p) {
-            Some(block) if p.y >= 0 => {
-                // Only into the topmost.
-                let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
-                let snow = Block::of_snow(self.buried(p));
-                let ice = if self.is_iced_with(p, block) { FULL } else { 0.0 };
-                block.standing_height_with(sinks).max(snow.standing_height_with(sinks)).max(ice)
-            }
-            _ => 1.0,
-        }
-    }
-
-    /// How far the sides of what stops the player are from those of its cell.
-    pub(crate) fn inset(&self, p: IVec3) -> Vec3 {
-        // Snow around it fills the cell.
-        self.at(p).filter(|_| self.buried(p) == 0).map_or(Vec3::ZERO, Block::inset)
+        self.chunks.standing_height(IVec3::new(x, y, z))
     }
 
     /// Whether some player is so close to a chunk that it's loaded.
@@ -709,7 +689,7 @@ mod tests {
     #[test]
     fn new_players_start_on_the_ground_at_the_start() {
         let sim = made::sim(1, 2);
-        let below = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        let below = sim.entities.me.player.pos.floor().as_ivec3() - IVec3::Y;
         assert_eq!(below.xz(), START);
         assert_eq!(below.y, sim.world.land.ground(START.x, START.y));
     }

@@ -31,8 +31,11 @@ pub struct Stream {
     /// The y of its lowest cell, and of what's over its highest.
     pub floor: i32,
     pub ceiling: i32,
-    /// How deep it is. If that's more than there's room for, it's under pressure.
+    /// How much isn't frozen, in blocks. If that's more than there's room for, it's under pressure.
     pub water: f32,
+    /// How much is, and how high up the water stood when it froze.
+    pub frozen: f32,
+    pub froze_at: f32,
     /// How much warmer it is than water that's always been there, as in `Water`.
     pub warm: f32,
     /// How many of its cells are seen to have water in them.
@@ -181,6 +184,8 @@ mod tests {
             floor,
             ceiling: floor + 5,
             water: 1.5,
+            frozen: 0.0,
+            froze_at: 0.0,
             warm: 7.0,
             cells: 2,
             ice: None,

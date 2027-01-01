@@ -3,7 +3,7 @@
 
 use crate::far::Vertex;
 use glam::{IVec3, Vec3};
-use taiga_sim::heat::{Room, lets_air_by};
+use taiga_sim::heat::{Room, lets_air_by, room_around};
 use taiga_sim::places::PlaceSet;
 use taiga_sim::torus::near;
 use taiga_sim::{Point, Sim};
@@ -25,14 +25,14 @@ const HOLE: [u8; 4] = [255, 30, 230, 150];
 /// The room that the player is in, or else the one that they look into.
 pub fn paint(sim: &Sim) -> Vec<Vertex> {
     let looked_into = || {
-        let (at, look) = (sim.looked_at(SHOWN)?, sim.player.look_direction());
+        let (at, look) = (sim.looked_at(SHOWN)?, sim.entities.me.player.look_direction());
         // Whether anything warms it or not.
         let mut seen = SIDES.iter().filter(|side| side.as_vec3().dot(look) < 0.0);
-        seen.find_map(|side| Room::around(&sim.world, at + side))
+        seen.find_map(|side| room_around(&sim.world, at + side))
     };
-    let room = sim.heat.room().cloned().or_else(looked_into);
+    let room = sim.room().cloned().or_else(looked_into);
     let is_open = |p| sim.world.at(p).is_none_or(lets_air_by);
-    room.map_or(Vec::new(), |room| faces(&room, is_open, sim.player.pos))
+    room.map_or(Vec::new(), |room| faces(&room, is_open, sim.entities.me.player.pos))
 }
 
 /// `is_open` is whether air gets through a block outside: there's a gap over or under a slab, but that's a wall otherwise.

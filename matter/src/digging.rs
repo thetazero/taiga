@@ -2,6 +2,7 @@
 
 use crate::bees::out_of_combs;
 use crate::item::ICE;
+use crate::mowing::stroke_time;
 use crate::noise::place_hash;
 use crate::{Block, Bush, EggOf, Item, Metal, Tool};
 use glam::IVec3;
@@ -92,6 +93,9 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
 
 /// Seconds to dig a block with this in hand, and whether that's the tool that helps.
 pub fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
+    if let Some(time) = held.and_then(|held| stroke_time(block, held)) {
+        return (time, true);
+    }
     let (by_hand, tool) = dig_time(block);
     let helps = tool.zip(held).filter(|((tool, _), held)| held.tool() == Some(*tool));
     helps.map_or((by_hand, false), |((_, time), held)| (time / held.speed(), true))
@@ -101,6 +105,26 @@ pub fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
 pub fn stone_tool_time(block: Block) -> f32 {
     let (by_hand, tool) = dig_time(block);
     tool.map_or(by_hand, |t| t.1)
+}
+
+/// How an animal digs.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Claws {
+    /// How fast it is, of someone with tools of stone.
+    pub strength: f32,
+    /// The hardest that it gets through.
+    pub tier: Tier,
+    /// Whether it also gnaws through logs, and through the ice on water.
+    pub gnaws: bool,
+}
+
+impl Claws {
+    /// Seconds to dig a block, or a layer of snow, if it can.
+    pub fn time(&self, block: Block) -> Option<f32> {
+        let can =
+            block.is_in_the_way() && (block.tier() <= self.tier || (self.gnaws && (block.is_log() || block.is_ice())));
+        can.then(|| stone_tool_time(block) / self.strength)
+    }
 }
 
 /// Whether digging it wears the tool that helps. Snow is too soft to.
@@ -302,7 +326,7 @@ mod tests {
     #[test]
     fn cave_fungi_give_something_to_eat() {
         let given = drops(Block::CaveFungus, IVec3::ZERO, 0);
-        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
+        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.kcal().is_some() && *count > 0));
     }
 
     #[test]

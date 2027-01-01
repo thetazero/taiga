@@ -3,12 +3,12 @@
 use crate::animals::Kind;
 use crate::climate::{self, AUTUMN, WINTER, YEAR};
 use crate::dragons;
-use crate::ecology::{PECKISH, TURNS_IN};
+use crate::ecology::{HUNTS_FROM, TURNS_IN};
 use crate::hash::HashMap;
 use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::{Animal, DAY, EggOf, Flat, Item, PlayerId, Point, Sim};
+use crate::{Animal, DAY, EggOf, Flat, Item, PlayerId, Point, Setting, Turn};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -204,8 +204,8 @@ impl Kind {
 
 /// How much one gets from its mother, by how much food is in both. She shares what she has to keep it alive, until both are as
 /// full. For the young of hunters, and chicks `in_nest`, to grow, she only gives what she has over what she needs herself: as
-/// much as it takes to hibernate if she does, or for hunters to be only peckish, so that they can hunt before they're so hungry
-/// that they go for players. Other birds find food all the time, and need no more than their chicks. When it's nearly winter, she always `keeps` some.
+/// much as it takes to hibernate if she does, or for hunters, until they're so hungry that they hunt again. Other birds find
+/// food all the time, and need no more than their chicks. When it's nearly winter, she always `keeps` some.
 fn nursed(kind: Kind, mother: f32, young: f32, keeps: f32, in_nest: bool) -> f32 {
     let milk = kind.species().yields.milk;
     let spare = ((mother - keeps) * milk).max(0.0);
@@ -215,7 +215,8 @@ fn nursed(kind: Kind, mother: f32, young: f32, keeps: f32, in_nest: bool) -> f32
         return alive;
     }
     let sleeps_on = kind.species().hibernates.as_ref().map(|h| h.fat);
-    let (from, needs) = (sleeps_on.unwrap_or(GROWS_FROM), sleeps_on.unwrap_or(if hunts { PECKISH } else { NURSED }));
+    let needs = sleeps_on.unwrap_or(if hunts { HUNTS_FROM } else { NURSED });
+    let from = sleeps_on.unwrap_or(GROWS_FROM);
     let (mother, young) = (mother - alive / milk, young + alive);
     let most = (from + GIVES_TO_GROW).min(NURSED_MOST);
     alive + ((mother - needs.max(keeps)) * milk).min(most - young).max(0.0)
@@ -334,7 +335,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// Where the young of a kind go to be with their mother. No way leads up to a bird in a tree, and it takes long to find
     /// that out, so they wait under her, if there's somewhere to.
     fn beside_mother(&self, kind: Kind, mother: Point) -> PlaceSet<IVec3> {
@@ -342,7 +343,9 @@ impl Sim {
         let at = if is_up { self.world.place_to_stand(mother) } else { Some(mother) };
         at.map(|at| self.world.cell_under(at)).into_iter().collect()
     }
+}
 
+impl Turn<'_> {
     /// Go to its mother, if it's too far from her and can get closer: how it moves.
     pub(crate) fn follow(&self, animal: &mut Animal) -> Option<Vec3> {
         let mother = animal.strayed_from();
@@ -447,8 +450,9 @@ mod tests {
         for (kind, egg) in Kind::ALL.into_iter().filter_map(|k| Some((k, k.egg()?))) {
             let roast = egg.roasted().unwrap().feeds();
             let went_into_it = kind.kcal_in_egg();
-            let least = if egg == Item::Egg(EggOf::Songbird) { 0.85 } else { 0.95 };
-            assert!((least..=1.0).contains(&(roast / went_into_it)), "{kind:?}: {roast} of {went_into_it}");
+            // It's a whole number, which matters for small ones.
+            let about = 0.95 * went_into_it - 0.5..=went_into_it + 0.5;
+            assert!(about.contains(&roast), "{kind:?}: {roast} of {went_into_it}");
         }
     }
 
@@ -502,7 +506,7 @@ mod tests {
         let [mother, cub] = after(Kind::Wolf, [0.6, 0.2], 2.0, false);
         assert!((mother - cub).abs() < 1e-6, "{mother} {cub}");
         let [mother, pup] = after(Kind::Wolf, [1.0, 0.5], 2.0, false);
-        assert!((mother - PECKISH).abs() < 1e-6 && pup > 0.6, "she isn't hungry after that: {mother} {pup}");
+        assert!(mother >= HUNTS_FROM - 1e-6 && pup > 0.6, "she needn't hunt after that: {mother} {pup}");
         assert_eq!(after(Kind::Deer, [0.3, 0.4], 2.0, false), [0.3, 0.4], "she has less");
         assert_eq!(after(Kind::Deer, [0.9, 0.4], NURSES + 1.0, false), [0.9, 0.4], "she's too far off");
         let autumn = WINTER - DAY / 2.0;

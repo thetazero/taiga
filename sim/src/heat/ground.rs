@@ -12,7 +12,7 @@ use crate::hash::HashMap;
 use crate::places::PlaceSet;
 use crate::snow::{MAX_COVER, Past, rate, settled};
 use crate::soils::Soils;
-use crate::{DAY, Sim, Weather, World, sun};
+use crate::{DAY, Setting, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
 use taiga_chunks::chunk_manager::ground::{Column, LAYERS, THICK};
 use taiga_matter::passing::{EARTH, EARTH_MASS, TOUCHING, passes, under_snow};
@@ -120,6 +120,7 @@ impl Past {
                         here.sun,
                         true,
                         DEPTH,
+                        1.0,
                         if water.ice > 0.0 { snow } else { 0.0 },
                         self.step,
                     );
@@ -161,7 +162,7 @@ impl World {
         self.chunks.depth(p)
     }
 
-    /// How warm it is in a place that nothing heats. `Heat::temperature` is the same for any place.
+    /// How warm it is in a place that nothing heats. `temperature` is the same for any place.
     pub(super) fn unheated(&self, weather: &Weather, p: IVec3) -> f32 {
         self.unheated_by(|| weather.outdoors(p.as_vec3()), p)
     }
@@ -276,12 +277,14 @@ impl World {
     }
 }
 
-impl Sim {
+impl Setting {
     /// How warm a place is.
     pub fn temperature(&self, p: IVec3) -> f32 {
-        self.heat.temperature(&self.world, &self.weather(), p)
+        self.world.temperature(&self.weather(), p)
     }
+}
 
+impl Sim {
     /// Food keeps and crops grow by how warm the ground is, also where they aren't loaded.
     pub(crate) fn know_far_ground(&mut self) {
         let places = self.crates.keys().chain(self.chests.keys()).chain(self.tables.keys()).chain(self.crops.keys());

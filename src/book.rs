@@ -354,9 +354,9 @@ impl Book {
         }
 
         for (entry, at) in self.shown(&place) {
-            let (item, count) = entry.chosen(&sim.inventory).makes();
+            let (item, count) = entry.chosen(&sim.entities.me.inventory).makes();
             cell(ui, at, Spot::Entry(entry), false);
-            let can = entry.is_makeable(&sim.inventory);
+            let can = entry.is_makeable(&sim.entities.me.inventory);
             ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, [255; 3]);
             if let Entry::Method(i) = entry
                 && let Some(sign) = scenes::sign(METHODS[i].way)
@@ -389,12 +389,12 @@ impl Book {
             Spot::Group(group) => return hud::label(ui, place.group(group), group.name()),
             Spot::Toggle => return hud::label(ui, place.toggle(), "only what you can make"),
             Spot::Search => return,
-            Spot::Entry(entry) => entry.chosen(&sim.inventory),
+            Spot::Entry(entry) => entry.chosen(&sim.entities.me.inventory),
         };
         let makes = entry.makes();
         let title = if makes.1 > 1 { format!("{} {}", makes.1, makes.0.name()) } else { makes.0.name().into() };
         let fills = hud::fills(makes.0).map(|fills| if makes.1 > 1 { fills + " each" } else { fills });
-        let rows = rows(entry, &sim.inventory);
+        let rows = rows(entry, &sim.entities.me.inventory);
         let steps = if let Entry::Method(i) = entry { steps(&METHODS[i]) } else { Vec::new() };
         let steps_size = size_of(&steps, NEXT_TO_CURSOR);
         let letters = title.len().max(fills.as_ref().map_or(0, String::len));
@@ -416,7 +416,7 @@ impl Book {
     /// The big picture, in the middle of the screen.
     pub fn paint_picture(&self, ui: &mut Painter, sim: &Sim) {
         let Some(i) = self.pictured else { return };
-        let picture = Picture::new(i, &sim.inventory);
+        let picture = Picture::new(i, &sim.entities.me.inventory);
         let (method, size) = (&METHODS[i], picture.size());
         let at = ((ui.size - size) / 2.0).round();
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, hud::SHADE);
@@ -556,8 +556,7 @@ const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0, scene: LARGE };
 fn steps(method: &Method) -> Vec<Step> {
     let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
-    let place = Scene::of(method.way).map(|scene| [Step::Arrow, Step::Scene(scene)]);
-    goes_in.chain(place.into_iter().flatten()).chain([Step::Arrow]).chain(comes_out).collect()
+    goes_in.chain([Step::Arrow, Step::Scene(Scene::of(method.way)), Step::Arrow]).chain(comes_out).collect()
 }
 
 /// How much room they take, side by side.

@@ -1,47 +1,27 @@
-//! Whatever hurts someone, whoever they are: weapons, teeth, falling blocks, fire and so on find a `Victim`, and do it
+//! Whatever hurts someone, whoever they are: weapons, teeth, falling blocks, fire and so on find who's there, and do it
 //! `Harm`. None of them has a rule of its own for whom it can hurt. Only cold and hunger work differently for each kind.
 
 use crate::animals::{
-    Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_MOOSE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, is_clear,
+    Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_MOOSE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, catch,
+    feed, is_clear,
 };
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::players::PlayerId;
-use crate::senses::{Creature, Who};
+use crate::senses::Who;
 use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::stats::{PLAYER, Stat};
 use crate::tally::Why;
 use crate::vitals::{self, AGED, BURNED, FELL, FROZE, STARVED};
-use crate::{Inventory, Point, Sim, TICK, TICK_RATE};
+use crate::{Inventory, Players, Point, Setting, Sim, TICK, TICK_RATE, Turn};
 use glam::Vec3;
 
 /// What `KILLED_BY_PLAYER` starts with, in place of what they're called.
 pub(crate) const ANOTHER_PLAYER: &str = "Another player";
 pub(crate) const KILLED_BY_PLAYER: &str = "Another player killed you.";
 pub(crate) const KILLED_BY_OWN: &str = "You died of your own weapon.";
-
-/// Someone who's alive, and can be hurt.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Victim {
-    /// Which of `animals.all` it is.
-    Animal(usize),
-    Player(PlayerId),
-}
-
-impl Victim {
-    pub(crate) fn of(creature: &Creature) -> Self {
-        match creature.who {
-            Who::Player(id) => Self::Player(id),
-            Who::Animal(_) => Self::Animal(creature.index.expect("it's an animal")),
-        }
-    }
-
-    pub(crate) fn as_animal(self) -> Option<usize> {
-        if let Self::Animal(i) = self { Some(i) } else { None }
-    }
-}
 
 /// Who or what hurts someone.
 #[derive(Clone)]
@@ -168,15 +148,18 @@ impl Sim {
         from: Point,
         direction: Vec3,
         ago: u32,
-        spared: impl Fn(Victim) -> bool,
-    ) -> Option<(Victim, f32)> {
-        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
+        spared: impl Fn(Who) -> bool,
+    ) -> Option<(Who, f32)> {
+        let animals = self.entities.living();
         // Rather than put them back to where they were, it comes from as far off.
-        let from = |who: Victim| from + self.moved_since(who, ago);
-        let animals = animals.map(|(i, a)| (Victim::Animal(i), a));
-        let animals = animals.filter_map(|(who, a)| Some((who, a.hit(from(who), direction)?)));
-        let players = self.those_up().map(|p| (Victim::Player(p.id), p));
-        let players = players.filter_map(|(who, p)| Some((who, p.hit(from(who), direction)?)));
+        let animals = animals.map(|a| (Who::Animal(a.id), a));
+        let animals = animals.filter_map(|(who, a)| {
+            let from = from + self.moved_since(a, ago);
+            Some((who, a.hit_posed(from, direction, self.pose_then(a, ago))?))
+        });
+        let players = self.those_up().map(|p| (Who::Player(p.id), p));
+        let players =
+            players.filter_map(|(who, p)| Some((who, p.hit(from + self.player_moved_since(&p, ago), direction)?)));
         animals.chain(players).filter(|(who, _)| !spared(*who)).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
@@ -187,79 +170,126 @@ impl Sim {
         from: Point,
         to: Point,
         ago: u32,
-        spared: impl Fn(&Self, Victim) -> bool,
-    ) -> Option<(Victim, f32)> {
-        self.animals.single_out(from, to, ago);
+        spared: impl Fn(&Self, Who) -> bool,
+    ) -> Option<(Who, f32)> {
+        let goose = self.around.animals.single_out(&self.around.world, from, to, ago);
+        self.entities.animals.extend(goose);
         let direction = (to - from).normalize_or_zero();
         self.first_hit(from, direction, ago, |who| spared(self, who)).filter(|hit| hit.1 <= from.distance(to))
     }
 
     /// Whom the player would hit, if they can reach them.
-    pub fn victim_in_reach(&self) -> Option<Victim> {
+    pub fn victim_in_reach(&self) -> Option<Who> {
         self.victim_seen(0)
     }
 
     /// The same by where everyone was so many ticks ago.
-    pub(crate) fn victim_seen(&self, ago: u32) -> Option<Victim> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+    pub(crate) fn victim_seen(&self, ago: u32) -> Option<Who> {
+        Some(self.victim_at(ago)?.0)
+    }
+
+    /// The same, and how far that is.
+    fn victim_at(&self, ago: u32) -> Option<(Who, f32)> {
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
+        let (who, distance) = self.first_looked_at(ago)?;
+        (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance))
+            .then_some((who, distance))
+    }
+
+    /// The first one that the player's look meets, by where everyone was so many ticks ago, and how far off, whatever is in
+    /// between.
+    pub(crate) fn first_looked_at(&self, ago: u32) -> Option<(Who, f32)> {
         // They'd often look down on what they ride.
-        let spared = [Some(Victim::Player(self.id)), self.mount().map(Victim::Animal)];
-        let (who, distance) = self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))?;
-        (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
+        let spared =
+            [Some(Who::Player(self.entities.me.id)), self.mount().map(|i| Who::Animal(self.entities.animals[i].id))];
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
+        self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))
     }
 
-    /// The same if it's an animal: where it is in `animals.all`.
+    /// The animal that a click is for, by where it is in `entities.animals`: not one behind a sled or a boat, which can still
+    /// be hit.
     pub fn animal_in_reach(&self) -> Option<usize> {
-        self.victim_in_reach()?.as_animal()
+        let (who, distance) = self.victim_at(0)?;
+        let is_behind = self.sled_before(None, distance).is_some() || self.boat_before(None, distance).is_some();
+        self.entities.animals.position(who.as_animal().filter(|_| !is_behind)?)
     }
 
-    /// Hurt someone, if they're still alive. While animals are ticked, that only works for players.
-    pub(crate) fn harm(&mut self, victim: Victim, harm: Harm) {
-        match victim {
-            Victim::Animal(i) => {
-                let mut all = std::mem::take(&mut self.animals.all);
-                if !all[i].is_dead() {
-                    self.wound(&mut all[i], &harm);
-                    if let By::Animal(biter) = harm.by {
-                        self.feed_on(&mut all, i, biter);
-                    }
-                }
-                self.animals.all = all;
+    /// Hurt someone, if they're still alive.
+    pub(crate) fn harm(&mut self, victim: Who, harm: Harm) {
+        self.turn().hit(None, victim, &harm);
+    }
+}
+
+impl Turn<'_> {
+    /// Hurt someone, if they're still alive. What that does to them is up to them.
+    pub(crate) fn harm(&mut self, victim: Who, harm: Harm) {
+        self.hit(None, victim, &harm);
+    }
+
+    /// The same for what an animal does in its own turn.
+    pub(crate) fn strike(&mut self, biter: &mut Animal, victim: Who, harm: Harm) {
+        let before = self.noises.len();
+        self.hit(Some(biter), victim, &harm);
+        let made = self.around.noises.split_off(before);
+        self.fights.extend(made);
+    }
+
+    fn hit(&mut self, biter: Option<&mut Animal>, victim: Who, harm: &Harm) {
+        let i = match victim {
+            Who::Animal(id) => self.entities.animals.position(id),
+            Who::Player(id) => {
+                self.as_player(id, |turn| turn.harm_player(harm));
+                return;
             }
-            Victim::Player(id) => {
-                self.as_player(id, |sim| sim.harm_player(&harm));
+        };
+        let Some(i) = i else { return };
+        let is_later = self.entities.animals.is_later(i);
+        let Some(animal) = self.entities.animals.get_mut(i).filter(|a| !a.is_dead()) else { return };
+        let before = animal.fear;
+        self.around.wound(self.entities.me, animal, harm);
+        if let By::Animal(by) = &harm.by {
+            let caught = catch(animal, by.kind);
+            if is_later {
+                animal.put_off_scare(before, self.around.ticks);
             }
+            feed(self.entities.animals.iter_with(biter), by, caught);
         }
     }
+}
 
+impl Turn<'_> {
     fn harm_player(&mut self, harm: &Harm) {
-        if self.vitals.health <= 0.0 {
+        if self.entities.me.player.is_dead() {
             return;
         }
         // It still shoves them.
         if self.block(harm) {
-            self.player.velocity += harm.push;
+            self.entities.me.player.velocity += harm.push;
             return;
         }
-        self.damage_player(harm.damage, harm.amount, harm.by.death(Some(self.id)));
+        self.damage_player(harm.damage, harm.amount, harm.by.death(Some(self.entities.me.id)));
         if let By::Player(id) = harm.by
-            && id != self.id
+            && id != self.entities.me.id
         {
-            self.killer = self.someone(id).map(|p| called(p.character).into());
-            if self.vitals.health <= 0.0 {
-                self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, PLAYER, 1.0));
+            self.entities.me.killer = self.entities.me.someone(id).map(|p| called(p.character).into());
+            if self.entities.me.player.is_dead() {
+                if let Some(by) = self.entities.me.get_mut(id) {
+                    by.stats.add_of(Stat::Killed, PLAYER, 1.0);
+                }
             }
         }
-        self.player.velocity += harm.push;
+        self.entities.me.player.velocity += harm.push;
         let sound = match &harm.by {
             By::Animal(biter) => biter.sound(),
             _ => Sound::Strike,
         };
-        self.make_noise(sound, self.player.pos + Vec3::Y);
+        self.around.make_noise(sound, self.entities.me.player.pos + Vec3::Y);
     }
+}
 
+impl Setting {
     /// Hurt an animal that's alive.
-    pub(crate) fn wound(&mut self, animal: &mut Animal, harm: &Harm) {
+    pub(crate) fn wound(&mut self, players: &mut Players, animal: &mut Animal, harm: &Harm) {
         animal.health -= harm.amount;
         let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
@@ -268,10 +298,12 @@ impl Sim {
         }
         if animal.is_dead() {
             if let By::Player(id) = harm.by {
-                self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, animal.kind.name(), 1.0));
+                if let Some(by) = players.get_mut(id) {
+                    by.stats.add_of(Stat::Killed, animal.kind.name(), 1.0);
+                }
             }
             let killer = match harm.by {
-                By::Player(id) => self.someone(id).map(|p| called(p.character).into()),
+                By::Player(id) => players.someone(id).map(|p| called(p.character).into()),
                 _ => None,
             };
             animal.died_of = Some((harm.by.death(None), killer));
@@ -279,7 +311,8 @@ impl Sim {
         if was_kept && !animal.life.is_kept() {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
         }
-        animal.velocity += harm.push * budges(animal);
+        let push = harm.push * budges(animal);
+        animal.velocity += push;
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
@@ -290,7 +323,9 @@ impl Sim {
         sound.into_iter().for_each(|sound| self.make_noise(sound, at));
         self.cry_out(animal.kind, at);
     }
+}
 
+impl Setting {
     /// Count an animal that just died, and have everyone told, if it was tame. Of one that a player killed, only if it has a
     /// name: many are kept to be eaten.
     pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
@@ -308,7 +343,9 @@ impl Sim {
             self.to_say.push(animal_died(name, animal.kind, death, killer));
         }
     }
+}
 
+impl Turn<'_> {
     /// Hurt an animal by where it is: by fire, smoke, what its head is in, or the ground that it fell onto. Players have the
     /// same in `live` and `land`.
     pub(crate) fn endanger(&mut self, animal: &mut Animal) {
@@ -317,42 +354,50 @@ impl Sim {
             return;
         }
         if fell > 0.0 {
-            self.wound(animal, &Harm::accident(Damage::Pure, fell, FELL, None));
+            self.around.wound(self.entities.me, animal, &Harm::accident(Damage::Pure, fell, FELL, None));
         }
         // Going over what's around each of them takes long, so that's only once a second.
-        if !self.ticks.wrapping_add(animal.tag()).is_multiple_of(TICK_RATE as u32) || !self.is_home_loaded(animal) {
+        if !self.ticks.wrapping_add(animal.id).is_multiple_of(TICK_RATE as u32) || !self.is_home_loaded(animal) {
             return;
         }
         let fire = self.world.fire_at(&animal.body());
-        let smoke = self.heat.chokes(animal.middle().floor().as_ivec3());
+        let smoke = self.world.chokes(animal.middle().floor().as_ivec3());
         for (rate, death) in vitals::dangers(fire.is_some(), animal.is_smothered(&self.world), smoke) {
             if !animal.is_dead() {
                 let from = fire.filter(|_| death == BURNED).map(|p| Point::from(p.as_vec3() + 0.5));
-                self.wound(animal, &Harm::accident(Damage::Pure, rate * TICK_RATE as f32 * TICK, death, from));
+                self.around.wound(
+                    self.entities.me,
+                    animal,
+                    &Harm::accident(Damage::Pure, rate * TICK_RATE as f32 * TICK, death, from),
+                );
             }
         }
     }
+}
 
+impl Sim {
     /// What the player is told that they died of, if they're dead.
     pub fn died_of(&self) -> Option<String> {
-        Some(with_killer(self.death?, self.killer.as_deref()))
+        Some(with_killer(self.entities.me.death?, self.entities.me.killer.as_deref()))
     }
+}
 
+impl Turn<'_> {
     /// Take some of the player's health, before armor. If that's too much for them, `by` is what they died of. Nothing
     /// else may take any.
     pub(crate) fn damage_player(&mut self, damage: Damage, amount: f32, by: &'static str) {
         // They died of something else already.
-        if self.vitals.health <= 0.0 {
+        if self.entities.me.player.is_dead() {
             return;
         }
-        let (hurts, broke) = damage.get_through(amount, &mut self.inventory);
+        let (hurts, broke) = damage.get_through(amount, &mut self.entities.me.inventory);
         if broke {
-            self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
+            self.around.make_noise(Sound::Snap, self.entities.me.player.pos + glam::Vec3::Y);
         }
-        self.vitals.health = (self.vitals.health - hurts).max(0.0);
-        (self.hurt_by, self.killer) = (by, None);
+        self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
+        (self.entities.me.hurt_by, self.entities.me.killer) = (by, None);
         if is_felt(by) {
-            self.since_hurt = 0.0;
+            self.entities.me.since_hurt = 0.0;
         }
     }
 }
@@ -361,6 +406,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::bees::Hive;
+    use crate::boats::{Boat, Hull, Section};
     use crate::heat::SIDES;
     use crate::metal::Metal;
     use crate::{ARMOR, Item};
@@ -381,6 +427,32 @@ mod tests {
     }
 
     #[test]
+    fn a_click_is_not_for_an_animal_behind_a_sled_or_a_boat_but_it_can_be_hit() {
+        let mut sim = made::sim(1, 1);
+        // High over the ground, where nothing else is.
+        sim.entities.me.player.pos += Vec3::Y * 30.0;
+        let (eye, ahead) = (sim.entities.me.player.eye(1.0), Vec3::NEG_Z);
+        sim.entities.me.player.look_at(eye + ahead);
+        let mut deer = Animal::at(Kind::Deer, eye + ahead * 2.5 + Vec3::NEG_Y);
+        deer.id = 7;
+        sim.entities.animals = vec![deer].into();
+        let found = |sim: &Sim| (sim.animal_in_reach(), sim.victim_in_reach());
+        let hit = Some(Who::Animal(sim.entities.animals[0].id));
+        assert_eq!(found(&sim), (Some(0), hit));
+        for (away, clicked) in [(1.0, None), (6.0, Some(0))] {
+            let at = eye + ahead * away + Vec3::NEG_Y * 0.1;
+            sim.entities.sleds = vec![crate::Sled::at(at, std::f32::consts::FRAC_PI_2)].into();
+            assert_eq!(found(&sim), (clicked, hit), "a sled {away} away");
+            sim.entities.sleds.clear();
+            let hull = Section { width: 1, hull: Some(Hull::Wood), ..Section::default() };
+            sim.entities.boats =
+                vec![Boat { sections: vec![hull; 3], ..Boat::at(at, std::f32::consts::FRAC_PI_2) }].into();
+            assert_eq!(found(&sim), (clicked, hit), "a boat {away} away");
+            sim.entities.boats.clear();
+        }
+    }
+
+    #[test]
     fn cold_and_hunger_are_not_felt_at_once() {
         assert_eq!([FROZE, STARVED, BURNED, FELL].map(is_felt), [false, false, true, true]);
     }
@@ -392,14 +464,14 @@ mod tests {
         let at = sim.world.prepare(0, 0);
         let mut deer = Animal::at(Kind::Deer, at);
         (deer.life.tame, deer.asleep) = (tame, true);
-        sim.animals.all = vec![deer];
+        sim.entities.animals = vec![deer].into();
         if !name.is_empty() {
             sim.give_name(0, name);
         }
-        let mut all = std::mem::take(&mut sim.animals.all);
+        let mut all = std::mem::take(&mut sim.entities.animals);
         dies(&mut sim, &mut all[0]);
         assert!(all[0].is_dead());
-        sim.animals.all = all;
+        sim.entities.animals = all;
         (0..3).for_each(|_| sim.tick(&Input::default()));
         std::mem::take(&mut sim.to_say)
     }
@@ -408,15 +480,16 @@ mod tests {
     fn everyone_is_told_once_what_a_tame_animal_died_of() {
         let bear = |sim: &mut Sim, deer: &mut Animal| {
             let bear = Biter::of(&Animal::at(Kind::Bear, deer.pos), 1000.0);
-            sim.wound(deer, &Harm::bite(bear, Vec3::ZERO));
+            sim.around.wound(&mut sim.entities.me, deer, &Harm::bite(bear, Vec3::ZERO));
         };
         let falls = |sim: &mut Sim, deer: &mut Animal| {
-            sim.wound(deer, &Harm::accident(Damage::Pure, 1000.0, FELL, None));
+            sim.around.wound(&mut sim.entities.me, deer, &Harm::accident(Damage::Pure, 1000.0, FELL, None));
         };
         // As in `ecology`.
         let starves = |_: &mut Sim, deer: &mut Animal| (deer.food, deer.health) = (0.0, 0.0);
         let player = |sim: &mut Sim, deer: &mut Animal| {
-            sim.wound(deer, &Harm::weapon(1000.0, sim.id, deer.pos, Vec3::X));
+            let by = sim.entities.me.id;
+            sim.around.wound(&mut sim.entities.me, deer, &Harm::weapon(1000.0, by, deer.pos, Vec3::X));
         };
         assert_eq!(told(true, "", bear), ["A bear killed a tame deer."]);
         assert_eq!(told(true, "Bella", falls), ["Bella fell to their death."]);
@@ -436,14 +509,15 @@ mod tests {
         // It stays there.
         (deer.asleep, deer.life.tame) = (true, true);
         let whole = deer.health;
-        sim.animals.all = vec![deer];
-        (sim.player.pos, sim.player.previous_pos, sim.player.velocity) = (at, at, Vec3::ZERO);
+        sim.entities.animals = vec![deer].into();
+        (sim.entities.me.player.pos, sim.entities.me.player.previous_pos, sim.entities.me.player.velocity) =
+            (at, at, Vec3::ZERO);
         let mut least = whole;
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
-            least = sim.animals.all.first().map_or(0.0, |a| least.min(a.health));
+            least = sim.entities.animals.first().map_or(0.0, |a| least.min(a.health));
         }
-        [whole - least, 100.0 - sim.vitals.health]
+        [whole - least, 100.0 - sim.entities.me.player.health]
     }
 
     #[test]
@@ -494,17 +568,17 @@ mod tests {
     fn blows_shove_in_a_fight_but_not_in_a_hunt_whoever_it_is() {
         let shoves = |fights: bool| {
             let mut sim = made::sim(1, 1);
-            let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::NEG_X);
-            let deer = Animal::at(Kind::Deer, sim.player.pos);
+            let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::NEG_X);
+            let deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
             if fights {
-                dragon.anger_at(Who::Player(sim.id), sim.player.pos, 5.0);
+                dragon.anger_at(Who::Player(sim.entities.me.id), sim.entities.me.player.pos, 5.0);
             }
-            sim.animals.all = vec![deer];
-            (sim.player.velocity, sim.animals.all[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
-            for victim in [Victim::Animal(0), Victim::Player(sim.id)] {
+            sim.entities.animals = vec![deer].into();
+            (sim.entities.me.player.velocity, sim.entities.animals[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
+            for victim in [Who::Animal(sim.entities.animals[0].id), Who::Player(sim.entities.me.id)] {
                 sim.harm(victim, Harm::bite(Biter::of(&dragon, 1.0), Vec3::X * 4.0));
             }
-            [sim.animals.all[0].velocity.x, sim.player.velocity.x]
+            [sim.entities.animals[0].velocity.x, sim.entities.me.player.velocity.x]
         };
         assert_eq!([shoves(true), shoves(false)], [[4.0; 2], [0.0; 2]]);
     }
@@ -513,22 +587,22 @@ mod tests {
     fn bees_sting_the_closest_that_nothing_is_in_the_way_to() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        let mut hive = Hive::built(sim.player.pos.floor().as_ivec3() + IVec3::new(5, 2, 3));
+        let mut hive = Hive::built(sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(5, 2, 3));
         hive.angry = 5.0;
         sim.hives = vec![hive];
-        let mut hare = Animal::at(Kind::Hare, sim.player.pos + Vec3::X);
+        let mut hare = Animal::at(Kind::Hare, sim.entities.me.player.pos + Vec3::X);
         (hare.asleep, hare.home) = (true, Some(hare.pos.floor().as_ivec3()));
-        let deer = Animal::at(Kind::Deer, sim.player.pos + Vec3::X * 3.0);
+        let deer = Animal::at(Kind::Deer, sim.entities.me.player.pos + Vec3::X * 3.0);
         let cell = deer.middle().floor().as_ivec3();
-        sim.animals.all = vec![deer, hare];
+        sim.entities.animals = vec![deer, hare].into();
         // Who lost health in a while: the player, the deer, and the hare, which is in its burrow.
         let stings = |sim: &mut Sim| {
-            sim.vitals.health = 100.0;
-            sim.animals.all[0].health = Kind::Deer.health();
+            sim.entities.me.player.health = 100.0;
+            sim.entities.animals[0].health = Kind::Deer.health();
             sim.hives[0].angry = 5.0;
             (0..90).for_each(|_| sim.tick_bees());
-            let [deer, hare] = [0, 1].map(|i| &sim.animals.all[i]).map(|a| a.health < a.kind.health());
-            [sim.vitals.health < 100.0, deer, hare]
+            let [deer, hare] = [0, 1].map(|i| &sim.entities.animals[i]).map(|a| a.health < a.kind.health());
+            [sim.entities.me.player.health < 100.0, deer, hare]
         };
         assert_eq!(stings(&mut sim), [false, true, false], "the deer is closer");
         // With leaves all around it, and then walls.

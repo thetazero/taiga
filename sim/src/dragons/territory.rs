@@ -185,7 +185,7 @@ pub(super) fn meet_real(real: &mut [Animal], random: &mut Random) {
         let (others, rest) = dragons.split_at_mut(i);
         let one = &mut *rest[0];
         for other in others {
-            let whom = |d: &Animal| Who::Animal(d.tag);
+            let whom = |d: &Animal| Who::Animal(d.id);
             let fights = |a: &Animal, b: &Animal| a.foe.is_some_and(|f| f.who == whom(b));
             if !fights(one, other) && !fights(other, one) && meet(one, other, random) {
                 one.anger_at(whom(other), other.pos, ANGRY);
@@ -205,7 +205,7 @@ impl Sim {
     /// Where dragons live, on land that's on the map, along x and z.
     pub(crate) fn dragon_nests_on_map(&self) -> Vec<IVec2> {
         let Some(lairs) = self.world.land.known_lairs() else { return Vec::new() };
-        let everyone = self.animals.ecology.dragons.iter().chain(&self.animals.all);
+        let everyone = self.animals.ecology.dragons.iter().chain(&self.entities.animals);
         let dragons: Vec<_> = everyone.filter(|a| a.is_living_dragon()).collect();
         let is_on_map = |lair: &&Lair| self.world.chunks.atlas.has(ChunkPos::of_block(lair.at.x, lair.at.z));
         lived_in(&lairs, &dragons).filter(is_on_map).map(|lair| lair.at.xz()).collect()
@@ -472,9 +472,9 @@ mod tests {
         sim.animals.ecology.dragons = vec![dragon(100.0, lairs[0]), dragon(100.0, lairs[2])];
         assert_eq!(sim.dragon_nests_on_map(), [lairs[0].at.xz()]);
         // Also a real one, until it dies.
-        sim.animals.all.push(dragon(100.0, lairs[1]));
+        sim.entities.animals.push(dragon(100.0, lairs[1]));
         assert_eq!(sim.dragon_nests_on_map(), [lairs[0].at.xz(), lairs[1].at.xz()]);
-        sim.animals.all.last_mut().unwrap().health = 0.0;
+        sim.entities.animals.last_mut().unwrap().health = 0.0;
         assert_eq!(sim.dragon_nests_on_map(), [lairs[0].at.xz()]);
     }
 

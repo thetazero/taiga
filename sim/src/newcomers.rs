@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn hardly_any_hunter_in_a_cave_that_loads_is_hungry() {
         for kind in [Kind::Salamander, Kind::CaveSpider] {
-            let hungry = mean(&picked(kind, 0.0, 0.0), |body| f32::from(would_hunt(kind, body.food, 0.0)));
+            let hungry = mean(&picked(kind, 0.0, 0.0), |body| f32::from(would_hunt(kind, body.food, false, 0.0)));
             assert!(hungry < 0.05, "{kind:?} {hungry}");
         }
     }

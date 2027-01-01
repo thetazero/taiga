@@ -70,10 +70,10 @@ impl Animal {
 }
 
 impl Sim {
-    /// The carcass that the player looks at, if they can reach it: where it is in `animals.all`.
+    /// The carcass that the player looks at, if they can reach it: where it is in `entities.animals`.
     pub fn carcass_in_reach(&self) -> Option<usize> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let dead = self.animals.all.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten);
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
+        let dead = self.entities.animals.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten);
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (distance <= REACH && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
@@ -81,10 +81,10 @@ impl Sim {
 
     /// Go on cutting up a carcass for a tick. `slices` is whether a stroke begins, which is heard, and wears a knife.
     pub(crate) fn cut_up(&mut self, i: usize, slices: bool) {
-        let held = self.inventory.held();
-        let animal = &mut self.animals.all[i];
+        let held = self.entities.me.inventory.held();
+        let animal = &mut self.entities.animals[i];
         animal.cut += TICK / cut_time(animal.life.health(animal.kind), held);
-        let (is_done, at) = (animal.cut >= 1.0, animal.pos.with_y(animal.lying(&self.world).pos.y));
+        let (is_done, at) = (animal.cut >= 1.0, animal.pos.with_y(animal.lying(&self.around.world).pos.y));
         if slices {
             self.make_noise(Sound::Cut, at);
             if let Some(knife) = held.filter(|item| item.tool() == Some(Tool::Knife)) {
@@ -94,13 +94,13 @@ impl Sim {
         if !is_done {
             return;
         }
-        let animal = self.animals.all.remove(i);
-        let temperature = self.heat.temperature(&self.world, &self.weather(), at.floor().as_ivec3());
+        let animal = self.entities.animals.remove(i);
+        let temperature = self.world.temperature(&self.weather(), at.floor().as_ivec3());
         for (item, count) in animal.gives() {
             // It has been going bad since it died.
             let mut batch = Batch { rot: 0.0, count };
             batch.spoil(item, temperature, animal.dead_for);
-            self.drop_item(item, batch, at + Vec3::Y * 0.2);
+            self.turn().drop_item(item, batch, at + Vec3::Y * 0.2);
         }
     }
 }

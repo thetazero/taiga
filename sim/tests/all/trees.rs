@@ -17,14 +17,14 @@ fn start() -> Sim {
 
 fn run(sim: &mut Sim, ticks: u32, input: &Input) {
     for _ in 0..ticks {
-        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        (sim.entities.me.vitals.warmth, sim.entities.me.vitals.food) = (100.0, 100.0);
         sim.tick(input);
     }
 }
 
 /// Flat ground around the player, out in the open.
 fn flat(sim: &mut Sim) -> IVec3 {
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(sim, middle, 6, -3..24, Block::Dirt);
     run(sim, 60, &Input::default());
     middle
@@ -32,14 +32,14 @@ fn flat(sim: &mut Sim) -> IVec3 {
 
 /// They may have leaves already, if they fell through some.
 fn hold(sim: &mut Sim, tool: Item) {
-    sim.inventory.add(tool, 1);
-    assert!(sim.inventory.take_in_hand(tool));
+    sim.entities.me.inventory.add(tool, 1);
+    assert!(sim.entities.me.inventory.take_in_hand(tool));
 }
 
 /// A tree that grew near the player.
 fn near(sim: &Sim, species: Species) -> Tree {
     let cell = |v: f32| (v as i32).div_euclid(TREE_CELL);
-    let (x, z) = (cell(sim.player.pos.x.raw()), cell(sim.player.pos.z.raw()));
+    let (x, z) = (cell(sim.entities.me.player.pos.x.raw()), cell(sim.entities.me.player.pos.z.raw()));
     let mut cells: Vec<_> = (-120..120).flat_map(|dx| (-120..120).map(move |dz| (dx, dz))).collect();
     cells.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     cells
@@ -63,10 +63,10 @@ fn thin_logs_stop_the_player_only_where_they_are() {
         for y in 0..3 {
             sim.world.set(middle + IVec3::new(0, y, -3), Block::ThinBirchLog);
         }
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5 + offset, 0.0, 0.5));
-        sim.player.yaw = 0.0;
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5 + offset, 0.0, 0.5));
+        sim.entities.me.player.yaw = 0.0;
         run(&mut sim, 120, &Input { walk: Vec2::Y, ..Default::default() });
-        let z = sim.player.pos.z - middle.z;
+        let z = sim.entities.me.player.pos.z - middle.z;
         // Up to its side, or past it.
         if stops {
             assert!((-2.02..-1.9).contains(&z), "{z}");
@@ -83,11 +83,11 @@ fn points_past_thin_logs() {
     let log = middle + IVec3::new(0, 1, -2);
     sim.world.set(log, Block::ThinBirchLog);
     sim.world.set(log - IVec3::Z, Block::Planks);
-    sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    sim.player.look_at(log.as_vec3() + 0.5);
+    sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player.look_at(log.as_vec3() + 0.5);
     let target = sim.target().unwrap();
     assert_eq!((target.pos, target.front), (log, log + IVec3::Z));
-    sim.player.look_at(log.as_vec3() + Vec3::new(0.1, 0.5, 0.0));
+    sim.entities.me.player.look_at(log.as_vec3() + Vec3::new(0.1, 0.5, 0.0));
     assert_eq!(sim.target().unwrap().pos, log - IVec3::Z);
 }
 
@@ -110,7 +110,7 @@ fn thin_logs_are_no_wall_but_burn_and_make_planks() {
 fn a_birch_in_snow_is_still_a_tree() {
     let mut sim = start();
     let birch = near(&sim, Species::Birch);
-    sim.player.pos = sim.world.prepare(birch.x + 2, birch.z);
+    sim.entities.me.player.pos = sim.world.prepare(birch.x + 2, birch.z);
     run(&mut sim, 400, &Input::default());
     sim.world.add_snow(6.0);
     let base = IVec3::new(birch.x, birch.y + 1, birch.z);
@@ -121,21 +121,21 @@ fn a_birch_in_snow_is_still_a_tree() {
         }
         sim.world.set(base + IVec3::new(x, -1, 0), Block::Dirt);
     }
-    sim.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
+    sim.entities.me.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
     run(&mut sim, 2, &Input::default());
     let buried = sim.world.buried(base);
     assert!(buried > 0, "there's snow around it");
     hold(&mut sim, Item::Shovel);
-    sim.player.look_at(base.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
+    sim.entities.me.player.look_at(base.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
     run(&mut sim, 7, &DIG);
     assert!(sim.world.buried(base) < buried && sim.world.at(base) == Some(Block::ThinBirchLog), "only the snow");
     let buried = sim.world.buried(base);
 
     hold(&mut sim, Item::Hatchet);
-    sim.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
+    sim.entities.me.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
     run(&mut sim, 60 * 6, &DIG);
     fetch(&mut sim);
-    assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 4, "the rest of the tree");
+    assert!(sim.entities.me.inventory.count(Item::Block(Block::ThinBirchLog)) > 4, "the rest of the tree");
     // But for the stump. Some snow may have settled, and some fell off the branches.
     assert_eq!(sim.world.at(base), Some(Block::ThinBirchLog));
     assert!(sim.world.buried(base) + 1 >= buried);
@@ -147,7 +147,7 @@ fn hardly_any_snow_lies_on_trunks() {
     for species in [Species::Dead] {
         let mut sim = start();
         let tree = near(&sim, species);
-        sim.player.pos = sim.world.prepare(tree.x + 2, tree.z);
+        sim.entities.me.player.pos = sim.world.prepare(tree.x + 2, tree.z);
         run(&mut sim, 1, &Input::default());
         while !sim.world.is_settled() {
             run(&mut sim, 1, &Input::default());
@@ -180,7 +180,7 @@ fn hardly_any_snow_lies_on_trunks() {
 /// Next to a birch, with a hatchet, looking at its trunk. Returns what's looked at.
 fn at_a_birch(sim: &mut Sim) -> IVec3 {
     let birch = near(sim, Species::Birch);
-    sim.player.pos = sim.world.prepare(birch.x + 2, birch.z);
+    sim.entities.me.player.pos = sim.world.prepare(birch.x + 2, birch.z);
     run(sim, 400, &Input::default());
     let base = IVec3::new(birch.x, birch.y + 1, birch.z);
     for x in 1..=2 {
@@ -189,10 +189,10 @@ fn at_a_birch(sim: &mut Sim) -> IVec3 {
         }
         sim.world.set(base + IVec3::new(x, -1, 0), Block::Dirt);
     }
-    sim.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
+    sim.entities.me.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
     hold(sim, Item::Hatchet);
     run(sim, 2, &Input::default());
-    sim.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
+    sim.entities.me.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
     base + IVec3::Y
 }
 
@@ -202,11 +202,11 @@ fn a_tree_is_whole_again_when_it_is_left() {
     let mut sim = start();
     let log = at_a_birch(&mut sim);
     run(&mut sim, 20, &DIG);
-    let (digging, progress) = sim.hands.digging().unwrap();
+    let (digging, progress) = sim.entities.me.hands.digging().unwrap();
     assert!(same(digging, log) && progress > 0.2, "{progress}");
     run(&mut sim, 1, &Input::default());
     run(&mut sim, 1, &DIG);
-    assert!(sim.hands.progress < 0.1, "{}", sim.hands.progress);
+    assert!(sim.entities.me.hands.progress < 0.1, "{}", sim.entities.me.hands.progress);
 }
 
 #[test]
@@ -234,8 +234,8 @@ fn a_chopped_tree_comes_down_but_for_its_stump() {
     // Some hang on to the next tree.
     assert!(leaves(&sim) * 2 < before, "{} of {before}", leaves(&sim));
     let item = Item::Block(Block::ThinBirchLog);
-    let count = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
-    assert_eq!(count + sim.inventory.count(item), logs);
+    let count = sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!(count + sim.entities.me.inventory.count(item), logs);
 }
 
 /// Not even under all the snow there could be.
@@ -246,7 +246,7 @@ fn trees_hold_themselves_up() {
         run(&mut sim, 1, &Input::default());
     }
     sim.world.add_snow(16.0);
-    for pos in ChunkPos::containing(sim.player.pos).within(2) {
+    for pos in ChunkPos::containing(sim.entities.me.player.pos).within(2) {
         let failing = sim.world.failing(pos);
         assert!(failing.floating.is_empty() && failing.too_far.is_empty(), "{failing:?}");
     }
@@ -257,7 +257,7 @@ fn trees_hold_themselves_up() {
 fn a_spruce_does_not_leave_its_leaves_standing() {
     let mut sim = start();
     let spruce = near(&sim, Species::Spruce);
-    sim.player.pos = sim.world.prepare(spruce.x + 6, spruce.z);
+    sim.entities.me.player.pos = sim.world.prepare(spruce.x + 6, spruce.z);
     run(&mut sim, 60, &Input::default());
     let foot = IVec3::new(spruce.x, spruce.y + 1, spruce.z);
     let leaves = |sim: &Sim| {
