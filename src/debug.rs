@@ -19,6 +19,8 @@ const AROUND: i32 = 32;
 const BORDER: Color = [255, 220, 40, 255];
 /// The corners of the chunks next to it.
 const NEXT: Color = [235, 60, 50, 255];
+/// What of animals bumps into blocks. What can be hit is white.
+const BUMPS: Color = [70, 200, 255, 255];
 
 /// What of it is shown.
 #[derive(Clone, Copy, Default)]
@@ -69,6 +71,12 @@ impl Frames {
     }
 }
 
+/// The boxes that F3 + B shows, where they are `t` (0 to 1) of the way from the last tick to this one. What can be hit goes on top.
+pub fn boxes(sim: &Sim, t: f32) -> Vec<(Hitbox, Color)> {
+    let bodies = sim.animal_bodies(t).into_iter().map(|b| (b, BUMPS));
+    bodies.chain(sim.hitboxes(t).into_iter().map(|b| (b, WHITE))).collect()
+}
+
 /// `view_proj` is for the world's own coordinates around the player.
 pub fn paint(
     debug: Debug,
@@ -77,7 +85,7 @@ pub fn paint(
     screen: &Screen,
     size: (u32, u32),
     view_proj: &Mat4,
-    hitboxes: &[Hitbox],
+    hitboxes: &[(Hitbox, Color)],
 ) -> Vec<hud::Vertex> {
     let mut ui = Painter::new(size);
     if !screen.is_in_world() {
@@ -90,10 +98,10 @@ pub fn paint(
         }
     }
     if debug.hitboxes {
-        for hitbox in hitboxes {
+        for (hitbox, color) in hitboxes {
             let at = hitbox.at.near(eye);
             for [a, b] in hitbox.edges() {
-                hud::edge(&mut ui, at + a, at + b, WHITE, view_proj);
+                hud::edge(&mut ui, at + a, at + b, *color, view_proj);
             }
         }
     }

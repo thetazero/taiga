@@ -189,8 +189,8 @@ pub struct Camera {
     pub creatures: Vec<Vertex>,
     /// What other players are called, over their heads.
     pub names: Vec<(Vec3, String)>,
-    /// Where things can be hit, if that's shown.
-    pub hitboxes: Vec<Hitbox>,
+    /// Where things can be hit, and what of animals bumps into blocks, if that's shown.
+    pub hitboxes: Vec<(Hitbox, hud::Color)>,
     /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
@@ -934,7 +934,7 @@ impl Renderer {
         names.retain(|&(at, _)| !camera.is_hidden((at, at)));
         camera.names = names;
         if self.debug.hitboxes {
-            camera.hitboxes = sim.hitboxes(t);
+            camera.hitboxes = debug::boxes(sim, t);
         }
         camera
     }
