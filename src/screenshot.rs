@@ -1,7 +1,7 @@
 //! Draws one frame to a file, without a window.
 
 use crate::SEED;
-use crate::book::Book;
+use crate::book::{Book, Topic};
 use crate::chat::Chat;
 use crate::cold::{Cold, Glow};
 use crate::command::Command;
@@ -496,7 +496,7 @@ impl Options {
                 }
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
-                "--how" => options.book.picture(Item::named(value)?)?,
+                "--how" => options.book.picture(Topic::named(value)?)?,
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
                 // Like `Iris Xe,RTX 3050`.
                 "--missed-card" => {

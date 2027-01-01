@@ -5,11 +5,11 @@
 use crate::hud::{
     self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
 };
-use crate::scenes::{self, AMONG_OTHERS, Frame, LARGE, Of, SMALL, Scene};
+use crate::scenes::{self, LARGE, Of, Scene};
 use glam::Vec2;
 use std::time::{Duration, Instant};
 use taiga_sim::animals::Kind;
-use taiga_sim::methods::{METHODS, Method};
+use taiga_sim::methods::{METHODS, Method, Way};
 use taiga_sim::sources::{Deed, SOURCES, Source};
 use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, Need, RECIPES, Sim};
@@ -31,7 +31,48 @@ pub struct Book {
     /// How many rows are scrolled past.
     scrolled: usize,
     /// What there's a big picture of, over all else: the last of these. The others led to it.
-    pictured: Vec<Item>,
+    pictured: Vec<Topic>,
+}
+
+/// What there's a big picture of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Topic {
+    /// All ways to get it.
+    Item(Item),
+    /// How to do it, whatever it's done with.
+    Way(Way),
+}
+
+impl Topic {
+    pub fn named(name: &str) -> Option<Self> {
+        let way = || Way::ALL.into_iter().find(|way| way.name() == name).map(Topic::Way);
+        Item::named(name).map(Topic::Item).or_else(way)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Topic::Item(item) => item.name(),
+            Topic::Way(way) => way.name(),
+        }
+    }
+
+    /// What food gives, say.
+    fn fills(self) -> Option<String> {
+        if let Topic::Item(item) = self { hud::fills(item) } else { None }
+    }
+
+    fn is_empty(self) -> bool {
+        matches!(self, Topic::Item(item) if Entry::ways(item).is_empty())
+    }
+
+    fn sections(self, inventory: &Inventory) -> Vec<Section> {
+        match self {
+            Topic::Item(item) => {
+                Entry::ways(item).into_iter().map(|entry| Section::of_entry(entry, inventory)).collect()
+            }
+            Topic::Way(way) => vec![Section::new(vec![Step::Scene(Scene::of(Of::Way(way)))], Vec::new(), way.how())],
+        }
+    }
 }
 
 /// A way to get something.
@@ -80,13 +121,10 @@ impl Entry {
         }
     }
 
-    /// What to do, in words, where a picture can't say it.
-    fn how(self) -> Option<String> {
-        match self {
-            Entry::Method(i) => Some(METHODS[i].how()),
-            Entry::Source(i) if let Source::Found(place) = SOURCES[i].1 => Some(format!("Found {}.", place.name())),
-            Entry::Recipe(_) | Entry::Source(_) => None,
-        }
+    /// Where it's found, if it just lies there.
+    fn place(self) -> Option<String> {
+        let Entry::Source(i) = self else { return None };
+        if let Source::Found(place) = SOURCES[i].1 { Some(format!("Found {}.", place.name())) } else { None }
     }
 
     fn steps(self) -> Vec<Step> {
@@ -336,19 +374,21 @@ impl Book {
         !std::mem::take(&mut self.pictured).is_empty()
     }
 
-    /// Show how to get an item, if that's known, one step deeper than what's shown.
-    pub fn picture(&mut self, item: Item) -> Option<()> {
-        Entry::ways(item).first()?;
+    /// Show this, if there's anything on it, one step deeper than what's shown.
+    pub fn picture(&mut self, topic: Topic) -> Option<()> {
+        if topic.is_empty() {
+            return None;
+        }
         self.typing = false;
-        self.pictured.push(item);
+        self.pictured.push(topic);
         Some(())
     }
 
     /// Show how to get what's at a pixel of the big picture.
     pub fn follow(&mut self, layout: &Layout, pixel: Vec2, inventory: &Inventory) {
         let link = self.big_picture(layout.size, inventory).and_then(|picture| picture.link_at(pixel / layout.scale));
-        if let Some(Link::To(item)) = link {
-            self.pictured.push(item);
+        if let Some(Link::To(topic)) = link {
+            self.pictured.push(topic);
         }
     }
 
@@ -360,7 +400,7 @@ impl Book {
             Some(Link::Back) => {
                 self.pictured.pop();
             }
-            Some(Link::To(item)) => self.pictured.push(item),
+            Some(Link::To(topic)) => self.pictured.push(topic),
             None if is_in(p, picture.at, picture.size) => {}
             None => self.pictured.clear(),
         }
@@ -521,9 +561,8 @@ impl Book {
             ui.text(title.x, title.y, BACK, WHITE);
             title.x += BACK_WIDE;
         }
-        let made = picture.item;
-        ui.text(title.x, title.y, made.name(), WHITE);
-        if let Some(fills) = hud::fills(made) {
+        ui.text(title.x, title.y, picture.topic.name(), WHITE);
+        if let Some(fills) = picture.topic.fills() {
             ui.text(at.x + size.x - INSET - fills.len() as f32 * LETTER, title.y, &fills, GREEN);
         }
         for section in &picture.sections {
@@ -531,12 +570,12 @@ impl Book {
             for (i, row) in section.rows.iter().enumerate() {
                 row.paint(ui, section.row_at(i));
             }
-            for (i, line) in section.how.iter().enumerate() {
-                let at = section.how_at(i);
+            for (i, line) in section.lines.iter().enumerate() {
+                let at = section.line_at(i);
                 ui.text(at.x, at.y, line, WHITE);
             }
         }
-        let linked = if let Some(Link::To(item)) = picture.link_at(p) { Some(item.name()) } else { None };
+        let linked = if let Some(Link::To(topic)) = picture.link_at(p) { Some(topic.name()) } else { None };
         if let Some(name) = linked.or_else(|| picture.name_at(p)) {
             let at = hud::tip(ui, layout, cursor, Vec2::new(name.len() as f32 * LETTER + 12.0, 19.0));
             ui.text(at.x + 6.0, at.y + 6.0, name, WHITE);
@@ -548,13 +587,12 @@ impl Book {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Link {
     Back,
-    /// How to get this.
-    To(Item),
+    To(Topic),
 }
 
-/// The big picture of an item: all ways to get it, below each other.
+/// The big picture.
 struct Picture<'a> {
-    item: Item,
+    topic: Topic,
     inventory: &'a Inventory,
     at: Vec2,
     size: Vec2,
@@ -565,23 +603,26 @@ struct Picture<'a> {
     links: Vec<(Link, Vec2, Vec2)>,
 }
 
-/// One way to get it, from the top, and where that is.
+/// Part of it, from the top, and where that is: one way to get something, or how something is done.
 struct Section {
-    entry: Entry,
     left: f32,
     steps: Vec<Step>,
     steps_at: Vec2,
     steps_size: Vec2,
     rows: Vec<Row>,
-    /// See `Entry::how`, in lines.
-    how: Vec<String>,
+    text: String,
+    /// That, wrapped.
+    lines: Vec<String>,
 }
 
 impl Section {
-    fn new(entry: Entry, inventory: &Inventory) -> Self {
-        let steps = entry.chosen(inventory).steps();
-        let (steps_size, rows) = (size_of(&steps, IN_PICTURE), rows(entry, inventory));
-        Self { entry, left: 0.0, steps, steps_at: Vec2::ZERO, steps_size, rows, how: Vec::new() }
+    fn new(steps: Vec<Step>, rows: Vec<Row>, text: String) -> Self {
+        let steps_size = size_of(&steps, IN_PICTURE);
+        Self { left: 0.0, steps, steps_at: Vec2::ZERO, steps_size, rows, text, lines: Vec::new() }
+    }
+
+    fn of_entry(entry: Entry, inventory: &Inventory) -> Self {
+        Self::new(entry.chosen(inventory).steps(), rows(entry, inventory), entry.place().unwrap_or_default())
     }
 
     fn width(&self) -> f32 {
@@ -589,8 +630,8 @@ impl Section {
     }
 
     fn height(&self) -> f32 {
-        let below = if self.rows.is_empty() && self.how.is_empty() { 0.0 } else { INSET / 2.0 };
-        let text = if self.how.is_empty() { 0.0 } else { LINE / 2.0 + self.how.len() as f32 * LINE };
+        let below = if self.rows.is_empty() && self.lines.is_empty() { 0.0 } else { INSET / 2.0 };
+        let text = if self.lines.is_empty() { 0.0 } else { LINE / 2.0 + self.lines.len() as f32 * LINE };
         self.steps_size.y + below + self.rows.len() as f32 * ROW + text
     }
 
@@ -598,27 +639,27 @@ impl Section {
         Vec2::new(self.left, self.steps_at.y + self.steps_size.y + INSET / 2.0 + i as f32 * ROW)
     }
 
-    fn how_at(&self, i: usize) -> Vec2 {
+    fn line_at(&self, i: usize) -> Vec2 {
         let at = self.row_at(self.rows.len()) + Vec2::Y * (0.5 + i as f32) * LINE;
-        if !matches!(self.entry, Entry::Source(_)) {
+        if self.lines.len() > 1 {
             return at;
         }
-        // Right below what's found.
+        // Right below the picture.
         let middle = self.steps_at.x + self.steps_size.x / 2.0;
-        at.with_x((middle - self.how[i].len() as f32 * LETTER / 2.0).round())
+        at.with_x((middle - self.lines[i].len() as f32 * LETTER / 2.0).round())
     }
 }
 
 impl<'a> Picture<'a> {
     /// In the middle of a window of this size.
-    fn new(item: Item, has_back: bool, window: Vec2, inventory: &'a Inventory) -> Self {
-        let mut sections: Vec<_> = Entry::ways(item).into_iter().map(|entry| Section::new(entry, inventory)).collect();
+    fn new(topic: Topic, has_back: bool, window: Vec2, inventory: &'a Inventory) -> Self {
+        let mut sections = topic.sections(inventory);
         let back = if has_back { BACK_WIDE } else { 0.0 };
-        let fills = hud::fills(item).map_or(0, |fills| fills.len() + 2);
-        let title = back + (item.name().len() + fills) as f32 * LETTER;
+        let fills = topic.fills().map_or(0, |fills| fills.len() + 2);
+        let title = back + (topic.name().len() + fills) as f32 * LETTER;
         let wide = sections.iter().map(Section::width).fold(WIDE.max(title), f32::max);
         for section in &mut sections {
-            section.how = section.entry.how().map_or_else(Vec::new, |how| hud::wrapped(&how, (wide / LETTER) as usize));
+            section.lines = hud::wrapped(&section.text, (wide / LETTER) as usize);
         }
         let gaps = sections.len().saturating_sub(1) as f32 * INSET;
         let high = ROW + gaps + sections.iter().map(Section::height).sum::<f32>();
@@ -630,14 +671,15 @@ impl<'a> Picture<'a> {
             section.steps_at = Vec2::new(at.x + ((size.x - section.steps_size.x) / 2.0).round(), top);
             top += section.height() + INSET;
         }
-        let mut picture = Self { item, inventory, at, size, has_back, sections, links: Vec::new() };
+        let mut picture = Self { topic, inventory, at, size, has_back, sections, links: Vec::new() };
         picture.links = picture.find_links();
         picture
     }
 
-    /// How to get an item, unless that's what is shown.
+    /// Unless that's what is shown.
     fn link_to(&self, item: Item) -> Option<Link> {
-        (item != self.item && !Entry::ways(item).is_empty()).then_some(Link::To(item))
+        let topic = Topic::Item(item);
+        (topic != self.topic && !topic.is_empty()).then_some(Link::To(topic))
     }
 
     fn find_links(&self) -> Vec<(Link, Vec2, Vec2)> {
@@ -650,6 +692,7 @@ impl<'a> Picture<'a> {
         let steps = || placed(&section.steps, section.steps_at, IN_PICTURE);
         let items = steps().filter_map(|(step, at, size)| match step {
             Step::Item(item, _) => Some((self.link_to(*item)?, at, size - 2.0)),
+            Step::Way(way, _) => Some((Link::To(Topic::Way(*way)), at, size - 2.0)),
             _ => None,
         });
         let rows = || section.rows.iter().enumerate().map(|(i, row)| (row, section.row_at(i) - Vec2::new(3.0, 1.0)));
@@ -664,7 +707,7 @@ impl<'a> Picture<'a> {
         let texts = rows().filter_map(|(row, at)| {
             let links = || row.icons.iter().filter_map(|&item| self.link_to(item));
             let can = |item| Entry::ways(item).iter().any(|entry| entry.is_makeable(self.inventory));
-            let is_makeable = |link: &Link| matches!(link, Link::To(item) if can(*item));
+            let is_makeable = |link: &Link| matches!(link, Link::To(Topic::Item(item)) if can(*item));
             let link = links().find(is_makeable).or_else(|| links().next())?;
             let left = if row.icons.len() > 1 { row.icons_width() } else { 0.0 };
             Some((link, at + Vec2::new(left, 0.0), Vec2::new(row.width() + 6.0 - left, ROW - 1.0)))
@@ -676,7 +719,7 @@ impl<'a> Picture<'a> {
         self.sections.iter().find_map(|section| {
             let is_at = |(step, at, size): &(&Step, Vec2, Vec2)| match step {
                 // It's so low that it would be hard to point at.
-                Step::Arrow(_) => is_in(p, at.with_y(section.steps_at.y), size.with_y(section.steps_size.y)),
+                Step::Arrow => is_in(p, at.with_y(section.steps_at.y), size.with_y(section.steps_size.y)),
                 _ => is_in(p, *at, *size),
             };
             let (step, at, _) = placed(&section.steps, section.steps_at, IN_PICTURE).find(is_at)?;
@@ -686,7 +729,7 @@ impl<'a> Picture<'a> {
 
     fn link_at(&self, p: Vec2) -> Option<Link> {
         let in_scene = || match self.step_at(p)? {
-            (Step::Scene(scene), p) => self.link_to(Item::Block(scene.block_at(p, IN_PICTURE.scene)?.as_carried())),
+            (Step::Scene(scene), p) => self.link_to(Item::Block(scene.block_at(p, LARGE)?.as_carried())),
             _ => None,
         };
         self.links.iter().find(|(_, at, size)| is_in(p, *at, *size)).map(|link| link.0).or_else(in_scene)
@@ -701,7 +744,8 @@ impl<'a> Picture<'a> {
                     |i: &usize| is_in(p, place_of(*i, icons.len()) * IN_PICTURE.slot, Vec2::splat(IN_PICTURE.slot));
                 (0..icons.len()).find(is_at).map(|i| icons[i].name())
             }
-            (Step::Arrow(name), _) => Some(name),
+            (Step::Arrow, _) => Some("craft"),
+            (Step::Way(way, _), _) => Some(way.name()),
             (Step::Deed(deed), _) => Some(deed.name()),
             (Step::Scene(_), _) => None,
         }
@@ -762,8 +806,10 @@ impl Row {
 /// Part of the picture of how something is made, from left to right.
 enum Step {
     Item(Item, u32),
-    /// What's before it is used up. This is what's done.
-    Arrow(&'static str),
+    /// What's before it is used up, by hand.
+    Arrow,
+    /// The same, but somewhere in the world, and how hot it has to get there.
+    Way(Way, Option<f32>),
     /// What's done where nothing is used up.
     Deed(Deed),
     Scene(&'static Scene),
@@ -791,11 +837,20 @@ impl Icon {
         match self {
             Icon::Item(item) => ui.item(at + 2.0, slot - 6.0, item, [255; 3]),
             Icon::Animal(kind) => {
-                let scene = Scene::of(Of::Animal(kind));
-                scene.paint(ui, at + ((slot - scene.size(AMONG_OTHERS)) / 2.0).round(), AMONG_OTHERS);
+                paint_in_slot(ui, Scene::of(Of::Animal(kind)), at, slot);
             }
         }
     }
+}
+
+fn paint_in_slot(ui: &mut Painter, scene: &Scene, at: Vec2, slot: f32) {
+    let frame = scenes::in_slot(slot);
+    scene.paint(ui, at + ((slot - scene.size(frame)) / 2.0).round(), frame);
+}
+
+/// What's below the picture of what's done, if that says too little.
+fn label(way: Way, temperature: Option<f32>) -> Option<String> {
+    Some(format!("{} {}°C", way.name(), temperature?))
 }
 
 /// Which column and row one of so many is in.
@@ -821,25 +876,23 @@ struct Sizes {
     slot: f32,
     /// How many times its size an arrow is.
     arrow: f32,
-    scene: Frame,
 }
 
-const NEXT_TO_CURSOR: Sizes = Sizes { slot: SLOT, arrow: 1.0, scene: SMALL };
-const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0, scene: LARGE };
+const NEXT_TO_CURSOR: Sizes = Sizes { slot: SLOT, arrow: 1.0 };
+const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0 };
 
 /// What goes in, where, and what comes out.
 fn steps(method: &Method) -> Vec<Step> {
     let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
-    let arrow = || Step::Arrow(method.way.name());
-    goes_in.chain([arrow(), Step::Scene(Scene::of(Of::Way(method.way))), arrow()]).chain(comes_out).collect()
+    goes_in.chain([Step::Way(method.way, method.temperature())]).chain(comes_out).collect()
 }
 
 /// The same for one of `RECIPES`, which takes no place.
 fn by_hand(i: usize) -> Vec<Step> {
     let goes_in = RECIPES[i].needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let (item, count) = RECIPES[i].makes;
-    goes_in.chain([Step::Arrow("craft"), Step::Item(item, count)]).collect()
+    goes_in.chain([Step::Arrow, Step::Item(item, count)]).collect()
 }
 
 /// Where something comes from, and that.
@@ -907,9 +960,16 @@ impl Step {
     fn size(&self, sizes: Sizes) -> Vec2 {
         match self {
             Step::Item(..) => Vec2::splat(sizes.slot),
-            Step::Arrow(_) => ARROW * sizes.arrow,
+            Step::Arrow => ARROW * sizes.arrow,
+            Step::Way(way, temperature) => match label(*way, *temperature) {
+                // As much above it as the text takes below, so that it's in line with the rest.
+                Some(text) => {
+                    Vec2::new(sizes.slot.max((text.chars().count() + 1) as f32 * LETTER), sizes.slot + 2.0 * LINE)
+                }
+                None => Vec2::splat(sizes.slot),
+            },
             Step::Deed(_) => Vec2::splat(sizes.slot),
-            Step::Scene(scene) => scene.size(sizes.scene),
+            Step::Scene(scene) => scene.size(LARGE),
             Step::Any(icons) => {
                 let columns = columns(icons.len());
                 Vec2::new(columns as f32, icons.len().div_ceil(columns) as f32) * sizes.slot
@@ -939,7 +999,15 @@ impl Step {
                     None => paint_hand(ui, at, size),
                 }
             }
-            Step::Arrow(_) => {
+            Step::Way(way, temperature) => {
+                let size = self.size(sizes);
+                paint_in_slot(ui, Scene::of(Of::Way(way)), at + ((size - sizes.slot) / 2.0).round(), sizes.slot);
+                if let Some(text) = label(way, temperature) {
+                    let left = (size.x - text.chars().count() as f32 * LETTER) / 2.0;
+                    ui.text((at.x + left).round(), at.y + size.y - LETTER - 1.0, &text, WHITE);
+                }
+            }
+            Step::Arrow => {
                 let mut rect = |x: f32, y: f32, wide: f32, high: f32| {
                     let k = sizes.arrow;
                     ui.rect(at.x + x * k, at.y + y * k, wide * k, high * k, WHITE);
@@ -950,7 +1018,7 @@ impl Step {
                     rect(13.0 - i, 3.0 - i, 1.0, 2.0 * i + 1.0);
                 }
             }
-            Step::Scene(scene) => scene.paint(ui, at, sizes.scene),
+            Step::Scene(scene) => scene.paint(ui, at, LARGE),
         }
     }
 }
@@ -1093,10 +1161,11 @@ mod tests {
     #[test]
     fn every_big_picture_fits_in_the_smallest_window() {
         let window = Vec2::new(hud::SMALLEST.0 as f32, hud::SMALLEST.1 as f32);
-        for item in Item::all().filter(|&item| !Entry::ways(item).is_empty()) {
+        let items = Item::all().map(Topic::Item).filter(|topic| !topic.is_empty());
+        for topic in items.chain(Way::ALL.map(Topic::Way)) {
             let inventory = Inventory::default();
-            let size = Picture::new(item, true, window, &inventory).size;
-            assert!(size.cmplt(window).all(), "{item:?} is {size}");
+            let size = Picture::new(topic, true, window, &inventory).size;
+            assert!(size.cmplt(window).all(), "{topic:?} is {size}");
         }
     }
 
@@ -1129,6 +1198,7 @@ mod tests {
                 assert_eq!(book.click(&layout, at), entry.by_hand());
                 assert!(!book.has_picture());
                 assert_eq!(book.item_at(&layout, at), Some(item));
+                let item = Topic::Item(item);
                 book.picture(item).unwrap();
                 for (link, at, _) in book.big_picture(layout.size, &inventory).unwrap().links {
                     let Link::To(to) = link else { continue };
@@ -1166,7 +1236,7 @@ mod tests {
         let [dropped, made] = Entry::ways(Item::Hide)[..] else { panic!("animals, and fur") };
         assert!(matches!(dropped, Entry::Source(_)) && made.by_hand().is_some());
         let window = Layout::new((1280, 720)).size;
-        let picture = Picture::new(Item::Hide, false, window, &inventory);
+        let picture = Picture::new(Topic::Item(Item::Hide), false, window, &inventory);
         // Animals lead nowhere, but have names.
         let animals = picture.sections[0].steps_at + 5.0;
         assert_eq!((picture.link_at(animals), picture.name_at(animals)), (None, Some("hare")));
@@ -1184,7 +1254,7 @@ mod tests {
         let inventory = Inventory::default();
         for entry in Entry::all() {
             let window = Layout::new((1280, 720)).size;
-            let picture = Picture::new(entry.makes().0, false, window, &inventory);
+            let picture = Picture::new(Topic::Item(entry.makes().0), false, window, &inventory);
             // By where they are, as one may hide another.
             let led_to: Vec<_> =
                 picture.links.iter().filter_map(|(_, at, size)| picture.link_at(at + size / 2.0)).collect();
@@ -1200,7 +1270,7 @@ mod tests {
         let layout = Layout::new((1280, 720));
         let inventory = Inventory::default();
         let shown = |book: &Book| book.pictured.last().copied();
-        let click = |book: &mut Book, to: Item| {
+        let click = |book: &mut Book, to: Topic| {
             let picture = book.big_picture(layout.size, &inventory).unwrap();
             let leads = |link| link == Link::To(to);
             let at = picture.links.iter().find(|link| leads(link.0)).expect("it can be clicked").1;
@@ -1208,17 +1278,19 @@ mod tests {
             assert_eq!(shown(book), Some(to));
         };
         let mut book = Book::default();
-        book.picture(Item::Ingot(Metal::Iron)).unwrap();
-        click(&mut book, Item::Charcoal);
+        book.picture(Topic::Item(Item::Ingot(Metal::Iron))).unwrap();
+        click(&mut book, Topic::Item(Item::Charcoal));
+        click(&mut book, Topic::Way(Way::Retort));
         // The retort, in the scene. It's made by hand.
         let picture = book.big_picture(layout.size, &inventory).unwrap();
-        let retort = Link::To(Item::Block(Block::Retort));
+        let retort = Link::To(Topic::Item(Item::Block(Block::Retort)));
         let points = (0..layout.size.x as i32)
             .map(|x| Vec2::new(x as f32, picture.sections[0].steps_at.y + picture.sections[0].steps_size.y / 2.0));
         let on_retort = points.into_iter().find(|&p| picture.link_at(p) == Some(retort)).expect("it's in the scene");
         book.click_picture(&layout, on_retort * layout.scale, &inventory);
-        assert_eq!(shown(&book), Some(Item::Block(Block::Retort)));
-        for before in [Item::Charcoal, Item::Ingot(Metal::Iron)] {
+        assert_eq!(shown(&book), Some(Topic::Item(Item::Block(Block::Retort))));
+        let [charcoal, iron] = [Item::Charcoal, Item::Ingot(Metal::Iron)].map(Topic::Item);
+        for before in [Topic::Way(Way::Retort), charcoal, iron] {
             let back = book.big_picture(layout.size, &inventory).unwrap().at + INSET;
             book.click_picture(&layout, pixel(&layout, back), &inventory);
             assert_eq!(shown(&book), Some(before));
@@ -1226,7 +1298,7 @@ mod tests {
         // There's nothing before the first. Next to what can be clicked, nothing happens, and outside closes it.
         let corner = book.big_picture(layout.size, &inventory).unwrap().at;
         book.click_picture(&layout, (corner + INSET) * layout.scale, &inventory);
-        assert_eq!(shown(&book), Some(Item::Ingot(Metal::Iron)));
+        assert_eq!(shown(&book), Some(iron));
         book.click_picture(&layout, Vec2::ZERO, &inventory);
         assert!(!book.has_picture());
     }
@@ -1254,7 +1326,7 @@ mod tests {
         let (_, at) = book.shown(&Place::new(&layout)).into_iter().find(|s| s.0 == leather).expect("it's in view");
         assert_eq!(book.click(&layout, pixel(&layout, at)), None);
         assert!(!book.has_picture());
-        book.picture(book.item_at(&layout, pixel(&layout, at)).unwrap());
+        book.picture(Topic::Item(book.item_at(&layout, pixel(&layout, at)).unwrap()));
         assert!(!book.is_typing());
         // It shows how, until that's closed.
         assert!(book.has_picture() && book.close_picture() && !book.close_picture());

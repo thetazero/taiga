@@ -21,11 +21,13 @@ pub struct Frame {
     most: Vec2,
 }
 
-/// Next to the cursor, and once it's clicked.
-pub const SMALL: Frame = Frame { block: 26.0, most: Vec2::new(90.0, 60.0) };
+/// In the middle of the big picture.
 pub const LARGE: Frame = Frame { block: 64.0, most: Vec2::new(200.0, 140.0) };
-/// An animal among others: each fills a slot of the big picture, as icons do.
-pub const AMONG_OTHERS: Frame = Frame { block: 200.0, most: Vec2::splat(42.0) };
+
+/// As big as it gets in a slot of this size, like an icon.
+pub fn in_slot(slot: f32) -> Frame {
+    Frame { block: 4.0 * slot, most: Vec2::splat(slot * 0.9) }
+}
 
 /// How much the clay of a forge hides of what's behind it, of 255.
 const SEEN_THROUGH: u8 = 70;
@@ -285,7 +287,7 @@ mod tests {
     fn every_way_has_a_scene_that_fits() {
         for way in Way::ALL {
             let scene = Scene::of(Of::Way(way));
-            for frame in [SMALL, LARGE] {
+            for frame in [in_slot(26.0), LARGE] {
                 assert!(!scene.faces.is_empty() && scene.size(frame).cmple(frame.most).all(), "{way:?}");
             }
         }
