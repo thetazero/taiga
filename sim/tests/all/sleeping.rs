@@ -223,7 +223,7 @@ fn a_bed_is_in_the_way() {
 
 /// Dead, and back again.
 fn die(sim: &mut Sim) {
-    sim.entities.me.player.health = 0.0;
+    sim.strike_down();
     sim.tick(&Input::default());
     assert!(sim.entities.me.death.is_some());
     sim.respawn();

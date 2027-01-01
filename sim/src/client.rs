@@ -1123,7 +1123,7 @@ mod tests {
         test.tick(Input::default());
         assert_eq!(walks(&test), [true; 3]);
 
-        test.server.sim.entities.me.player.health = 0.0;
+        test.server.sim.strike_down();
         test.tick(Input::default());
         assert_eq!(walks(&test), [false; 3]);
         test.act(Action::Respawn);
@@ -1132,7 +1132,7 @@ mod tests {
 
         // In a hardcore world, they're told how long they have to wait.
         test.server.sim.rules.hardcore = true;
-        test.server.sim.entities.me.player.health = 0.0;
+        test.server.sim.strike_down();
         (0..2).for_each(|_| test.tick(Input::default()));
         test.act(Action::Respawn);
         test.tick(Input::default());
@@ -2909,9 +2909,7 @@ mod tests {
         party.all[1].client.say(" Hello\n".into());
         party.all[1].client.say(" ".into());
         party.play(0.5);
-        party.server.sim.as_player(PlayerId(1), |sim| {
-            (sim.entities.me.player.health, sim.entities.me.hurt_by) = (0.0, crate::death::Hazard::Fall.into())
-        });
+        party.server.sim.as_player(PlayerId(1), |sim| sim.turn().damage_player(1000.0, crate::death::Hazard::Fall));
         party.play(0.5);
         let all = [Said::Message { name: "Zoë".into(), text: "Hello".into() }, event("Zoë fell to their death.")];
         assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
@@ -3158,7 +3156,7 @@ mod tests {
         party.play(0.5);
         party.all[0].client.said();
         let id = party.server.sim.others().next().unwrap().id;
-        party.server.sim.as_player(id, |sim| sim.entities.me.player.health = 0.0);
+        party.server.sim.as_player(id, |sim| sim.strike_down());
         party.play(0.5);
         assert!(party.server.sim.is_alone());
         assert_eq!(party.all[1].told.try_recv().err(), Some(TryRecvError::Disconnected));

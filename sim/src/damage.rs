@@ -6,12 +6,13 @@ use crate::chat::{animal_died, called, with_killer};
 use crate::death::{Death, Hazard};
 use crate::players::PlayerId;
 use crate::senses::Who;
+use crate::sleds::Puller;
 use crate::sound::Sound;
 use crate::stats::{PLAYER, Stat};
 use crate::tally::Why;
-use crate::vitals;
 use crate::{Inventory, Players, Point, Setting, Sim, TICK, TICK_RATE, Turn};
-use glam::Vec3;
+use crate::{hardcore, vitals};
+use glam::{IVec2, Vec3};
 
 /// Who or what hurts someone.
 pub(crate) enum Actor<'a> {
@@ -269,8 +270,8 @@ impl Turn<'_> {
         if let By::Player(id) = *by
             && id != self.entities.me.id
         {
-            self.entities.me.killer = self.entities.me.someone(id).map(|p| called(p.character).into());
             if self.entities.me.player.is_dead() {
+                self.entities.me.killer = self.entities.me.someone(id).map(|p| called(p.character).into());
                 if let Some(by) = self.entities.me.get_mut(id) {
                     by.stats.add_of(Stat::Killed, PLAYER, 1.0);
                 }
@@ -378,7 +379,7 @@ impl Sim {
 }
 
 impl Turn<'_> {
-    /// Take some of the player's health, before armor. If that's too much for them, that's what they died of. Nothing
+    /// Take some of the player's health, before armor. If that's too much for them, they die of it at once. Nothing
     /// else may take any.
     pub(crate) fn damage_player(&mut self, amount: f32, by: impl Into<Death>) {
         let by = by.into();
@@ -391,10 +392,46 @@ impl Turn<'_> {
             self.around.make_noise(Sound::Snap, self.entities.me.player.pos + glam::Vec3::Y);
         }
         self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
-        (self.entities.me.hurt_by, self.entities.me.killer) = (by, None);
         if by.is_felt() {
             self.entities.me.since_hurt = 0.0;
         }
+        if self.entities.me.player.is_dead() {
+            self.die(by);
+        }
+    }
+
+    /// The player has no health left. Who has none is always dead, so this happens right as they lose the last of it.
+    fn die(&mut self, of: Death) {
+        let p = self.entities.me.player.pos.floor().as_ivec3();
+        self.entities.me.deaths.push(IVec2::new(p.x, p.z));
+        self.entities.me.times_died += 1;
+        (self.entities.me.death, self.entities.me.killer) = (Some(of), None);
+        self.entities.me.died_at = Some(hardcore::now());
+        // Others go on without them, and may want their bed, their seat, or what they pulled.
+        self.entities.me.sleep = None;
+        self.take_in_line();
+        self.let_go();
+        self.give_up_seat();
+        self.entities.me.player.aboard = false;
+        self.drop_inventory();
+    }
+
+    /// Let go of what the player pulls.
+    pub(crate) fn let_go(&mut self) {
+        let id = self.entities.me.id;
+        self.entities.sleds.iter_mut().for_each(|sled| sled.lose_rope(Puller::Player(id)));
+        self.entities.boats.iter_mut().for_each(|boat| boat.dragged = boat.dragged.filter(|d| d.0 != id));
+    }
+
+    /// Sit in nothing anymore, wherever that leaves the player.
+    pub(crate) fn give_up_seat(&mut self) {
+        let id = self.entities.me.id;
+        self.entities.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
+        for sled in self.entities.sleds.iter_mut().filter(|sled| sled.rider == Some(id)) {
+            (sled.rider, sled.bears) = (None, 0.0);
+        }
+        (self.entities.me.player.seated, self.entities.me.player.chair, self.entities.me.player.rides) =
+            (false, None, None);
     }
 }
 

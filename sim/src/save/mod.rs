@@ -1079,8 +1079,8 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     (p.player.pos, p.player.previous_pos) = (g.pos.into(), g.pos.into());
     (p.player.yaw, p.player.pitch, p.player.velocity.y) = (g.yaw, g.pitch, g.falling);
     (p.player.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
-    // Older saves don't say of what.
-    let died_of = g.died_of.or(g.died_at.map(|_| Death::Unknown));
+    // Who has no health is dead: see `die`. Older saves don't say of what.
+    let died_of = g.died_of.or((g.health <= 0.0).then_some(Death::Unknown));
     if died_of.is_some() {
         p.player.health = 0.0;
         (p.death, p.killer, p.died_at) = (died_of, g.killer.clone(), g.died_at);
