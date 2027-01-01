@@ -296,7 +296,7 @@ fn they_steer_and_break_thin_ice_but_lie_on_thicker_ice() {
     let start = sim.entities.boats[0].pos;
     let around = (-3..=3).flat_map(|x| (-5..=5).map(move |z| start.floor().as_ivec3() + IVec3::new(x, 0, z)));
     let wet: Vec<_> = around.filter(|&p| sim.world.at(p) == Some(Block::Water)).collect();
-    wet.iter().for_each(|&p| sim.world.set(p, Block::Ice));
+    wet.iter().for_each(|&p| sim.world.set(p, Block::ThickIce));
     wait(&mut sim, 0.1);
     let start = sim.entities.boats[0].pos;
     assert!(start.y >= wet[0].y as f32 + 1.0, "it's on the ice");

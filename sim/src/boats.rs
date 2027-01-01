@@ -503,6 +503,10 @@ impl Boat {
         };
         let moved = self.free_distance(world, 1, wanted);
         self.pos.y += moved;
+        if self.lift < 0.0 && moved < 0.0 {
+            // The ice that it was getting up onto broke: it hasn't looked that high yet.
+            self.lift = (self.lift - moved).min(0.0);
+        }
         self.on_ground = moved != wanted && wanted < 0.0;
         if self.on_ground {
             self.velocity.y = 0.0;
