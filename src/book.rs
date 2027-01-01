@@ -556,7 +556,7 @@ impl Book {
         for (_, at, size) in &picture.links {
             ui.boxed(*at, *size, None, if is_in(p, *at, *size) { POINTED_AT } else { CELL });
         }
-        // These aren't things, so they only have a line under their names until they're pointed at.
+        // These aren't things, so they have no boxes until they're pointed at.
         for (_, at, size) in picture.ways.iter().filter(|(_, at, size)| is_in(p, *at, *size)) {
             ui.boxed(*at, *size, None, POINTED_AT);
         }
@@ -580,8 +580,6 @@ impl Book {
             }
         }
         let name = match picture.link_at(p) {
-            // It's there already.
-            Some(Link::To(Topic::Way(_))) => None,
             Some(Link::To(topic)) => Some(topic.name()),
             _ => picture.name_at(p),
         };
@@ -833,8 +831,8 @@ enum Step {
     Item(Item, u32),
     /// What's before it is used up, by hand.
     Arrow,
-    /// The same, but somewhere in the world, and what it's called. Or if there's a tool, that's used on what's before it.
-    Way(Way, Option<Item>, String),
+    /// What's done somewhere in the world, with this tool, if there's one, and what's written below it.
+    Way(Way, Option<Item>, Option<String>),
     /// What's done where nothing is used up.
     Deed(Deed),
     Scene(&'static Scene),
@@ -873,9 +871,23 @@ fn paint_in_slot(ui: &mut Painter, scene: &Scene, at: Vec2, slot: f32) {
     scene.paint(ui, at + ((slot - scene.size(frame)) / 2.0).round(), frame);
 }
 
-/// Where that's done, as an icon. A forge would be too much to see in one.
-fn icon_of(way: Way) -> &'static Scene {
-    Scene::of(Of::Way(if matches!(way, Way::Retort | Way::Cast) { Way::Fire } else { way }))
+/// What does it, as a picture as small as that of a tool.
+fn sign_of(way: Way) -> Sign {
+    match way {
+        Way::Mill => Sign::Item(Item::Block(Block::Mill)),
+        Way::Boiling => Sign::Item(Item::Block(Block::PotOfWater)),
+        Way::Water => Sign::Drawn(&DROP),
+        Way::Drying => Sign::Drawn(&SUN),
+        Way::Smoke => Sign::Drawn(&SMOKE),
+        Way::Fire | Way::Retort | Way::Cast => Sign::Drawn(&FLAME),
+        Way::Deer => Sign::Item(Item::Bucket),
+        Way::Sheep => Sign::Item(Item::Shears),
+    }
+}
+
+enum Sign {
+    Item(Item),
+    Drawn(&'static Drawing),
 }
 
 /// Which column and row one of so many is in.
@@ -915,8 +927,7 @@ const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0 };
 
 /// What goes in, where, and what comes out.
 fn steps(method: &Method) -> Vec<Step> {
-    let name = method.way.name();
-    let name = method.temperature().map_or(name.into(), |hot| format!("{name} {hot}°C"));
+    let name = method.temperature().map(|hot| format!("{} {hot}°C", method.way.name()));
     let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
     if let Some(animal) = method.way.animal() {
         let tool = method.needs[0].0.items()[0];
@@ -949,30 +960,105 @@ fn from(item: Item, source: &Source) -> Vec<Step> {
     before.into_iter().chain(source.deed(item).map(Step::Deed)).chain([Step::Item(item, 1)]).collect()
 }
 
-/// An open hand, for what's done without a tool.
-const HAND: [&str; 12] = [
-    "     #      ",
-    "   # # #    ",
-    "   # # # #  ",
-    "   # # # #  ",
-    "   # # # #  ",
-    "   # # # #  ",
-    "#  #######  ",
-    "## #######  ",
-    " #########  ",
-    "  ########  ",
-    "   ######   ",
-    "    ####    ",
+/// A small picture, and what's done without a tool is an open hand.
+type Drawing = [&'static str; 12];
+const HAND: Drawing = [
+    "     h      ",
+    "   h h h    ",
+    "   h h h h  ",
+    "   h h h h  ",
+    "   h h h h  ",
+    "   h h h h  ",
+    "h  hhhhhhh  ",
+    "hh hhhhhhh  ",
+    " hhhhhhhhh  ",
+    "  hhhhhhhh  ",
+    "   hhhhhh   ",
+    "    hhhh    ",
 ];
-const SKIN: hud::Color = [226, 178, 140, 255];
+const SMOKE: Drawing = [
+    "     aaa    ",
+    "    aaaab   ",
+    "    aaabb   ",
+    "  aaabbb    ",
+    " aaaaab     ",
+    " aaaabbaa   ",
+    "  abbbaaaab ",
+    "    aaaaabb ",
+    "   aaaaabbb ",
+    "   aaaabbbc ",
+    "    bbbbcc  ",
+    "     ccc    ",
+];
+const FLAME: Drawing = [
+    "     r      ",
+    "     rr     ",
+    "  r  rrr    ",
+    "  rr roor   ",
+    "   rrooor r ",
+    "  rroooor rr",
+    "  rooyyoorr ",
+    " rroyyyyoor ",
+    " rooyyyyyor ",
+    " royyyyyyor ",
+    "  royyyyor  ",
+    "   rrooorr  ",
+];
+const DROP: Drawing = [
+    "     ww     ",
+    "     ww     ",
+    "    wwww    ",
+    "    wwww    ",
+    "   wwwwww   ",
+    "  wlwwwwww  ",
+    "  wlwwwwww  ",
+    " wwlwwwwwww ",
+    " wwlwwwwwdw ",
+    " wwwlwwwddw ",
+    "  wwwwdddw  ",
+    "   wwwwww   ",
+];
+const SUN: Drawing = [
+    "     oo     ",
+    " o   oo   o ",
+    "  o      o  ",
+    "    oooo    ",
+    "   oyyyyo   ",
+    "oo oyyyyo oo",
+    "oo oyyyyo oo",
+    "   oyyyyo   ",
+    "    oooo    ",
+    "  o      o  ",
+    " o   oo   o ",
+    "     oo     ",
+];
+
+/// What the letters in a drawing stand for.
+fn color(letter: u8) -> Option<hud::Color> {
+    let [r, g, b] = match letter {
+        b'h' => [226, 178, 140],
+        b'a' => [205, 205, 205],
+        b'b' => [165, 165, 165],
+        b'c' => [120, 120, 120],
+        b'r' => [225, 90, 30],
+        b'o' => [250, 165, 50],
+        b'y' => [255, 230, 130],
+        b'w' => [70, 130, 205],
+        b'l' => [175, 215, 245],
+        b'd' => [45, 90, 160],
+        _ => return None,
+    };
+    Some([r, g, b, 255])
+}
+
 /// How big the picture of what's done is, of a slot.
 const DEED: f32 = 0.62;
 
-fn paint_hand(ui: &mut Painter, at: Vec2, size: f32) {
-    let pixel = size / HAND.len() as f32;
-    for (y, row) in HAND.iter().enumerate() {
-        for (x, _) in row.bytes().enumerate().filter(|(_, b)| *b == b'#') {
-            ui.boxed(at + Vec2::new(x as f32, y as f32) * pixel, Vec2::splat(pixel), None, SKIN);
+fn paint_drawing(ui: &mut Painter, drawing: &Drawing, at: Vec2, size: f32) {
+    let pixel = size / drawing.len() as f32;
+    for (y, row) in drawing.iter().enumerate() {
+        for (x, color) in row.bytes().enumerate().filter_map(|(x, letter)| Some((x, color(letter)?))) {
+            ui.boxed(at + Vec2::new(x as f32, y as f32) * pixel, Vec2::splat(pixel), None, color);
         }
     }
 }
@@ -1002,13 +1088,12 @@ impl Step {
         match self {
             Step::Item(..) => Vec2::splat(sizes.slot),
             Step::Arrow => ARROW * sizes.arrow,
-            // The arrow is in the middle, in line with the rest, with as much room above it as below.
-            Step::Way(_, tool, name) => {
-                let half =
-                    if tool.is_some() { sizes.sign() / 2.0 + LINE } else { sizes.sign() + sizes.arrow * ARROW.y / 2.0 };
-                let wide = (name.chars().count() + 2) as f32 * LETTER;
-                Vec2::new(wide.max(ARROW.x * sizes.arrow), 2.0 * half.round())
+            // It's in line with the rest, with as much room above it as the text takes below.
+            Step::Way(_, _, Some(text)) => {
+                let wide = (text.chars().count() + 2) as f32 * LETTER;
+                Vec2::new(wide.max(sizes.slot), sizes.slot.max(sizes.sign() + 2.0 * LINE))
             }
+            Step::Way(_, _, None) => Vec2::splat(sizes.slot),
             Step::Deed(_) => Vec2::splat(sizes.slot),
             Step::Scene(scene) => scene.size(LARGE),
             Step::Any(icons) => {
@@ -1037,26 +1122,20 @@ impl Step {
                 let at = at + ((sizes.slot - size) / 2.0).round();
                 match deed.tool() {
                     Some(tool) => ui.item(at, size, tool, [255; 3]),
-                    None => paint_hand(ui, at, size),
+                    None => paint_drawing(ui, &HAND, at, size),
                 }
             }
-            Step::Way(way, tool, ref name) => {
+            Step::Way(way, tool, ref text) => {
                 let (size, sign) = (self.size(sizes), sizes.sign());
-                let middle = at + size / 2.0;
-                let left = (middle.x - sign / 2.0).round();
-                let below = if let Some(tool) = tool {
-                    ui.item(Vec2::new(left, (middle.y - sign / 2.0).round()), sign, tool, [255; 3]);
-                    middle.y + sign / 2.0
-                } else {
-                    let arrow = ARROW * sizes.arrow;
-                    Step::Arrow.paint(ui, (middle - arrow / 2.0).round(), sizes);
-                    paint_in_slot(ui, icon_of(way), Vec2::new(left, at.y), sign);
-                    middle.y + arrow.y / 2.0
-                };
-                let wide = name.chars().count() as f32 * LETTER;
-                let text = Vec2::new(middle.x - wide / 2.0, below + 2.0).round();
-                ui.text(text.x, text.y, name, WHITE);
-                ui.rect(text.x, text.y + LETTER + 1.0, wide - 1.0, 1.0, GRAY);
+                let corner = at + ((size - sign) / 2.0).round();
+                match tool.map_or(sign_of(way), Sign::Item) {
+                    Sign::Item(item) => ui.item(corner, sign, item, [255; 3]),
+                    Sign::Drawn(drawing) => paint_drawing(ui, drawing, corner, sign),
+                }
+                if let Some(text) = text {
+                    let left = (size.x - text.chars().count() as f32 * LETTER) / 2.0;
+                    ui.text((at.x + left).round(), corner.y + sign + 3.0, text, WHITE);
+                }
             }
             Step::Arrow => {
                 let mut rect = |x: f32, y: f32, wide: f32, high: f32| {
@@ -1309,7 +1388,20 @@ mod tests {
             [Step::Any(_), Step::Way(Way::Sheep, Some(Item::Shears), _), Step::Item(Item::Wool, _)]
         ));
         let steel = of(Item::Ingot(Metal::Steel));
-        assert!(steel.iter().any(|step| matches!(step, Step::Way(Way::Cast, None, name) if name == "smelt 1600°C")));
+        assert!(
+            steel.iter().any(|step| matches!(step, Step::Way(Way::Cast, None, Some(text)) if text == "smelt 1600°C"))
+        );
+    }
+
+    #[test]
+    fn drawings_are_square_and_have_colors() {
+        let drawn = Way::ALL.into_iter().filter_map(|way| match sign_of(way) {
+            Sign::Drawn(drawing) => Some(drawing),
+            Sign::Item(_) => None,
+        });
+        for row in drawn.chain([&HAND]).flatten() {
+            assert!(row.len() == HAND.len() && row.bytes().all(|b| b == b' ' || color(b).is_some()), "{row:?}");
+        }
     }
 
     #[test]
