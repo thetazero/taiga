@@ -51,6 +51,8 @@ pub enum Death {
     /// Another one.
     Player,
     OwnWeapon,
+    /// Nobody knows.
+    Unknown,
 }
 
 impl From<Hazard> for Death {
@@ -73,6 +75,7 @@ impl Death {
             }
             Self::Player => "Another player killed you.".into(),
             Self::OwnWeapon => "You died of your own weapon.".into(),
+            Self::Unknown => "You died.".into(),
         }
     }
 

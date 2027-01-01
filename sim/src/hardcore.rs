@@ -64,7 +64,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::death::Hazard;
+    use crate::death::{Death, Hazard};
     use crate::{Input, made};
 
     #[test]
@@ -97,6 +97,21 @@ mod tests {
         *sim.entities.me.died_at.as_mut().unwrap() -= OUT;
         sim.act(&Action::Respawn);
         assert!(sim.entities.me.death.is_none() && sim.entities.me.died_at.is_none());
+    }
+
+    #[test]
+    fn who_died_in_an_older_world_stays_dead_and_does_not_die_again() {
+        let sim = dead(true);
+        let mut save = sim.save();
+        // It said so in another way.
+        save.state.died_of = None;
+        let mut loaded = made::load(&save, 1).unwrap();
+        let known = |sim: &Sim| (sim.entities.me.died_at, sim.entities.me.times_died, sim.entities.me.deaths.clone());
+        for _ in 0..2 {
+            assert_eq!(loaded.entities.me.death, Some(Death::Unknown));
+            assert_eq!(known(&loaded), known(&sim));
+            loaded.tick(&Input::default());
+        }
     }
 
     #[test]
