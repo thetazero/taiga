@@ -6,10 +6,9 @@
 //! They have the body of an animal, but not its ways: they don't eat, sleep, breed or fear anything, and never back off. A blow
 //! of theirs takes a while to come down, and then a while until the next, which is when to hit them.
 
-use crate::animals::Biter;
 use crate::animals::{Animal, Kind, bites_through};
 use crate::chunk::{Chunk, ChunkPos};
-use crate::damage::Harm;
+use crate::damage::{Actor, Harm};
 use crate::dragons::{Attack, Strike};
 use crate::hands::march;
 use crate::paths::{Aim, Through};
@@ -17,8 +16,6 @@ use crate::places::PlaceSet;
 use crate::senses::{Creature, Foe, Who};
 use crate::{Block, Material, Point, Setting, Sim, Sound, TICK, Turn, World};
 use glam::{IVec3, Vec3};
-
-pub(crate) const KILLED_BY_SKELETON: &str = "A skeleton miner killed you.";
 
 pub const TALL: f32 = 1.8;
 /// How tall its heap of bones is.
@@ -77,8 +74,7 @@ fn is_ahead(way: Vec3, off: Vec3) -> bool {
 
 /// What a blow does that goes this way. It shoves whoever it hits, whether or not they ever hit it.
 fn blow(skeleton: &Animal, way: Vec3) -> Harm {
-    let push = way * 5.0 + Vec3::Y * 3.0;
-    Harm { push, ..Harm::bite(Biter::of(skeleton, skeleton.kind.bite()), push) }
+    Harm::bite(skeleton.kind.bite(), way * 5.0 + Vec3::Y * 3.0)
 }
 
 impl Kind {
@@ -281,7 +277,7 @@ impl Turn<'_> {
             .map(|c| c.who)
             .collect();
         let harm = blow(skeleton, now.way);
-        hit.into_iter().for_each(|who| self.strike(skeleton, who, harm.clone()));
+        hit.into_iter().for_each(|who| self.hurt(Actor::Animal(skeleton), who, harm.clone()));
     }
 
     /// Walk straight up to someone, through whatever is in the way: it has a pickaxe.
@@ -469,8 +465,12 @@ mod tests {
 
     #[test]
     fn its_first_blow_shoves_too() {
-        let skeleton = Animal::from_bones(IVec3::ZERO);
-        assert!(skeleton.foe.is_none() && blow(&skeleton, Vec3::X).push.x > 1.0);
+        let (mut sim, _) = hunted(1.5);
+        let mut miner = sim.entities.animals.remove(0);
+        let (me, harm) = (Who::Player(sim.entities.me.id), blow(&miner, Vec3::X));
+        assert!(miner.foe.is_none());
+        sim.turn().hurt(Actor::Animal(&mut miner), me, harm);
+        assert!(sim.entities.me.player.velocity.x > 1.0);
     }
 
     #[test]
@@ -501,15 +501,19 @@ mod tests {
         (sim, middle)
     }
 
+    /// The player hits the miner.
+    fn hit(sim: &mut Sim) {
+        let (by, harm) = (sim.entities.me.id, Harm::weapon(1.0, sim.entities.me.player.pos, Vec3::NEG_X));
+        let miner = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Player(by), miner, harm);
+    }
+
     #[test]
     fn it_never_backs_off_when_hit() {
         let (mut sim, _) = hunted(5.5);
         let far = |sim: &Sim| sim.entities.animals[0].pos.distance(sim.entities.me.player.pos);
         wait(&mut sim, 0.3, |_| false);
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::NEG_X),
-        );
+        hit(&mut sim);
         wait(&mut sim, 1.0, |_| false);
         let mut last = far(&sim);
         for _ in 0..20 {
@@ -534,10 +538,7 @@ mod tests {
     #[test]
     fn it_gets_over_a_hit_while_it_fights_too() {
         let (mut sim, _) = hunted(5.5);
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::NEG_X),
-        );
+        hit(&mut sim);
         let left = |sim: &Sim| sim.entities.animals[0].foe.unwrap().left;
         let before = left(&sim);
         wait(&mut sim, 0.5, |_| false);

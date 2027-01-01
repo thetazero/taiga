@@ -1,9 +1,9 @@
 //! What's typed after a slash to move, kill, kick or ban players, or to make them ops. Whoever has cheats can do the first two,
 //! and only ops the rest. Ops and bans are in files: see `lists`.
 
-use crate::damage::Damage;
+use crate::death::Hazard;
 use crate::players::Person;
-use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts, vitals};
+use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts};
 use serde::{Deserialize, Serialize};
 
 /// How long what's after a command can be, in bytes. Two IDs fit, and all that can be typed.
@@ -200,14 +200,19 @@ impl Sim {
         }
     }
 
-    /// The player dies in the next tick, whatever they wear.
-    pub(crate) fn strike_down(&mut self) {
+    /// The player dies, whatever they wear. Returns whether they did: not while what's around them isn't loaded, where they'd
+    /// drop all that they have.
+    pub fn strike_down(&mut self) -> bool {
+        if self.entities.me.arriving {
+            return false;
+        }
         if self.entities.me.player.is_spectating() {
             self.entities.me.player.spectate();
         }
         // Nothing happens to whoever still looks at the end of the winter.
         self.carry_on();
-        self.turn().damage_player(Damage::Pure, f32::MAX, vitals::STRUCK_DOWN);
+        self.turn().hurt_me(Hazard::Command, f32::MAX);
+        true
     }
 }
 
@@ -225,7 +230,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, Input, made};
+    use crate::{Action, made};
     use glam::Vec3;
 
     const ME: PlayerId = PlayerId(1);
@@ -312,12 +317,12 @@ mod tests {
     }
 
     #[test]
-    fn whoever_is_struck_down_is_dead_after_a_tick() {
+    fn whoever_is_struck_down_is_dead_at_once_but_not_before_they_arrived() {
         let mut sim = made::sim(1, 1);
-        sim.entities.me.won = true;
-        sim.strike_down();
-        sim.tick(&Input::default());
-        assert_eq!(sim.entities.me.death, Some(vitals::STRUCK_DOWN));
-        assert_eq!(vitals::death_named(vitals::STRUCK_DOWN), vitals::STRUCK_DOWN);
+        (sim.entities.me.won, sim.entities.me.arriving) = (true, true);
+        assert!(!sim.strike_down() && sim.entities.me.death.is_none() && !sim.entities.me.player.is_dead());
+        sim.entities.me.arriving = false;
+        assert!(sim.strike_down());
+        assert_eq!(sim.entities.me.death, Some(Hazard::Command.into()));
     }
 }

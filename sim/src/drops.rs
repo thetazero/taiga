@@ -214,29 +214,6 @@ impl Turn<'_> {
 }
 
 impl Sim {
-    /// Drop all that the player carries where they are.
-    pub(crate) fn drop_inventory(&mut self) {
-        let mut carried = std::mem::take(&mut self.entities.me.inventory);
-        carried.douse_torches();
-        let from = self.entities.me.player.pos + Vec3::Y * 0.5;
-        for (item, batch) in carried.take_spilled() {
-            self.turn().drop_item(item, batch, from);
-        }
-        for (item, batch) in carried.take_all_bait() {
-            self.turn().drop_item(item, batch, from);
-        }
-        let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
-        for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
-            if item.is_food() {
-                for batch in carried.take_food(item, count) {
-                    self.turn().drop_item(item, batch, from);
-                }
-            } else {
-                self.turn().drop_worn(item, Batch { rot: 0.0, count }, worn, from);
-            }
-        }
-    }
-
     /// Throw one of what's in hand, or all that's in that slot, to where it isn't picked up again right away.
     pub fn throw(&mut self, all: bool) {
         self.throw_from(self.entities.me.inventory.selected(), all);
@@ -275,6 +252,29 @@ impl Sim {
 }
 
 impl Turn<'_> {
+    /// Drop all that the player carries where they are.
+    pub(crate) fn drop_inventory(&mut self) {
+        let mut carried = std::mem::take(&mut self.entities.me.inventory);
+        carried.douse_torches();
+        let from = self.entities.me.player.pos + Vec3::Y * 0.5;
+        for (item, batch) in carried.take_spilled() {
+            self.drop_item(item, batch, from);
+        }
+        for (item, batch) in carried.take_all_bait() {
+            self.drop_item(item, batch, from);
+        }
+        let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
+        for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
+            if item.is_food() {
+                for batch in carried.take_food(item, count) {
+                    self.drop_item(item, batch, from);
+                }
+            } else {
+                self.drop_worn(item, Batch { rot: 0.0, count }, worn, from);
+            }
+        }
+    }
+
     /// Have items come out of a point in the world, of tools and torches that may have been used. Of several, one has.
     pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: impl Into<Point>) {
         let from = from.into();

@@ -2,7 +2,7 @@
 
 use crate::SEED;
 use crate::audio::{AFTER, Audio};
-use crate::book::Book;
+use crate::book::{Book, Topic};
 use crate::chat::Chat;
 use crate::clicks::Button;
 use crate::command::{Command, Does};
@@ -1227,7 +1227,11 @@ impl App {
             hud::Screen::Inventory(open) => {
                 open.cursor = to;
                 if let Some(layout) = layout {
-                    open.clicks.drag_to(&self.client.inventory_and_chest(), layout.slot_at(to));
+                    let seen = self.client.inventory_and_chest();
+                    open.clicks.drag_to(&seen, layout.slot_at(to));
+                    if open.points_at(&seen, &layout).is_some() {
+                        open.book.leave_search(Instant::now());
+                    }
                 }
             }
             hud::Screen::Map(map) => {
@@ -1246,14 +1250,28 @@ impl App {
         open.book.close_picture()
     }
 
+    /// How to get the item under the cursor.
+    fn show_how(&mut self) {
+        let layout = self.layout();
+        let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
+        if open.book.has_picture() {
+            open.book.follow(&layout, open.cursor, &self.client.entities.me.inventory);
+        } else if let Some(item) = open.points_at(&self.client.inventory_and_chest(), &layout) {
+            open.book.picture(Topic::Item(item));
+        }
+    }
+
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
-        if pressed && self.close_picture() {
-            return;
-        }
         let layout = self.layout();
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
+        if pressed && open.book.has_picture() {
+            if button == Button::Left {
+                open.book.click_picture(&layout, open.cursor, &self.client.entities.me.inventory);
+            }
+            return;
+        }
         let slot = layout.slot_at(open.cursor);
         if !pressed {
             // Clicking outside throws what the cursor holds: all of it, or with the right button, one.
@@ -1268,8 +1286,8 @@ impl App {
         let step = open.clicks.press(&self.client.inventory_and_chest(), button, slot, shift, Instant::now());
         step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
         if was_empty
-            && !layout.chest
             && button == Button::Left
+            && !layout.chest
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
             self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
@@ -1637,6 +1655,7 @@ impl App {
             // The body is elsewhere.
             Once::OpenInventory | Once::SwapHands | Once::Throw | Once::Digit(_) if spectates => {}
             Once::OpenInventory if can_open => self.open_inventory(),
+            Once::ShowHow => self.show_how(),
             Once::SwapHands => self.swap_hands(),
             Once::Throw => self.throw(),
             Once::Digit(i) => self.digit(i),

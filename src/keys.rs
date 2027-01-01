@@ -36,6 +36,7 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
             match text.as_bytes()[0].to_ascii_lowercase() {
                 b'a' => Some(KeyCode::KeyA),
                 b'b' => Some(KeyCode::KeyB),
+                b'c' => Some(KeyCode::KeyC),
                 b'd' => Some(KeyCode::KeyD),
                 b'e' => Some(KeyCode::KeyE),
                 b'f' => Some(KeyCode::KeyF),

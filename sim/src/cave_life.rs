@@ -18,7 +18,6 @@ use crate::{Block, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
-pub(crate) const KILLED_BY_BEETLE: &str = "A giant beetle killed you.";
 /// How much health the bite of a beetle takes.
 pub(crate) const BEETLE_BITE: f32 = 9.0;
 
@@ -116,12 +115,13 @@ fn scorches(warmer: f32) -> f32 {
 }
 
 impl Setting {
-    /// The sun hurts what lives in caves, for a second.
-    pub(crate) fn scorch(&self, animal: &mut Animal) {
-        if animal.kind.lives_in_caves() {
-            let warmer = self.world.sun_on_body(&self.weather(), animal.middle());
-            animal.health -= animal.life.health(animal.kind) * scorches(warmer);
+    /// How much health the sun takes from what lives in caves, in a second.
+    pub(crate) fn scorch(&self, animal: &Animal) -> f32 {
+        if !animal.kind.lives_in_caves() {
+            return 0.0;
         }
+        let warmer = self.world.sun_on_body(&self.weather(), animal.middle());
+        animal.life.health(animal.kind) * scorches(warmer)
     }
 
     pub(crate) fn is_sunny(&self) -> bool {
@@ -360,7 +360,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::body::cells_between;
-    use crate::damage::Harm;
+    use crate::damage::{Actor, Harm};
     use crate::senses::Who;
     use crate::{DAY, Input, made};
 
@@ -517,13 +517,10 @@ mod tests {
     #[test]
     fn the_sun_kills_in_minutes() {
         let (sim, outside) = cave_mouth(12.0);
-        let mut beetle = Animal::at(Kind::Beetle, outside);
-        sim.scorch(&mut beetle);
-        let lost = 1.0 - beetle.health / beetle.kind.health();
+        let beetle = Animal::at(Kind::Beetle, outside);
+        let lost = sim.scorch(&beetle) / beetle.health;
         assert!((1.0 / 300.0..1.0 / 30.0).contains(&lost), "{lost}");
-        let mut hare = Animal::at(Kind::Hare, outside);
-        sim.scorch(&mut hare);
-        assert_eq!(hare.health, hare.kind.health());
+        assert_eq!(sim.scorch(&Animal::at(Kind::Hare, outside)), 0.0);
     }
 
     #[test]
@@ -534,10 +531,9 @@ mod tests {
         assert!(
             !until(&mut sim, 5.0, |sim| sim.entities.me.player.health < 100.0 || sim.entities.animals[0].foe.is_some())
         );
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
-        );
+        let (by, harm) = (sim.entities.me.id, Harm::weapon(5.0, sim.entities.me.player.pos, Vec3::X));
+        let beetle = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Player(by), beetle, harm);
         assert!(until(&mut sim, 10.0, |sim| sim.entities.me.player.health < 100.0));
     }
 

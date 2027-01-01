@@ -3,7 +3,7 @@
 use crate::Character;
 use crate::animals::Kind;
 use crate::character::{checked_up_to, type_up_to};
-use crate::damage::ANOTHER_PLAYER;
+use crate::death::Death;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -43,23 +43,23 @@ pub(crate) fn called(character: &Character) -> &str {
     if character.name.is_empty() { "Someone" } else { &character.name }
 }
 
-/// What someone died of, with what the player who killed them is called, if one did and that's known.
-pub(crate) fn with_killer(death: &str, killer: Option<&str>) -> String {
-    match (death.strip_prefix(ANOTHER_PLAYER), killer) {
-        (Some(did), Some(killer)) => format!("{killer}{did}"),
-        _ => death.into(),
-    }
+/// What someone is told that they died of, with what the player who killed them is called, if one did and that's known.
+pub(crate) fn with_killer(death: Death, killer: Option<&str>) -> String {
+    died_to("you", death, killer).unwrap_or_else(|| death.told())
 }
 
-/// What others are told when someone with this name died, from what that one is told, as in `vitals`, and who killed them, as
-/// in `with_killer`.
-pub(crate) fn died(name: &str, death: &str, killer: Option<&str>) -> String {
-    // Any of the names may have a "you" in it.
-    with_killer(&someone_died(name, death), killer)
+/// What others are told when someone with this name died, and who killed them, as in `with_killer`.
+pub(crate) fn died(name: &str, death: Death, killer: Option<&str>) -> String {
+    died_to(name, death, killer).unwrap_or_else(|| someone_died(name, &death.told()))
+}
+
+/// The same if it was a player whose name is known. Any of the names may have a "you" in it.
+fn died_to(name: &str, death: Death, killer: Option<&str>) -> Option<String> {
+    Some(format!("{} killed {name}.", killer.filter(|_| death == Death::Player)?))
 }
 
 /// The same for an animal, which may have a name.
-pub(crate) fn animal_died(name: Option<&str>, kind: Kind, death: &str, killer: Option<&str>) -> String {
+pub(crate) fn animal_died(name: Option<&str>, kind: Kind, death: Death, killer: Option<&str>) -> String {
     let Some(name) = name else {
         let told = died(&format!("a tame {}", kind.name()), death, killer);
         let mut letters = told.chars();
@@ -68,8 +68,9 @@ pub(crate) fn animal_died(name: Option<&str>, kind: Kind, death: &str, killer: O
     died(name, death, killer)
 }
 
-fn someone_died(name: &str, death: &str) -> String {
-    let Some(what) = death.strip_prefix("You ") else { return death.replace("you", name) };
+/// What others are told, from what that one is `told`.
+fn someone_died(name: &str, told: &str) -> String {
+    let Some(what) = told.strip_prefix("You ") else { return told.replace("you", name) };
     let what = what.replace("your", "their");
     match what.strip_prefix("were ") {
         Some(what) => format!("{name} was {what}"),
@@ -80,45 +81,43 @@ fn someone_died(name: &str, death: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::{KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_WOLVES};
-    use crate::bees::STUNG;
-    use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
-    use crate::vitals::{AGED, CHOKED, CRUSHED, FELL, FROZE, STARVED, STRUCK_DOWN};
+    use crate::death::Hazard;
 
     #[test]
     fn others_hear_what_someone_died_of() {
         for (death, told) in [
-            (FROZE, "Zoë froze to death."),
-            (FELL, "Zoë fell to their death."),
-            (CRUSHED, "Zoë was crushed."),
-            (CHOKED, "Zoë choked on smoke."),
-            (STRUCK_DOWN, "Zoë was struck down."),
-            (KILLED_BY_WOLVES, "Wolves killed Zoë."),
-            (KILLED_BY_BEAR, "A bear killed Zoë."),
-            (KILLED_BY_PLAYER, "Another player killed Zoë."),
-            (KILLED_BY_OWN, "Zoë died of their own weapon."),
-            (STUNG, "Bees stung Zoë to death."),
+            (Hazard::Cold.into(), "Zoë froze to death."),
+            (Hazard::Fall.into(), "Zoë fell to their death."),
+            (Hazard::FallingBlock.into(), "Zoë was crushed."),
+            (Hazard::Smoke.into(), "Zoë choked on smoke."),
+            (Hazard::Command.into(), "Zoë was struck down."),
+            (Death::Animal(Kind::Wolf), "Wolves killed Zoë."),
+            (Death::Animal(Kind::Bear), "A bear killed Zoë."),
+            (Death::Player, "Another player killed Zoë."),
+            (Death::OwnWeapon, "Zoë died of their own weapon."),
+            (Hazard::Bees.into(), "Bees stung Zoë to death."),
+            (Death::Unknown, "Zoë died."),
         ] {
             assert_eq!(died("Zoë", death, None), told);
         }
-        assert_eq!(died("Zoë", KILLED_BY_PLAYER, Some("Your youth")), "Your youth killed Zoë.");
-        assert_eq!(with_killer(KILLED_BY_PLAYER, Some("Your youth")), "Your youth killed you.");
-        assert_eq!(with_killer(FELL, None), FELL);
+        assert_eq!(died("Zoë", Death::Player, Some("Your youth")), "Your youth killed Zoë.");
+        assert_eq!(with_killer(Death::Player, Some("Your youth")), "Your youth killed you.");
+        assert_eq!(with_killer(Hazard::Fall.into(), None), "You fell to your death.");
     }
 
     #[test]
     fn others_hear_what_an_animal_died_of() {
         for (name, death, told) in [
-            (Some("Bella"), KILLED_BY_BEAR, "A bear killed Bella."),
-            (Some("bella"), STARVED, "bella starved."),
-            (Some("Bella"), AGED, "Bella died of old age."),
-            (None, KILLED_BY_WOLVES, "Wolves killed a tame deer."),
-            (None, KILLED_BY_EAGLE, "An eagle killed a tame deer."),
-            (None, FROZE, "A tame deer froze to death."),
+            (Some("Bella"), Death::Animal(Kind::Bear), "A bear killed Bella."),
+            (Some("bella"), Hazard::Hunger.into(), "bella starved."),
+            (Some("Bella"), Hazard::Age.into(), "Bella died of old age."),
+            (None, Death::Animal(Kind::Wolf), "Wolves killed a tame deer."),
+            (None, Death::Animal(Kind::Eagle), "An eagle killed a tame deer."),
+            (None, Hazard::Cold.into(), "A tame deer froze to death."),
         ] {
             assert_eq!(animal_died(name, Kind::Deer, death, None), told);
         }
-        assert_eq!(animal_died(Some("Bella"), Kind::Deer, KILLED_BY_PLAYER, Some("Max")), "Max killed Bella.");
+        assert_eq!(animal_died(Some("Bella"), Kind::Deer, Death::Player, Some("Max")), "Max killed Bella.");
     }
 
     #[test]

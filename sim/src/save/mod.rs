@@ -24,6 +24,7 @@ use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Forced, YEAR};
 use crate::cover;
 use crate::currents;
+use crate::death::Death;
 use crate::food::{self, Hung};
 use crate::hash::HashSet;
 use crate::heat;
@@ -44,7 +45,6 @@ use crate::store::{Shelf, tell_left_out};
 use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
-use crate::vitals::death_named;
 use crate::wood::Wood;
 use crate::{
     Block, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables,
@@ -1032,7 +1032,7 @@ macro_rules! shared {
 }
 
 shared! {
-    pos yaw pitch falling health warmth food death killer died_at winters won bed inventory selected called waypoints
+    pos yaw pitch falling health warmth food died_of killer died_at winters won bed inventory selected called waypoints
     deaths times_died stats treks earned
 }
 
@@ -1049,7 +1049,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         health: p.player.health,
         warmth: p.vitals.warmth,
         food: p.vitals.food,
-        death: p.death.map(Into::into),
+        died_of: p.death,
         killer: p.killer.clone().filter(|_| p.death.is_some()),
         died_at: p.died_at,
         winters: p.winters,
@@ -1083,9 +1083,11 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     (p.player.pos, p.player.previous_pos) = (g.pos.into(), g.pos.into());
     (p.player.yaw, p.player.pitch, p.player.velocity.y) = (g.yaw, g.pitch, g.falling);
     (p.player.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
-    if let Some(death) = &g.death {
+    // Who has no health is dead: see `die`. Older saves don't say of what.
+    let died_of = g.died_of.or((g.health <= 0.0).then_some(Death::Unknown));
+    if died_of.is_some() {
         p.player.health = 0.0;
-        (p.death, p.killer, p.died_at) = (Some(death_named(death)), g.killer.clone(), g.died_at);
+        (p.death, p.killer, p.died_at) = (died_of, g.killer.clone(), g.died_at);
     }
     (p.winters, p.won, p.bed) = (g.winters, g.won, g.bed);
     fill(&mut p.inventory, &g.inventory, usize::MAX, unclear);
@@ -1213,7 +1215,7 @@ mod tests {
             health: 50.0,
             warmth: 60.0,
             food: 70.0,
-            death: None,
+            died_of: None,
             killer: None,
             died_at: None,
             winters: 2,

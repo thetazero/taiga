@@ -10,7 +10,8 @@ use crate::body::{
 use crate::burrows::{Burrows, toward};
 use crate::cave_life;
 use crate::climate::{Season, season};
-use crate::damage::Harm;
+use crate::damage::{Actor, Harm};
+use crate::death::Death;
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::eating::{Larder, Mouthful, eat_prey, eat_unseen};
 use crate::ecology::{Around, Ecology, HUNGRY, HUNTS_FROM, Newborn, appetite, feast};
@@ -60,13 +61,6 @@ use glam::{IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
-
-pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
-pub const KILLED_BY_BEAR: &str = "A bear killed you.";
-pub(crate) const KILLED_BY_MOOSE: &str = "A moose killed you.";
-/// These only kill animals.
-pub(crate) const KILLED_BY_EAGLE: &str = "An eagle killed you.";
-pub(crate) const KILLED_BY_OWL: &str = "An owl killed you.";
 
 /// How much lower than its size an animal is for what it bumps into, so that it fits where `paths` has it go.
 const DUCKS: f32 = 0.01;
@@ -486,7 +480,7 @@ pub struct Animal {
     pub(crate) shuns_bed: bool,
     /// What it was wounded to death by, and what the player who did that is called, until others are told.
     #[serde(skip)]
-    pub(crate) died_of: Option<(&'static str, Option<String>)>,
+    pub(crate) died_of: Option<(Death, Option<String>)>,
     /// How warm it feels where it is: see `cold`.
     #[serde(skip)]
     pub(crate) feels: f32,
@@ -1814,9 +1808,7 @@ pub(crate) struct Biter {
     pub life: Life,
     pub who: Who,
     pub at: Point,
-    /// How much health that takes.
-    pub hurts: f32,
-    /// Whether it's in a fight, and doesn't hunt.
+    /// Whether it's in a fight, and doesn't hunt. Skeletons never hunt to eat.
     pub fights: bool,
 }
 
@@ -1826,14 +1818,13 @@ impl Biter {
         if matches!(self.kind, Kind::Moose | Kind::Skeleton) { Sound::Strike } else { Sound::Bite }
     }
 
-    pub fn of(animal: &Animal, hurts: f32) -> Self {
+    pub fn of(animal: &Animal) -> Self {
         Self {
             kind: animal.kind,
             life: animal.life,
             who: Who::Animal(animal.id),
             at: animal.pos,
-            hurts,
-            fights: animal.foe.is_some(),
+            fights: animal.foe.is_some() || animal.kind == Kind::Skeleton,
         }
     }
 }
@@ -2184,10 +2175,9 @@ impl Sim {
             let (animal, mut turn) = self.turn_of(i);
             animal.get_scared(turn.ticks);
             turn.endanger(animal);
-            let was_dead = animal.is_dead();
             turn.chill_animal(animal);
             // They all get here once they're dead, before they're gone.
-            if let Some(why) = Why::died(animal, was_dead) {
+            if let Some(why) = Why::died(animal) {
                 turn.note_death(animal, why);
                 turn.shed_saddle(animal);
             }
@@ -2356,8 +2346,8 @@ impl Turn<'_> {
     /// An animal bites another one, if it did.
     fn bites(&mut self, animal: &mut Animal, bitten: Option<u32>) {
         if let Some(id) = bitten {
-            let bite = Harm::bite(Biter::of(animal, animal.kind.bite()), Vec3::ZERO);
-            self.strike(animal, Who::Animal(id), bite);
+            let bite = Harm::bite(animal.kind.bite(), Vec3::ZERO);
+            self.hurt(Actor::Animal(animal), Who::Animal(id), bite);
         }
     }
 
@@ -3421,13 +3411,14 @@ impl Setting {
 
 impl Turn<'_> {
     /// Bite a player, if they're in reach. Returns whether they were.
-    fn bite(&mut self, wolf: &Animal, id: PlayerId) -> bool {
+    fn bite(&mut self, wolf: &mut Animal, id: PlayerId) -> bool {
         let from = wolf.middle();
         let Some(nearest) = self.entities.me.someone(id).map(|p| p.nearest(from)) else { return false };
         if from.distance(nearest) > wolf.kind.bite_reach() || !bites_through(&self.world, from, nearest) {
             return false;
         }
-        self.harm(Who::Player(id), Harm::bite(Biter::of(wolf, wolf.kind.bite()), Vec3::ZERO));
+        let bite = Harm::bite(wolf.kind.bite(), Vec3::ZERO);
+        self.hurt(Actor::Animal(wolf), Who::Player(id), bite);
         true
     }
 }
@@ -3453,15 +3444,10 @@ impl Sim {
             self.wear_tool(knife, 1);
             self.entities.me.inventory.swap_hands();
         }
-        self.harm(
-            victim,
-            Harm::weapon(
-                damage,
-                self.entities.me.id,
-                self.entities.me.player.pos,
-                self.entities.me.player.look_direction(),
-            ),
-        );
+        let player = &self.entities.me.player;
+        let harm = Harm::weapon(damage, player.pos, player.look_direction());
+        let actor = Actor::Player(self.entities.me.id);
+        self.turn().hurt(actor, victim, harm);
     }
 }
 
@@ -3482,19 +3468,14 @@ impl Sim {
     pub(crate) fn tick_populations(&mut self) {
         let crowd = self.entities.me.whereabouts();
         if self.animals.ecology.is_due(self.time) && !self.entities.are_aside() {
-            let up = self.entities.me.positions_up();
-            let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
-            // Eating changes these while the others look at them.
-            let (world, populations) =
-                (RefCell::new(&mut self.around.world), RefCell::new(&mut self.around.populations));
-            let is_loaded =
-                |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
-            let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
-            let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
-                world.borrow().place_for_nest(kind, at, others, &up, crate::nests::Keeps::Away, random)
-            };
-            let around = Around { is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place };
-            let born = ecology.advance(all, &around, self.around.time);
+            let now = self.time;
+            self.around.animals.ecology.begin(&self.entities.animals, now);
+            let mut born = Vec::new();
+            while let Some(time) = self.animals.ecology.next_step(now) {
+                self.with_ecology(|ecology, all, around| ecology.live(all, around, time));
+                self.waste_away();
+                born.extend(self.with_ecology(|ecology, all, around| ecology.multiply(all, around, time)));
+            }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
             // It's long done by now, unless time was changed.
@@ -3511,6 +3492,31 @@ impl Sim {
             self.plan_hunts(Job::Dragons.seconds());
         }
         self.look_at_squares();
+    }
+
+    /// Do something with the ecology, all animals, and what's around them.
+    fn with_ecology<T>(&mut self, what: impl FnOnce(&mut Ecology, &mut [Animal], &Around) -> T) -> T {
+        let up = self.entities.me.positions_up();
+        let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
+        // Eating changes these while the others look at them.
+        let (world, populations) = (RefCell::new(&mut self.around.world), RefCell::new(&mut self.around.populations));
+        let is_loaded =
+            |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
+        let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
+        let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
+            world.borrow().place_for_nest(kind, at, others, &up, crate::nests::Keeps::Away, random)
+        };
+        what(ecology, all, &Around { is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place })
+    }
+
+    /// Those die that starved, or are too old.
+    pub(crate) fn waste_away(&mut self) {
+        for i in 0..self.entities.animals.len() {
+            let (animal, mut turn) = self.turn_of(i);
+            if let Some(hazard) = animal.wastes_away() {
+                turn.drain(hazard, animal, animal.health);
+            }
+        }
     }
 
     fn read_land_on(&mut self, all: bool) {
@@ -3751,11 +3757,11 @@ mod tests {
         }
         let mut wolf = Animal::at(Kind::Wolf, paths::center(foot));
         wolf.pos.y += 2.0 - wolf.floats_deep();
-        let hurts = |sim: &mut Sim| {
+        let mut hurts = |sim: &mut Sim| {
             sim.entities.me.player.pos = paths::center(there) + Vec3::Y * 2.0;
             sim.entities.me.player.health = 100.0;
             let me = sim.entities.me.id;
-            assert!(sim.turn().bite(&wolf, me));
+            assert!(sim.turn().bite(&mut wolf, me));
             100.0 - sim.entities.me.player.health
         };
         let bare = hurts(&mut sim);
@@ -3767,7 +3773,7 @@ mod tests {
         for block in [Block::PackedSnow, Block::Planks] {
             sim.world.set(there + IVec3::Y, block);
             let me = sim.entities.me.id;
-            assert!(!sim.turn().bite(&wolf, me), "{block:?}");
+            assert!(!sim.turn().bite(&mut wolf, me), "{block:?}");
         }
     }
 

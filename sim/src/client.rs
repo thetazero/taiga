@@ -1123,7 +1123,7 @@ mod tests {
         test.tick(Input::default());
         assert_eq!(walks(&test), [true; 3]);
 
-        test.server.sim.entities.me.player.health = 0.0;
+        test.server.sim.strike_down();
         test.tick(Input::default());
         assert_eq!(walks(&test), [false; 3]);
         test.act(Action::Respawn);
@@ -1132,7 +1132,7 @@ mod tests {
 
         // In a hardcore world, they're told how long they have to wait.
         test.server.sim.rules.hardcore = true;
-        test.server.sim.entities.me.player.health = 0.0;
+        test.server.sim.strike_down();
         (0..2).for_each(|_| test.tick(Input::default()));
         test.act(Action::Respawn);
         test.tick(Input::default());
@@ -2685,7 +2685,7 @@ mod tests {
             );
             assert!(client.entities.me.death.is_none());
             party.play(9.0);
-            assert_eq!(party.all[who].client.entities.me.death, Some(crate::vitals::SUFFOCATED), "{delay:?}");
+            assert_eq!(party.all[who].client.entities.me.death, Some(crate::death::Hazard::Buried.into()), "{delay:?}");
         }
     }
 
@@ -2909,9 +2909,7 @@ mod tests {
         party.all[1].client.say(" Hello\n".into());
         party.all[1].client.say(" ".into());
         party.play(0.5);
-        party.server.sim.as_player(PlayerId(1), |sim| {
-            (sim.entities.me.player.health, sim.entities.me.hurt_by) = (0.0, crate::vitals::FELL)
-        });
+        party.server.sim.as_player(PlayerId(1), |sim| sim.turn().hurt_me(crate::death::Hazard::Fall, 1000.0));
         party.play(0.5);
         let all = [Said::Message { name: "Zoë".into(), text: "Hello".into() }, event("Zoë fell to their death.")];
         assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
@@ -2920,7 +2918,8 @@ mod tests {
         assert_eq!(party.all[0].client.said(), [event("Zoë left.")]);
         // Who's alone hears of their animals, too.
         let mut deer = Animal::at(Kind::Deer, party.server.sim.entities.me.player.pos);
-        (deer.life.tame, deer.food, deer.health) = (true, 0.0, 0.0);
+        deer.life.tame = true;
+        party.server.sim.turn().drain(crate::death::Hazard::Hunger, &mut deer, 1000.0);
         party.server.sim.entities.animals.push(deer);
         party.play(0.5);
         assert_eq!(party.all[0].client.said(), [event("A tame deer starved.")]);
@@ -3158,7 +3157,7 @@ mod tests {
         party.play(0.5);
         party.all[0].client.said();
         let id = party.server.sim.others().next().unwrap().id;
-        party.server.sim.as_player(id, |sim| sim.entities.me.player.health = 0.0);
+        party.server.sim.as_player(id, |sim| sim.strike_down());
         party.play(0.5);
         assert!(party.server.sim.is_alone());
         assert_eq!(party.all[1].told.try_recv().err(), Some(TryRecvError::Disconnected));
@@ -3181,7 +3180,7 @@ mod tests {
             sim.rules.hardcore = true;
             sim.join(me.id());
             sim.as_player(me.id(), |sim| {
-                (sim.entities.me.player.health, sim.entities.me.death) = (0.0, Some(crate::vitals::FELL))
+                (sim.entities.me.player.health, sim.entities.me.death) = (0.0, Some(crate::death::Hazard::Fall.into()))
             });
             let file = crate::worlds::unused(&folder);
             sim.rules.write(&file).unwrap();

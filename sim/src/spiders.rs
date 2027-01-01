@@ -7,7 +7,7 @@
 
 use crate::animals::{Animal, Biter, Kind, is_clear};
 use crate::body::{Body, cells_between};
-use crate::damage::Harm;
+use crate::damage::{Actor, Harm};
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
 use crate::hash::HashMap;
@@ -23,8 +23,6 @@ use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-
-pub const KILLED_BY_SPIDER: &str = "A cave spider killed you.";
 
 /// How much health a bite takes, how far it reaches, in blocks, and how many seconds pass until the next one.
 pub(crate) const BITE: f32 = 22.0;
@@ -417,7 +415,7 @@ impl Turn<'_> {
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
             if spider.until_attack <= 0.0 {
                 spider.until_attack = BITES;
-                self.harm(Who::Player(id), Harm::bite(Biter::of(spider, BITE), Vec3::ZERO));
+                self.hurt(Actor::Animal(spider), Who::Player(id), Harm::bite(BITE, Vec3::ZERO));
             }
             return true;
         }
@@ -425,8 +423,8 @@ impl Turn<'_> {
         let shoots = spider.crawl.until_web <= 0.0 && SHOOTS.contains(&from.distance(middle));
         if shoots && !self.world.is_webbed(&body) && is_clear(&self.world, from, middle) {
             spider.crawl.until_web = self.animals.random.between(WEBS.0, WEBS.1);
-            let by = Biter::of(spider, 0.0);
-            self.entities.bolts.push(Bolt::new(Thrown::Web, from, throw(middle - from), 0.3, by));
+            let by = Biter::of(spider);
+            self.entities.bolts.push(Bolt::new(Thrown::Web, from, throw(middle - from), 0.3, (by, 0.0)));
             self.make_noise(Sound::Throw, from);
         }
         false

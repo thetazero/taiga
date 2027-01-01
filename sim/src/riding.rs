@@ -102,8 +102,8 @@ impl Sim {
             return;
         }
         // It has its sled to pull, and they've no hand for theirs.
-        self.let_go();
-        self.give_up_seat();
+        self.turn().let_go();
+        self.turn().give_up_seat();
         let animal = &mut self.entities.animals[i];
         let id = self.around.animals.ecology.name(&mut animal.life);
         (animal.asleep, animal.fear) = (false, 0.0);
@@ -141,7 +141,7 @@ impl Sim {
         let mount = self.mount().map(|i| &self.entities.animals[i]);
         let at = mount.map_or(self.entities.me.player.pos, |a| a.pos);
         let falls = mount.filter(|a| !a.on_ground && a.velocity.y < -FALLS).map(|a| a.velocity);
-        self.give_up_seat();
+        self.turn().give_up_seat();
         // A fall that they rode through hurt them already.
         (self.entities.me.player.velocity, self.entities.me.player.fell) = (falls.unwrap_or(Vec3::ZERO), 0.0);
         if falls.is_some() {
@@ -244,7 +244,8 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::{Damage, Harm};
+    use crate::damage::{Actor, Harm};
+    use crate::death::Hazard;
     use crate::made;
     use crate::player::RUN_SPEED;
     use crate::senses::Who;
@@ -517,10 +518,8 @@ mod tests {
         let moose = &sim.entities.animals[0];
         assert!(moose.previous_pos.distance(moose.pos) < 0.001 && sim.entities.me.player.rides.is_some());
         // It dies meanwhile.
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None),
-        );
+        let animal = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Hazard(Hazard::Fall), animal, Harm::new(1000.0, None));
         (0..3).for_each(|_| sim.tick(&Input::default()));
         assert_eq!((sim.entities.me.player.rides, sim.entities.me.player.seated), (None, false));
     }
@@ -674,10 +673,8 @@ mod tests {
     #[test]
     fn one_that_dies_drops_its_saddle_and_its_rider() {
         let mut sim = riding();
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None),
-        );
+        let animal = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Hazard(Hazard::Fall), animal, Harm::new(1000.0, None));
         (0..3).for_each(|_| sim.tick(&Input::default()));
         assert_eq!((sim.entities.me.player.rides, sim.entities.me.player.seated), (None, false));
         assert_eq!(sim.entities.drops.iter().filter(|d| d.item == Item::Saddle).count(), 1);

@@ -2,6 +2,7 @@
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
+use crate::death::Hazard;
 use crate::food::Batch;
 use crate::heading;
 use crate::players::{Person, PlayerId};
@@ -333,16 +334,19 @@ impl Sim {
             && let Some(i) = self.entities.animals.iter().position(|a| a.bites == Some(*id) && !a.is_dead())
         {
             // It took the bait, and hangs there instead.
-            self.entities.animals[i].health = 0.0;
             stats.add_of(Stat::Caught, self.entities.animals[i].kind.name(), 1.0);
             (line.on, line.caught) = (None, true);
+            let (fish, mut turn) = self.turn_of(i);
+            turn.drain(Hazard::Hook, fish, fish.health);
         }
         self.entities.me.hands.swing = Some(0.0);
         if floats {
             self.make_noise(Sound::Plop, at);
         }
     }
+}
 
+impl Turn<'_> {
     /// Have the line back, with what's on it. Bait goes back on the rod.
     pub(crate) fn take_in_line(&mut self) {
         let Some(line) = self.entities.me.line.take() else { return };
@@ -350,14 +354,12 @@ impl Sim {
         if line.caught {
             // The fish falls at their feet.
             let catch =
-                self.entities.animals.iter_mut().filter(|a| a.bites == Some(self.entities.me.id) && a.is_dead());
+                self.entities.animals.iter_with(None).filter(|a| a.bites == Some(self.entities.me.id) && a.is_dead());
             catch.for_each(|fish| fish.bites = None);
             self.wear_tool(Item::FishingRod, 1);
         }
     }
-}
 
-impl Turn<'_> {
     /// Whether it's a fish on a line that's being pulled in.
     pub(crate) fn hangs(&self, animal: &Animal) -> bool {
         let who = animal.bites.and_then(|id| self.entities.me.someone(id));
@@ -373,13 +375,13 @@ impl Sim {
         let Some(line) = &mut self.entities.me.line else { return };
         line.hold_still();
         if !holds_rod || line.pos.distance(eye) > LENGTH {
-            return self.take_in_line();
+            return self.turn().take_in_line();
         }
         if let Some((from, time)) = &mut line.pulled {
             *time += TICK;
             let along = *time / PULL;
             if along >= 1.0 {
-                return self.take_in_line();
+                return self.turn().take_in_line();
             }
             let hand = eye + Vec3::NEG_Y * 0.5;
             line.pos = from.lerp(hand, along) + Vec3::Y * 4.0 * along * (1.0 - along);

@@ -30,7 +30,7 @@ fn standing_in_a_lit_fire_hurts_and_kills() {
     assert!((75.0..85.0).contains(&sim.entities.me.player.health), "{:?}", sim.entities.me.vitals);
     assert!(sim.entities.me.since_hurt < 0.1 && sim.entities.me.death.is_none());
     stand(&mut sim, middle, 10);
-    assert_eq!(sim.entities.me.death, Some("You burned to death."));
+    assert_eq!(sim.died_of().as_deref(), Some("You burned to death."));
     let mut loaded = common::load(&sim.save(), 4).unwrap();
     loaded.tick(&Input::default());
     assert_eq!(loaded.entities.me.death, sim.entities.me.death);

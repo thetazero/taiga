@@ -7,13 +7,14 @@ use crate::animals::{ANIMAL, Animal};
 use crate::changes::Change;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::cover;
+use crate::death::Death;
 use crate::hash::HashMap;
 use crate::land::{LandKnown, LandNews, pack, unpack};
 use crate::net::Message;
 use crate::places::Places;
 use crate::water::Surface;
 use crate::wire::{Expect, In, Out, Rows, to_bytes};
-use crate::{Block, TICK, vitals};
+use crate::{Block, TICK};
 use glam::IVec3;
 use std::sync::Arc;
 
@@ -364,8 +365,7 @@ impl Message for News {
         let (not_saved, finished, opened, names, sent_away, said, loading, ticks_per_second) = from.get()?;
         let (current, aurora) = (from.news(&mut known.current)?, from.news(&mut known.aurora)?);
         let centers = from.news(&mut known.centers)?;
-        let death = read_new::<Option<String>>(from, &mut known.death)?;
-        let death = death.map(|(death,)| (death.map(|death| vitals::death_named(&death)),));
+        let death = read_new::<Option<Death>>(from, &mut known.death)?;
         let (swung, noises) = (from.get()?, from.get()?);
         let same = Same::read(from, &mut known.same)?;
 

@@ -4,6 +4,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
+use crate::death::Hazard;
 use crate::dragons::is_lair;
 use crate::eating::Mouthful;
 use crate::hash::HashSet;
@@ -169,6 +170,19 @@ pub(crate) enum Expected {
 /// Finds a place for the nest of a bird that's here, away from the others there are: see `World::place_for_nest`.
 pub(crate) type NestPlace<'a> = dyn Fn(Kind, Flat, &[IVec3], &mut Random) -> Option<IVec3> + 'a;
 
+impl Animal {
+    /// What it dies of now, if it starved or is too old.
+    pub(crate) fn wastes_away(&self) -> Option<Hazard> {
+        if self.is_dead() || !self.kind.multiplies() {
+            None
+        } else if self.life.is_over(self.kind) {
+            Some(Hazard::Age)
+        } else {
+            (self.food <= 0.0).then_some(Hazard::Hunger)
+        }
+    }
+}
+
 /// What's around the animals.
 pub(crate) struct Around<'a> {
     pub is_loaded: &'a dyn Fn(Flat) -> bool,
@@ -230,22 +244,21 @@ impl Ecology {
         }
     }
 
-    /// Let time pass for all animals that are real. Returns those that were born.
-    pub(crate) fn advance(&mut self, all: &mut [Animal], around: &Around, time: f64) -> Vec<Newborn> {
+    /// Before time passes for all animals that are real, in steps: see `next_step`.
+    pub(crate) fn begin(&mut self, all: &[Animal], time: f64) {
         self.notice_edits();
         self.count_residents(all);
         let last = self.time.get_or_insert(time);
         if time < *last || time > *last + YEAR {
             *last = time;
         }
-        let mut last = *last;
-        let mut born = Vec::new();
-        while last + STEP <= time {
-            last += STEP;
-            born.extend(self.step(all, around, last));
-        }
-        self.time = Some(last);
-        born
+    }
+
+    /// When the next step is, if it's time for one. In each, they `live`, those die that waste away, and the others `multiply`.
+    pub(crate) fn next_step(&mut self, time: f64) -> Option<f64> {
+        let next = self.time.map(|last| last + STEP).filter(|next| *next <= time)?;
+        self.time = Some(next);
+        Some(next)
     }
 
     /// Find out what the land is like now where it changed.
@@ -256,7 +269,7 @@ impl Ecology {
         }
     }
 
-    /// Whether `advance` has something to do.
+    /// Whether there's a step to do, or time was changed.
     pub(crate) fn is_due(&self, time: f64) -> bool {
         self.time.is_none_or(|last| time < last || time >= last + STEP)
     }
@@ -270,24 +283,29 @@ impl Ecology {
         }
     }
 
-    fn step(&mut self, all: &mut [Animal], around: &Around, time: f64) -> Vec<Newborn> {
+    /// The first half of a step: they eat, use up food and grow. Those that starved or are too old have to die right after
+    /// it: see `wastes_away`. Dragons where there are no players do so here.
+    pub(crate) fn live(&mut self, all: &mut [Animal], around: &Around, time: f64) {
         let mut away = std::mem::take(&mut self.dragons);
-        let living = all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies());
-        let mut living: Vec<_> = living.chain(&mut away).collect();
+        let mut living = living(all, &mut away);
         living.iter_mut().for_each(|animal| hibernate(animal, time));
         crate::young::nurse(&mut living, time);
         for animal in &mut living {
             self.feed(animal, around, time);
             animal.grow(DAYS, time);
-            if animal.food <= 0.0 || animal.life.is_over(animal.kind) {
-                animal.health = 0.0;
-            }
         }
+        away.retain(|a| !a.is_dead() && a.wastes_away().is_none());
+        self.dragons = away;
+    }
+
+    /// The second half, for those that are still alive. Returns those that were born.
+    pub(crate) fn multiply(&mut self, all: &mut [Animal], around: &Around, time: f64) -> Vec<Newborn> {
+        let mut away = std::mem::take(&mut self.dragons);
+        let mut living = living(all, &mut away);
         crate::milk::make(&mut living, DAYS);
         crate::wool::grow(&mut living, DAYS);
         let mut born = self.breed(&mut living, around, time);
         born.extend(self.hatch(&mut living, around, time));
-        away.retain(|a| !a.is_dead());
         self.dragons = away;
         self.count_residents(all);
         born
@@ -297,7 +315,8 @@ impl Ecology {
     pub(crate) fn step_away(&mut self, time: f64) -> usize {
         let around =
             Around { is_loaded: &|_| false, eat: &|_, _, _| Mouthful::NOTHING, nest_place: &|_, _, _, _| None };
-        let born = self.step(&mut [], &around, time);
+        self.live(&mut [], &around, time);
+        let born = self.multiply(&mut [], &around, time);
         born.iter().filter(|new| self.bear_away(new)).count()
     }
 
@@ -503,6 +522,11 @@ impl Ecology {
     }
 }
 
+/// All that time passes for: those that are real, and the dragons that are away.
+fn living<'a>(all: &'a mut [Animal], away: &'a mut [Animal]) -> Vec<&'a mut Animal> {
+    all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies()).chain(away).collect()
+}
+
 fn hibernate(animal: &mut Animal, time: f64) {
     let Some(hibernation) = &animal.kind.species().hibernates else { return };
     let winter = season(time) == Season::Winter;
@@ -552,7 +576,10 @@ mod tests {
 
     /// Let steps pass on loaded land, where this much is left of all food. Returns who was born.
     fn pass(e: &mut Ecology, all: &mut [Animal], time: f64, left: f32) -> Vec<Newborn> {
-        e.step(all, &Around { eat: &|_, _, wanted| Mouthful::of(wanted * finds(left)), ..around() }, time)
+        let eat = |_, _, wanted: f32| Mouthful::of(wanted * finds(left));
+        let around = Around { eat: &eat, ..around() };
+        e.live(all, &around, time);
+        e.multiply(all, &around, time)
     }
 
     #[test]
@@ -699,6 +726,29 @@ mod tests {
     }
 
     #[test]
+    fn who_dies_in_a_step_does_not_take_to_what_hatches_in_it() {
+        let mut sim = made::sim(1, 1);
+        let at = sim.world.prepare(0, 0);
+        let goose = |id, years, far: f32| {
+            let life = Life { id, ..Life::aged(years) };
+            let mut goose = Animal::at(Kind::Goose, at + glam::Vec3::X * far);
+            (goose.life, goose.food) = (life, 0.9);
+            goose
+        };
+        sim.entities.animals = vec![goose(1, 100.0, 0.0), goose(2, 2.0, 3.0)].into();
+        let now = sim.time;
+        let e = &mut sim.around.animals.ecology;
+        (e.last_id, e.time) = (5, Some(now - 1.5 * STEP));
+        let egg = Egg { warmed: HATCHES - STEP, ..Egg::default() };
+        let nest = Nest::new(Kind::Goose, 3, at.xz());
+        e.nests.push(Nest { eggs: vec![egg], place: Some(at.floor().as_ivec3()), warm_at: now, ..nest });
+        sim.tick_populations();
+        let all = &sim.entities.animals;
+        assert!(all[0].died_of == Some((Hazard::Age.into(), None)) && !all[1].is_dead());
+        assert_eq!(all.iter().skip(2).map(|a| a.life.mother).collect::<Vec<_>>(), [2]);
+    }
+
+    #[test]
     fn they_grow_up_and_die_of_old_age() {
         for kind in Kind::ALL.into_iter().filter(|k| k.multiplies()) {
             let mut animal = one(kind, 1.0, Life { age: 0.0, ..Life::default() });
@@ -727,7 +777,7 @@ mod tests {
             let mut all = vec![one(kind, 0.7, Life::default())];
             let days = kind.species().endures;
             (0..(days / DAYS) as u32).for_each(|_| drop(pass(&mut e, &mut all, AUTUMN, left)));
-            assert_eq!(all[0].is_dead(), starves, "{kind:?} {left}");
+            assert_eq!(all[0].wastes_away().is_some(), starves, "{kind:?} {left}");
         }
     }
 

@@ -14,7 +14,8 @@ mod away;
 mod territory;
 
 use crate::List;
-use crate::damage::Harm;
+use crate::damage::{Actor, Harm};
+use crate::death::Hazard;
 use crate::paths::{ARRIVES, Aim, center};
 use crate::places::same;
 use crate::ranks::Sorts;
@@ -41,8 +42,6 @@ use serde::{Deserialize, Serialize};
 pub use taiga_chunks::lairs::size;
 pub(crate) use taiga_chunks::lairs::{LIVES, RANGE};
 use taiga_paths::stops_flight;
-
-pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
 
 /// From how old on they lay eggs, in years.
 pub(crate) const MATURE: f32 = 30.0;
@@ -181,14 +180,15 @@ pub struct Bolt {
     pub size: f32,
     #[serde(skip)]
     age: f32,
+    /// Who threw it, and how much health it takes.
     #[serde(skip)]
-    by: Option<Biter>,
+    by: Option<(Biter, f32)>,
 }
 
 is_entity!(Bolt);
 
 impl Bolt {
-    pub(crate) fn new(what: Thrown, from: Point, velocity: Vec3, size: f32, by: Biter) -> Self {
+    pub(crate) fn new(what: Thrown, from: Point, velocity: Vec3, size: f32, by: (Biter, f32)) -> Self {
         Self { entity: Entity { velocity, ..Entity::at(from) }, what, size, age: 0.0, by: Some(by) }
     }
 }
@@ -723,13 +723,13 @@ impl Turn<'_> {
                     let away = flat(t.at - dragon.pos).normalize_or_zero();
                     away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0
                 };
-                let hit: Vec<_> = hit.iter().map(|t| (t.who, Harm::bite(Biter::of(dragon, hurts), push(t)))).collect();
-                hit.into_iter().for_each(|(victim, harm)| self.strike(dragon, victim, harm));
+                let hit: Vec<_> = hit.iter().map(|t| (t.who, Harm::bite(hurts, push(t)))).collect();
+                hit.into_iter().for_each(|(victim, harm)| self.hurt(Actor::Animal(dragon), victim, harm));
             }
             Strike::Ice => {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
                 let velocity = throw(target.at - from);
-                self.entities.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
+                self.entities.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, (Biter::of(dragon), hurts)));
                 self.make_noise(Sound::Throw, from);
             }
             Strike::Kick => {}
@@ -775,12 +775,12 @@ impl Sim {
         let (from, to) = (bolt.pos, bolt.pos + bolt.velocity * TICK);
         let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
         // Spiders get through webs, and a dragon's ice doesn't hurt those it lives with.
-        let lives_with = |a: &Animal| bolt.by.as_ref().is_some_and(|by| territory::is_family(&by.life, &a.life));
+        let lives_with = |a: &Animal| bolt.by.as_ref().is_some_and(|(by, _)| territory::is_family(&by.life, &a.life));
         let passes = |a: &Animal| match bolt.what {
             Thrown::Web => a.kind == Kind::CaveSpider,
             Thrown::Ice => a.kind == Kind::IceDragon && lives_with(a),
         };
-        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.id));
+        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|(by, _)| by.who == Who::Animal(a.id));
         let who = self.hit_between(from, to, 0, |sim, who| {
             who.as_animal().and_then(|id| sim.entities.animals.by_id(id)).is_some_and(mine)
         });
@@ -815,8 +815,9 @@ impl Sim {
             self.weave(held.into_iter().flatten().chain(empty));
             return false;
         }
-        if let (Some((who, _)), Some(by)) = (hit, &bolt.by) {
-            self.harm(who, Harm::bite(by.clone(), flat(direction) * 4.0).flying(direction));
+        if let (Some((who, _)), Some((by, hurts))) = (hit, &bolt.by) {
+            let harm = Harm::bite(*hurts, flat(direction) * 4.0).flying(direction);
+            self.turn().hurt(Actor::Thrown(by.clone()), who, harm);
         }
         // Around whoever it hit, so it's at their feet.
         let middle = match hit {
@@ -874,7 +875,9 @@ impl Setting {
     fn warmth_for_ice(&self, at: Point) -> f32 {
         self.temperature(at.floor().as_ivec3()) + FLAMES * self.heat.warm_radiation_at(&self.world, at)
     }
+}
 
+impl Turn<'_> {
     /// It melts where it's warm.
     fn melt(&mut self, dragon: &mut Animal) {
         if !self.ticks.wrapping_add(dragon.id).is_multiple_of(TICK_RATE as u32) {
@@ -884,7 +887,7 @@ impl Setting {
         let warm = self.warmth_for_ice(at);
         dragon.too_warm = warm > WARMEST;
         let melts = melts(warm, dragon.life.size(dragon.kind), TICK_RATE as f32 * TICK);
-        dragon.health -= dragon.life.health(dragon.kind) * melts;
+        self.drain(Hazard::Melting, dragon, dragon.life.health(dragon.kind) * melts);
     }
 }
 

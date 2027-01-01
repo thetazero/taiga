@@ -1,7 +1,7 @@
 //! Draws one frame to a file, without a window.
 
 use crate::SEED;
-use crate::book::Book;
+use crate::book::{Book, Topic};
 use crate::chat::Chat;
 use crate::cold::{Cold, Glow};
 use crate::command::Command;
@@ -503,7 +503,7 @@ impl Options {
                 }
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
-                "--how" => options.book.picture(Item::named(value)?)?,
+                "--how" => options.book.picture(Topic::named(value)?)?,
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
                 // Like `Iris Xe,RTX 3050`.
                 "--missed-card" => {
@@ -1119,7 +1119,7 @@ pub fn take(options: &mut Options) {
         sim.entities.me.vitals.warmth = warmth;
     }
     if let Some(seconds) = options.out_for {
-        (sim.entities.me.death, sim.entities.me.out_for) = (Some("You froze to death."), seconds);
+        (sim.entities.me.death, sim.entities.me.out_for) = (Some(taiga_sim::death::Hazard::Cold.into()), seconds);
         (sim.entities.me.player.health, sim.entities.me.vitals.warmth) = (0.0, 0.0);
     }
     if let Some((ago, health)) = options.hurt {

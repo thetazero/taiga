@@ -176,8 +176,8 @@ impl Sim {
                     // It's likely far from what's loaded.
                     self.world.prepare(body.x.floor() as i32, body.z.floor() as i32);
                 } else if self.entities.me.player.is_spectating() {
-                    self.let_go();
-                    self.take_in_line();
+                    self.turn().let_go();
+                    self.turn().take_in_line();
                     self.entities.me.hands.lower();
                 }
             }

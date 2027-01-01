@@ -7,10 +7,11 @@
 //! A sheep stands less while its fleece is short: see `wool`.
 
 use crate::animals::{Animal, Kind, RESTLESS};
+use crate::death::Hazard;
 use crate::ecology::HEALS;
 use crate::paths;
 use crate::vitals::COMFORTABLE;
-use crate::{DAY, Point, Setting, Sim, TICK, TICK_RATE};
+use crate::{DAY, Point, Setting, Sim, TICK, TICK_RATE, Turn};
 
 /// By how many degrees it has to be too cold to kill a healthy animal in a day.
 const FREEZES: f32 = 15.0;
@@ -80,10 +81,10 @@ impl Kind {
 }
 
 impl Animal {
-    /// Get weaker from the cold for some days, where it feels this warm.
-    pub(crate) fn chill(&mut self, feels: f32, days: f32) {
+    /// Be for some days where it feels this warm. Returns how much health the cold takes.
+    fn chill(&mut self, feels: f32, days: f32) -> f32 {
         self.feels = feels;
-        self.health -= self.life.health(self.kind) * lost_to_cold(self.stands_cold(), feels, days);
+        self.life.health(self.kind) * lost_to_cold(self.stands_cold(), feels, days)
     }
 
     /// The coldest that it endures. That's less cold while its fleece is short.
@@ -108,9 +109,9 @@ impl Animal {
     }
 }
 
-impl Setting {
+impl Turn<'_> {
     /// An animal near players gets weaker where it's too cold for it.
-    pub(crate) fn chill_animal(&self, animal: &mut Animal) {
+    pub(crate) fn chill_animal(&mut self, animal: &mut Animal) {
         let is_due = self.ticks.wrapping_add(animal.id).is_multiple_of(TICK_RATE as u32);
         // What isn't loaded yet may be a warm room.
         if !is_due || animal.is_dead() || !self.is_home_loaded(animal) {
@@ -121,10 +122,13 @@ impl Setting {
             && self.weather().outdoors(animal.pos) < animal.stands_cold();
         self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
-        animal.chill(self.feels(animal.middle()), days);
-        self.scorch(animal);
+        let cold = animal.chill(self.feels(animal.middle()), days);
+        self.drain(Hazard::Cold, animal, cold);
+        self.drain(Hazard::Sun, animal, self.scorch(animal));
     }
+}
 
+impl Setting {
     /// Have a tame animal that digs burrows leave its bed for one if it's too cold for it there. If it can't dig one, the bed is
     /// still better than nothing, and it tries again some time later: see `turn_in`.
     fn mind_cold_bed(&self, animal: &mut Animal) {
@@ -216,7 +220,7 @@ mod tests {
         let was = deer.health;
         // It's only due once a second.
         for _ in 0..TICK_RATE as u32 {
-            sim.chill_animal(&mut deer);
+            sim.turn().chill_animal(&mut deer);
             sim.ticks += 1;
         }
         assert_eq!(deer.feels, sim.feels(deer.middle()));
@@ -247,9 +251,7 @@ mod tests {
         assert_eq!((full.0, none.0), (Kind::Sheep.species().stands, SHORN_STANDS));
         assert!(full.0 < half.0 && half.0 < none.0, "{full:?} {half:?} {none:?}");
         assert!(full.1 < half.1 && half.1 < none.1, "it needs more food too: {full:?} {half:?} {none:?}");
-        let healthy = sheep.health;
-        sheep.chill(-15.0, 1.0);
-        assert!(sheep.health < healthy);
+        assert!(sheep.chill(-15.0, 1.0) > 0.0);
     }
 
     #[test]
@@ -266,12 +268,10 @@ mod tests {
             let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
             deer.life.tame = tame;
             let (healthy, stands) = (deer.health, Kind::Deer.species().stands);
-            deer.chill(stands, 10.0);
-            assert_eq!(deer.health, healthy);
-            deer.chill(stands - FREEZES, 0.5);
-            assert!((deer.health / healthy - 0.5).abs() < 0.01 && !deer.is_dead(), "{}", deer.health);
-            deer.chill(stands - FREEZES, 0.51);
-            assert!(deer.is_dead());
+            assert_eq!(deer.chill(stands, 10.0), 0.0);
+            let lost = deer.chill(stands - FREEZES, 0.5);
+            assert!((lost / healthy - 0.5).abs() < 0.01, "{lost}");
+            assert!(lost + deer.chill(stands - FREEZES, 0.51) > healthy);
         }
     }
 }
