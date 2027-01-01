@@ -2909,7 +2909,7 @@ mod tests {
         party.all[1].client.say(" Hello\n".into());
         party.all[1].client.say(" ".into());
         party.play(0.5);
-        party.server.sim.as_player(PlayerId(1), |sim| sim.turn().damage_player(1000.0, crate::death::Hazard::Fall));
+        party.server.sim.as_player(PlayerId(1), |sim| sim.turn().hurt_me(crate::death::Hazard::Fall, 1000.0));
         party.play(0.5);
         let all = [Said::Message { name: "Zoë".into(), text: "Hello".into() }, event("Zoë fell to their death.")];
         assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));

@@ -36,6 +36,25 @@ impl<'a> Actor<'a> {
     }
 }
 
+/// Who is hurt.
+pub(crate) enum Victim<'a> {
+    Someone(Who),
+    /// An animal in its own turn, in which it's apart from all the others.
+    Itself(&'a mut Animal),
+}
+
+impl From<Who> for Victim<'_> {
+    fn from(who: Who) -> Self {
+        Self::Someone(who)
+    }
+}
+
+impl<'a> From<&'a mut Animal> for Victim<'a> {
+    fn from(animal: &'a mut Animal) -> Self {
+        Self::Itself(animal)
+    }
+}
+
 /// What's to know of an `Actor`.
 #[derive(Clone)]
 pub(crate) enum By {
@@ -125,6 +144,11 @@ pub(crate) enum Damage {
 }
 
 impl Damage {
+    /// How it sounds, if it's not an animal that does it.
+    fn sound(self) -> Option<Sound> {
+        (self == Self::Physical).then_some(Sound::Strike)
+    }
+
     /// How much of it gets through what they wear, which that wears. Also returns whether it broke their armor.
     fn get_through(self, amount: f32, worn: &mut Inventory) -> (f32, bool) {
         match self {
@@ -218,9 +242,19 @@ impl Sim {
 }
 
 impl Turn<'_> {
-    /// Hurt someone, if they're still alive. What that does to them is up to them. All that hits anyone goes through here.
-    pub(crate) fn hurt(&mut self, actor: Actor, victim: Who, harm: Harm) {
+    /// Hurt someone, if they're still alive. What that does to them is up to them. All that hurts anyone goes through here,
+    /// but for what slowly drains an animal: cold, hunger, age and melting.
+    pub(crate) fn hurt<'a>(&mut self, actor: Actor, victim: impl Into<Victim<'a>>, harm: Harm) {
         let (by, animal) = actor.apart();
+        let victim = match victim.into() {
+            Victim::Someone(who) => who,
+            Victim::Itself(animal) => {
+                if !animal.is_dead() {
+                    self.around.wound(self.entities.me, animal, &by, &harm.done_by(&by));
+                }
+                return;
+            }
+        };
         let harm = harm.done_by(&by);
         let before = self.noises.len();
         let is_hidden = animal.is_some() && victim.as_animal().is_some();
@@ -229,6 +263,12 @@ impl Turn<'_> {
             let made = self.around.noises.split_off(before);
             self.fights.extend(made);
         }
+    }
+
+    /// The same for the player whose turn it is, by something that comes from nowhere.
+    pub(crate) fn hurt_me(&mut self, hazard: Hazard, amount: f32) {
+        let me = Who::Player(self.entities.me.id);
+        self.hurt(Actor::Hazard(hazard), me, Harm::new(amount, None));
     }
 
     /// `biter` is the animal whose turn it is, if it did that.
@@ -266,7 +306,17 @@ impl Turn<'_> {
             self.entities.me.player.velocity += harm.push;
             return;
         }
-        self.damage_player(harm.amount, death);
+        let (hurts, broke) = death.damage().get_through(harm.amount, &mut self.entities.me.inventory);
+        if broke {
+            self.around.make_noise(Sound::Snap, self.entities.me.player.pos + Vec3::Y);
+        }
+        self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
+        if death.is_felt() {
+            self.entities.me.since_hurt = 0.0;
+        }
+        if self.entities.me.player.is_dead() {
+            self.die(death);
+        }
         if let By::Player(id) = *by
             && id != self.entities.me.id
         {
@@ -279,16 +329,17 @@ impl Turn<'_> {
         }
         self.entities.me.player.velocity += harm.push;
         let sound = match by {
-            By::Animal(biter) => biter.sound(),
-            _ => Sound::Strike,
+            By::Animal(biter) => Some(biter.sound()),
+            _ => death.damage().sound(),
         };
-        self.around.make_noise(sound, self.entities.me.player.pos + Vec3::Y);
+        let at = self.entities.me.player.pos + Vec3::Y;
+        sound.into_iter().for_each(|sound| self.around.make_noise(sound, at));
     }
 }
 
 impl Setting {
-    /// Hurt an animal that's alive. Only `hurt` does this, or the one whose turn it is, to itself.
-    pub(crate) fn wound(&mut self, players: &mut Players, animal: &mut Animal, by: &By, harm: &Harm) {
+    /// Hurt an animal that's alive. Only `hurt` does this.
+    fn wound(&mut self, players: &mut Players, animal: &mut Animal, by: &By, harm: &Harm) {
         animal.health -= harm.amount;
         let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
@@ -316,7 +367,7 @@ impl Setting {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
             By::Animal(biter) => Some(biter.sound()),
-            _ => (by.death(None).damage() == Damage::Physical).then_some(Sound::Strike),
+            _ => by.death(None).damage().sound(),
         };
         let at = animal.middle();
         sound.into_iter().for_each(|sound| self.make_noise(sound, at));
@@ -353,7 +404,7 @@ impl Turn<'_> {
             return;
         }
         if fell > 0.0 {
-            self.around.wound(self.entities.me, animal, &By::Hazard(Hazard::Fall), &Harm::new(fell, None));
+            self.hurt(Actor::Hazard(Hazard::Fall), &mut *animal, Harm::new(fell, None));
         }
         // Going over what's around each of them takes long, so that's only once a second.
         if !self.ticks.wrapping_add(animal.id).is_multiple_of(TICK_RATE as u32) || !self.is_home_loaded(animal) {
@@ -362,11 +413,8 @@ impl Turn<'_> {
         let fire = self.world.fire_at(&animal.body());
         let smoke = self.world.chokes(animal.middle().floor().as_ivec3());
         for (rate, hazard) in vitals::dangers(fire.is_some(), animal.is_smothered(&self.world), smoke) {
-            if !animal.is_dead() {
-                let from = fire.filter(|_| hazard == Hazard::Fire).map(|p| Point::from(p.as_vec3() + 0.5));
-                let harm = Harm::new(rate * TICK_RATE as f32 * TICK, from);
-                self.around.wound(self.entities.me, animal, &By::Hazard(hazard), &harm);
-            }
+            let from = fire.filter(|_| hazard == Hazard::Fire).map(|p| Point::from(p.as_vec3() + 0.5));
+            self.hurt(Actor::Hazard(hazard), &mut *animal, Harm::new(rate * TICK_RATE as f32 * TICK, from));
         }
     }
 }
@@ -379,27 +427,6 @@ impl Sim {
 }
 
 impl Turn<'_> {
-    /// Take some of the player's health, before armor. If that's too much for them, they die of it at once. Nothing
-    /// else may take any.
-    pub(crate) fn damage_player(&mut self, amount: f32, by: impl Into<Death>) {
-        let by = by.into();
-        // They died of something else already.
-        if self.entities.me.player.is_dead() {
-            return;
-        }
-        let (hurts, broke) = by.damage().get_through(amount, &mut self.entities.me.inventory);
-        if broke {
-            self.around.make_noise(Sound::Snap, self.entities.me.player.pos + glam::Vec3::Y);
-        }
-        self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
-        if by.is_felt() {
-            self.entities.me.since_hurt = 0.0;
-        }
-        if self.entities.me.player.is_dead() {
-            self.die(by);
-        }
-    }
-
     /// The player has no health left. Who has none is always dead, so this happens right as they lose the last of it.
     fn die(&mut self, of: Death) {
         let p = self.entities.me.player.pos.floor().as_ivec3();
@@ -507,18 +534,18 @@ mod tests {
     #[test]
     fn everyone_is_told_once_what_a_tame_animal_died_of() {
         let bear = |sim: &mut Sim, deer: &mut Animal| {
-            let bear = By::Animal(Biter::of(&Animal::at(Kind::Bear, deer.pos)));
-            sim.around.wound(&mut sim.entities.me, deer, &bear, &Harm::bite(1000.0, Vec3::ZERO));
+            let bear = Actor::Thrown(Biter::of(&Animal::at(Kind::Bear, deer.pos)));
+            sim.turn().hurt(bear, deer, Harm::bite(1000.0, Vec3::ZERO));
         };
         let falls = |sim: &mut Sim, deer: &mut Animal| {
-            sim.around.wound(&mut sim.entities.me, deer, &By::Hazard(Hazard::Fall), &Harm::new(1000.0, None));
+            sim.turn().hurt(Actor::Hazard(Hazard::Fall), deer, Harm::new(1000.0, None));
         };
         // As in `ecology`.
         let starves = |_: &mut Sim, deer: &mut Animal| (deer.food, deer.health) = (0.0, 0.0);
         let player = |sim: &mut Sim, deer: &mut Animal| {
-            let by = By::Player(sim.entities.me.id);
+            let by = Actor::Player(sim.entities.me.id);
             let harm = Harm::weapon(1000.0, deer.pos, Vec3::X);
-            sim.around.wound(&mut sim.entities.me, deer, &by, &harm);
+            sim.turn().hurt(by, deer, harm);
         };
         assert_eq!(told(true, "", bear), ["A bear killed a tame deer."]);
         assert_eq!(told(true, "Bella", falls), ["Bella fell to their death."]);

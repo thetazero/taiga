@@ -643,7 +643,7 @@ impl Sim {
         let warming = self.warming();
         let Person { player, vitals, .. } = &mut *self.entities.me;
         for (hurts, by) in vitals.tick(&mut player.health, warming, burning, smoke, smothered, exertion) {
-            self.turn().damage_player(hurts, by);
+            self.turn().hurt_me(by, hurts);
         }
     }
 
@@ -761,11 +761,11 @@ impl Sim {
     fn land(&mut self) {
         let damage = vitals::fall_damage(self.entities.me.player.fell);
         if damage > 0.0 {
-            self.turn().damage_player(damage, Hazard::Fall);
+            self.turn().hurt_me(Hazard::Fall, damage);
         }
         let damage = vitals::crash_damage(self.entities.me.player.crashed);
         if damage > 0.0 {
-            self.turn().damage_player(damage, Hazard::Crash);
+            self.turn().hurt_me(Hazard::Crash, damage);
         }
     }
 

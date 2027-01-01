@@ -79,7 +79,7 @@ mod tests {
     fn dead(hardcore: bool) -> Sim {
         let mut sim = made::sim(1, 1);
         sim.rules.hardcore = hardcore;
-        sim.turn().damage_player(1000.0, Hazard::Fall);
+        sim.turn().hurt_me(Hazard::Fall, 1000.0);
         assert!(sim.entities.me.death.is_some());
         sim
     }

@@ -1203,7 +1203,7 @@ mod tests {
     #[test]
     fn one_dies_and_the_others_go_on() {
         let mut sim = two(3.0);
-        friend(&mut sim, |sim| sim.turn().damage_player(1000.0, Hazard::Fall));
+        friend(&mut sim, |sim| sim.turn().hurt_me(Hazard::Fall, 1000.0));
         ticks(&mut sim, 30);
         assert_eq!(friend(&mut sim, |sim| sim.entities.me.death), Some(Hazard::Fall.into()));
         assert!(sim.entities.me.death.is_none() && sim.those_up().count() == 1);
@@ -1220,7 +1220,7 @@ mod tests {
         let mut sim = two(6.0);
         let at = friend(&mut sim, |sim| {
             sim.entities.me.inventory.add(Item::Stick, 3);
-            sim.turn().damage_player(1000.0, Hazard::Fall);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
             assert!(sim.entities.me.death.is_some() && sim.entities.me.inventory.count(Item::Stick) == 0);
             sim.entities.me.player.pos
         });
@@ -1307,7 +1307,7 @@ mod tests {
         }
         assert!(sim.entities.me.player.health > 99.0);
         // Once they're dead, it's the other's turn.
-        friend(&mut sim, |sim| sim.turn().damage_player(1000.0, Hazard::Cold));
+        friend(&mut sim, |sim| sim.turn().hurt_me(Hazard::Cold, 1000.0));
         ticks(&mut sim, 1200);
         assert!(sim.entities.me.player.health < 99.0);
     }
@@ -1457,7 +1457,7 @@ mod tests {
             let mut sim = two(3.0);
             sim.part(FRIEND);
             sim.goes_on = goes_on;
-            sim.turn().damage_player(1000.0, Hazard::Fall);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
             ticks(&mut sim, 5);
             let time = sim.time;
             ticks(&mut sim, 5);
@@ -1513,7 +1513,7 @@ mod tests {
         assert!(!sim.is_occupied(eye, Block::Planks) && sim.is_occupied(body, Block::Planks));
         friend(&mut sim, |sim| {
             sim.entities.me.player.spectate();
-            sim.turn().damage_player(1000.0, Hazard::Fall);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
         });
         ticks(&mut sim, 1);
         assert!(!sim.entities.me.someone_overlaps(body));
@@ -1528,7 +1528,7 @@ mod tests {
         (sim.entities.sleds[0].rider, sim.entities.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
         friend(&mut sim, |sim| {
             (sim.entities.me.player.seated, sim.entities.me.player.aboard) = (true, true);
-            sim.turn().damage_player(1000.0, Hazard::Fall);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
             assert!(
                 sim.entities.me.death.is_some() && !sim.entities.me.player.seated && !sim.entities.me.player.aboard
             );
