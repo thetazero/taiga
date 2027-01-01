@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use taiga_sim::news::Question;
 use taiga_sim::worlds::Saver;
-use taiga_sim::{Client, DAY, FAR_VIEW, Input, Key, LOAD_RADIUS, MORNING, PlayerId, Sim, climate};
+use taiga_sim::{ChunkPos, Client, DAY, FAR_VIEW, Input, Key, LOAD_RADIUS, MORNING, PlayerId, Sim, climate};
 
 /// `TAIGA_PORT` is another, to measure two at a time.
 static PORT: LazyLock<u16> =
@@ -323,6 +323,31 @@ fn cost_of_five_in_summer() {
 #[ignore = "it only measures"]
 fn cost_of_one_who_joins() {
     measure("one player joins, summer", 1, FAR_APART, MORNING, true, &[]);
+}
+
+/// How long someone waits who joins where the land exists, but isn't loaded, and until all of it is there. Someone else plays
+/// far away.
+#[test]
+#[ignore = "it only measures"]
+fn time_to_join() {
+    let folder = std::env::temp_dir().join(format!("taiga-cost-{}", std::process::id()));
+    let file = folder.join("cost.taiga");
+    std::fs::create_dir_all(&folder).unwrap();
+    copy_explored(2, FAR_APART, MORNING, &file);
+    let server = Server::start(&file);
+    let mut clients = join(1);
+    play(&mut clients, 10.0, false);
+    let start = Instant::now();
+    let (address, key) = (format!("127.0.0.1:{}", *PORT), Key::from_secret([2; 32]));
+    clients.push(Client::join(&address, &key, PlayerId(2), None).ok().expect("it lets them in"));
+    let waited = start.elapsed();
+    let near = ChunkPos::containing(clients[1].player.pos).within(LOAD_RADIUS);
+    while near.iter().any(|pos| clients[1].world.chunk(*pos).is_none()) {
+        play(&mut clients, 0.1, false);
+    }
+    println!("in after {waited:.1?}, all there after {:.1?}, {}", start.elapsed(), server.ticks());
+    drop(server);
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[test]

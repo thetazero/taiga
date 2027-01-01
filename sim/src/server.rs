@@ -1,9 +1,9 @@
 //! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, if it's part
 //! of a game, and others through `net`. `Host` is one without a game.
 //!
-//! Whoever joins from elsewhere loads first. They're told of all that's around them, as fast as they take it in, and say
-//! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
-//! only then does the client show the world. See `Connection::load`.
+//! Whoever joins from elsewhere loads first. They're told of what's nearest to them, as fast as they take it in, and say
+//! so. Meanwhile, nothing happens to their player. Once they have that, they're told so, and play from then on: only then
+//! does the client show the world. They're told of the rest while they play. See `Connection::load`.
 
 use crate::chat::{Said, called, checked_message, died};
 use crate::chunk::SIZE;
@@ -521,7 +521,7 @@ struct Connection {
     client: ClientId,
     player: PlayerId,
     news: Sender<News>,
-    /// Whether they don't have all that they need yet.
+    /// Whether they don't have what they need to play yet.
     loading: bool,
     teller: Teller,
     /// What the player does that's yet to be done, and how much news they had seen then.
@@ -625,15 +625,15 @@ impl Connection {
         }
     }
 
-    /// Whether they're to be told nothing yet, as they're still taking in what they need: either enough of it is on its way,
-    /// or all of it.
+    /// Whether they're to be told nothing yet, as they're still taking in what they need: either a lot is on its way, or
+    /// all that they need.
     fn takes_in(&self, sim: &Sim) -> bool {
-        self.loading && self.unseen() > 0 && (self.unseen() >= LOADS_AHEAD || self.teller.has_all(sim))
+        self.loading && self.unseen() > 0 && (self.unseen() >= LOADS_AHEAD || self.teller.has_enough(sim))
     }
 
-    /// Whether they're yet to take in all that's around them. Here, all of it is shared, and shown as it comes.
+    /// Whether they're yet to take in what's nearest to them. Here, everything is shared, and shown as it comes.
     fn lacks(&self, sim: &Sim) -> bool {
-        self.client != HERE && (self.unseen() > 0 || !self.teller.has_all(sim))
+        self.client != HERE && (self.unseen() > 0 || !self.teller.has_enough(sim))
     }
 
     /// How far they are, of 100, if they aren't done with loading.
@@ -1028,7 +1028,7 @@ impl Server {
                 }
                 self.sim.join(player);
                 self.heed_op(player);
-                // Until they have all that's around them, even if it's loaded here.
+                // Until they have what's nearest to them, even if it's loaded here.
                 let death = self.sim.as_player(player, |sim| {
                     sim.come_back();
                     sim.arriving = true;

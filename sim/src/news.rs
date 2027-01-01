@@ -416,7 +416,7 @@ pub struct News {
     pub(crate) sent_away: Option<String>,
     /// What was said since the last time.
     pub(crate) said: Vec<Said>,
-    /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
+    /// How far the client is with loading, of 100. None once it has enough to play, and the player is there.
     pub(crate) loading: Option<u8>,
     /// How many ticks a second the server runs, if that's news.
     pub(crate) ticks_per_second: Option<u32>,
@@ -473,17 +473,21 @@ pub struct Teller {
     roll: RollTold,
 }
 
+/// How far around the player a client needs the chunks before they can play, in chunks. The rest comes while they do, nearest
+/// first, and faster than anyone runs.
+const NEEDED: i32 = 2;
+
 impl Teller {
-    /// How many chunks around the player the client has, and how many there are to be. With those, and how much snow and
-    /// ice there is all over the world, it has all that it needs.
+    /// How many of the chunks that the client needs to play it has, and how many those are. With them, and how much snow and
+    /// ice there is all over the world, it has enough.
     pub fn loaded(&self, sim: &Sim) -> (usize, usize) {
         let center = ChunkPos::containing(sim.player.pos);
-        let needed = center.within(sim.world.load_radius());
+        let needed = center.within(NEEDED.min(sim.world.load_radius()));
         (needed.iter().filter(|pos| self.chunks.contains_key(pos)).count(), needed.len())
     }
 
     /// Whether it does.
-    pub fn has_all(&self, sim: &Sim) -> bool {
+    pub fn has_enough(&self, sim: &Sim) -> bool {
         let (has, all) = self.loaded(sim);
         let world = &sim.world;
         has == all && (world.covering.is_none() || world.cover.is_known()) && self.cover.has_all(&world.cover)

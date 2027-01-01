@@ -399,7 +399,7 @@ impl Client {
     }
 
     /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until
-    /// all that's around the player is there, or it's clear that it won't be. They find their things again by their
+    /// what's nearest to the player is there, or it's clear that it won't be. They find their things again by their
     /// key, or by what they `were` before there were keys. Without the right password, if it has one, it refuses.
     pub fn join(address: &str, key: &Key, was: PlayerId, password: Option<&str>) -> Result<Self, Refusal> {
         Self::join_telling(address, key, was, password, "", |_| true)
@@ -1723,11 +1723,11 @@ mod tests {
         places.windows(2).map(|w| (w[1] - w[0]).with_y(0.0).length()).fold(0.0, f32::max)
     }
 
-    /// They only play once they have all that's around them, and until then nothing happens to them.
+    /// They only play once they have what's nearest to them, and until then nothing happens to them. The rest comes after.
     #[test]
     fn whoever_joins_loads_first() {
         for delay in [0.0, 0.3] {
-            let mut sim = made::sim(1, 4);
+            let mut sim = made::sim(1, 6);
             sim.time = climate::WINTER;
             sim.world.cover = Cover::all_like(1, sim.time, Vec2::ZERO);
             let mut party = Party::new(sim);
@@ -1744,12 +1744,17 @@ mod tests {
                 party.play(1.0 / 60.0);
             }
             let client = &party.all[1].client;
-            let near = ChunkPos::containing(client.player.pos).within(4);
-            assert!(near.iter().all(|pos| client.world.chunk(*pos).is_some()));
-            assert!(is_up(&party) && parts.iter().any(|part| (1..99).contains(part)), "{parts:?}");
+            let here = ChunkPos::containing(client.player.pos);
+            let has = |party: &Party, radius: i32| {
+                let client = &party.all[1].client;
+                here.within(radius).iter().all(|pos| client.world.chunk(*pos).is_some())
+            };
+            assert!(has(&party, 2) && !has(&party, 6), "they don't wait for all of it");
+            assert!(is_up(&party));
             party.play(2.0 + 2.0 * delay);
             let went = party.pos(1).distance(from);
             assert!(went > 0.1, "{went}");
+            assert!(has(&party, 6), "the rest came while they played");
         }
     }
 
