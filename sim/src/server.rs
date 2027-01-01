@@ -17,7 +17,6 @@ use crate::ops::{self, Command, Known, Names, Order};
 use crate::overview::Progress;
 use crate::rate::Rate;
 use crate::regions::Regions;
-use crate::vitals::STRUCK_DOWN;
 use crate::worlds::{self, Saver};
 use crate::{Action, Advancements, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
@@ -1089,7 +1088,7 @@ impl Server {
         let player = self.take_out(i);
         // Who has to go because of that is gone before the next tick would say it.
         let died_of = self.sim.as_player(player, |sim| Some((sim.death?, sim.killer.clone())));
-        if let Some((of, killer)) = died_of.flatten().filter(|d| death.is_none() && has_come && d.0 != STRUCK_DOWN) {
+        if let Some((of, killer)) = died_of.flatten().filter(|_| death.is_none() && has_come) {
             self.say(Said::Event(died(&name_of(&self.sim, player), of, killer.as_deref())));
         }
         let left = has_come.then(|| format!("{} left.", name_of(&self.sim, player)));
@@ -1203,9 +1202,7 @@ impl Server {
                 said.push(Said::Event(what));
             }
             let death = death.flatten();
-            if let Some((of, killer)) =
-                death.as_ref().filter(|d| connection.death.is_none() && !is_alone && d.0 != STRUCK_DOWN)
-            {
+            if let Some((of, killer)) = death.as_ref().filter(|_| connection.death.is_none() && !is_alone) {
                 said.push(Said::Event(died(&name(), of, killer.as_deref())));
             }
             has_died |= death.is_some() && connection.death.is_none();

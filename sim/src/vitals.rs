@@ -30,7 +30,7 @@ pub(crate) const FELL: &str = "You fell to your death.";
 pub(crate) const CRASHED: &str = "You skied into something.";
 pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
-/// By a command. Nobody else is told.
+/// By a command.
 pub(crate) const STRUCK_DOWN: &str = "You were struck down.";
 /// Only animals do.
 pub(crate) const AGED: &str = "You died of old age.";
