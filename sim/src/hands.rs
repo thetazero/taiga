@@ -1071,14 +1071,22 @@ impl Sim {
         // An axle or a wheel is put against bellows, rather than pumping them.
         let turns = matches!(held, Some(Item::Block(held)) if held.turner().is_some());
         let tends = |slot: usize| {
-            Some(Click::Tend(slot, pos, block, block.tended_with(self.entities.me.inventory.slots()[slot]?.0)?))
+            let how = block.tended_with(self.entities.me.inventory.slots()[slot]?.0)?;
+            // Snow only melts over a fire.
+            let works = how != Tending::FillPot || self.fire_temperature(pos - IVec3::Y).is_some();
+            works.then_some(Click::Tend(slot, pos, block, how))
         };
+        // Not if there's food in the water.
+        let makes_dough = block == Block::PotOfWater && held == Some(Item::Flour) && !self.crates.contains_key(&pos);
         let picks = (pressed || self.entities.me.hands.picking) && in_sight && !self.adds_to(pos);
         Some(match block {
             _ if let Some(to) = block.toggled().filter(|_| in_sight) => Click::Toggle(pos, block, to),
             Block::Bellows if !turns => Click::Pump(pos),
             _ if block.is_chest() && in_sight => Click::OpenChest(pos, block),
             _ if block.has_slots() && in_sight => Click::UseTable(pos),
+            _ if makes_dough && in_sight => {
+                Click::Tend(self.entities.me.inventory.selected(), pos, block, Tending::MakeDough)
+            }
             _ if self.holds_things_at(pos) && in_sight => Click::UseStored(pos, block),
             _ if block.bed().is_some() && !covers => Click::Sleep(pos),
             _ if block.is_chair() && !covers => Click::Sit(pos),
@@ -1162,7 +1170,9 @@ impl Sim {
             Click::OfAnimal(click) => self.use_animal(click, pressed),
             Click::UseSled(i, part) => self.use_sled(i, part, pressed),
             Click::UseBoat(i, part) => self.use_boat(i, part, pressed),
-            Click::MakeDough => self.make_dough(None),
+            Click::MakeDough => {
+                self.make_dough();
+            }
             Click::FillPot => {
                 if self.entities.me.inventory.take(Item::Block(Block::Pot), 1) {
                     self.entities.me.inventory.add(Item::Block(Block::PotOfWater), 1);
@@ -1290,16 +1300,14 @@ impl Sim {
         self.look(REACH, true).is_some_and(is_water)
     }
 
-    /// Make dough of flour and water: of snow that's melted, if that's given.
-    fn make_dough(&mut self, snow: Option<Item>) {
-        let has_snow = snow.is_none_or(|snow| self.entities.me.inventory.count(snow) > 0);
-        if has_snow && self.entities.me.inventory.take(Item::Flour, FLOUR_PER_DOUGH) {
-            if let Some(snow) = snow {
-                self.entities.me.inventory.take(snow, 1);
-            }
+    /// Make dough of flour and water. Returns whether there was enough flour.
+    fn make_dough(&mut self) -> bool {
+        let is_enough = self.entities.me.inventory.take(Item::Flour, FLOUR_PER_DOUGH);
+        if is_enough {
             self.entities.me.inventory.add(Item::Dough, 1);
             self.around.make_noise(Sound::Place(Material::Water), self.entities.me.player.eye(1.0));
         }
+        is_enough
     }
 
     /// Do this with what's in a slot, and the block that's looked at.
@@ -1325,7 +1333,12 @@ impl Sim {
                     self.block_noise(Sound::Place, Block::Campfire, pos);
                 }
             }
-            Tending::MakeDough => self.make_dough(Some(Item::Block(Block::Snow1))),
+            // That takes all of the water.
+            Tending::MakeDough => {
+                if self.make_dough() {
+                    self.world.set(pos, Block::Pot);
+                }
+            }
             _ if !pressed => {}
             Tending::FillPot => {
                 if self.entities.me.inventory.take(item, 1) {
@@ -1844,17 +1857,56 @@ mod tests {
     }
 
     #[test]
-    fn snow_fills_a_pot_that_was_put_down_and_digging_that_pours_it_out() {
+    fn snow_fills_a_pot_over_a_fire_and_digging_that_pours_it_out() {
         let mut sim = looking_at(Block::Pot);
         let [snow, pot] = [Block::Snow1, Block::Pot].map(Item::Block);
         sim.entities.me.inventory = Inventory::default();
         sim.entities.me.inventory.add(snow, 2);
         let at = sim.target().unwrap().pos;
+        let fills = |sim: &Sim| matches!(sim.click(sim.target(), true), Some(Click::Tend(.., Tending::FillPot)));
+        assert!(!fills(&sim), "it doesn't melt");
+        light_under(&mut sim, at);
+        assert!(fills(&sim));
         for _ in 0..2 {
             sim.use_held(sim.target(), true);
             assert_eq!((sim.world.at(at), sim.entities.me.inventory.count(snow)), (Some(Block::PotOfWater), 1));
         }
         assert_eq!(drops(Block::PotOfWater, at, 0), [(pot, 1)]);
+    }
+
+    fn light_under(sim: &mut Sim, pot: IVec3) {
+        sim.world.set(pot - IVec3::Y, Block::LitCampfire);
+        sim.fires.insert(pot - IVec3::Y, 900.0);
+    }
+
+    #[test]
+    fn flour_in_a_pot_of_water_makes_dough_and_takes_the_water() {
+        let mut sim = looking_at(Block::PotOfWater);
+        let at = sim.target().unwrap().pos;
+        sim.entities.me.inventory = Inventory::default();
+        let has = |sim: &Sim| {
+            (sim.world.at(at).unwrap(), [Item::Flour, Item::Dough].map(|item| sim.entities.me.inventory.count(item)))
+        };
+        sim.entities.me.inventory.add(Item::Flour, FLOUR_PER_DOUGH - 1);
+        sim.use_held(sim.target(), true);
+        assert_eq!(has(&sim), (Block::PotOfWater, [FLOUR_PER_DOUGH - 1, 0]), "that's too little");
+        sim.entities.me.inventory.add(Item::Flour, FLOUR_PER_DOUGH + 1);
+        for _ in 0..2 {
+            sim.use_held(sim.target(), true);
+            assert_eq!(has(&sim), (Block::Pot, [FLOUR_PER_DOUGH, 1]));
+        }
+    }
+
+    #[test]
+    fn flour_does_not_go_in_water_with_food_in_it() {
+        let mut sim = looking_at(Block::PotOfWater);
+        let at = sim.target().unwrap().pos;
+        sim.entities.me.inventory = Inventory::default();
+        sim.entities.me.inventory.add(Item::Mushroom, 1);
+        assert!(sim.store(Holder::Block(at)));
+        sim.entities.me.inventory.add(Item::Flour, FLOUR_PER_DOUGH);
+        sim.use_held(sim.target(), true);
+        assert_eq!((sim.world.at(at), sim.entities.me.inventory.count(Item::Dough)), (Some(Block::PotOfWater), 0));
     }
 
     #[test]
