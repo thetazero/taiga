@@ -900,7 +900,7 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
         // Its feet are on the bark.
         let half = animal.size().1 / 2.0;
         pos += (Vec3::Y - animal.crawl.up) * half;
-    } else if (stays_on_top || animal.asleep) && !is_flying(animal) {
+    } else if (stays_on_top || animal.asleep) && !animal.is_flying() {
         pos.y = sim.world.on_snow(pos.into());
     }
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
@@ -923,10 +923,6 @@ fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
     let (lasts, ..) = Strike::Kick.times();
     let out = if time < KICKS_OUT { time / KICKS_OUT } else { (lasts - time) / (lasts - KICKS_OUT) };
     if is_it { -end * KICKS * out.clamp(0.0, 1.0) } else { 0.0 }
-}
-
-fn is_flying(animal: &Animal) -> bool {
-    animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead()
 }
 
 /// Which of `shape` are antlers, which the young don't have.
@@ -952,7 +948,7 @@ fn is_shown(animal: &Animal, i: usize) -> bool {
 /// Where that part is, as the animal lies, flies or stands, if it's seen.
 fn placed(animal: &Animal, i: usize, parts: &[Part]) -> Option<([f32; 3], [f32; 3])> {
     let (kind, part) = (animal.kind, &parts[i]);
-    let (lying, flying) = (animal.asleep && !animal.is_dead(), is_flying(animal));
+    let (lying, flying) = (animal.asleep && !animal.is_dead(), animal.is_flying());
     let place = match lying {
         true => asleep(kind, i, part)?,
         false if flying => in_flight(kind, i, part),
@@ -1401,7 +1397,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         return walker::paint_one(out, lights, animal, t);
     }
     let start = out.len();
-    let flying = is_flying(animal);
+    let flying = animal.is_flying();
     let on_trunk = animal.is_on_trunk() && !animal.is_dead();
     let lit_at = lit_at(animal, animal.drawn_at(t).raw());
     let (mut pos, floats) = stands_at(sim, animal, t);
@@ -1732,6 +1728,56 @@ mod tests {
                 let far = out.iter().map(far).fold(0.0, f32::max);
                 assert!(far < reach(&animal) - REACHES, "{kind:?}, {age} days old, reaches {far}");
             }
+        }
+    }
+
+    #[test]
+    fn an_animal_can_be_hit_where_it_is_drawn() {
+        let mut sim = Sim::new(1, 1);
+        // These have boxes of their own.
+        let others = [Kind::Bat, Kind::IceDragon, Kind::CaveSpider, Kind::FrostWalker];
+        let kinds = Kind::ALL.into_iter().filter(|kind| !others.contains(kind));
+        for (kind, airborne, asleep) in
+            kinds.flat_map(|kind| [(kind, 0.0, false), (kind, 1.0, false), (kind, 0.0, true)])
+        {
+            let mut animal = Animal::at(kind, Vec3::Y * 100.0);
+            (animal.life.age, animal.yaw, animal.airborne, animal.asleep) = (1000.0, 0.7, airborne, asleep);
+            sim.entities.animals = vec![animal].into();
+            let (animal, boxes) = (&sim.entities.animals[0], sim.hitboxes(1.0));
+            let turn = Mat3::from_rotation_y(-animal.yaw);
+            let parts = shape(kind).0;
+            // An owl in flight leans, and has its plain box.
+            if kind == Kind::Owl && animal.is_flying() {
+                continue;
+            }
+            let mut tops = vec![0.0_f32; boxes.len()];
+            for i in (0..parts.len()).filter(|i| is_shown(animal, *i) && !antlers(kind).contains(i)) {
+                // Closed eyes aren't seen.
+                let Some(place) = placed(animal, i, parts) else { continue };
+                let lower = Vec3::Y * lowered(animal, false) * 16.0;
+                let (min, max) = fatten(kind, i, place, fatness(animal));
+                let (min, max) = (Vec3::from(min) - lower, Vec3::from(max) - lower);
+                for (top, b) in tops.iter_mut().zip(&boxes) {
+                    if min[2] / 16.0 < b.max.z && max[2] / 16.0 > b.min.z {
+                        *top = top.max(max[1] / 16.0);
+                    }
+                }
+                let middle = animal.pos + turn * (min + max) / 32.0;
+                let ends = [min[2], max[2]]
+                    .map(|z| animal.pos + turn * Vec3::new((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, z) / 16.0);
+                for p in ends.into_iter().chain([middle]) {
+                    let is_in = |b: &taiga_sim::hitboxes::Hitbox| {
+                        let p = b.turn.inverse() * (p - b.at);
+                        // By about a third of a pixel.
+                        p.cmpge(b.min - 0.02).all() && p.cmple(b.max + 0.02).all()
+                    };
+                    assert!(boxes.iter().any(is_in), "{kind:?}, asleep: {asleep}: part {i}, {min:?} to {max:?}");
+                }
+            }
+            // No more than a pixel of air over one that lies there, or what a goose is higher on the water.
+            let air = if kind == Kind::Goose { (1.0 + lies(kind) + AFLOAT) / 16.0 } else { 1.0 / 16.0 };
+            let is_close = |(b, top): (&taiga_sim::hitboxes::Hitbox, &f32)| b.max.y < top + air;
+            assert!(!asleep || boxes.iter().zip(&tops).all(is_close), "{kind:?}: {tops:?}, {boxes:?}");
         }
     }
 

@@ -301,7 +301,7 @@ fn flat(v: Vec3) -> Vec3 {
 }
 
 impl Animal {
-    fn facing(&self) -> Vec3 {
+    pub(crate) fn facing(&self) -> Vec3 {
         Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos())
     }
 
@@ -311,7 +311,7 @@ impl Animal {
         self.pos + (self.facing() * 2.1 + Vec3::Y * 1.3) * size
     }
 
-    /// All that can be hit of it. A dragon's neck and tail stick out far.
+    /// All of it that's in the way of things. A dragon's neck and tail stick out far. What can be hit is in `hitboxes`.
     pub(crate) fn bodies(&self) -> impl Iterator<Item = Body> {
         let main = self.upright();
         let size = self.life.size(self.kind);
@@ -325,11 +325,6 @@ impl Animal {
         let parts = [part(1.25, 0.9, 0.7, 0.9), part(-1.3, 0.4, 0.7, 0.6)];
         let parts = parts.into_iter().filter(|_| self.kind == Kind::IceDragon);
         std::iter::once(main).chain(parts)
-    }
-
-    /// How far along a ray any of it is hit, if it is.
-    pub(crate) fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
-        self.bodies().filter_map(|b| b.hit(from, direction)).min_by(f32::total_cmp)
     }
 
     /// How far a point is from its body.

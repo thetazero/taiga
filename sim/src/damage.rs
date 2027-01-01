@@ -153,7 +153,10 @@ impl Sim {
         let animals = self.entities.living();
         // Rather than put them back to where they were, it comes from as far off.
         let animals = animals.map(|a| (Who::Animal(a.id), a));
-        let animals = animals.filter_map(|(who, a)| Some((who, a.hit(from + self.moved_since(a, ago), direction)?)));
+        let animals = animals.filter_map(|(who, a)| {
+            let from = from + self.moved_since(a, ago);
+            Some((who, a.hit_posed(from, direction, self.pose_then(a, ago))?))
+        });
         let players = self.those_up().map(|p| (Who::Player(p.id), p));
         let players =
             players.filter_map(|(who, p)| Some((who, p.hit(from + self.player_moved_since(&p, ago), direction)?)));
@@ -169,7 +172,7 @@ impl Sim {
         ago: u32,
         spared: impl Fn(&Self, Who) -> bool,
     ) -> Option<(Who, f32)> {
-        let goose = self.around.animals.single_out(from, to, ago);
+        let goose = self.around.animals.single_out(&self.around.world, from, to, ago);
         self.entities.animals.extend(goose);
         let direction = (to - from).normalize_or_zero();
         self.first_hit(from, direction, ago, |who| spared(self, who)).filter(|hit| hit.1 <= from.distance(to))
@@ -182,9 +185,15 @@ impl Sim {
 
     /// The same by where everyone was so many ticks ago.
     pub(crate) fn victim_seen(&self, ago: u32) -> Option<Who> {
+        Some(self.victim_at(ago)?.0)
+    }
+
+    /// The same, and how far that is.
+    fn victim_at(&self, ago: u32) -> Option<(Who, f32)> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let (who, distance) = self.first_looked_at(ago)?;
-        (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
+        (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance))
+            .then_some((who, distance))
     }
 
     /// The first one that the player's look meets, by where everyone was so many ticks ago, and how far off, whatever is in
@@ -197,9 +206,12 @@ impl Sim {
         self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))
     }
 
-    /// The same as `victim_in_reach` if it's an animal: where it is in `entities.animals`.
+    /// The animal that a click is for, by where it is in `entities.animals`: not one behind a sled or a boat, which can still
+    /// be hit.
     pub fn animal_in_reach(&self) -> Option<usize> {
-        self.entities.animals.position(self.victim_in_reach()?.as_animal()?)
+        let (who, distance) = self.victim_at(0)?;
+        let is_behind = self.sled_before(None, distance).is_some() || self.boat_before(None, distance).is_some();
+        self.entities.animals.position(who.as_animal().filter(|_| !is_behind)?)
     }
 
     /// Hurt someone, if they're still alive.
@@ -394,6 +406,7 @@ impl Turn<'_> {
 mod tests {
     use super::*;
     use crate::bees::Hive;
+    use crate::boats::{Boat, Hull, Section};
     use crate::heat::SIDES;
     use crate::metal::Metal;
     use crate::{ARMOR, Item};
@@ -410,6 +423,32 @@ mod tests {
             let wore = worn.condition_in(ARMOR).unwrap() < 1.0;
             assert_eq!((hurts < 10.0, wore, broke), (helps, helps, false), "{damage:?}");
             assert_eq!(damage.get_through(10.0, &mut Inventory::default()), (10.0, false), "{damage:?} without armor");
+        }
+    }
+
+    #[test]
+    fn a_click_is_not_for_an_animal_behind_a_sled_or_a_boat_but_it_can_be_hit() {
+        let mut sim = made::sim(1, 1);
+        // High over the ground, where nothing else is.
+        sim.entities.me.player.pos += Vec3::Y * 30.0;
+        let (eye, ahead) = (sim.entities.me.player.eye(1.0), Vec3::NEG_Z);
+        sim.entities.me.player.look_at(eye + ahead);
+        let mut deer = Animal::at(Kind::Deer, eye + ahead * 2.5 + Vec3::NEG_Y);
+        deer.id = 7;
+        sim.entities.animals = vec![deer].into();
+        let found = |sim: &Sim| (sim.animal_in_reach(), sim.victim_in_reach());
+        let hit = Some(Who::Animal(sim.entities.animals[0].id));
+        assert_eq!(found(&sim), (Some(0), hit));
+        for (away, clicked) in [(1.0, None), (6.0, Some(0))] {
+            let at = eye + ahead * away + Vec3::NEG_Y * 0.1;
+            sim.entities.sleds = vec![crate::Sled::at(at, std::f32::consts::FRAC_PI_2)].into();
+            assert_eq!(found(&sim), (clicked, hit), "a sled {away} away");
+            sim.entities.sleds.clear();
+            let hull = Section { width: 1, hull: Some(Hull::Wood), ..Section::default() };
+            sim.entities.boats =
+                vec![Boat { sections: vec![hull; 3], ..Boat::at(at, std::f32::consts::FRAC_PI_2) }].into();
+            assert_eq!(found(&sim), (clicked, hit), "a boat {away} away");
+            sim.entities.boats.clear();
         }
     }
 
