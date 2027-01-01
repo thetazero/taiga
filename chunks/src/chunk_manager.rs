@@ -54,6 +54,7 @@ mod left;
 mod loaded;
 pub mod rooms;
 mod snow;
+mod standing;
 pub mod streams;
 mod water;
 

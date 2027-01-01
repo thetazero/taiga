@@ -4,7 +4,7 @@ use crate::fires::Fire;
 use crate::food::{CHEST_HOLDS, temperature};
 use crate::hands::REACH;
 use crate::noise::{Random, place_hash};
-use crate::{Block, Inventory, Item, Point, Sim};
+use crate::{Block, Inventory, Item, Point, Setting, Sim, Turn};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +19,8 @@ const LOOT: u32 = 0x1007;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum OpenChest {
     At(IVec3),
-    /// On which sled, and which of what's on that.
-    On(usize, usize),
+    /// The `id` of the sled that it's on, and which of what's on that.
+    On(u32, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,7 +43,7 @@ impl Chest {
 
     /// Some food that's in it.
     pub(crate) fn food(&self) -> Option<Item> {
-        self.items.slots().iter().flatten().map(|s| s.0).find(|item| item.keeps().is_some())
+        self.items.slots().iter().flatten().map(|s| s.0).find(|item| item.is_food())
     }
 
     /// Remove a piece of that.
@@ -57,16 +57,16 @@ impl Chest {
 impl Sim {
     /// Do something with the inventory, and with what's in the open chest, if one is.
     pub fn with_chest<T>(&mut self, act: impl FnOnce(&mut Sim) -> T) -> T {
-        let Some(open) = self.open_chest else { return act(self) };
+        let Some(open) = self.entities.me.open_chest else { return act(self) };
         let Chest { mut items, room } = match open {
             OpenChest::At(p) => self.chests.remove(&p),
             OpenChest::On(..) => self.chest_on(open).map(std::mem::take),
         }
         .unwrap_or_default();
         items.holds = self.holds(open);
-        self.inventory.chest = Some(Box::new(items));
+        self.entities.me.inventory.chest = Some(Box::new(items));
         let result = act(self);
-        if let Some(items) = self.inventory.chest.take() {
+        if let Some(items) = self.entities.me.inventory.chest.take() {
             let chest = Chest { items: *items, room };
             match open {
                 OpenChest::At(p) => self.put_chest(p, chest),
@@ -82,8 +82,8 @@ impl Sim {
 
     /// A copy of the inventory, with what's in the open chest.
     pub fn inventory_and_chest(&self) -> Inventory {
-        let mut inventory = self.inventory.clone();
-        inventory.chest = self.open_chest.map(|open| {
+        let mut inventory = self.entities.me.inventory.clone();
+        inventory.chest = self.entities.me.open_chest.map(|open| {
             let chest = self.look_in(open);
             let mut items = chest.map_or_else(Inventory::of_chest, |chest| chest.items.clone());
             items.holds = self.holds(open);
@@ -105,24 +105,26 @@ impl Sim {
     pub(crate) fn look_in(&self, open: OpenChest) -> Option<&Chest> {
         match open {
             OpenChest::At(p) => self.chests.get(&p),
-            OpenChest::On(i, n) => self.sleds.get(i)?.crates.get(n)?.as_ref()?.chest.as_deref(),
+            OpenChest::On(id, n) => self.entities.sleds.by_id(id)?.crates.get(n)?.as_ref()?.chest.as_deref(),
         }
     }
 
     /// Which kind of chest is open.
     pub fn open_chest_block(&self) -> Option<Block> {
-        match self.open_chest? {
+        match self.entities.me.open_chest? {
             OpenChest::At(p) => self.world.at(p),
-            OpenChest::On(i, n) => Some(self.sleds.get(i)?.crates.get(n)?.as_ref()?.block()),
+            OpenChest::On(id, n) => Some(self.entities.sleds.by_id(id)?.crates.get(n)?.as_ref()?.block()),
         }
     }
 
     /// The same, if it's on a sled.
     pub(crate) fn chest_on(&mut self, open: OpenChest) -> Option<&mut Chest> {
-        let OpenChest::On(i, n) = open else { return None };
-        self.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
+        let OpenChest::On(id, n) = open else { return None };
+        self.entities.sleds.by_id_mut(id)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
+}
 
+impl Setting {
     /// Put what's in a chest that nobody has opened yet into it, if this is one. From then on, it's an iron-bound chest like any
     /// other. It's the same whoever does it, and whenever.
     pub(crate) fn unseal(&mut self, p: IVec3) {
@@ -142,30 +144,33 @@ impl Sim {
             self.chests.insert(p, chest);
         }
     }
+}
 
+impl Sim {
     /// Close the open chest, if it's gone or out of reach.
     pub(crate) fn tick_chest(&mut self) {
-        let at = match self.open_chest {
+        let at = match self.entities.me.open_chest {
             None => return,
             Some(OpenChest::At(p)) => {
                 self.world.at(p).is_some_and(|b| b.is_chest()).then(|| Point::from(p.as_vec3() + 0.5))
             }
-            Some(open @ OpenChest::On(i, n)) => {
-                self.look_in(open).map(|_| self.sleds[i].crate_place(n) + Vec3::Y * 0.5)
+            Some(open @ OpenChest::On(id, n)) => {
+                let sled = self.entities.sleds.by_id(id).filter(|_| self.look_in(open).is_some());
+                sled.map(|sled| sled.crate_place(n) + Vec3::Y * 0.5)
             }
         };
-        let is_near = at.is_some_and(|at| self.player.eye(1.0).distance(at) < CLOSES);
-        if !is_near || self.death.is_some() || self.won {
-            self.open_chest = None;
+        let is_near = at.is_some_and(|at| self.entities.me.player.eye(1.0).distance(at) < CLOSES);
+        if !is_near || self.entities.me.death.is_some() || self.entities.me.won {
+            self.entities.me.open_chest = None;
         }
     }
 
     pub(crate) fn spoil_chests(&mut self, dt: f32) {
         let weather = self.weather();
         let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
-        let world = &self.world;
+        let world = &self.around.world;
         let mut spilled = Vec::new();
-        self.chests.retain(|&p, chest| {
+        self.around.chests.retain(|&p, chest| {
             let block = world.at(p);
             chest.items.spoil(temperature(&mut chest.room, p, None, world, &fires, &weather), dt);
             // There may be no slot for what has gone bad.
@@ -173,10 +178,12 @@ impl Sim {
             block.is_none_or(|b| b.is_chest()) && !chest.is_empty()
         });
         for (p, (item, batch)) in spilled {
-            self.drop_item(item, batch, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+            self.turn().drop_item(item, batch, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
         }
     }
+}
 
+impl Setting {
     /// Some food in a chest that rats can get at.
     pub(crate) fn chest_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.chests.get(&p)?.food()?;
@@ -189,7 +196,9 @@ impl Sim {
         chest.lose_food();
         self.put_chest(p, chest);
     }
+}
 
+impl Turn<'_> {
     /// Have all that's in a chest fall out of it.
     pub(crate) fn spill_chest(&mut self, p: IVec3) {
         self.unseal(p);
@@ -244,7 +253,7 @@ mod tests {
     #[test]
     fn what_is_in_an_old_chest_falls_out_of_it_if_it_breaks() {
         let mut sim = with_an_old_chest();
-        sim.spill(AT);
-        assert!(sim.drops.iter().any(|drop| drop.item == Item::WeakPotion));
+        sim.turn().spill(AT);
+        assert!(sim.entities.drops.iter().any(|drop| drop.item == Item::WeakPotion));
     }
 }

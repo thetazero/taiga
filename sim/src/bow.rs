@@ -27,15 +27,15 @@ impl Sim {
 
     /// Take the arrow that's about to fly.
     pub(crate) fn nock(&mut self, drawn: f32) -> Option<Drop> {
-        if !self.inventory.take(Item::Arrow, 1) {
+        if !self.entities.me.inventory.take(Item::Arrow, 1) {
             return None;
         }
-        let (eye, way) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, way) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let mut arrow = Drop::at(Item::Arrow, Batch { rot: 0.0, count: 1 }, eye);
         arrow.velocity = way * SPEED * (WEAKEST + (1.0 - WEAKEST) * drawn);
         arrow.points = Some(way);
         arrow.flying = true;
-        arrow.thrown_by = Some(self.id);
+        arrow.thrown_by = Some(self.entities.me.id);
         Some(arrow)
     }
 }

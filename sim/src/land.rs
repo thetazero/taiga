@@ -14,7 +14,7 @@ mod tests {
     use glam::{IVec2, IVec3, Vec2};
     fn start() -> (Sim, IVec3) {
         let sim = made::sim(1, 2);
-        let feet = sim.player.pos.floor().as_ivec3();
+        let feet = sim.entities.me.player.pos.floor().as_ivec3();
         let ground = sim.world.ground(feet.x, feet.z).unwrap();
         (sim, feet.with_y(ground))
     }

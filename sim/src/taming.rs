@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn with_each_heart_it_lets_players_closer() {
         let sim = made::sim(1, 1);
-        let mut moose = Animal::at(Kind::Moose, sim.player.pos);
+        let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos);
         let player = Creature::player(sim.everyone().next().unwrap());
         let mut lets = |hearts: u8| {
             moose.life.hearts = hearts.into();
@@ -145,24 +145,28 @@ mod tests {
         {
             let mut sim = made::sim(1, 1);
             sim.time = 1.5 * crate::DAY;
-            let mut wolf = Animal::at(Kind::Wolf, sim.player.pos + Vec3::X * far);
+            let mut wolf = Animal::at(Kind::Wolf, sim.entities.me.player.pos + Vec3::X * far);
             (wolf.food, wolf.life.hearts, wolf.life.tame) = (0.95, hearts, tame);
             sim.animals.spawning = false;
-            sim.animals.all = vec![wolf];
+            sim.entities.animals = vec![wolf].into();
             (0..4).for_each(|_| sim.tick_animals());
-            assert_eq!(sim.animals.all[0].foe.is_some(), charges, "{hearts} hearts, tame: {tame}, {far} off");
+            assert_eq!(sim.entities.animals[0].foe.is_some(), charges, "{hearts} hearts, tame: {tame}, {far} off");
         }
     }
 
     #[test]
     fn a_hit_empties_its_hearts() {
-        use crate::damage::{Harm, Victim};
+        use crate::damage::Harm;
+        use crate::senses::Who;
         let mut sim = made::sim(1, 1);
-        let mut moose = Animal::at(Kind::Moose, sim.player.pos);
+        let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos);
         moose.life.hearts = 3.0;
-        sim.animals.all = vec![moose];
-        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.id, sim.player.pos, Vec3::X));
-        let life = sim.animals.all[0].life;
+        sim.entities.animals = vec![moose].into();
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
+        );
+        let life = sim.entities.animals[0].life;
         assert_eq!((life.hearts, life.is_kept()), (0.0, false));
     }
 

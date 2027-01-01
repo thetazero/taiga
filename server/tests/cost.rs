@@ -54,9 +54,9 @@ fn make(file: &Path, players: i32, apart: i32, time: f64, explored: bool) {
         let id = PlayerId(n as u128 + 1);
         sim.join(id);
         sim.as_player(id, |sim| {
-            let at = sim.player.pos.floor().as_ivec3();
-            sim.player.pos = sim.world.prepare(at.x + n * apart, at.z);
-            sim.player.previous_pos = sim.player.pos;
+            let at = sim.entities.me.player.pos.floor().as_ivec3();
+            sim.entities.me.player.pos = sim.world.prepare(at.x + n * apart, at.z);
+            sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
         });
     }
     if explored {
@@ -146,17 +146,17 @@ impl Server {
 fn play(clients: &mut [Client], seconds: f64, walks: bool) {
     let start = Instant::now();
     let mut frame = 0;
-    let mut ways: Vec<_> = clients.iter().map(|client| (0.0_f32, client.player.pos)).collect();
+    let mut ways: Vec<_> = clients.iter().map(|client| (0.0_f32, client.entities.me.player.pos)).collect();
     while start.elapsed().as_secs_f64() < seconds {
         for (client, (way, was)) in clients.iter_mut().zip(&mut ways) {
             let mut input = Input { run: walks, jump: walks, ..Input::default() };
             if walks {
                 (input.walk.x, input.walk.y) = way.sin_cos();
                 if frame % 120 == 119 {
-                    if (client.player.pos - *was).length() < 2.0 {
+                    if (client.entities.me.player.pos - *was).length() < 2.0 {
                         *way += 2.0;
                     }
-                    *was = client.player.pos;
+                    *was = client.entities.me.player.pos;
                 }
             }
             if client.is_answered() && frame % 6 == 0 {
@@ -228,7 +228,7 @@ fn measure(what: &str, players: i32, apart: i32, time: f64, explored: bool, walk
     let joining: f64 = server.ran().values().sum();
     println!("  warming up: {joining:.1} s of a core since it started, {:.0?} MB, {}", server.memory(), server.ticks());
     for &walks in walks {
-        let from: Vec<_> = clients.iter().map(|client| client.player.pos).collect();
+        let from: Vec<_> = clients.iter().map(|client| client.entities.me.player.pos).collect();
         let (before, start) = (server.ran(), Instant::now());
         play(&mut clients, MEASURED, walks);
         let (after, seconds) = (server.ran(), start.elapsed().as_secs_f64());
@@ -242,7 +242,8 @@ fn measure(what: &str, players: i32, apart: i32, time: f64, explored: bool, walk
         parts.iter().filter(|p| p.1 > 0.0).for_each(|(name, ran)| print!(" {name} {:.1}%", percent(*ran)));
         println!();
         if walks {
-            let went = clients.iter().zip(from).map(|(client, from)| (client.player.pos - from).length().round());
+            let went =
+                clients.iter().zip(from).map(|(client, from)| (client.entities.me.player.pos - from).length().round());
             println!("    who went {:?} blocks", went.collect::<Vec<_>>());
         }
     }
@@ -254,11 +255,11 @@ fn measure(what: &str, players: i32, apart: i32, time: f64, explored: bool, walk
 fn explore(file: &Path, places: i32) {
     let mut sim = Sim::new(1, LOAD_RADIUS);
     sim.world.see_far(FAR_VIEW / taiga_sim::chunk::SIZE);
-    let (home, mut saver) = (sim.player.pos, Saver::new(file.into(), None));
+    let (home, mut saver) = (sim.entities.me.player.pos, Saver::new(file.into(), None));
     for n in (0..places).rev() {
         let at = home.floor().as_ivec3();
-        sim.player.pos = sim.world.prepare(at.x + n * (2 * FAR_VIEW + 200), at.z);
-        sim.player.previous_pos = sim.player.pos;
+        sim.entities.me.player.pos = sim.world.prepare(at.x + n * (2 * FAR_VIEW + 200), at.z);
+        sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
         sim.finish_far_view();
         saver.finish(&mut sim).unwrap();
     }
@@ -341,14 +342,14 @@ fn time_to_join() {
     let (address, key) = (format!("127.0.0.1:{}", *PORT), Key::from_secret([2; 32]));
     clients.push(Client::join(&address, &key, PlayerId(2), None).ok().expect("it lets them in"));
     let waited = start.elapsed();
-    let near = ChunkPos::containing(clients[1].player.pos).within(LOAD_RADIUS);
+    let near = ChunkPos::containing(clients[1].entities.me.player.pos).within(LOAD_RADIUS);
     while near.iter().any(|pos| clients[1].world.chunk(*pos).is_none()) {
         play(&mut clients, 0.1, false);
     }
     println!("in after {waited:.1?}, all near them there after {:.1?}, {}", start.elapsed(), server.ticks());
     let along = || (-FAR_VIEW..=FAR_VIEW).step_by(64);
     let far = along().flat_map(|x| along().map(move |z| (x, z))).filter(|(x, z)| x * x + z * z < FAR_VIEW * FAR_VIEW);
-    let here = clients[1].player.pos.floor().as_ivec3();
+    let here = clients[1].entities.me.player.pos.floor().as_ivec3();
     let far: Vec<_> = far.map(|(x, z)| (here.x + x, here.z + z)).collect();
     let is_there = |client: &Client| far.iter().filter(|(x, z)| client.world.land.seen(*x, *z).is_some()).count();
     while is_there(&clients[1]) < far.len() * 99 / 100 {

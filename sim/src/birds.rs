@@ -11,7 +11,7 @@ use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::torus::off;
-use crate::{Block, Flat, Material, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, Flat, Material, Point, Setting, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -408,7 +408,7 @@ impl Animal {
 
     /// Go to sleep under the snow, whose top this is.
     pub(crate) fn dive(&mut self, top: Point) {
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.pos = top + Vec3::NEG_Y * (UNDER - GAP);
         (self.velocity, self.airborne, self.asleep) = (Vec3::ZERO, 0.0, true);
     }
@@ -468,10 +468,10 @@ impl Animal {
 
     /// Move through the air for a tick, with the velocity it wants.
     pub(crate) fn glide(&mut self, world: &World, wanted: Vec3) {
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.since_hit += TICK;
         self.airborne += TICK;
-        self.velocity += (wanted - self.velocity) * eases(5.0);
+        self.entity.velocity += (wanted - self.entity.velocity) * eases(5.0);
         let mut body = self.body();
         let mut was = body.cells();
         for axis in [1, 0, 2] {
@@ -494,7 +494,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// Set off to somewhere, if there's anywhere to go. Returns whether there is.
     pub(crate) fn take_off(&mut self, bird: &mut Animal, from: Option<Point>, in_tree: bool) -> bool {
         // It just found out that it can't.
@@ -502,28 +502,31 @@ impl Sim {
             return false;
         }
         let far = |p: &Point| p.distance_squared(bird.pos);
-        let player = self.positions_up().into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(bird.pos);
+        let player =
+            self.entities.me.positions_up().into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(bird.pos);
         // One that's going somewhere looks around farther on.
         let on = bird
             .bound
             .filter(|_| from.is_none())
             .map_or(Vec2::ZERO, |to| (to - bird.pos.xz()).clamp_length_max(ONWARD));
         let at = bird.pos + Vec3::new(on.x, 0.0, on.y);
-        let random = &mut self.animals.random;
+        let random = &mut self.around.animals.random;
         let roost =
-            if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, at, random) } else { None };
+            if from.is_none() && bird.kind.is_raptor() { self.around.world.roost(bird.kind, at, random) } else { None };
         // An owl with no old trees around goes elsewhere.
         let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(player));
-        let mut to = roost.or_else(|| self.world.landing(bird.kind, at, from, in_tree, random));
+        let mut to = roost.or_else(|| self.around.world.landing(bird.kind, at, from, in_tree, random));
         if from.is_some() {
-            to = to.or_else(|| self.world.landing(bird.kind, bird.pos, from, !in_tree, random));
+            to = to.or_else(|| self.around.world.landing(bird.kind, bird.pos, from, !in_tree, random));
         }
         let Some(to) = to else { return false };
         let (least, most) = if in_tree { SITS } else { FEEDS };
         let stays = random.between(least, most);
         self.fly_to(bird, to, stays, from.is_some())
     }
+}
 
+impl Setting {
     fn is_loaded_at(&self, at: Flat) -> bool {
         self.world.chunks.is_loaded(&ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32))
     }
@@ -632,7 +635,9 @@ impl Sim {
     pub(crate) fn sleeps_in_snow(&self, bird: &Animal) -> bool {
         bird.kind == Kind::Grouse && self.feels(bird.pos + Vec3::Y * bird.size().1 / 2.0) < COLD
     }
+}
 
+impl Turn<'_> {
     /// Go to sleep under the snow, if it's cold, and deep enough somewhere near. Returns whether it's busy with that.
     fn turn_in_under_snow(&mut self, bird: &mut Animal, aloft: bool) -> bool {
         if bird.asleep || !self.sleeps_in_snow(bird) {
@@ -650,8 +655,8 @@ impl Sim {
             bird.step(&self.world, Vec3::ZERO, false);
             return true;
         }
-        let players = self.positions_up();
-        let Some(to) = self.world.snow_bed_near(bird.pos, &players, &mut self.animals.random) else {
+        let players = self.entities.me.positions_up();
+        let Some(to) = self.around.world.snow_bed_near(bird.pos, &players, &mut self.around.animals.random) else {
             return false;
         };
         self.fly_to(bird, to, SITS.0, false)
@@ -713,7 +718,7 @@ impl Sim {
             BirdDoes::StaysUnderSnow => {
                 if under_snow {
                     // Without getting out of it.
-                    bird.previous_pos = bird.pos;
+                    bird.hold_still();
                     bird.since_hit += TICK;
                     bird.may_sit_idly(bird.pos);
                 }
@@ -774,7 +779,9 @@ impl Sim {
         bird.until_flight = SITS.0;
         false
     }
+}
 
+impl Setting {
     /// Now and then.
     fn call(&mut self, bird: &mut Animal) {
         bird.until_voice -= bird.since_it_decided();
@@ -848,11 +855,12 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Sim;
     use crate::{Block, made};
 
     #[test]
     fn jays_scream_at_danger_and_get_used_to_players() {
-        let near = [Creature::animal(0, &Animal::at(Kind::Deer, Vec3::X * 8.0))];
+        let near = [Creature::animal(&Animal::at(Kind::Deer, Vec3::X * 8.0))];
         // How often within 20 seconds.
         let screams = |[hunters, players, sitting]: [&[Creature]; 3]| {
             let (mut jay, mut voices) = (Animal::at(Kind::Jay, Vec3::ZERO), Random(1));
@@ -868,7 +876,7 @@ mod tests {
         let near = |kind, tame| {
             let mut animal = Animal::at(kind, Vec3::X * 8.0);
             animal.life.tame = tame;
-            Creature::animal(0, &animal)
+            Creature::animal(&animal)
         };
         let [tame, wild] = [true, false].map(|tame| near(Kind::Wolf, tame));
         let owl = near(Kind::Owl, false);
@@ -895,18 +903,18 @@ mod tests {
         (sim.animals.spawning, sim.time) = (false, 1.5 * crate::DAY);
         let at = sim.world.prepare(0, 0);
         // Nobody else is there to fly from.
-        sim.player.pos.x -= 40.0;
+        sim.entities.me.player.pos.x -= 40.0;
         let mut grouse = Animal::at(Kind::Grouse, at + Vec3::Y * GAP);
         (grouse.food, grouse.until_flight) = (0.3, 10.0);
-        sim.animals.all = vec![grouse];
+        sim.entities.animals = vec![grouse].into();
         let mut decided = 0;
         for _ in 0..2 * crate::TICK_RATE as u32 {
             sim.ticks += 1;
             sim.tick_animals();
-            let grouse = &sim.animals.all[0];
+            let grouse = &sim.entities.animals[0];
             decided += u32::from(grouse.went_on() == 0 && grouse.skipped == 0);
         }
-        let left = sim.animals.all[0].until_flight;
+        let left = sim.entities.animals[0].until_flight;
         assert!((left - 8.0).abs() < 0.1, "it stays for {left} s more");
         assert!(decided < 60, "it decided {decided} times");
     }
@@ -951,7 +959,7 @@ mod tests {
         eagle.until_flight = 30.0;
         let mut tick = |eagle: &mut Animal| {
             sim.ticks += 1;
-            sim.tick_bird(eagle, &[]);
+            sim.turn().tick_bird(eagle, &[]);
             eagle.skipped > 0
         };
         (0..60).for_each(|_| _ = tick(&mut eagle));
@@ -969,53 +977,53 @@ mod tests {
         sim.animals.spawning = false;
         sim.time = 20.5 * crate::DAY;
         sim.clear_trees(0, 0, reach);
-        sim.player.pos = sim.world.prepare(0, 0);
+        sim.entities.me.player.pos = sim.world.prepare(0, 0);
         let mut robin = Animal::at(Kind::Robin, sim.world.place_to_stand(Vec3::new(4.5, 0.0, 4.5).into()).unwrap());
         robin.until_flight = 0.0;
-        sim.animals.all = vec![robin];
+        sim.entities.animals = vec![robin].into();
         sim
     }
 
     #[test]
     fn a_songbird_with_no_tree_in_reach_flies_to_the_nearest() {
         let mut sim = robin_far_from_trees(45);
-        let start = sim.animals.all[0].pos;
+        let start = sim.entities.animals[0].pos;
         let is_there = |sim: &Sim| {
-            sim.animals
-                .all
+            sim.entities
+                .animals
                 .first()
                 .is_some_and(|a| a.flight.is_none() && sim.world.is_aloft(a.pos) && a.airborne == 0.0)
         };
         for _ in 0..90 * crate::TICK_RATE as u32 {
-            sim.animals.all.truncate(1);
+            sim.entities.animals.truncate(1);
             if is_there(&sim) {
                 break;
             }
             sim.tick(&crate::Input::default());
         }
-        assert!(is_there(&sim) && sim.animals.all[0].pos.distance(start) > 30.0);
+        assert!(is_there(&sim) && sim.entities.animals[0].pos.distance(start) > 30.0);
     }
 
     #[test]
     fn a_songbird_doesnt_fly_past_the_tree_that_its_going_to() {
         let mut sim = robin_far_from_trees(0);
-        let from = sim.animals.all[0].pos;
-        let random = &mut sim.animals.random;
+        let from = sim.entities.animals[0].pos;
+        let random = &mut sim.around.animals.random;
         let top = from + Vec3::new(25.0, 5.0, 0.0);
         for _ in 0..50 {
-            let to = sim.world.toward_trees(from, Way::To(top), random).unwrap();
+            let to = sim.around.world.toward_trees(from, Way::To(top), random).unwrap();
             assert!(to == top || to.xz().distance(from.xz()) < 26.0);
         }
         // With nowhere to land on the way, it gets there at once.
         let lake = Point::from(Vec3::new(5000.0, 80.0, 0.0));
         let top = lake + Vec3::X * 60.0;
-        assert!(sim.world.toward_trees(lake, Way::To(top), random) == Some(top));
+        assert!(sim.around.world.toward_trees(lake, Way::To(top), random) == Some(top));
     }
 
     #[test]
     fn a_songbird_that_goes_to_a_better_region_isnt_sent_back_to_the_nearest_trees() {
         let mut sim = robin_far_from_trees(45);
-        let mut robin = sim.animals.all.remove(0);
+        let mut robin = sim.entities.animals.remove(0);
         let to = robin.pos.xz() + Vec2::X * 300.0;
         robin.bound = Some(to);
         assert!(matches!(sim.way_to_trees(&mut robin), Way::Along(way) if way.distance(Vec2::X) < 0.01));
@@ -1027,7 +1035,7 @@ mod tests {
     #[test]
     fn a_songbird_that_got_where_it_was_bound_isnt_sent_back_there() {
         let mut sim = robin_far_from_trees(45);
-        let mut robin = sim.animals.all.remove(0);
+        let mut robin = sim.entities.animals.remove(0);
         robin.bound = Some(robin.pos.xz() + Vec2::X * 10.0);
         assert!(matches!(sim.way_to_trees(&mut robin), Way::To(_)) && robin.bound.is_none());
     }
@@ -1035,7 +1043,7 @@ mod tests {
     #[test]
     fn a_songbird_that_only_has_water_ahead_goes_another_way() {
         let mut sim = robin_far_from_trees(45);
-        let mut robin = sim.animals.all.remove(0);
+        let mut robin = sim.entities.animals.remove(0);
         let from = robin.pos;
         for (x, z) in (6..100).flat_map(|x| (-100..100).map(move |z| (x, z))) {
             if let Some(ground) = sim.world.ground(x, z) {
@@ -1063,7 +1071,7 @@ mod tests {
         let mut sim = robin_far_from_trees(0);
         // As if there were none.
         sim.world.growing = Default::default();
-        let mut robin = sim.animals.all.remove(0);
+        let mut robin = sim.entities.animals.remove(0);
         let from = robin.pos;
         for (habit, way) in [(0.0, Vec2::X), (0.25, Vec2::Y)] {
             (robin.habit, robin.pos) = (habit, from);

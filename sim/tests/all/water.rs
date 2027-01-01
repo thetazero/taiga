@@ -29,7 +29,7 @@ fn shore() -> (Sim, IVec3) {
             at(&sim, p - IVec3::X).is_water()
         }
     });
-    sim.player.pos = sim.world.prepare(p.x, p.z);
+    sim.entities.me.player.pos = sim.world.prepare(p.x, p.z);
     assert_eq!(at(&sim, p - IVec3::X), Block::Water);
     (sim, p)
 }
@@ -46,7 +46,7 @@ fn dig(sim: &mut Sim, p: IVec3) {
 /// Give water time to get somewhere.
 fn flow(sim: &mut Sim) {
     for _ in 0..60 * 12 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -68,7 +68,7 @@ fn water_floods_a_hole_beside_it_and_does_not_go_down() {
 fn water_does_not_flicker_where_a_shore_is_dug_away() {
     let (mut sim, p) = shore();
     sim.animals.spawning = false;
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     let around: Vec<_> =
         (-4..8).flat_map(|x| (-6..=6).flat_map(move |z| (-1..=1).map(move |y| p + IVec3::new(x, y, z)))).collect();
     let wet = |sim: &Sim| around.iter().map(|&q| at(sim, q).is_water()).collect::<Vec<_>>();
@@ -78,7 +78,7 @@ fn water_does_not_flicker_where_a_shore_is_dug_away() {
             sim.world.set(p + IVec3::new(x, y, z), Block::Air);
         }
         for _ in 0..90 {
-            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.heal();
             sim.tick(&Input::default());
             let now = wet(&sim);
             for (i, n) in changes.iter_mut().enumerate() {
@@ -147,7 +147,7 @@ fn water_goes_on_into_chunks_as_they_load() {
     assert_eq!(sim.world.at(p - IVec3::X), None);
     sim.world.set(p, Block::Air);
     assert_eq!(at(&sim, p), Block::Air);
-    sim.player.pos = sim.world.prepare(p.x, p.z);
+    sim.entities.me.player.pos = sim.world.prepare(p.x, p.z);
     flow(&mut sim);
     assert_eq!(at(&sim, p), Block::Water);
 }

@@ -5,7 +5,7 @@
 //! Which way it faces and what's left of its fuel is in `Sim::engines`, by the block with the axle.
 
 use crate::block::EngineSize;
-use crate::{Block, Item, Sim, Sound, TICK};
+use crate::{Block, Item, Setting, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
@@ -45,7 +45,7 @@ pub(crate) fn beats(from: f32, to: f32) -> bool {
     beat(from) != beat(to)
 }
 
-impl Sim {
+impl Setting {
     /// The engine that a cell is part of: where its axle is, and how big it is.
     pub fn engine_at(&self, p: IVec3) -> Option<(IVec3, EngineSize)> {
         let block = self.world.at(p)?;
@@ -63,14 +63,18 @@ impl Sim {
             size.rest(way).any(|rest| rest == d).then_some((p - d, size))
         })
     }
+}
 
+impl Sim {
     /// Put one somewhere, whatever's there.
     pub fn put_engine(&mut self, p: IVec3, size: EngineSize, engine: Engine) {
         self.world.set(p, size.block());
         size.rest(engine.way).for_each(|d| self.world.set(p + d, Block::EnginePart));
         self.engines.insert(p, engine);
     }
+}
 
+impl Setting {
     /// Take away all of one but the block with the axle.
     pub(crate) fn take_apart(&mut self, p: IVec3, size: EngineSize) {
         let Some(engine) = self.engines.remove(&p) else { return };
@@ -80,13 +84,15 @@ impl Sim {
             }
         }
     }
+}
 
+impl Sim {
     /// Put a piece of fuel in, if there's room for it. Returns whether there was.
     pub(crate) fn stoke(&mut self, p: IVec3, item: Item) -> bool {
         let Some(fuel) = item.engine_fuel() else { return false };
         let Some((at, size)) = self.engine_at(p) else { return false };
-        let Some(engine) = self.engines.get_mut(&at) else { return false };
-        if engine.fuel + fuel > size.holds() || !self.inventory.take(item, 1) {
+        let Some(engine) = self.around.engines.get_mut(&at) else { return false };
+        if engine.fuel + fuel > size.holds() || !self.entities.me.inventory.take(item, 1) {
             return false;
         }
         engine.fuel += fuel;
@@ -94,13 +100,13 @@ impl Sim {
     }
 
     pub(crate) fn tick_engines(&mut self) {
-        let world = &self.world;
-        self.engines.retain(|&p, _| world.at(p).is_none_or(|b| b.engine().is_some()));
+        let world = &self.around.world;
+        self.around.engines.retain(|&p, _| world.at(p).is_none_or(|b| b.engine().is_some()));
         self.engines.values_mut().for_each(|engine| engine.speed = 0.0);
         let mut heard = Vec::new();
-        for shaft in &self.shafts {
+        for shaft in &self.around.shafts {
             for p in shaft.cells() {
-                let Some(engine) = self.engines.get_mut(&p) else { continue };
+                let Some(engine) = self.around.engines.get_mut(&p) else { continue };
                 engine.speed = shaft.speed;
                 if engine.burns() && beats(shaft.turned(0.0), shaft.turned(1.0)) {
                     heard.push(p);
@@ -110,9 +116,9 @@ impl Sim {
         for p in heard {
             self.make_noise(Sound::Chuff, p.as_vec3() + Vec3::splat(0.5));
         }
-        for (&p, engine) in self.engines.iter_mut() {
+        for (&p, engine) in self.around.engines.iter_mut() {
             // Where it isn't loaded, nothing needs the work, and nobody knows how big it is.
-            if let Some(size) = self.world.at(p).and_then(Block::engine) {
+            if let Some(size) = self.around.world.at(p).and_then(Block::engine) {
                 engine.fuel = (engine.fuel - TICK * size.burns()).max(0.0);
             }
         }

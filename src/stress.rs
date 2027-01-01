@@ -78,7 +78,7 @@ impl Stress {
         }
         self.changes += changes.len();
 
-        let here = ChunkPos::containing(sim.player.pos);
+        let here = ChunkPos::containing(sim.entities.me.player.pos);
         self.center = IVec3::new(here.x, 0, here.z);
         let around = -CHUNKS / 2..CHUNKS / 2;
         let near = around.clone().flat_map(|x| around.clone().map(move |z| ChunkPos::new(here.x + x, here.z + z)));

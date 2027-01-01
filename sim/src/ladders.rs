@@ -117,7 +117,7 @@ impl Player {
         let (at, picks) = at.map_or_else(|| (face(), true), |at| (Some(at), false));
         self.hold = Hold::next(self.hold, at, picks);
         if let Some(hold) = self.hold.as_mut().filter(|hold| hold.picks) {
-            hold.climbed += further(self.pos - self.previous_pos);
+            hold.climbed += further(self.entity.moved());
         }
     }
 }
@@ -135,12 +135,14 @@ impl Sim {
             let is_more = |p: IVec3| self.world.at(p).and_then(Block::ladder) == Some(on);
             let end = |way: IVec3| {
                 let next = (1..).map(|i| from + way * i).find(|&p| !is_more(p))?;
-                let near = self.player.eye(1.0).distance(next.as_vec3() + 0.5) <= REACH;
+                let near = self.entities.me.player.eye(1.0).distance(next.as_vec3() + 0.5) <= REACH;
                 (near && room(next) && holds(next, on)).then(|| (next, held.put_to(on)))
             };
             return end(IVec3::Y).or_else(|| end(IVec3::NEG_Y));
         }
-        let on = [target.pos - pos, self.player.way()].into_iter().find(|&on| WAYS.contains(&on) && holds(pos, on))?;
+        let on = [target.pos - pos, self.entities.me.player.way()]
+            .into_iter()
+            .find(|&on| WAYS.contains(&on) && holds(pos, on))?;
         room(pos).then(|| (pos, held.put_to(on)))
     }
 
@@ -162,9 +164,9 @@ impl Sim {
             if self.world.at(p + on).is_none_or(Block::holds_ladder) {
                 continue;
             }
-            self.world.set(p, self.world.left_without(p));
+            self.around.world.set(p, self.around.world.left_without(p));
             self.block_noise(Sound::Break, block, p);
-            self.drop_item(Item::Block(block.as_carried()), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
+            self.turn().drop_item(Item::Block(block.as_carried()), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
         }
     }
 }

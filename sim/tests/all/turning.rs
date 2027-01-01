@@ -7,7 +7,7 @@ use taiga_sim::{Block, Forced, Input, Item, Player, Sim, made, places};
 
 fn wait(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input::default());
     }
 }
@@ -24,7 +24,7 @@ fn a_river_turns_a_wheel_and_the_axle_from_it_until_it_freezes() {
     sim.collapses = false;
     let z = 40;
     let wheel = IVec3::new(river_x(z), river_level(z) + 1, z);
-    sim.player = Player::at(sim.world.prepare(wheel.x + 12, z));
+    sim.entities.me.player = Player::at(sim.world.prepare(wheel.x + 12, z));
     sim.world.set(wheel, Block::WaterWheelX);
     let end = wheel + IVec3::X * (RIVER_HALF + 3);
     (1..=RIVER_HALF + 3).for_each(|i| sim.world.set(wheel + IVec3::X * i, Block::AxleX));
@@ -55,7 +55,7 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
     let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     let around = |r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| (x, z)));
     for (x, z) in around(9) {
         (0..14).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
@@ -64,17 +64,17 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
     let post = feet + IVec3::new(2, 6, 0);
     sim.world.set(feet + IVec3::Y * 4, Block::Planks);
     sim.world.set(post, Block::Planks);
-    sim.player = Player::at((feet + IVec3::Y * 5).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player = Player::at((feet + IVec3::Y * 5).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     for (item, count) in [("spruce log", 1), ("spruce planks", 6), ("stick", 8), ("linen", 4), ("iron ingot", 1)] {
-        sim.inventory.add(Item::named(item).unwrap(), count);
+        sim.entities.me.inventory.add(Item::named(item).unwrap(), count);
     }
     let put = |sim: &mut Sim, block: Block, against: IVec3| {
         let item = Item::Block(block);
-        if sim.inventory.count(item) == 0 {
-            assert!(sim.inventory.craft(taiga_sim::RECIPES.iter().find(|r| r.makes.0 == item).unwrap()));
+        if sim.entities.me.inventory.count(item) == 0 {
+            assert!(sim.entities.me.inventory.craft(taiga_sim::RECIPES.iter().find(|r| r.makes.0 == item).unwrap()));
         }
-        assert!(sim.inventory.take_in_hand(item));
-        sim.player.look_at(against.as_vec3() + Vec3::new(0.0, 0.5, 0.5));
+        assert!(sim.entities.me.inventory.take_in_hand(item));
+        sim.entities.me.player.look_at(against.as_vec3() + Vec3::new(0.0, 0.5, 0.5));
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());
     };
@@ -122,18 +122,18 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     sim.fires.insert(fire, 900.0);
     let stand = mill + IVec3::X * 2;
     sim.world.set(stand - IVec3::Y, Block::Planks);
-    sim.player = Player::at(stand.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    sim.player.look_at(mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+    sim.entities.me.player = Player::at(stand.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player.look_at(mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     let click = |sim: &mut Sim| {
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());
     };
 
     // It isn't ground by hand, but left there.
-    sim.inventory.add(Item::Grain, 6);
-    assert!(sim.inventory.take_in_hand(Item::Grain));
+    sim.entities.me.inventory.add(Item::Grain, 6);
+    assert!(sim.entities.me.inventory.take_in_hand(Item::Grain));
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Flour)), (0, 0));
+    assert_eq!((sim.entities.me.inventory.count(Item::Grain), sim.entities.me.inventory.count(Item::Flour)), (0, 0));
     assert_eq!(sim.crates[&mill].pile.count(), 6);
     // The river takes a while to get as high as it stays.
     wait(&mut sim, 60.0);
@@ -142,12 +142,12 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     click(&mut sim);
     wait(&mut sim, 1.0);
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Flour), sim.crates.contains_key(&mill)), (6, false));
+    assert_eq!((sim.entities.me.inventory.count(Item::Flour), sim.crates.contains_key(&mill)), (6, false));
 
     // Then ice stops it.
     sim.world.set(wheel - IVec3::Y, Block::Ice);
-    sim.inventory.add(Item::Grain, 3);
-    assert!(sim.inventory.take_in_hand(Item::Grain));
+    sim.entities.me.inventory.add(Item::Grain, 3);
+    assert!(sim.entities.me.inventory.take_in_hand(Item::Grain));
     wait(&mut sim, 5.0);
     click(&mut sim);
     assert_eq!((sim.blown(fire), speed(&sim, wheel)), (0.0, 0.0));
@@ -157,8 +157,11 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     // Without an axle, it's ground by hand, also when it's dried.
     sim.world.set(mill - IVec3::X, Block::Air);
     sim.crates.clear();
-    sim.inventory.add(Item::DriedGrain, 3);
-    assert!(sim.inventory.take_in_hand(Item::DriedGrain));
+    sim.entities.me.inventory.add(Item::DriedGrain, 3);
+    assert!(sim.entities.me.inventory.take_in_hand(Item::DriedGrain));
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 7));
+    assert_eq!(
+        (sim.entities.me.inventory.count(Item::DriedGrain), sim.entities.me.inventory.count(Item::Flour)),
+        (2, 7)
+    );
 }

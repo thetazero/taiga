@@ -1950,8 +1950,8 @@ mod tests {
         sim.animals.spawning = false;
         let tick = |sim: &mut Sim, z: i32, seconds: u32| {
             for _ in 0..seconds * TICK_RATE as u32 {
-                (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
-                sim.player.pos = Point::from(IVec3::new(made::river_x(z), 80, z).as_vec3());
+                sim.heal();
+                sim.entities.me.player.pos = Point::from(IVec3::new(made::river_x(z), 80, z).as_vec3());
                 sim.tick(&Input::default());
             }
         };

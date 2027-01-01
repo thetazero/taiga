@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -22,7 +23,7 @@ fn create(path: &Path, sim: &mut Sim) -> Store {
 fn chunks_that_are_made_while_a_world_is_loaded_are_saved() {
     let path = file("made");
     let mut sim = common::new(1);
-    sim.player.pos.x += 1000.0;
+    sim.entities.me.player.pos.x += 1000.0;
     drop(create(&path, &mut sim));
     let saved = Store::load(&path).unwrap();
     let mut loaded = common::load(&saved, 1).unwrap();
@@ -41,12 +42,13 @@ fn a_copy_of_a_world_that_is_open_can_be_loaded() {
     let (path, copy) = (file("open"), file("open-copy"));
     let mut sim = common::new(3);
     let mut store = create(&path, &mut sim);
-    let at = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
+    let at = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 3;
     sim.world.set(at, Block::Planks);
     store.write(&sim.snapshot(false)).unwrap();
     // Whoever went around the world is where they were, and so are the chunks there.
     let lap = 32_000.0;
-    (sim.player.pos.x, sim.player.previous_pos.x) = (sim.player.pos.x + lap, sim.player.previous_pos.x + lap);
+    (sim.entities.me.player.pos.x, sim.entities.me.player.previous_pos.x) =
+        (sim.entities.me.player.pos.x + lap, sim.entities.me.player.previous_pos.x + lap);
     (0..5).for_each(|_| sim.tick(&Input::default()));
     store.write(&sim.snapshot(false)).unwrap();
     std::fs::copy(&path, &copy).unwrap();
@@ -60,7 +62,7 @@ fn a_copy_of_a_world_that_is_open_can_be_loaded() {
 fn chunks_are_only_saved_again_once_they_change() {
     let mut sim = common::new(3);
     (sim.animals.spawning, sim.flows) = (false, false);
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     for x in -3..=3 {
         sim.world.set(p + IVec3::new(x * 16, 100, 0), Block::Planks);
     }
@@ -75,6 +77,8 @@ fn chunks_are_only_saved_again_once_they_change() {
 
 const STICKS: u32 = 10;
 const KILLED: &str = "TAIGA_KILLED";
+/// What it says after each step that it saved.
+const SAVED: &str = "saved a step";
 
 /// Where blocks are changed in each step, in as many chunks.
 fn spots() -> impl Iterator<Item = IVec3> {
@@ -88,22 +92,25 @@ fn plays_until_it_is_killed() {
     let Ok(path) = std::env::var(KILLED) else { return };
     let mut sim = common::new(1);
     let chest = IVec3::new(3, 80, 3);
-    sim.inventory.add(Item::Stick, STICKS);
+    sim.entities.me.inventory.add(Item::Stick, STICKS);
     // All of the chunks are in the first save.
     spots().for_each(|p| sim.world.set(p, Block::Stone));
     let mut store = create(Path::new(&path), &mut sim);
     for step in 0.. {
         // All of it from one step or from the next.
-        sim.inventory.take(Item::Stick, sim.inventory.count(Item::Stick));
+        let sticks = sim.entities.me.inventory.count(Item::Stick);
+        sim.entities.me.inventory.take(Item::Stick, sticks);
         let mut items = Chest::default();
         let carried = step % (STICKS - 1) + 1;
-        sim.inventory.add(Item::Stick, carried);
+        sim.entities.me.inventory.add(Item::Stick, carried);
         items.items.add(Item::Stick, STICKS - carried);
         sim.chests.insert(chest, items);
-        sim.winters = step;
+        sim.entities.me.winters = step;
         let block = if step % 2 == 0 { Block::Planks } else { Block::Stone };
         spots().for_each(|p| sim.world.set(p, block));
         store.write(&sim.snapshot(false)).unwrap();
+        // Not with `println!`, which tests keep to themselves.
+        writeln!(std::io::stdout(), "{SAVED}").unwrap();
     }
 }
 
@@ -116,15 +123,20 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "saving::plays_until_it_is_killed", "--ignored"])
             .env(KILLED, &path)
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        // Kept until it's killed: it couldn't say anything more without.
+        let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
         let started = Instant::now();
         while !path.exists() {
             assert!(started.elapsed() < Duration::from_secs(60), "it never saved");
             std::thread::sleep(Duration::from_millis(1));
         }
-        std::thread::sleep(Duration::from_micros(i * 60_000));
+        // After more steps each time, however long they take, and then somewhere in the next ones.
+        let saved = said.by_ref().map(Result::unwrap).filter(|line| line.contains(SAVED)).take(2 * i).count();
+        assert_eq!(saved, 2 * i, "it ended by itself");
+        std::thread::sleep(Duration::from_millis(7 * i as u64));
         child.kill().unwrap();
         child.wait().unwrap();
         let save = Store::load(&path).unwrap();
@@ -178,7 +190,7 @@ fn time_to_save() {
         for _ in 0..5 {
             let walk = Input { walk: Vec2::Y, run: true, ..Input::default() };
             for _ in 0..60 * 60 {
-                sim.vitals = Default::default();
+                sim.heal();
                 sim.tick(&walk);
             }
             let start = Instant::now();
@@ -197,7 +209,7 @@ fn time_to_save() {
 fn trodden(chunks: i32) -> Sim {
     let mut sim = common::new(16);
     sim.time = WINTER;
-    sim.player.pos = sim.world.prepare(0, 0);
+    sim.entities.me.player.pos = sim.world.prepare(0, 0);
     for i in 0..chunks {
         let (x, z) = (i % 200 * 16 - 1600, i / 200 * 16 - 1600);
         for (dx, dz) in (0..16).flat_map(|dx| (0..16).map(move |dz| (dx, dz))) {

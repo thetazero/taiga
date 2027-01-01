@@ -119,7 +119,7 @@ impl Pose {
             return Self::in_bed(sleep.head, sleep.way);
         }
         let (player, hands) = (who.player, who.hands);
-        let speed = (player.pos - player.previous_pos).with_y(0.0).length() / TICK;
+        let speed = player.moved().with_y(0.0).length() / TICK;
         let stride = ((sim.time + f64::from(t * TICK)) % 1000.0) as f32 * STRIDES;
         let on_skis = who.inventory.wears(Item::Skis) && !player.seated && player.hold.is_none();
         // Nobody pushes off once they're fast.
@@ -156,7 +156,7 @@ impl Pose {
             arms[i] = mix(arms[i], GUARDS, up);
             inwards[i] = mix(inwards[i], GUARDS_INWARDS, up);
         }
-        let mut pos = player.previous_pos.lerp(player.pos, t).raw();
+        let mut pos = player.drawn_at(t).raw();
         let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
         if on_skis {
             // On the slope, and not from step to step, but hardly in the snow of a step.
@@ -166,12 +166,12 @@ impl Pose {
             // On the seat, with the legs along the bottom.
             legs = [1.45; 2];
             // Carts tilt.
-            if let Some(cart) = sim.sleds.iter().find(|sled| sled.rider == Some(who.id)) {
+            if let Some(cart) = sim.entities.sleds.iter().find(|sled| sled.rider == Some(who.id)) {
                 tilt = Mat3::from_quat(cart.turned(t) * Sled::turn(cart.drawn(t).1).inverse());
             }
             pos -= tilt * Vec3::Y * (HIPS - 0.42);
         }
-        let mount = player.rides.and_then(|id| sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()));
+        let mount = player.rides.and_then(|id| sim.entities.animals.iter().find(|a| a.life.id == id && !a.is_dead()));
         let astride = if mount.is_some() { ASTRIDE } else { 0.0 };
         if mount.is_some() {
             legs = [RIDES; 2];
@@ -181,8 +181,8 @@ impl Pose {
         }
         // It's the way that legs go, even when looking straight up. Those in a chair, on an animal or on a sled only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
-        let went = (player.pos - player.previous_pos).with_y(0.0);
-        let driven = sim.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
+        let went = player.moved().with_y(0.0);
+        let driven = sim.entities.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
         let body = match (chair, mount) {
             (Some(back), _) => heading::yaw(-back.as_vec3()),
             (_, Some(animal)) => animal.yaw,
@@ -211,7 +211,7 @@ impl Pose {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
             (0..2).for_each(|i| busy[i] = busy[i].max(guards[i]));
-            let yet = (player.pos - player.previous_pos) * (1.0 - t);
+            let yet = player.moved() * (1.0 - t);
             pose.climb(hold, player.facing(t), yet, busy);
         }
         pose
@@ -384,7 +384,7 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
     for who in seen_with(sim, view.shows_player).filter(|p| p.player.pos.distance(view.eye) < SEEN) {
         paint_one(&mut out, sim, lights, &who, false, t);
     }
-    if let Some(me) = sim.someone(sim.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
+    if let Some(me) = sim.someone(sim.entities.me.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
         paint_one(&mut out, sim, lights, &me, true, t);
     }
     out
@@ -505,7 +505,8 @@ fn lanterns(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
 /// The player's own are first, if they're `playing`, and always at their own eyes, so that they light as much however they're
 /// seen.
 pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] {
-    let own = [sim.held_flame(), -sim.inventory.pale_light()].map(|bright| (sim.eye(t) - eye).extend(bright));
+    let own =
+        [sim.held_flame(), -sim.entities.me.inventory.pale_light()].map(|bright| (sim.eye(t) - eye).extend(bright));
     let flames = torch_tips(sim, false, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness()));
     let mut others: Vec<_> = flames.chain(lanterns(sim, t).map(|(at, bright)| (at - eye).extend(-bright))).collect();
     others.sort_by(|a, b| a.truncate().length().total_cmp(&b.truncate().length()));

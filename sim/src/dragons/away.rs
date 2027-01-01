@@ -6,6 +6,7 @@
 
 use super::territory::which;
 use super::{FLIES, HUNTS, KILLED_BY_DRAGON, WARMEST, melts, territory};
+use crate::List;
 use crate::animals::{Animal, Kind};
 use crate::climate::{Weather, YEAR};
 use crate::eating::{Mouthful, eat_prey};
@@ -115,7 +116,7 @@ impl Forecast {
 pub(super) struct Wilds<'a> {
     pub regions: Option<&'a mut Regions>,
     /// Animals that are real.
-    pub real: &'a mut Vec<Animal>,
+    pub real: &'a mut List<Animal>,
     pub players: &'a [Flat],
     pub forecast: &'a Forecast,
     pub time: f64,
@@ -211,7 +212,7 @@ fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Option<Mouthful
         let to = dragon.hunts_at.or(dragon.drives_out.map(|l| l.middle().xz())).unwrap_or(home);
         let way = to - here;
         dragon.pos = (here + way.clamp_length_max(FLIES * step)).with_y(dragon.pos.y);
-        dragon.previous_pos = dragon.pos;
+        dragon.hold_still();
         if way.length() > THERE {
             continue;
         }
@@ -314,7 +315,7 @@ impl Colony {
         for _ in 0..(ecology::STEP / STEP) as u32 {
             let mut wilds = Wilds {
                 regions: Some(&mut *regions),
-                real: &mut Vec::new(),
+                real: &mut List::default(),
                 players: &[],
                 forecast: &forecast,
                 time,
@@ -418,7 +419,7 @@ mod tests {
         let player = lair(500).middle().xz();
         let wilds = Wilds {
             regions: None,
-            real: &mut Vec::new(),
+            real: &mut List::default(),
             players: &[player],
             forecast: &forecast,
             time,
@@ -434,7 +435,7 @@ mod tests {
         let mut one = dragon(100.0, 0.4, lair(0));
         let prey = Animal::at(Kind::Deer, one.pos + glam::Vec3::X * 1500.0);
         let forecast = Forecast::new(&Weather::new(1, WINTER + 4.0 * DAY), WINTER + 4.0 * DAY);
-        let mut real = vec![prey];
+        let mut real = [prey].into();
         let mut random = Random(1);
         let (mut far, mut caught) = (0.0f32, Vec::new());
         let brought = (0..200).find_map(|_| {

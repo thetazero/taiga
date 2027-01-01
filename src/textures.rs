@@ -1393,6 +1393,9 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::ClimbingPick, _) => {
             ["  AASS  ", " AS  Ss ", "AS   bSs", "S   bB s", "   bB   ", "  bB    ", " bB     ", "s       "]
         }
+        Item::Tool(Tool::Scythe, _) => {
+            [" AAAAS  ", "AS  sSSb", "S     bB", "     bB ", "    bB  ", "  bbB   ", "  bB    ", " bB     "]
+        }
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
         }

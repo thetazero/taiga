@@ -25,8 +25,8 @@ fn on_day(day: f64, p: IVec3) -> Sim {
 }
 
 fn go(sim: &mut Sim, p: IVec3) {
-    sim.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
-    sim.player.velocity = Vec3::ZERO;
+    sim.entities.me.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
+    sim.entities.me.player.velocity = Vec3::ZERO;
 }
 
 fn reload(sim: &Sim, p: IVec3) -> Sim {
@@ -42,9 +42,9 @@ fn at(sim: &Sim, p: IVec3) -> Block {
 
 fn run(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals.health = 100.0;
-        sim.vitals.warmth = 100.0;
-        sim.vitals.food = 100.0;
+        sim.entities.me.player.health = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
+        sim.entities.me.vitals.food = 100.0;
         sim.tick(&Input::default());
     }
 }
@@ -104,12 +104,12 @@ fn ice_carries_the_player_until_there_is_a_hole_which_freezes_over() {
     assert_eq!(at(&sim, p - IVec3::Y), Block::Water, "only the top freezes");
     go(&mut sim, p + IVec3::X);
     run(&mut sim, 1.0);
-    assert!(at(&sim, p + IVec3::X).is_ice() && sim.player.pos.y >= p.y as f32 + 1.0, "it carries them");
+    assert!(at(&sim, p + IVec3::X).is_ice() && sim.entities.me.player.pos.y >= p.y as f32 + 1.0, "it carries them");
     // Dug by hand.
-    sim.player.look(90f32.to_radians(), -1.0);
+    sim.entities.me.player.look(90f32.to_radians(), -1.0);
     let mut digging = 0;
     while at(&sim, hole).is_ice() && at(&sim, p + IVec3::X).is_ice() {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input { dig: true, ..Default::default() });
         digging += 1;
         assert!(digging < 60 * 60, "it doesn't break");
@@ -122,12 +122,12 @@ fn ice_carries_the_player_until_there_is_a_hole_which_freezes_over() {
     sim.world.set(thin, Block::ThinIce);
     go(&mut sim, thin);
     run(&mut sim, 0.5);
-    assert!(sim.player.pos.y < p.y as f32 + 1.0);
+    assert!(sim.entities.me.player.pos.y < p.y as f32 + 1.0);
     assert_eq!(at(&sim, thin), Block::Water);
     go(&mut sim, p + IVec3::X);
     let mut sim = reload(&sim, p);
     assert!(at(&sim, hole).is_water());
-    sim.player.pos += Vec3::new(-6.0, 4.0, 0.0);
+    sim.entities.me.player.pos += Vec3::new(-6.0, 4.0, 0.0);
     sim.time += 2.0 * DAY;
     assert!(at(&reload(&sim, p), hole).is_ice());
 }
@@ -195,7 +195,7 @@ const LAYER: Item = Item::Block(Block::IceLayer1);
 /// Look straight down, from over a block.
 fn over(sim: &mut Sim, p: IVec3) {
     go(sim, p);
-    sim.player.look(0.0, -1.55);
+    sim.entities.me.player.look(0.0, -1.55);
 }
 
 fn use_once(sim: &mut Sim) {
@@ -218,15 +218,15 @@ fn ice_is_mined_in_layers() {
     assert_eq!(at(&sim, p), Block::ThickIce);
     clear_over(&mut sim, p);
     over(&mut sim, p);
-    sim.inventory.add(Item::Pick, 1);
+    sim.entities.me.inventory.add(Item::Pick, 1);
     let mut digging = 0;
     while at(&sim, p).is_ice() {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input { dig: true, ..Default::default() });
         digging += 1;
         assert!(digging < 60 * 20, "it doesn't break");
     }
-    let given: u32 = sim.drops.iter().filter(|d| d.item == LAYER).map(|d| d.batch.count).sum();
+    let given: u32 = sim.entities.drops.iter().filter(|d| d.item == LAYER).map(|d| d.batch.count).sum();
     assert!((6..=8).contains(&given), "{given} of thick ice");
     assert!(at(&sim, p).is_water());
 }
@@ -280,7 +280,7 @@ fn ice_put_in_water_floats_up_and_joins_the_ice() {
 /// A room with a fire, or without, and the player in it. Returns the floor in its middle.
 fn room(sim: &mut Sim, fire: bool) -> IVec3 {
     sim.collapses = false;
-    let floor = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+    let floor = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 20;
     for (x, y, z) in (-3i32..=3).flat_map(|x| (0..=4).flat_map(move |y| (-3i32..=3).map(move |z| (x, y, z)))) {
         let wall = x.abs() == 3 || z.abs() == 3 || y == 0 || y == 4;
         sim.world.set(floor + IVec3::new(x, y, z), if wall { Block::Planks } else { Block::Air });
@@ -320,21 +320,21 @@ fn ice_put_in_a_warm_room_starts_at_zero_and_is_saved_half_melted() {
     sim.animals.spawning = false;
     let floor = room(&mut sim, true);
     run(&mut sim, 60.0);
-    sim.inventory.add(LAYER, 11);
-    sim.inventory.select(0);
-    (sim.player.yaw, sim.player.pitch) = (0.0, -0.75);
+    sim.entities.me.inventory.add(LAYER, 11);
+    sim.entities.me.inventory.select(0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.75);
     use_once(&mut sim);
     let cells = (-2..=2).flat_map(|x| (1..=3).flat_map(move |y| (-2..=2).map(move |z| floor + IVec3::new(x, y, z))));
     let placed: Vec<_> = cells.filter(|&p| at(&sim, p).ice_layers().is_some()).collect();
     let [p] = placed[..] else { panic!("{placed:?}") };
-    assert_eq!((at(&sim, p), sim.inventory.count(LAYER)), (Block::IceBlock, 3));
+    assert_eq!((at(&sim, p), sim.entities.me.inventory.count(LAYER)), (Block::IceBlock, 3));
     let temperature = sim.temperature(p);
     assert!(temperature.abs() < 0.3, "{temperature}");
     while at(&sim, p) == Block::IceBlock {
         run(&mut sim, 5.0);
     }
     run(&mut sim, 30.0);
-    assert_eq!(sim.inventory.count(LAYER), 3);
+    assert_eq!(sim.entities.me.inventory.count(LAYER), 3);
     let mut later = common::load(&sim.save(), 3).unwrap();
     later.animals.spawning = false;
     later.collapses = false;
@@ -348,7 +348,7 @@ fn ice_put_in_a_warm_room_starts_at_zero_and_is_saved_half_melted() {
 fn ice_left_behind_melts_by_the_weather() {
     let mut sim = on_day(LATE_WINTER, common::shallows());
     sim.collapses = false;
-    let p = sim.player.pos.floor().as_ivec3() + IVec3::new(5, 3, 0);
+    let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(5, 3, 0);
     sim.world.set(p, Block::IceBlock);
     run(&mut sim, 120.0);
     assert_eq!(at(&sim, p), Block::IceBlock, "not in the cold");

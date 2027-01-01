@@ -12,7 +12,7 @@ use crate::hash::HashMap;
 use crate::places::PlaceSet;
 use crate::snow::{MAX_COVER, Past, rate, settled};
 use crate::soils::Soils;
-use crate::{DAY, Sim, Weather, World, sun};
+use crate::{DAY, Setting, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
 use taiga_chunks::chunk_manager::ground::{Column, LAYERS, THICK};
 use taiga_matter::passing::{EARTH, EARTH_MASS, TOUCHING, passes, under_snow};
@@ -277,12 +277,14 @@ impl World {
     }
 }
 
-impl Sim {
+impl Setting {
     /// How warm a place is.
     pub fn temperature(&self, p: IVec3) -> f32 {
         self.world.temperature(&self.weather(), p)
     }
+}
 
+impl Sim {
     /// Food keeps and crops grow by how warm the ground is, also where they aren't loaded.
     pub(crate) fn know_far_ground(&mut self) {
         let places = self.crates.keys().chain(self.chests.keys()).chain(self.tables.keys()).chain(self.crops.keys());

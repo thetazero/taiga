@@ -15,9 +15,9 @@ impl World {
         in_snow(parts, self.buried(p)).into_iter().map(|part| part.moved(p.as_vec3())).collect()
     }
 
-    /// The shape of the stairs in a cell, if there are any.
-    pub(crate) fn steps(&self, p: IVec3) -> Option<Steps> {
-        Some(Steps::new(self.at(p)?.stairs()?, |to| self.at(p + to).unwrap_or(Block::Air)))
+    /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
+    pub fn is_lower_step(&self, p: IVec3, at: Point) -> bool {
+        self.chunks.is_lower_step(p, at)
     }
 
     /// What can be pointed at, which is also what's between some of the parts.

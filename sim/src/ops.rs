@@ -3,7 +3,7 @@
 
 use crate::damage::Damage;
 use crate::players::Person;
-use crate::{Player, PlayerId, Point, Sim, Whereabouts, vitals};
+use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts, vitals};
 use serde::{Deserialize, Serialize};
 
 /// How long what's after a command can be, in bytes. Two IDs fit, and all that can be typed.
@@ -149,16 +149,16 @@ pub(crate) fn pair<'a>(who: &str, me: PlayerId, all: &'a [Known]) -> Result<(&'a
 impl Sim {
     /// Whether the player can cheat: anyone can if the world allows it, and an op always can.
     pub fn has_cheats(&self) -> bool {
-        self.rules.cheats || self.is_op
+        self.rules.cheats || self.entities.me.is_op
     }
 
     /// The player is an op from now on, or no longer.
     pub(crate) fn set_op(&mut self, is_op: bool) {
-        self.is_op = is_op;
+        self.entities.me.is_op = is_op;
         // They couldn't go back to their body any more.
-        if !self.has_cheats() && self.player.is_spectating() {
-            self.player.spectate();
-            let p = self.player.pos.floor().as_ivec3();
+        if !self.has_cheats() && self.entities.me.player.is_spectating() {
+            self.entities.me.player.spectate();
+            let p = self.entities.me.player.pos.floor().as_ivec3();
             self.world.prepare(p.x, p.z);
         }
     }
@@ -170,7 +170,7 @@ impl Sim {
 
     /// Where someone's body is, or was when they left.
     fn stands_at(&mut self, id: PlayerId) -> Option<Point> {
-        let here = self.as_player(id, |sim| sim.player.stands_at());
+        let here = self.as_player(id, |sim| sim.entities.me.player.stands_at());
         here.or_else(|| Some(self.gone(id)?.player.stands_at()))
     }
 
@@ -182,15 +182,15 @@ impl Sim {
         let put = self.as_player(who, |sim| {
             // Of someone who's gone, that's all done.
             if is_here {
-                let limits = std::mem::take(&mut sim.hands.limits);
+                let limits = std::mem::take(&mut sim.entities.me.hands.limits);
                 sim.finish_up();
-                sim.hands.limits = limits;
+                sim.entities.me.hands.limits = limits;
             }
-            (sim.player, sim.treks) = (sim.player.moved(to), Default::default());
+            (sim.entities.me.player, sim.entities.me.treks) = (sim.entities.me.player.moved(to), Default::default());
             if is_here {
                 sim.arrive();
                 // Until they've been told of what's nearest to them.
-                sim.arriving = true;
+                sim.entities.me.arriving = true;
             }
         });
         if put.is_none()
@@ -202,19 +202,23 @@ impl Sim {
 
     /// The player dies in the next tick, whatever they wear.
     pub(crate) fn strike_down(&mut self) {
-        if self.player.is_spectating() {
-            self.player.spectate();
+        if self.entities.me.player.is_spectating() {
+            self.entities.me.player.spectate();
         }
         // Nothing happens to whoever still looks at the end of the winter.
         self.carry_on();
-        self.damage_player(Damage::Pure, f32::MAX, vitals::STRUCK_DOWN);
+        self.turn().damage_player(Damage::Pure, f32::MAX, vitals::STRUCK_DOWN);
     }
 }
 
 impl Player {
     /// The same one, who stands still somewhere else.
     fn moved(&self, to: Point) -> Self {
-        Self { yaw: self.yaw, pitch: self.pitch, ..Self::at(to) }
+        Self {
+            entity: Entity { yaw: self.yaw, health: self.health, ..Entity::at(to) },
+            pitch: self.pitch,
+            ..Self::at(to)
+        }
     }
 }
 
@@ -264,9 +268,11 @@ mod tests {
     fn two() -> Sim {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        sim.id = ME;
+        sim.entities.me.id = ME;
         sim.join(ZOE);
-        sim.as_player(ZOE, |sim| sim.player = sim.player.moved(sim.player.pos + Vec3::X * 500.0));
+        sim.as_player(ZOE, |sim| {
+            sim.entities.me.player = sim.entities.me.player.moved(sim.entities.me.player.pos + Vec3::X * 500.0)
+        });
         sim
     }
 
@@ -293,25 +299,25 @@ mod tests {
     fn whoever_flies_around_is_where_their_body_is() {
         let mut sim = two();
         sim.set_op(true);
-        let body = sim.player.pos;
+        let body = sim.entities.me.player.pos;
         sim.act(&Action::Spectate);
-        sim.player.pos += Vec3::Y * 90.0;
+        sim.entities.me.player.pos += Vec3::Y * 90.0;
         sim.teleport(ZOE, ME);
         assert!(sim.stands_at(ZOE).unwrap().distance(body) < 0.1);
         // They fall back into it once they're no longer an op.
         sim.set_op(false);
-        assert!(!sim.player.is_spectating() && sim.player.pos == body);
+        assert!(!sim.entities.me.player.is_spectating() && sim.entities.me.player.pos == body);
         sim.act(&Action::Spectate);
-        assert!(!sim.player.is_spectating());
+        assert!(!sim.entities.me.player.is_spectating());
     }
 
     #[test]
     fn whoever_is_struck_down_is_dead_after_a_tick() {
         let mut sim = made::sim(1, 1);
-        sim.won = true;
+        sim.entities.me.won = true;
         sim.strike_down();
         sim.tick(&Input::default());
-        assert_eq!(sim.death, Some(vitals::STRUCK_DOWN));
+        assert_eq!(sim.entities.me.death, Some(vitals::STRUCK_DOWN));
         assert_eq!(vitals::death_named(vitals::STRUCK_DOWN), vitals::STRUCK_DOWN);
     }
 }

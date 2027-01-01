@@ -274,8 +274,8 @@ impl Sim {
         }
         if changed || self.ticks.is_multiple_of(LOOK_TICKS) {
             let weather = self.weather();
-            for shaft in &mut self.shafts {
-                shaft.power = self.world.power_of(shaft, &weather, &self.engines).unwrap_or(shaft.power);
+            for shaft in &mut self.around.shafts {
+                shaft.power = self.around.world.power_of(shaft, &weather, &self.around.engines).unwrap_or(shaft.power);
             }
         }
         self.shafts.iter_mut().for_each(Shaft::tick);
