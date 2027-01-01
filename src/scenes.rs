@@ -1,6 +1,7 @@
-//! Pictures of where things are made in the world, for the recipe book.
+//! Pictures of where things are made in the world, or come from, for the recipe book.
 
 use crate::animals;
+use crate::dragons;
 use crate::hud::{Color, Painter, is_in};
 use crate::light::Level;
 use crate::mesh::{self, Lit, Vertex, add_box};
@@ -10,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use taiga_sim::animals::Kind;
 use taiga_sim::methods::Way;
-use taiga_sim::{Block, Item};
+use taiga_sim::{Block, Item, Sown};
 
 /// How big a scene is drawn.
 #[derive(Clone, Copy)]
@@ -23,6 +24,8 @@ pub struct Frame {
 /// Next to the cursor, and once it's clicked.
 pub const SMALL: Frame = Frame { block: 26.0, most: Vec2::new(90.0, 60.0) };
 pub const LARGE: Frame = Frame { block: 64.0, most: Vec2::new(200.0, 140.0) };
+/// An animal among others: each fills a slot of the big picture, as icons do.
+pub const AMONG_OTHERS: Frame = Frame { block: 200.0, most: Vec2::splat(42.0) };
 
 /// How much the clay of a forge hides of what's behind it, of 255.
 const SEEN_THROUGH: u8 = 70;
@@ -36,6 +39,16 @@ const HEAT: [Color; 4] = [[190, 190, 190, 60], [225, 90, 30, 255], [250, 165, 50
 
 /// Farther in front than any scene reaches, in blocks.
 const FAR: f32 = 100.0;
+
+/// What a scene is of.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Of {
+    Way(Way),
+    Animal(Kind),
+    /// Ripe, on tilled soil.
+    Crop(Sown),
+    Block(Block),
+}
 
 #[derive(Default)]
 pub struct Scene {
@@ -53,12 +66,22 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn of(way: Way) -> &'static Self {
-        static MADE: LazyLock<Mutex<HashMap<Way, &'static Scene>>> = LazyLock::new(Default::default);
-        MADE.lock().unwrap().entry(way).or_insert_with(|| Box::leak(Box::new(Self::new(way))))
+    pub fn of(what: Of) -> &'static Self {
+        static MADE: LazyLock<Mutex<HashMap<Of, &'static Scene>>> = LazyLock::new(Default::default);
+        MADE.lock().unwrap().entry(what).or_insert_with(|| Box::leak(Box::new(Self::new(what))))
     }
 
-    fn new(way: Way) -> Self {
+    fn new(what: Of) -> Self {
+        let built = |blocks: &[(IVec3, Block)]| Self { faces: mesh::alone(blocks), ..Self::default() }.framed();
+        match what {
+            Of::Way(way) => Self::of_way(way),
+            Of::Animal(kind) => Self { faces: facing(kind, None), ..Self::default() }.framed(),
+            Of::Crop(sown) => built(&[(IVec3::ZERO, Block::Soil), (IVec3::Y, sown.stage(3))]),
+            Of::Block(block) => built(&[(IVec3::ZERO, block)]),
+        }
+    }
+
+    fn of_way(way: Way) -> Self {
         let on_fire = Vec3::new(0.5, 0.1, 0.5);
         let mut sprites: Vec<(Vec3, &[&str])> = Vec::new();
         let mut built = Default::default();
@@ -222,7 +245,8 @@ fn corners(blocks: &[(IVec3, Block)]) -> [Vec<Corners>; 2] {
 /// An animal that faces whoever looks. A young one is this big, next to a grown one.
 fn facing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
     let turned = |v: Vertex| Vertex { pos: [-v.pos[0], v.pos[1], -v.pos[2]], ..v };
-    animals::standing(kind, young).into_iter().map(turned).collect()
+    let faces = if kind == Kind::IceDragon { dragons::standing() } else { animals::standing(kind, young) };
+    faces.into_iter().map(turned).collect()
 }
 
 /// From the front, a bit from above and from the right.
@@ -255,11 +279,12 @@ pub fn sign(way: Way) -> Option<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::sources::{SOURCES, Source};
 
     #[test]
     fn every_way_has_a_scene_that_fits() {
         for way in Way::ALL {
-            let scene = Scene::of(way);
+            let scene = Scene::of(Of::Way(way));
             for frame in [SMALL, LARGE] {
                 assert!(!scene.faces.is_empty() && scene.size(frame).cmple(frame.most).all(), "{way:?}");
             }
@@ -267,8 +292,22 @@ mod tests {
     }
 
     #[test]
+    fn whatever_something_comes_from_can_be_seen() {
+        let is_seen = |of| !Scene::of(of).faces.is_empty();
+        for (item, source) in SOURCES.iter() {
+            let all = match source {
+                Source::Animals(kinds) => kinds.iter().all(|&kind| is_seen(Of::Animal(kind))),
+                Source::Sown(sown) => is_seen(Of::Crop(*sown)),
+                Source::In(block) => is_seen(Of::Block(*block)),
+                Source::Trees(_) | Source::Found(_) => true,
+            };
+            assert!(all, "{item:?}");
+        }
+    }
+
+    #[test]
     fn each_block_of_a_forge_is_found_where_it_is_drawn() {
-        let scene = Scene::of(Way::Cast);
+        let scene = Scene::of(Of::Way(Way::Cast));
         let at = |p: Vec3| {
             let p = (on_screen(p) - scene.middle) * scene.scale(LARGE) + scene.size(LARGE) / 2.0;
             scene.block_at(p, LARGE)

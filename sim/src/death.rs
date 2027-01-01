@@ -37,8 +37,16 @@ hazards! {
     Crash = Physical, "You skied into something.";
     FallingBlock = Physical, "You were crushed.";
     Bees = Physical, "Bees stung you to death.";
-    /// Only animals die of it.
+    // Only animals die of these.
     Age = Pure, "You died of old age.";
+    /// What's made of ice or snow.
+    Melting = Pure, "You melted.";
+    /// Those that live in caves can't stand it.
+    Sun = Pure, "You died in the sun.";
+    /// Fish out of water.
+    Air = Pure, "You died out of the water.";
+    /// Pulled out by a rod.
+    Hook = Pure, "You were caught.";
     /// An op had them die.
     Command = Pure, "You were struck down.";
 }
@@ -83,9 +91,12 @@ impl Death {
         if let Self::Hazard(hazard) = self { hazard.damage() } else { Damage::Physical }
     }
 
-    /// Whether they notice at once that this hurts them. Cold and hunger creep up on them.
+    /// Whether they notice at once that this hurts them. The others creep up on them.
     pub(crate) fn is_felt(self) -> bool {
-        !matches!(self, Self::Hazard(Hazard::Cold | Hazard::Hunger))
+        !matches!(
+            self,
+            Self::Hazard(Hazard::Cold | Hazard::Hunger | Hazard::Age | Hazard::Melting | Hazard::Sun | Hazard::Air)
+        )
     }
 }
 

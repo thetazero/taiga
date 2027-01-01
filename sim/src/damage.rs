@@ -243,7 +243,7 @@ impl Sim {
 
 impl Turn<'_> {
     /// Hurt someone, if they're still alive. What that does to them is up to them. All that hurts anyone goes through here,
-    /// but for what slowly drains an animal: cold, hunger, age and melting.
+    /// but for what dragons do and go through where no player sees it, as they have no `Turn` there.
     pub(crate) fn hurt<'a>(&mut self, actor: Actor, victim: impl Into<Victim<'a>>, harm: Harm) {
         let (by, animal) = actor.apart();
         let victim = match victim.into() {
@@ -257,6 +257,13 @@ impl Turn<'_> {
         };
         let harm = harm.done_by(&by);
         self.hit(&by, animal, victim, &harm);
+    }
+
+    /// The same for an animal in its own turn, by something that wears it down.
+    pub(crate) fn drain(&mut self, hazard: Hazard, animal: &mut Animal, amount: f32) {
+        if amount > 0.0 {
+            self.hurt(Actor::Hazard(hazard), animal, Harm::new(amount, None));
+        }
     }
 
     /// The same for the player whose turn it is, by something that comes from nowhere.
@@ -366,7 +373,9 @@ impl Setting {
         };
         let at = animal.middle();
         sound.into_iter().for_each(|sound| self.make_noise(by.who(), sound, at));
-        self.cry_out(animal.who(), animal.kind, at);
+        if by.death(None).is_felt() {
+            self.cry_out(animal.who(), animal.kind, at);
+        }
     }
 }
 
@@ -375,13 +384,8 @@ impl Setting {
     /// name: many are kept to be eaten.
     pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
         self.animals.ecology.tally.note_death(animal, why);
-        let (death, killer) = match (why, &animal.died_of) {
-            (Why::Froze, _) => (Hazard::Cold.into(), None),
-            (Why::Aged, _) => (Hazard::Age.into(), None),
-            (Why::Starved, _) => (Hazard::Hunger.into(), None),
-            (_, Some((death, killer))) => (*death, killer.as_deref()),
-            _ => return,
-        };
+        let Some((death, killer)) = &animal.died_of else { return };
+        let (death, killer) = (*death, killer.as_deref());
         let name = self.names.get(&animal.life.id).map(String::as_str);
         let is_told = if death == Death::Player { name.is_some() } else { true };
         if animal.life.tame && is_told {
@@ -535,8 +539,7 @@ mod tests {
         let falls = |sim: &mut Sim, deer: &mut Animal| {
             sim.turn().hurt(Actor::Hazard(Hazard::Fall), deer, Harm::new(1000.0, None));
         };
-        // As in `ecology`.
-        let starves = |_: &mut Sim, deer: &mut Animal| (deer.food, deer.health) = (0.0, 0.0);
+        let starves = |sim: &mut Sim, deer: &mut Animal| sim.turn().drain(Hazard::Hunger, deer, 1000.0);
         let player = |sim: &mut Sim, deer: &mut Animal| {
             let by = Actor::Player(sim.entities.me.id);
             let harm = Harm::weapon(1000.0, deer.pos, Vec3::X);
@@ -548,6 +551,32 @@ mod tests {
         assert_eq!(told(true, "Bella", player), ["Someone killed Bella."]);
         assert!(told(true, "", player).is_empty(), "it was kept to be eaten");
         assert!(told(false, "", bear).is_empty(), "it's wild");
+    }
+
+    #[test]
+    fn what_wears_an_animal_down_kills_it_without_a_sound() {
+        let mut sim = made::sim(1, 1);
+        let mut heard = |hazard: Hazard| {
+            let mut wolf = Animal::at(Kind::Wolf, Vec3::ZERO);
+            sim.noises.clear();
+            sim.turn().drain(hazard, &mut wolf, 1000.0);
+            assert!(wolf.is_dead() && wolf.died_of == Some((hazard.into(), None)));
+            !sim.noises.is_empty()
+        };
+        assert_eq!(
+            [Hazard::Cold, Hazard::Hunger, Hazard::Age, Hazard::Fire].map(&mut heard),
+            [false, false, false, true]
+        );
+    }
+
+    #[test]
+    fn those_that_starved_die_of_it() {
+        let mut sim = made::sim(1, 1);
+        sim.entities.animals = vec![Animal::at(Kind::Deer, Vec3::ZERO), Animal::at(Kind::Deer, Vec3::ZERO)].into();
+        (sim.entities.animals[0].food, sim.entities.animals[1].food) = (0.0, 0.5);
+        sim.waste_away();
+        let died_of: Vec<_> = sim.entities.animals.iter().map(|a| a.died_of.as_ref().map(|d| d.0)).collect();
+        assert_eq!(died_of, [Some(Hazard::Hunger.into()), None]);
     }
 
     /// How much health a deer and the player each lose where `prepare` puts them, in some seconds.

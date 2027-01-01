@@ -178,12 +178,13 @@ mod tests {
     use crate::animals::Kind;
     use crate::player::WALK_SPEED;
     use crate::sleds::SledKind;
+    use crate::young::Life;
     use crate::{Block, Item, TICK_RATE, load, made};
     use glam::{IVec3, Vec2};
 
     fn tame(kind: Kind) -> Animal {
         let mut animal = Animal::at(kind, Vec3::ZERO);
-        (animal.life.tame, animal.life.age, animal.food) = (true, 1000.0, 1.0);
+        (animal.life, animal.food) = (Life { tame: true, ..Life::aged(2.0) }, 1.0);
         animal
     }
 

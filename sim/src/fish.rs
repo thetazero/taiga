@@ -3,6 +3,7 @@
 
 use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
 use crate::body::{cells_between, columns_between};
+use crate::death::Hazard;
 use crate::heading::{self, ahead};
 use crate::noise::Random;
 use crate::paths::Aim;
@@ -329,13 +330,14 @@ impl Turn<'_> {
                     return None;
                 }
                 let way = if world.depth_from(cell) < fish.size().1 / 2.0 {
-                    fish.health -= fish.life.health(fish.kind) * fish.since_it_decided() / GASPS;
-                    world.way_deeper(cell).unwrap_or(Vec3::ZERO)
+                    let gasps = fish.life.health(fish.kind) * fish.since_it_decided() / GASPS;
+                    self.drain(Hazard::Air, fish, gasps);
+                    self.world.way_deeper(cell).unwrap_or(Vec3::ZERO)
                 } else {
                     // There's water right under it, so it's falling in, or hangs on an edge.
                     (cell.as_vec3() + 0.5 - middle).with_y(0.0).clamp_length_max(1.0)
                 };
-                fish.step(world, way * WRIGGLES, false);
+                fish.step(&self.world, way * WRIGGLES, false);
                 return None;
             }
         }

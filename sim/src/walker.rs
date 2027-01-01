@@ -6,6 +6,7 @@
 //! `heat.rs`.
 
 use crate::animals::{Animal, Kind};
+use crate::death::Hazard;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::jobs::Job;
 use crate::noise::hash01;
@@ -121,7 +122,11 @@ impl Turn<'_> {
     pub(crate) fn tick_walker(&mut self, walker: &mut Animal, sources: &[Source]) {
         let (warmth, whole) = (self.warmth_for_walker(walker.middle()), walker.life.health(walker.kind));
         let change = if warmth > MELTS { -TICK / MELTING } else { TICK / RISES };
-        walker.health = (walker.health + change * whole).min(whole);
+        if change < 0.0 {
+            self.drain(Hazard::Melting, walker, -change * whole);
+        } else {
+            walker.health = (walker.health + change * whole).min(whole);
+        }
         let draws = |s: &Source| s.1 / s.0.distance_squared(walker.middle()).max(DRAWN * DRAWN);
         let goal = sources.iter().max_by(|a, b| draws(a).total_cmp(&draws(b))).map(|s| s.0);
         // Hitting it doesn't stop it.

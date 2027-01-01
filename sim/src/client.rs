@@ -2918,7 +2918,8 @@ mod tests {
         assert_eq!(party.all[0].client.said(), [event("Zoë left.")]);
         // Who's alone hears of their animals, too.
         let mut deer = Animal::at(Kind::Deer, party.server.sim.entities.me.player.pos);
-        (deer.life.tame, deer.food, deer.health) = (true, 0.0, 0.0);
+        deer.life.tame = true;
+        party.server.sim.turn().drain(crate::death::Hazard::Hunger, &mut deer, 1000.0);
         party.server.sim.entities.animals.push(deer);
         party.play(0.5);
         assert_eq!(party.all[0].client.said(), [event("A tame deer starved.")]);

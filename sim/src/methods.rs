@@ -48,6 +48,22 @@ impl Way {
         Way::Sheep,
     ];
 
+    /// What's done there, for players.
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Mill => "grind",
+            Way::Water => "add water",
+            Way::Fire => "hold over a fire",
+            Way::Boiling => "boil",
+            Way::Drying => "dry",
+            Way::Smoke => "smoke",
+            Way::Retort => "char",
+            Way::Cast => "melt",
+            Way::Deer => "milk",
+            Way::Sheep => "shear",
+        }
+    }
+
     /// What becomes of an item there, if anything: what it takes besides that, how many of the item, and what comes out.
     fn makes(self, item: Item) -> Option<Made> {
         let one = |gives| Made { count: 1, with: None, gives: vec![(gives, 1)] };
