@@ -2546,6 +2546,8 @@ impl Sim {
             return self.world.eat_bark(p, used_up).up_to(bite);
         }
         let deepest = f32::from(self.world.snow_hiding(p)) + 1.0;
+        // What it eats now only counts from its next bite on.
+        let grazed = animal.grazed;
         let mut eaten = Mouthful::NOTHING;
         let mut at = vec![p];
         let mut next = 0;
@@ -2568,8 +2570,12 @@ impl Sim {
             let beside = FLAT_SIDES.map(|side| q + side).into_iter();
             let beside = beside.filter(|n| (n.xz() - p.xz()).abs().max_element() <= 1);
             for n in beside.flat_map(|n| [0, 1, -1].map(|y| n + IVec3::Y * y)) {
-                let suits = || kind.wants_plant(self.world.plant_at(n), animal.grazed);
-                if !at.contains(&n) && self.world.has_plant(n, deepest) && suits() {
+                let suits = || kind.wants_plant(self.world.plant_at(n), grazed);
+                // Up or down a step, it gets there over the lower one.
+                let over = if n.y > q.y { q } else { n } + IVec3::Y;
+                let is_shut = |p| self.world.at(p).is_none_or(Block::is_solid) && !self.world.is_loose_snow(p);
+                let gets_there = || n.y == q.y || !is_shut(over);
+                if !at.contains(&n) && self.world.has_plant(n, deepest) && suits() && gets_there() {
                     at.push(n);
                 }
             }
@@ -4412,7 +4418,13 @@ mod tests {
             clear_around(&mut sim, top);
             around().for_each(|p| sim.world.set(p, Block::TallGrass3));
             if walled {
-                FLAT_SIDES.into_iter().for_each(|side| sim.world.set(top + side, Block::Stone));
+                // Crops, which are also found under glass. There's more under the walls, and on them, past what's over this.
+                sim.world.set(top, Block::Barley1);
+                sim.world.set(top + IVec3::Y, Block::Glass);
+                for side in FLAT_SIDES {
+                    sim.world.set(top + side, Block::Glass);
+                    [IVec3::Y, IVec3::NEG_Y].into_iter().for_each(|y| sim.world.set(top + side + y, Block::Barley1));
+                }
             }
             let chunks: Vec<_> = ChunkPos::of_block(top.x, top.z).around(1).collect();
             chunks.into_iter().for_each(|pos| sim.world.find_plants(pos));
@@ -4421,7 +4433,9 @@ mod tests {
             let mut animal = Animal::at(kind, paths::center(top));
             (sim.eat_meal(&mut animal, (top, Meal::Plant)).kcal(), there as f32 * Block::TallGrass3.worth())
         };
-        for (kind, walled) in [Kind::Rat, Kind::Deer, Kind::Moose].into_iter().flat_map(|k| [(k, false), (k, true)]) {
+        for (kind, walled) in
+            [Kind::Rat, Kind::Deer, Kind::Bear, Kind::Moose].into_iter().flat_map(|k| [(k, false), (k, true)])
+        {
             let (eaten, there) = eats(kind, walled);
             let expected = kind.bite_of_plants().min(there);
             assert!((eaten - expected).abs() < 0.01, "{kind:?}, {walled}: {eaten}, not {expected}");
