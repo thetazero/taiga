@@ -20,8 +20,8 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
-    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory, Item, Metal,
-    OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
+    ALL_SLOTS, ARMOR, Animal, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
+    Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -358,12 +358,16 @@ pub fn paint(
     if !is_covered {
         time_and_air(&mut ui, sim);
     }
-    let stored = sim.stored_in_reach().filter(|_| is_aiming);
+    let looked_at = sim.tame_looked_at().filter(|_| is_aiming && from.is_aimed());
+    // Not if an animal is in front of it.
+    let stored = sim.stored_in_reach().filter(|_| is_aiming && looked_at.is_none());
     if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
     }
     if let Some((block, stored)) = stored {
         describe_stored(&mut ui, &layout, block, stored);
+    } else if is_aiming {
+        describe_animals(&mut ui, &layout, sim, sim.ridden().into_iter().chain(looked_at));
     }
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.died_of()
@@ -894,6 +898,34 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     }
 }
 
+/// How healthy and how full a tame animal is, 0 to 1, of what one of its size can be.
+fn condition(animal: &Animal) -> [f32; 2] {
+    [animal.health / animal.life.health(animal.kind), animal.food].map(|part| part.clamp(0.0, 1.0))
+}
+
+/// How tame animals are doing, above the hotbar and the name of what's in hand: each over the last.
+fn describe_animals<'a>(ui: &mut Painter, layout: &Layout, sim: &Sim, animals: impl Iterator<Item = &'a Animal>) {
+    let hotbar = layout.slot(0);
+    let mut bottom = hotbar.y - 18.0;
+    for animal in animals {
+        let title = sim.name_of(animal).map_or_else(|| feats::capital(animal.kind.name()), String::from);
+        let [health, food] = condition(animal);
+        // Its food is red when the sign over it says so too.
+        let bars = [("Health", health, RED, health < 0.25), ("Food", food, GREEN, animal.wants_food())];
+        let size = Vec2::new((title.chars().count() as f32 * LETTER).max(125.0) + 10.0, 44.0);
+        let at = Vec2::new(hotbar.x + (HOTBAR as f32 * SLOT - size.x) / 2.0, bottom - size.y).round();
+        ui.boxed(at, size, None, SHADE);
+        ui.text(at.x + 5.0, at.y + 5.0, &title, WHITE);
+        for (i, (name, part, color, is_low)) in bars.into_iter().enumerate() {
+            let y = at.y + 18.0 + i as f32 * 13.0;
+            ui.text(at.x + 5.0, y, name, if is_low { RED } else { WHITE });
+            ui.rect(at.x + 60.0, y, 70.0, 8.0, [0, 0, 0, 160]);
+            ui.rect(at.x + 60.0, y, (70.0 * part).ceil(), 8.0, color);
+        }
+        bottom = at.y - 3.0;
+    }
+}
+
 /// What's in a slot.
 fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     if let Some(i) = slot.checked_sub(CHEST_FROM) {
@@ -1116,6 +1148,16 @@ mod tests {
             let bottom = layout.slot(ARMOR - 1).y + SLOT + CLOTHES_EDGE;
             assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
         }
+    }
+
+    #[test]
+    fn a_young_animal_is_as_healthy_as_one_of_its_size_can_be() {
+        let mut moose = Animal::at(taiga_sim::animals::Kind::Moose, Vec3::ZERO);
+        moose.life = taiga_sim::young::Life::aged(0.5);
+        (moose.health, moose.food) = (moose.life.health(moose.kind), 0.4);
+        assert_eq!(condition(&moose), [1.0, 0.4]);
+        moose.health /= 2.0;
+        assert_eq!(condition(&moose), [0.5, 0.4]);
     }
 
     #[test]
