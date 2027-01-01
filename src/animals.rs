@@ -120,12 +120,16 @@ const LEGS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0
 const SIX_LEGS: [(f32, f32); 6] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)];
 const SPRAWLS: f32 = 0.75;
 
-/// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker.
+/// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker. That's as they're drawn,
+/// however small the animal is: far from the middle of the world, places are only known to a thousandth of a block.
 const APART: f32 = 0.04;
+/// How much higher than where it is an animal is drawn at most, of how high it is up to a block, and how far it leans
+/// ahead, in radians. Neither can be seen, but the backs of those that stand in each other would flicker without.
+const HIGHER: f32 = 1.0 / 32.0;
+const LEANS: f32 = 0.007;
 
-/// The boxes of an animal so far, and what each turns with.
-#[derive(Default)]
-struct Boxes(Vec<(Vec3, Vec3, Joint)>);
+/// The boxes of an animal so far, what each turns with, and how far apart their sides are.
+struct Boxes(Vec<(Vec3, Vec3, Joint)>, f32);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Joint {
@@ -135,9 +139,15 @@ enum Joint {
 }
 
 impl Boxes {
+    /// Of an animal of this size.
+    fn new(size: f32) -> Self {
+        Self(Vec::new(), APART / size)
+    }
+
     /// Add one, but first make it a bit bigger wherever its sides are in the same place as those of another. That can't
     /// be seen to in `shape`, because it depends on how fat the animal is and what it's doing.
     fn add(&mut self, min: [f32; 3], max: [f32; 3], joint: Joint) -> (Vec3, Vec3) {
+        let apart = self.1;
         let (mut min, mut max) = (Vec3::from(min), Vec3::from(max));
         // Moving a side can bring it to yet another.
         for _ in 0..4 {
@@ -148,11 +158,11 @@ impl Boxes {
                     if (0..3).any(|i| i != axis && meet[i] <= 0.0) {
                         continue;
                     }
-                    if (max[axis] - other_max[axis]).abs() < APART * 0.99 {
-                        max[axis] = other_max[axis] + APART;
+                    if (max[axis] - other_max[axis]).abs() < apart * 0.99 {
+                        max[axis] = other_max[axis] + apart;
                     }
-                    if (min[axis] - other_min[axis]).abs() < APART * 0.99 {
-                        min[axis] = other_min[axis] - APART;
+                    if (min[axis] - other_min[axis]).abs() < apart * 0.99 {
+                        min[axis] = other_min[axis] - apart;
                     }
                 }
             }
@@ -854,6 +864,14 @@ pub fn paint(
     }
 }
 
+/// How much higher than where it is an animal is drawn, in blocks. It's always the same for one, or it would jump. Those that
+/// came one after another, like a herd, are far from each other.
+fn higher(animal: &Animal) -> f32 {
+    // By the golden ratio.
+    let part = animal.id.wrapping_mul(0x9E37_79B9) as f32 / u32::MAX as f32;
+    part * HIGHER * animal.size().1.min(1.0)
+}
+
 /// Whether a box is too small to be seen, where a pixel is so many blocks: all of it is in one, or it's a line far thinner
 /// than that. Legs and antlers still show when they're a bit thinner, as edges are smoothed.
 fn is_too_small(size: Vec3, pixel: f32) -> bool {
@@ -866,7 +884,7 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
     let (parts, (length, thick, aside, along), fur) = shape(kind);
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
     let size = young.unwrap_or(1.0) / 16.0;
-    let (mut out, mut boxes) = (Vec::new(), Boxes::default());
+    let (mut out, mut boxes) = (Vec::new(), Boxes::new(size * 16.0));
     let mut add = |min: [f32; 3], max: [f32; 3], layer| {
         let (min, max) = boxes.add(min, max, Joint::Body);
         add_box(&mut out, min / 16.0, max / 16.0, layer, lit, |p| p * size * 16.0);
@@ -907,6 +925,7 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
     if floats {
         pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size(animal.kind))) / 16.0;
     }
+    pos.y += higher(animal);
     (pos, floats)
 }
 
@@ -1408,6 +1427,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let roll = fallen * FRAC_PI_2;
     let fat = fatness(animal);
     let (half, middle) = trunk(animal.kind);
+    let half = match animal.kind {
+        Kind::Sheep => mix((half, shape(Kind::Sheep).0[0].max[0]), animal.life.shorn),
+        _ => half,
+    };
     let half = half * girth(animal.kind, fat);
     let size = animal.life.size(animal.kind);
     let turn = if on_trunk { Mat3::from_quat(animal.clings_as()) } else { Mat3::from_rotation_y(-animal.yaw) };
@@ -1416,9 +1439,11 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let lit_at = lit_at.unwrap_or(pos + Vec3::Y * 0.1);
     let shade = if sim.world.sees_sky(sim.world.over_loose_snow(lit_at.floor().as_ivec3())) { 1.0 } else { 0.72 };
     let light = Lit { shade, level: level_at(sim, lights, lit_at) };
-    let ground = pos.with_y(sim.world.on_snow(pos.into()));
+    let higher = Vec3::Y * higher(animal);
+    let ground = pos.with_y(sim.world.on_snow((pos - higher).into())) + higher;
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
-    let mut level = turn * Mat3::from_rotation_z(roll * side);
+    // Leaning last, or it would be around its own side once it has fallen, and what's then on top would be level.
+    let mut level = turn * Mat3::from_rotation_x(-LEANS) * Mat3::from_rotation_z(roll * side);
     // A bat's feet are at the ceiling.
     let hangs = !flying && animal.hangs_upside_down(&sim.world);
     if hangs {
@@ -1486,7 +1511,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     });
     let head = head(animal.kind);
     let is_chick = animal.is_chick();
-    let mut boxes = Boxes::default();
+    let mut boxes = Boxes::new(size);
     if is_chick {
         let up = chick_up(animal, floats);
         for part in chick(animal.kind) {
@@ -1588,7 +1613,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
                 let tall = (-wing.height * 0.5, 0.0);
                 add((0.0, side * (0.4 + wing.thick)), tall, (from, to), wing.layer, 0.0);
                 let low = (tall.0 + 0.5, tall.0 * 0.3);
-                add((0.0, side * (0.35 + wing.thick)), low, (to, to + 1.4), wing.tip, 0.0);
+                add((side * 0.1, side * (0.35 + wing.thick)), low, (to, to + 1.4), wing.tip, 0.0);
             }
         }
     }
@@ -1827,21 +1852,83 @@ mod tests {
     }
 
     #[test]
+    fn those_that_stand_in_each_other_do_not_flicker() {
+        let sim = Sim::new(1, 1);
+        // Six sheep, and two salamanders whose tails lie on each other.
+        let sheep = [0.0, 0.0, 0.5, 1.0, 1.0, 0.0].into_iter().enumerate();
+        let sheep = sheep.map(|(n, shorn)| (Kind::Sheep, n as f32 * 0.4, n as f32, shorn)).collect();
+        let salamanders = vec![(Kind::Salamander, 0.0, FRAC_PI_2, 0.0), (Kind::Salamander, 1.6, -FRAC_PI_2, 0.0)];
+        for (all, first) in [sheep, salamanders].iter().flat_map(|all| [0, 7, 1000].map(|first| (all, first))) {
+            let mut out = Vec::new();
+            for (&(kind, x, yaw, shorn), id) in all.iter().zip(first + 1..) {
+                let mut animal = Animal::at(kind, Vec3::new(x, 100.0, 0.0));
+                (animal.id, animal.yaw, animal.life.shorn) = (id, yaw, shorn);
+                paint_one(&mut out, &sim, &Lights::default(), &animal, 0.0, 1.0);
+            }
+            assert_eq!(flicker::find_from_above(&out), [], "{:?} from {first}", all[0].0);
+        }
+    }
+
+    #[test]
+    fn dead_ones_that_lie_in_each_other_on_snow_do_not_flicker() {
+        let mut sim = Sim::new(1, 1);
+        sim.world.prepare(0, 0);
+        for (x, z) in (0..8).flat_map(|x| (0..8).map(move |z| (x, z))) {
+            sim.world.set(IVec3::new(x, 100, z), Block::Snow4);
+        }
+        // They lie the same way, or they'd only cross.
+        let mut out = Vec::new();
+        for (id, x, z) in [(3, 3.5, 4.0), (5, 4.0, 4.1)] {
+            let mut sheep = Animal::at(Kind::Sheep, Vec3::new(x, 100.0, z));
+            sheep.id = id;
+            (sheep.health, sheep.dead_for, sheep.food) = (0.0, 10.0, 0.0);
+            assert_eq!(sim.world.on_snow(sheep.pos), 100.5);
+            paint_one(&mut out, &sim, &Lights::default(), &sheep, 0.0, 1.0);
+        }
+        assert_eq!(flicker::find_from_above(&out), []);
+    }
+
+    #[test]
+    fn animals_do_not_flicker_far_from_the_middle_of_the_world() {
+        let sim = Sim::new(1, 1);
+        // Those of many joints have files of their own.
+        let kinds =
+            Kind::ALL.into_iter().filter(|k| !matches!(k, Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker));
+        let shorn = |kind| if kind == Kind::Sheep { vec![0.0, 0.1, 0.3, 0.5, 0.9, 1.0] } else { vec![0.0] };
+        for (kind, n) in kinds.flat_map(|kind| (0..10).map(move |n| (kind, n))) {
+            for (age, asleep) in [0.0, 10.0, 1000.0].into_iter().flat_map(|age| [(age, false), (age, true)]) {
+                for shorn in shorn(kind) {
+                    let mut animal = Animal::at(kind, Vec3::new(12000.37 + n as f32 * 0.0137, 100.0, 9000.2));
+                    (animal.yaw, animal.asleep) = (n as f32 * 0.31, asleep);
+                    (animal.life.age, animal.life.shorn, animal.life.tame) = (age, shorn, kind.is_tamable());
+                    let mut out = Vec::new();
+                    paint_one(&mut out, &sim, &Lights::default(), &animal, 0.0, 1.0);
+                    let found = flicker::find(&out, vec![]);
+                    assert!(found.is_empty(), "{kind:?}, {age} days old, asleep: {asleep}, {shorn} shorn: {found:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn animals_do_not_flicker() {
         let mut sim = Sim::new(1, 1);
         let mut sled = taiga_sim::Sled::at(Vec3::ZERO, 0.0);
         sled.ropes = vec![Puller::Animal(1)];
         sim.entities.sleds.push(sled);
+        // As it grows, a fleece's sides go past those of all that's under it.
+        let shorn = |kind| (0..=if kind == Kind::Sheep { 100 } else { 0 }).map(|part| part as f32 / 100.0);
         let mut found = Vec::new();
         for kind in Kind::ALL {
             let poses = ["standing", "walking", "asleep", "in a nest", "flying", "with a log", "with a thin log"];
-            for (pose, age, fed) in poses
+            for (pose, age, fed, shorn) in poses
                 .into_iter()
                 .flat_map(|pose| [0.0, 1.0, 10.0, 40.0, 1000.0].map(|age| (pose, age)))
                 .flat_map(|(pose, age)| [0.0, 0.2, 0.4, 0.5, 0.6, 0.8, 0.9, 1.0].map(|fed| (pose, age, fed)))
+                .flat_map(|(pose, age, fed)| shorn(kind).map(move |shorn| (pose, age, fed, shorn)))
             {
                 let mut animal = Animal::at(kind, Vec3::Y * 100.0);
-                (animal.food, animal.life.age) = (fed, age);
+                (animal.food, animal.life.age, animal.life.shorn) = (fed, age, shorn);
                 animal.life.tame = kind.is_tamable();
                 // In harness.
                 animal.life.id = u32::from(kind.is_tamable() && !kind.flies() && !animal.is_young());
@@ -1862,8 +1949,9 @@ mod tests {
                 paint_one(&mut out, &sim, &Lights::default(), &animal, 0.0, 1.0);
                 for (at, way, layers) in flicker::find(&out, vec![]) {
                     let at = (at - animal.pos) * 16.0 / animal.life.size(animal.kind);
-                    found
-                        .push(format!("{kind:?} {pose}, {age} days old, {fed} fed: at {at}, facing {way}, {layers:?}"));
+                    found.push(format!(
+                        "{kind:?} {pose}, {age} days old, {fed} fed, {shorn} shorn: at {at}, facing {way}, {layers:?}"
+                    ));
                 }
             }
         }
