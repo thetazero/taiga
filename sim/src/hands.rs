@@ -1072,21 +1072,23 @@ impl Sim {
         let turns = matches!(held, Some(Item::Block(held)) if held.turner().is_some());
         let tends = |slot: usize| {
             let how = block.tended_with(self.entities.me.inventory.slots()[slot]?.0)?;
-            // Snow only melts over a fire.
-            let works = how != Tending::FillPot || self.fire_temperature(pos - IVec3::Y).is_some();
+            let works = match how {
+                // Snow only melts over a fire.
+                Tending::FillPot => self.fire_temperature(pos - IVec3::Y).is_some(),
+                // Not if there's food in the water.
+                Tending::MakeDough => in_sight && !self.crates.contains_key(&pos),
+                _ => true,
+            };
             works.then_some(Click::Tend(slot, pos, block, how))
         };
-        // Not if there's food in the water.
-        let makes_dough = block == Block::PotOfWater && held == Some(Item::Flour) && !self.crates.contains_key(&pos);
+        let makes_dough = || tends(self.entities.me.inventory.selected()).filter(|_| block == Block::PotOfWater);
         let picks = (pressed || self.entities.me.hands.picking) && in_sight && !self.adds_to(pos);
         Some(match block {
             _ if let Some(to) = block.toggled().filter(|_| in_sight) => Click::Toggle(pos, block, to),
             Block::Bellows if !turns => Click::Pump(pos),
             _ if block.is_chest() && in_sight => Click::OpenChest(pos, block),
             _ if block.has_slots() && in_sight => Click::UseTable(pos),
-            _ if makes_dough && in_sight => {
-                Click::Tend(self.entities.me.inventory.selected(), pos, block, Tending::MakeDough)
-            }
+            _ if let Some(click) = makes_dough() => click,
             _ if self.holds_things_at(pos) && in_sight => Click::UseStored(pos, block),
             _ if block.bed().is_some() && !covers => Click::Sleep(pos),
             _ if block.is_chair() && !covers => Click::Sit(pos),
@@ -1333,13 +1335,13 @@ impl Sim {
                     self.block_noise(Sound::Place, Block::Campfire, pos);
                 }
             }
+            _ if !pressed => {}
             // That takes all of the water.
             Tending::MakeDough => {
                 if self.make_dough() {
                     self.world.set(pos, Block::Pot);
                 }
             }
-            _ if !pressed => {}
             Tending::FillPot => {
                 if self.entities.me.inventory.take(item, 1) {
                     self.world.set(pos, Block::PotOfWater);
@@ -1905,8 +1907,18 @@ mod tests {
         sim.entities.me.inventory.add(Item::Mushroom, 1);
         assert!(sim.store(Holder::Block(at)));
         sim.entities.me.inventory.add(Item::Flour, FLOUR_PER_DOUGH);
+        sim.entities.me.inventory.take_in_hand(Item::Flour);
+        let makes_dough = |sim: &Sim| matches!(sim.click_on_block(at, true), Some(Click::Tend(.., Tending::MakeDough)));
+        assert!(!makes_dough(&sim));
+        // Nor if snow is all around it.
+        sim.world.bury(at, 8);
+        assert!(sim.world.buried(at) == 8 && !makes_dough(&sim));
+        sim.world.bury(at, 0);
+        // The press that takes the food out doesn't go on to make dough.
         sim.use_held(sim.target(), true);
-        assert_eq!((sim.world.at(at), sim.entities.me.inventory.count(Item::Dough)), (Some(Block::PotOfWater), 0));
+        (0..3).for_each(|_| sim.use_held(sim.target(), false));
+        assert_eq!([Item::Mushroom, Item::Dough].map(|item| sim.entities.me.inventory.count(item)), [1, 0]);
+        assert!(sim.world.at(at) == Some(Block::PotOfWater) && makes_dough(&sim));
     }
 
     #[test]
