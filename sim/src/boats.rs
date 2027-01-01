@@ -1255,7 +1255,7 @@ impl Sim {
     }
 
     /// Which boat is in front of what's behind it, if it's in reach.
-    fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
+    pub(crate) fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let hits = self.entities.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye, direction)?)));
         self.nearest_before(hits, target, reach)

@@ -38,7 +38,7 @@ fn there_is_everything_but_steel_ore_and_nuggets() {
 
 #[test]
 fn tools_take_sticks_and_ingots() {
-    let ingots = [3, 3, 1, 2, 1, 1, 2, 1];
+    let ingots = [3, 3, 1, 2, 1, 1, 2, 1, 2];
     for metal in Metal::ALL {
         for (tool, ingots) in Tool::ALL.into_iter().zip(ingots) {
             let made = Item::Tool(tool, metal);
