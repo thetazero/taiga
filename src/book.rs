@@ -124,16 +124,9 @@ impl Entry {
     fn by_hand(self) -> Option<usize> {
         if let Entry::Recipe(i) = self { Some(i) } else { None }
     }
-
-    /// What can be done with it.
-    fn hints(self) -> &'static [&'static str] {
-        match self {
-            Entry::Recipe(_) => &["click to make", SHOWS],
-            Entry::Method(_) | Entry::Source(_) => &[SHOWS],
-        }
-    }
 }
 
+/// What the key does, as nobody would guess that.
 const SHOWS: &str = "R: how to get it";
 
 /// Something to point at.
@@ -478,13 +471,11 @@ impl Book {
         let rows = rows(entry, &sim.entities.me.inventory);
         let steps = if let Entry::Method(i) = entry { steps(&METHODS[i]) } else { Vec::new() };
         let steps_size = size_of(&steps, NEXT_TO_CURSOR);
-        let hints = entry.hints();
-        let hints_wide = hints.iter().map(|hint| hint.len()).max().unwrap_or(0);
-        let letters = title.len().max(fills.as_ref().map_or(0, String::len)).max(hints_wide);
+        let letters = title.len().max(fills.as_ref().map_or(0, String::len)).max(SHOWS.len());
         let width = rows.iter().map(Row::width).fold(steps_size.x.max(letters as f32 * LETTER), f32::max);
         let top = if fills.is_some() { 32.0 } else { 19.0 };
         let below = if steps.is_empty() { top } else { top + steps_size.y + 5.0 };
-        let size = Vec2::new(width + 12.0, below + 3.0 + rows.len() as f32 * ROW + hints.len() as f32 * LINE);
+        let size = Vec2::new(width + 12.0, below + 3.0 + rows.len() as f32 * ROW + LINE);
         let at = hud::tip(ui, layout, cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
         if let Some(fills) = fills {
@@ -494,7 +485,7 @@ impl Book {
         for (i, row) in rows.iter().enumerate() {
             row.paint(ui, at + Vec2::new(6.0, below + i as f32 * ROW));
         }
-        paint_hints(ui, hints, at + Vec2::new(6.0, below + 2.0 + rows.len() as f32 * ROW));
+        ui.text(at.x + 6.0, at.y + below + 2.0 + rows.len() as f32 * ROW, SHOWS, GRAY);
     }
 
     /// The big picture, in the middle of the screen.
@@ -534,12 +525,6 @@ impl Book {
             let at = hud::tip(ui, layout, cursor, Vec2::new(name.len() as f32 * LETTER + 12.0, 19.0));
             ui.text(at.x + 6.0, at.y + 6.0, name, WHITE);
         }
-    }
-}
-
-fn paint_hints(ui: &mut Painter, hints: &[&str], at: Vec2) {
-    for (i, hint) in hints.iter().enumerate() {
-        ui.text(at.x, at.y + i as f32 * LINE, hint, GRAY);
     }
 }
 
