@@ -138,11 +138,13 @@ fn animals(item: Item) -> Vec<Kind> {
         animal.gives().iter().any(|g| g.0 == item && g.1 > 0)
     };
     let all = |age| {
-        Kind::ALL.into_iter().filter(move |&kind| kind != Kind::CaveSpider && gives(kind, age)).collect::<Vec<_>>()
+        // Nobody hunts spiders for their thread, and no miners appear in any world by themselves.
+        let counts = |kind| !matches!(kind, Kind::CaveSpider | Kind::Skeleton);
+        Kind::ALL.into_iter().filter(move |&kind| counts(kind) && gives(kind, age)).collect::<Vec<_>>()
     };
     let ages = [1.0, 0.5, 0.25, 0.1, 0.05, 0.02].map(|share| share * GROWN);
     let mut kinds = ages.into_iter().map(all).find(|kinds| !kinds.is_empty()).unwrap_or_default();
-    // Few ever get the better of a dragon: it's only there if nothing else gives it. Nobody hunts spiders for their thread.
+    // Few ever get the better of a dragon: it's only there if nothing else gives it.
     if kinds.iter().any(|&kind| kind != Kind::IceDragon) {
         kinds.retain(|&kind| kind != Kind::IceDragon);
     }
@@ -221,6 +223,9 @@ mod tests {
         assert_eq!(of(Item::Hide), [Source::Animals(hide.to_vec())]);
         // Only dragons have those.
         assert_eq!(of(Item::Block(Block::DragonTooth)), [Source::Animals(vec![Kind::IceDragon])]);
+        // Miners leave bones too, but aren't what anyone hunts for them.
+        let bones = animals(Item::Bone);
+        assert!(bones.contains(&Kind::Deer) && !bones.contains(&Kind::Skeleton));
         // Only young fish are that small.
         let fish = |piece| animals(Item::Meat(Meat::Fish(piece), Cure::Raw));
         assert!([Piece::Tiny, Piece::Small].map(fish).iter().all(|kinds| !kinds.is_empty()));
