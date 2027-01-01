@@ -576,8 +576,7 @@ impl<'a> Picture<'a> {
             Entry::Found(item) => vec![Step::Item(item, 1)],
         };
         let steps_size = size_of(&steps, IN_PICTURE);
-        // There's only room for one of all that will do.
-        let rows: Vec<_> = rows(entry, inventory).into_iter().map(Row::with_one_icon).collect();
+        let rows = rows(entry, inventory);
         let made = entry.makes().0;
         let back = if has_back { BACK_WIDE } else { 0.0 };
         let fills = hud::fills(made).map_or(0, |fills| fills.len() + 2);
@@ -614,14 +613,23 @@ impl<'a> Picture<'a> {
         // What's shown can be made here too, if that's by hand.
         let made = placed(&self.steps, self.steps_at, IN_PICTURE).last().filter(|_| self.entry.by_hand().is_some());
         let made = made.map(|(_, at, size)| (Link::To(self.entry), at, size - 2.0));
-        // Of all that will do, the first that there's enough to make, or else the first that can be made.
-        let rows = self.rows.iter().enumerate().filter_map(|(i, row)| {
-            let links = || row.need.items().iter().filter_map(|&item| self.link_to(item));
+        let rows = || self.rows.iter().enumerate().map(|(i, row)| (row, self.row_at(i) - Vec2::new(3.0, 1.0)));
+        // Each of all that will do.
+        let icons = rows().filter(|(row, _)| row.icons.len() > 1).flat_map(|(row, at)| {
+            let links = row.icons.iter().enumerate();
+            links.filter_map(move |(i, &item)| {
+                Some((self.link_to(item)?, at + Vec2::new(2.0 + i as f32 * ICON, 0.0), Vec2::new(ICON, ROW - 1.0)))
+            })
+        });
+        // Next to them, the first that there's enough to make, or else the first that leads anywhere.
+        let texts = rows().filter_map(|(row, at)| {
+            let links = || row.icons.iter().filter_map(|&item| self.link_to(item));
             let is_makeable = |link: &Link| matches!(link, Link::To(entry) if entry.is_makeable(self.inventory));
             let link = links().find(is_makeable).or_else(|| links().next())?;
-            Some((link, self.row_at(i) - Vec2::new(3.0, 1.0), Vec2::new(row.width() + 6.0, ROW - 1.0)))
+            let left = if row.icons.len() > 1 { row.icons_width() } else { 0.0 };
+            Some((link, at + Vec2::new(left, 0.0), Vec2::new(row.width() + 6.0 - left, ROW - 1.0)))
         });
-        self.has_back.then_some(back).into_iter().chain(items).chain(made).chain(rows).collect()
+        self.has_back.then_some(back).into_iter().chain(items).chain(made).chain(icons).chain(texts).collect()
     }
 
     fn link_at(&self, p: Vec2) -> Option<Link> {
@@ -637,7 +645,6 @@ impl<'a> Picture<'a> {
 
 /// Something that's needed, and how much of it there is.
 struct Row {
-    need: &'static Need,
     /// All that will do, side by side.
     icons: Vec<Item>,
     text: String,
@@ -652,12 +659,11 @@ fn rows(entry: Entry, inventory: &Inventory) -> Vec<Row> {
         Entry::Method(i) => METHODS[i].alike().map(|method| method.makes().1).collect(),
     };
     let differs = made.iter().any(|count| *count != made[0]);
-    let row = |choice: usize, i: usize, (need, count): &'static (Need, u32)| {
+    let row = |choice: usize, i: usize, (need, count): &(Need, u32)| {
         let have = inventory.count_for(need);
         let or = if choice > 0 && i == 0 { "or " } else { "" };
         let makes = if differs && i == 0 { format!(", makes {}", made[choice]) } else { String::new() };
         Row {
-            need,
             icons: need.items().to_vec(),
             text: format!("{or}{have}/{count} {}{makes}", need.name()),
             is_enough: have >= *count,
@@ -671,11 +677,6 @@ fn rows(entry: Entry, inventory: &Inventory) -> Vec<Row> {
 }
 
 impl Row {
-    fn with_one_icon(mut self) -> Self {
-        self.icons.truncate(1);
-        self
-    }
-
     fn icons_width(&self) -> f32 {
         self.icons.len() as f32 * ICON + 6.0
     }
@@ -984,6 +985,22 @@ mod tests {
         // What's made by hand also says how it's found.
         let hide = Entry::of(Item::Hide, &inventory).unwrap();
         assert!(hide.by_hand().is_some() && hide.how().unwrap().ends_with(Item::Hide.found().unwrap()));
+    }
+
+    #[test]
+    fn all_that_something_is_made_of_can_be_clicked_in_its_picture() {
+        let inventory = Inventory::default();
+        for entry in Entry::all() {
+            let window = Layout::new((1280, 720)).size;
+            let picture = Picture::new(entry, false, window, &inventory);
+            // By where they are, as one may hide another.
+            let led_to: Vec<_> =
+                picture.links.iter().filter_map(|(_, at, size)| picture.link_at(at + size / 2.0)).collect();
+            for item in entry.needs().into_iter().flatten().flat_map(|(need, _)| need.items()) {
+                let link = picture.link_to(*item);
+                assert!(link.is_none_or(|link| led_to.contains(&link)), "{item:?} for {entry:?}");
+            }
+        }
     }
 
     #[test]
