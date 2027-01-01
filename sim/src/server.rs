@@ -9,12 +9,15 @@ use crate::chat::{Said, called, checked_message, died};
 use crate::chunk::SIZE;
 use crate::client::Wait;
 use crate::key::{Key, Me};
+use crate::lists::List;
 use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{News, Question, Roll, Teller};
+use crate::ops::{self, Command, Known, Names, Order};
 use crate::overview::Progress;
 use crate::rate::Rate;
 use crate::regions::Regions;
+use crate::vitals::STRUCK_DOWN;
 use crate::worlds::{self, Saver};
 use crate::{Action, Advancements, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
@@ -50,6 +53,8 @@ const SPARE_TICKS: (u32, u32) = (8, 45);
 const MAX_LEFT: usize = 30;
 /// Why there's no world if whoever wanted it didn't wait.
 pub(crate) const GIVEN_UP: &str = "they didn't wait";
+/// What someone who's banned is told, if they were here.
+const YOU_ARE_BANNED: &str = "You were banned";
 /// After how many ticks a server tells how long they took: 5 seconds of them.
 const TOLD_TICKS: u32 = 300;
 /// As much as the main thread has on most systems.
@@ -79,6 +84,9 @@ pub enum Request {
     Open,
     /// Say this to everyone.
     Say(String),
+    Command(Command),
+    /// Tell whom that can be about.
+    Names,
 }
 
 /// Which client it is: `HERE`, or a friend's.
@@ -92,7 +100,7 @@ pub(crate) enum Heard {
         player: Me,
         news: Sender<News>,
     },
-    /// The whitelist has changed.
+    /// The whitelist, the ops or the bans have changed.
     Listed,
     Gone(ClientId),
     /// Someone who runs a server without a game wants to know something of its world.
@@ -538,6 +546,9 @@ struct Connection {
     not_saved: Option<String>,
     finished: Option<Result<(), String>>,
     opened: Option<Result<String, String>>,
+    names: Option<Names>,
+    /// Why they have to go now.
+    sent_away: Option<String>,
     said: Vec<Said>,
     /// Whether others were told that they came.
     has_come: bool,
@@ -567,6 +578,8 @@ impl Connection {
             not_saved: None,
             finished: None,
             opened: None,
+            names: None,
+            sent_away: None,
             said: Vec::new(),
             // Whose world it is was there before anyone.
             has_come: client == HERE,
@@ -634,7 +647,7 @@ impl Connection {
 
     /// Returns whether they're still there.
     fn tell(&mut self, sim: &Sim, noises: &[Noise], roll: &Roll, rate: Option<u32>) -> bool {
-        if self.finished.is_none() && self.takes_in(sim) {
+        if self.finished.is_none() && self.sent_away.is_none() && self.takes_in(sim) {
             return true;
         }
         let loading = self.load(sim);
@@ -651,6 +664,7 @@ impl Connection {
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
         (news.opened, news.said) = (self.opened.take(), std::mem::take(&mut self.said));
+        (news.names, news.sent_away) = (self.names.take(), self.sent_away.take());
         if self.told_rate != rate {
             (self.told_rate, news.ticks_per_second) = (rate, rate);
         }
@@ -781,9 +795,161 @@ impl Server {
         Ok(())
     }
 
-    /// Whether they're on the whitelist, if there is one.
+    /// Whether they're on the whitelist, if there is one, and not banned.
     fn lets_in(&self, player: PlayerId) -> bool {
-        self.door.as_ref().and_then(|door| door.listed.as_ref()).is_none_or(|listed| listed.has(player))
+        let Some(door) = &self.door else { return true };
+        door.listed.as_ref().is_none_or(|listed| listed.has(player)) && !self.is_banned(player)
+    }
+
+    fn is_banned(&self, player: PlayerId) -> bool {
+        self.door.as_ref().and_then(|door| door.banned.as_ref()).is_some_and(|banned| banned.has(player))
+    }
+
+    /// The files that say who may do what have changed: some may have to go, and others are ops now, or no longer.
+    fn heed_lists(&mut self) {
+        let off = |c: &&Connection| c.client != HERE && !self.lets_in(c.player);
+        let off: Vec<_> = self.connections.iter().filter(off).map(|c| (c.client, c.player)).collect();
+        for (client, player) in off {
+            if self.is_banned(player) {
+                self.send_away(client, YOU_ARE_BANNED);
+            } else {
+                self.part(client);
+            }
+        }
+        let players: Vec<_> = self.connections.iter().map(|c| c.player).collect();
+        players.into_iter().for_each(|player| self.heed_op(player));
+    }
+
+    /// Find out whether someone who's here is an op.
+    fn heed_op(&mut self, player: PlayerId) {
+        let is_op = self.door.as_ref().and_then(|door| door.ops.as_ref()).is_some_and(|ops| ops.has(player));
+        self.sim.as_player(player, |sim| sim.set_op(is_op));
+    }
+
+    /// Tell a client why it has to go, and have it do so.
+    fn send_away(&mut self, client: ClientId, why: &str) {
+        if let Some(i) = self.connections.iter().position(|c| c.client == client) {
+            self.connections[i].sent_away = Some(why.into());
+            self.tell_one(i, &[]);
+        }
+        self.part(client);
+    }
+
+    /// The same for someone who may not even be here. Everyone else is told this instead of that they left.
+    fn throw_out(&mut self, player: PlayerId, why: &str, told: &str) {
+        if let Some(connection) = self.connections.iter_mut().find(|c| c.client != HERE && c.player == player) {
+            connection.has_come = false;
+            let client = connection.client;
+            self.send_away(client, why);
+        }
+        self.log(told);
+        self.say(Said::Event(told.into()));
+    }
+
+    /// Everyone who ever played here.
+    fn known(&self) -> Vec<Known> {
+        self.sim.whereabouts_of_all().into_iter().map(Known::from).collect()
+    }
+
+    /// Whom someone's commands can be about, as far as they're to know.
+    fn names_for(&mut self, player: PlayerId) -> Names {
+        let (has_cheats, is_op) = self.sim.as_player(player, |sim| (sim.has_cheats(), sim.is_op)).unwrap_or_default();
+        let sorted = |names: Vec<String>| {
+            let names: std::collections::BTreeSet<_> = names.into_iter().filter(|name| !name.is_empty()).collect();
+            names.into_iter().collect::<Vec<_>>()
+        };
+        let known = if has_cheats { self.known() } else { Vec::new() };
+        let here = known.iter().filter(|known| known.is_here).map(|known| known.name.clone()).collect();
+        let listed = |list: Option<&List>| {
+            let all = list.filter(|_| is_op).map(List::all).unwrap_or_default();
+            sorted(all.into_iter().map(|(_, name)| name).collect())
+        };
+        let door = self.door.as_ref();
+        Names {
+            here: sorted(here),
+            ops: listed(door.and_then(|door| door.ops.as_ref())),
+            banned: listed(door.and_then(|door| door.banned.as_ref())),
+            known: sorted(known.into_iter().map(|known| known.name).collect()),
+        }
+    }
+
+    /// Do what a player says after a slash, or say why not.
+    fn obey(&mut self, player: PlayerId, Command { order, who }: &Command) -> Result<(), String> {
+        let (has_cheats, is_op) = self.sim.as_player(player, |sim| (sim.has_cheats(), sim.is_op)).unwrap_or_default();
+        if order.is_for_ops() && !is_op {
+            return Err("Only ops can do that.".into());
+        }
+        if !has_cheats {
+            return Err("Cheats are off.".into());
+        }
+        let known = self.known();
+        match order {
+            Order::Teleport => {
+                let (who, to) = ops::pair(who, player, &known)?;
+                if who.id == to.id {
+                    return Err(format!("{} is there already.", who.name));
+                }
+                if who.is_dead {
+                    return Err(format!("{} is dead.", who.name));
+                }
+                self.sim.teleport(who.id, to.id);
+                for connection in self.connections.iter_mut().filter(|c| c.player == who.id) {
+                    connection.loading = true;
+                }
+            }
+            Order::Kill | Order::Kick => {
+                let here: Vec<_> = known.into_iter().filter(|known| known.is_here).collect();
+                let who = ops::one(who, &here, "isn't here")?;
+                if *order == Order::Kick {
+                    self.throw_out(who.id, "You were kicked", &format!("{} was kicked.", who.name));
+                } else if who.is_dead {
+                    return Err(format!("{} is dead already.", who.name));
+                } else {
+                    self.sim.as_player(who.id, |sim| sim.strike_down());
+                }
+            }
+            Order::Ban | Order::Op => {
+                let list = self.list(*order)?;
+                // By their ID, also those who are yet to come.
+                let stranger = who.trim().parse().ok().filter(|id| known.iter().all(|known| known.id != *id));
+                let stranger = stranger.map(|id| Known::listed(id, String::new()));
+                let who = match &stranger {
+                    Some(stranger) => stranger,
+                    None => ops::one(who, &known, "hasn't played here")?,
+                };
+                let name = if who.name.is_empty() { "Someone" } else { &who.name };
+                if who.id.is_old() {
+                    return Err(format!("{name} hasn't been here since players have IDs."));
+                }
+                let is_ban = *order == Order::Ban;
+                if list.has(who.id) {
+                    return Err(format!("{name} is {} already.", if is_ban { "banned" } else { "an op" }));
+                }
+                list.add(who.id, &who.name)?;
+                if is_ban {
+                    self.throw_out(who.id, YOU_ARE_BANNED, &format!("{name} was banned."));
+                }
+                self.heed_lists();
+            }
+            Order::Unban | Order::Deop => {
+                let list = self.list(*order)?;
+                // By what they're called there, or by now.
+                let named = list.all().into_iter().map(|(id, name)| Known::listed(id, name));
+                let all: Vec<_> = named.chain(known.into_iter().filter(|known| list.has(known.id))).collect();
+                let is_not = if *order == Order::Unban { "isn't banned" } else { "isn't an op" };
+                list.remove(ops::one(who, &all, is_not)?.id)?;
+                self.heed_lists();
+            }
+        }
+        Ok(())
+    }
+
+    /// What a command changes.
+    fn list(&self, order: Order) -> Result<List, String> {
+        let door = self.door.as_ref();
+        let list = door
+            .and_then(|door| if matches!(order, Order::Op | Order::Deop) { &door.ops } else { &door.banned }.clone());
+        list.ok_or_else(|| "This world has no such list.".into())
     }
 
     /// How long there's nothing to do for, unless a client says something.
@@ -861,6 +1027,7 @@ impl Server {
                     self.take_out(i);
                 }
                 self.sim.join(player);
+                self.heed_op(player);
                 // Until they have all that's around them, even if it's loaded here.
                 let death = self.sim.as_player(player, |sim| {
                     sim.come_back();
@@ -878,11 +1045,7 @@ impl Server {
                 self.tell_one(self.connections.len() - 1, &[]);
             }
             Heard::Gone(client) => self.part(client),
-            Heard::Listed => {
-                let off = |c: &&Connection| c.client != HERE && !self.lets_in(c.player);
-                let off: Vec<_> = self.connections.iter().filter(off).map(|c| c.client).collect();
-                off.into_iter().for_each(|client| self.part(client));
-            }
+            Heard::Listed => self.heed_lists(),
             Heard::Asked(find) => find(&self.sim),
             // That's up to `run`.
             Heard::Stop => {}
@@ -926,7 +1089,7 @@ impl Server {
         let player = self.take_out(i);
         // Who has to go because of that is gone before the next tick would say it.
         let died_of = self.sim.as_player(player, |sim| Some((sim.death?, sim.killer.clone())));
-        if let Some((of, killer)) = died_of.flatten().filter(|_| death.is_none() && has_come) {
+        if let Some((of, killer)) = died_of.flatten().filter(|d| death.is_none() && has_come && d.0 != STRUCK_DOWN) {
             self.say(Said::Event(died(&name_of(&self.sim, player), of, killer.as_deref())));
         }
         let left = has_come.then(|| format!("{} left.", name_of(&self.sim, player)));
@@ -1004,6 +1167,18 @@ impl Server {
                     self.say(Said::Message { name, text });
                 }
             }
+            Request::Command(command) => {
+                let (client, player) = (connection.client, connection.player);
+                if let Err(why) = self.obey(player, &command)
+                    && let Some(connection) = self.connections.iter_mut().find(|c| c.client == client)
+                {
+                    hear(&mut connection.said, Said::Event(why));
+                }
+            }
+            Request::Names => {
+                let player = connection.player;
+                self.connections[i].names = Some(self.names_for(player));
+            }
             Request::Save | Request::Open => {}
         }
     }
@@ -1028,7 +1203,9 @@ impl Server {
                 said.push(Said::Event(what));
             }
             let death = death.flatten();
-            if let Some((of, killer)) = death.as_ref().filter(|_| connection.death.is_none() && !is_alone) {
+            if let Some((of, killer)) =
+                death.as_ref().filter(|d| connection.death.is_none() && !is_alone && d.0 != STRUCK_DOWN)
+            {
                 said.push(Said::Event(died(&name(), of, killer.as_deref())));
             }
             has_died |= death.is_some() && connection.death.is_none();

@@ -8,6 +8,7 @@ use crate::hands::{Button, Did, Use, chunks_around};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
 use crate::opening::Crowd;
+use crate::ops::{Command, Names};
 use crate::places::Places;
 use crate::players::Motion;
 use crate::rejoin::keep_joining;
@@ -342,6 +343,8 @@ pub struct Client {
     asked: usize,
     not_saved: Option<String>,
     opened: Option<Result<String, String>>,
+    names: Option<Names>,
+    sent_away: Option<String>,
     said: Vec<Said>,
     /// How far it is with loading, of 100, until the player is there.
     loading: Option<u8>,
@@ -426,7 +429,7 @@ impl Client {
                 return Err(server::GIVEN_UP.into());
             }
             self.load();
-            let news = self.link.wait().ok_or(LOST)?;
+            let Some(news) = self.link.wait() else { return Err(self.sent_away.take().unwrap_or(LOST.into())) };
             self.learn(news);
         }
         Ok(())
@@ -461,6 +464,8 @@ impl Client {
             asked: 0,
             not_saved: None,
             opened: None,
+            names: None,
+            sent_away: None,
             said: Vec::new(),
             loading: None,
             ticks_per_second: None,
@@ -474,6 +479,8 @@ impl Client {
         self.answers.append(&mut news.answers);
         self.not_saved = news.not_saved.take().or(self.not_saved.take());
         self.opened = news.opened.take().or(self.opened.take());
+        self.names = news.names.take().or(self.names.take());
+        self.sent_away = news.sent_away.take().or(self.sent_away.take());
         self.said.append(&mut news.said);
         self.loading = news.loading;
         self.ticks_per_second = news.ticks_per_second.or(self.ticks_per_second);
@@ -610,6 +617,28 @@ impl Client {
         self.link.flush();
     }
 
+    /// Move, kill, kick or ban someone, or the like. If it can't be done, `said` tells why.
+    pub fn command(&mut self, command: Command) {
+        self.link.send(Request::Command(command));
+        self.link.flush();
+    }
+
+    /// Ask whom commands can be about. That's in `names` after some later frame.
+    pub fn ask_names(&mut self) {
+        self.link.send(Request::Names);
+        self.link.flush();
+    }
+
+    /// Those that came since this was last asked.
+    pub fn names(&mut self) -> Option<Names> {
+        self.names.take()
+    }
+
+    /// Why the player had to leave, if they were kicked or banned.
+    pub fn sent_away(&self) -> Option<&str> {
+        self.sent_away.as_deref()
+    }
+
     /// What was said since this was last asked, also by the player.
     pub fn said(&mut self) -> Vec<Said> {
         std::mem::take(&mut self.said)
@@ -663,6 +692,7 @@ mod tests {
     use crate::cover::Cover;
     use crate::net::Message;
     use crate::news::{NewsKnown, Roll, Teller};
+    use crate::ops::Order;
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, Guard, Item, Move, Rules, Sound, Theirs, UNNAMED, climate, made};
@@ -1721,6 +1751,29 @@ mod tests {
             let went = party.pos(1).distance(from);
             assert!(went > 0.1, "{went}");
         }
+    }
+
+    #[test]
+    fn whoever_is_moved_far_away_loads_that_first_and_then_plays_on() {
+        let mut sim = calm();
+        sim.rules.cheats = true;
+        let mut party = Party::of_two(sim, 0.05, 0.0);
+        party.join(2, 0.0, 0.0);
+        party.put(2, party.pos(2) + Vec3::X * 400.0);
+        party.all[1].input = WALK;
+        let who = PlayerId(2).to_string();
+        party.all[1].client.command(Command { order: Order::Teleport, who });
+        let mut loads = |party: &mut Party| {
+            party.play(1.0 / 60.0);
+            party.all[1].client.loading.is_some()
+        };
+        assert!((0..60).any(|_| loads(&mut party)) && (0..600).any(|_| !loads(&mut party)));
+        let from = party.pos(1);
+        assert!(from.distance(party.pos(2)) < 3.0);
+        assert!(party.all[1].client.world.chunk(ChunkPos::containing(from)).is_some());
+        party.play(2.0);
+        let (there, seen) = (party.pos(1), party.all[1].client.player.pos);
+        assert!((0.1..20.0).contains(&there.distance(from)) && there.distance(seen) < 2.0, "{from} {there} {seen}");
     }
 
     #[test]
@@ -3092,6 +3145,62 @@ mod tests {
         assert!(join(&friend, UNNAMED).is_err());
         play_all(&mut [&mut a], IDLE, |all| all[0].is_alone());
         assert!(!a.is_lost());
+        host.stopper()();
+        host.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn ops_kick_and_ban_others_and_make_more_ops() {
+        let folder = std::env::temp_dir().join(format!("taiga-ops-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let [ops, banned] = ["ops.txt", "banned.txt"].map(|name| folder.join(name));
+        let (me, friend) = (key(51), key(52));
+        std::fs::write(&ops, format!("# Mine\n{} Me\n", me.id())).unwrap();
+        let guard = Guard { ops: Some(ops.clone()), banned: Some(banned.clone()), ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard);
+        let join = |key: &Key, name: &str| {
+            let mut client = Client::join(&address, key, UNNAMED, None)?;
+            client.act(Action::Become(Character { name: name.into(), ..Character::default() }));
+            Ok::<_, Refusal>(client)
+        };
+        let (mut a, mut b) = (join(&me, "Me").unwrap(), join(&friend, "Zoë").unwrap());
+        assert!(a.is_op && a.has_cheats() && !b.is_op && !b.has_cheats());
+        play_all(&mut [&mut a, &mut b], IDLE, |all| {
+            all[0].others().any(|other| other.character.name == "Zoë") && all[1].others().count() == 1
+        });
+        let order = |order, who: &str| Command { order, who: who.into() };
+        let hears = |client: &Client, what: &str| client.said.iter().any(|said| said.to_string() == what);
+
+        b.command(order(Order::Kick, "Me"));
+        play_all(&mut [&mut a, &mut b], IDLE, |all| hears(all[1], "Only ops can do that."));
+        assert!(!hears(&a, "Only ops can do that."), "nobody else has to know");
+
+        a.command(order(Order::Kick, "zoë"));
+        play_all(&mut [&mut a, &mut b], IDLE, |all| all[1].is_lost() && hears(all[0], "Zoë was kicked."));
+        assert!(b.sent_away() == Some("You were kicked") && !hears(&a, "Zoë left."));
+
+        // They may come back after that, but not once they're banned, which works while they're gone.
+        drop(join(&friend, "Zoë").unwrap());
+        play_all(&mut [&mut a], IDLE, |all| all[0].is_alone());
+        a.command(order(Order::Ban, "Zoë"));
+        play_all(&mut [&mut a], IDLE, |all| hears(all[0], "Zoë was banned."));
+        assert!(std::fs::read_to_string(&banned).unwrap().ends_with(&format!("\n{} Zoë\n", friend.id())));
+        assert!(matches!(join(&friend, "Zoë"), Err(Refusal::Other(why)) if why.contains("banned")));
+
+        a.command(order(Order::Unban, "Zoë"));
+        a.command(order(Order::Op, "Zoë"));
+        a.ask_names();
+        play_all(&mut [&mut a], IDLE, |all| all[0].names.is_some());
+        let names = a.names().unwrap();
+        assert_eq!((names.known, names.here), (vec!["Me".into(), "Zoë".into()], vec!["Me".to_string()]));
+        assert_eq!((names.ops, names.banned), (vec!["Me".into(), "Zoë".into()], vec![]));
+        let mut b = join(&friend, "Zoë").unwrap();
+        assert!(b.is_op);
+        // By hand.
+        std::fs::write(&ops, format!("{} Zoë\n", friend.id())).unwrap();
+        play_all(&mut [&mut a, &mut b], IDLE, |all| !all[0].is_op);
+        assert!(b.is_op);
         host.stopper()();
         host.wait().unwrap();
         std::fs::remove_dir_all(folder).unwrap();

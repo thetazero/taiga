@@ -32,6 +32,7 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::kills::{Grip, Kill};
 use taiga_sim::nests::{Egg, Nest};
 use taiga_sim::news::Teller;
+use taiga_sim::ops::Names;
 use taiga_sim::overview::Progress;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
@@ -596,7 +597,13 @@ impl Options {
                             options.said = some_chat();
                             if value == "chat" { Screen::Chat("On my way".into()) } else { Screen::Playing }
                         }
-                        "command" => Screen::Command(Command::of("/weather s")),
+                        "command" => Screen::Command(Command::of("/weather s", false, Names::default())),
+                        // By an op, whom it can be about.
+                        "ops" => Screen::Command(Command::of("/", true, Names::default())),
+                        "teleport" => {
+                            let known = ["Aino", "Bo", "Mikko", "Mira", "Zoë"].map(String::from).into();
+                            Screen::Command(Command::of("/tp Zoë ", true, Names { known, ..Names::default() }))
+                        }
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
