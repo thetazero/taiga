@@ -41,14 +41,15 @@ const MAX_UNSEEN: u64 = 120;
 /// would have to wait for those.
 const CHUNKS: usize = 4;
 const BUSY: u64 = 45;
-/// How many ticks apart those get one chunk anyway, or they'd walk out of what they know.
-const TRICKLE: u64 = 12;
+/// How many ticks apart those get one chunk anyway, or they'd walk out of what they know. If that's only as news is long on its
+/// way, whoever just joined has all that's around them within half a minute. A chunk is 1 to 2 kB.
+const TRICKLE: u64 = 2;
 /// The same while they load, when there's nothing else to wait for it, and how much news can be on its way then.
 const LOADS: usize = 32;
 const LOADS_AHEAD: u64 = 8;
 /// Who's no more behind than this can take in a lot, so they're told what land looks like from afar as fast as while they load.
 /// Or whoever just joined would see no horizon for a minute.
-const KEEPS_UP: u64 = 20;
+const KEEPS_UP: u64 = 30;
 /// Steps that are there before they're needed make up for others that come late. If there were some to spare for this many
 /// ticks, from here or from afar, they're taken too. More than so many are never left.
 const SPARE_TICKS: (u32, u32) = (8, 45);
@@ -1335,6 +1336,14 @@ mod tests {
         assert_eq!(at_once(false, 20, 3), (CHUNKS, LOADS));
         assert_eq!(at_once(false, 100, BUSY), (CHUNKS, CHUNKS));
         assert_eq!([TRICKLE * 9, TRICKLE * 9 + 1].map(|told| at_once(false, told, BUSY + 1)), [(1, 1), (0, 0)]);
+    }
+
+    #[test]
+    fn who_is_far_away_has_all_around_them_within_half_a_minute() {
+        // So much is always on its way if it takes a second there and back.
+        let told: usize = (0..1800).map(|told| at_once(false, told, 60).0).sum();
+        let needed = crate::ChunkPos::new(0, 0).within(LOAD_RADIUS).len();
+        assert!(told >= needed, "{told} of {needed}");
     }
 
     #[test]
