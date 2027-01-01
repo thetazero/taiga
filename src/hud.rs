@@ -348,7 +348,7 @@ pub fn paint(
             && is_up
             && matches!(screen, Screen::Playing | Screen::Chat(_))
         {
-            describe_mount(&mut ui, sim, &layout, mount);
+            describe_mount(&mut ui, sim, mount);
         }
         pelts_and_armor(&mut ui, sim);
     }
@@ -722,12 +722,12 @@ fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     weight(ui, sim, top + bars.len() as f32 * 13.0);
 }
 
-/// How what the player rides is doing, in the bottom right, across from how they are.
-fn describe_mount(ui: &mut Painter, sim: &Sim, layout: &Layout, mount: &Animal) {
+/// How what the player rides is doing, in the top right under the time, where nothing else goes.
+fn describe_mount(ui: &mut Painter, sim: &Sim, mount: &Animal) {
     let name = sim.name_of(mount).map_or_else(|| feats::capital(mount.kind.name()), String::from);
     let [health, food] = condition(mount);
     let size = Vec2::new((name.chars().count() as f32 * LETTER + 10.0).max(136.0), 44.0);
-    let at = mount_panel(layout, size);
+    let at = Vec2::new(ui.size.x - size.x - 6.0, TIME);
     ui.boxed(at, size, None, SHADE);
     ui.text(at.x + 5.0, at.y + 5.0, &name, WHITE);
     // Its food is red when a sign over it would say so too.
@@ -735,13 +735,6 @@ fn describe_mount(ui: &mut Painter, sim: &Sim, layout: &Layout, mount: &Animal) 
     for (i, (name, part, color, is_low)) in bars.into_iter().enumerate() {
         vital(ui, at + Vec2::new(5.0, 18.0), i, name, part, color, is_low);
     }
-}
-
-/// Where that goes, of this size: beside the hotbar if there's room, or else under the time.
-fn mount_panel(layout: &Layout, size: Vec2) -> Vec2 {
-    let at = layout.size - size - 6.0;
-    let is_beside = at.x >= layout.slot(HOTBAR - 1).x + SLOT + 4.0;
-    if is_beside { at } else { at.with_y(TIME) }
 }
 
 /// How much the player carries. Left of a notch is what they don't notice. Right of it is the speed they lose, so it's
@@ -1180,18 +1173,6 @@ mod tests {
             let layout = Layout::new(size);
             let bottom = layout.slot(ARMOR - 1).y + SLOT + CLOTHES_EDGE;
             assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
-        }
-    }
-
-    #[test]
-    fn how_a_mount_is_doing_covers_no_slots() {
-        for (window, beside) in [(SMALLEST, false), ((1280, 800), true), ((1920, 1080), true)] {
-            let layout = Layout::new(window);
-            let size = Vec2::new(136.0, 44.0);
-            let at = mount_panel(&layout, size);
-            assert!((at + size).cmple(layout.size).all(), "{window:?}");
-            let is_beside = at.x >= layout.slot(HOTBAR - 1).x + SLOT;
-            assert!(is_beside == beside && (beside || at.y == TIME), "{window:?}: {at}");
         }
     }
 
