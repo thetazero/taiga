@@ -3,7 +3,7 @@
 
 use crate::damage::Damage;
 use crate::players::Person;
-use crate::{Player, PlayerId, Point, Sim, Whereabouts, vitals};
+use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts, vitals};
 use serde::{Deserialize, Serialize};
 
 /// How long what's after a command can be, in bytes. Two IDs fit, and all that can be typed.
@@ -214,7 +214,7 @@ impl Sim {
 impl Player {
     /// The same one, who stands still somewhere else.
     fn moved(&self, to: Point) -> Self {
-        Self { yaw: self.yaw, pitch: self.pitch, ..Self::at(to) }
+        Self { entity: Entity { yaw: self.yaw, health: self.health, ..Entity::at(to) }, pitch: self.pitch, ..Self::at(to) }
     }
 }
 
