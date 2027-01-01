@@ -1,7 +1,7 @@
 //! Pictures of where things are made in the world, for the recipe book.
 
 use crate::animals;
-use crate::hud::{Color, Painter};
+use crate::hud::{Color, Painter, is_in};
 use crate::light::Level;
 use crate::mesh::{self, Lit, Vertex, add_box};
 use crate::textures;
@@ -34,6 +34,9 @@ const PIXEL: f32 = 0.1;
 const SMOKE: [&str; 4] = [" 11 ", "1111", "1111", " 11 "];
 const HEAT: [Color; 4] = [[190, 190, 190, 60], [225, 90, 30, 255], [250, 165, 50, 255], [255, 230, 130, 255]];
 
+/// Farther in front than any scene reaches, in blocks.
+const FAR: f32 = 100.0;
+
 #[derive(Default)]
 pub struct Scene {
     faces: Vec<Vertex>,
@@ -42,6 +45,8 @@ pub struct Scene {
     front: Vec<Vertex>,
     /// The bottoms of flames and puffs of smoke, and what they look like.
     sprites: Vec<(Vec3, &'static [&'static str])>,
+    /// What's built for it and can be pointed at: see `corners`.
+    blocks: [Vec<Corners>; 2],
     /// The middle of it all on the screen, and how big it is, in blocks.
     middle: Vec2,
     size: Vec2,
@@ -56,10 +61,14 @@ impl Scene {
     fn new(way: Way) -> Self {
         let on_fire = Vec3::new(0.5, 0.1, 0.5);
         let mut sprites: Vec<(Vec3, &[&str])> = Vec::new();
-        let one = |block| mesh::alone(&[(IVec3::ZERO, block)]);
+        let mut built = Default::default();
+        let mut build = |blocks: &[(IVec3, Block)]| {
+            built = corners(blocks);
+            mesh::alone(blocks)
+        };
         let faces = match way {
-            Way::Mill => one(Block::Mill),
-            Way::Drying => one(Block::Rack),
+            Way::Mill => build(&[(IVec3::ZERO, Block::Mill)]),
+            Way::Drying => build(&[(IVec3::ZERO, Block::Rack)]),
             Way::Water => {
                 // Between its banks.
                 let banks = [(-1, 0), (1, 0), (-1, -1), (0, -1), (1, -1)];
@@ -70,16 +79,16 @@ impl Scene {
             }
             Way::Fire => {
                 sprites.push((on_fire, &FLAME));
-                one(Block::LitCampfire)
+                build(&[(IVec3::ZERO, Block::LitCampfire)])
             }
             Way::Boiling => {
                 sprites.push((on_fire, &FLAME));
-                mesh::alone(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::PotOfWater)])
+                build(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::PotOfWater)])
             }
             Way::Smoke => {
                 sprites.push((on_fire, &FLAME));
                 sprites.extend([(0.35, 2.0), (0.65, 2.35)].map(|(x, y)| (Vec3::new(x, y, 0.5), &SMOKE[..])));
-                mesh::alone(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::Rack)])
+                build(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::Rack)])
             }
             Way::Retort => return Self::forge(Block::Retort),
             Way::Cast => return Self::forge(Block::Cast),
@@ -95,7 +104,7 @@ impl Scene {
                 out
             }
         };
-        Self { faces, sprites, ..Self::default() }.framed()
+        Self { faces, sprites, blocks: built, ..Self::default() }.framed()
     }
 
     /// A fire, with bellows and what it heats in the walls on both sides, and clay around all the rest, which is seen through:
@@ -119,6 +128,7 @@ impl Scene {
             front: clay(|p| p.z >= 0 && p.y >= 0),
             faces: mesh::alone(&inside),
             sprites: vec![(Vec3::new(0.5, 0.1, 0.5), &FLAME)],
+            blocks: corners(&inside),
             ..Self::default()
         }
         .framed()
@@ -139,6 +149,31 @@ impl Scene {
 
     pub fn size(&self, frame: Frame) -> Vec2 {
         (self.size * self.scale(frame)).round()
+    }
+
+    /// The nearest block at a point, from the top left. Not clay, which is seen through.
+    pub fn block_at(&self, p: Vec2, frame: Frame) -> Option<Block> {
+        let p = (p - self.size(frame) / 2.0) / self.scale(frame) + self.middle;
+        // Flames are drawn over blocks.
+        let is_in_flame = |(bottom, rows): &(Vec3, &[&str])| {
+            let size = Vec2::new(rows[0].len() as f32, rows.len() as f32) * PIXEL;
+            is_in(p, on_screen(*bottom) - Vec2::new(size.x / 2.0, size.y), size)
+        };
+        if self.sprites.iter().any(|sprite| sprite.1 == FLAME && is_in_flame(sprite)) {
+            return Some(Block::LitCampfire);
+        }
+        // From far in front, straight into the picture.
+        let back = turn().transpose();
+        let (from, way) = (back * Vec3::new(p.x, -p.y, FAR), back * Vec3::NEG_Z);
+        let distance = |min: Vec3, max: Vec3| {
+            let (a, b) = ((min - from) / way, (max - from) / way);
+            let (enters, leaves) = (a.min(b).max_element(), a.max(b).min_element());
+            (enters <= leaves).then_some(enters)
+        };
+        self.blocks.iter().find_map(|corners| {
+            let hit = corners.iter().filter_map(|&(block, min, max)| Some((block, distance(min, max)?)));
+            hit.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(block, _)| block)
+        })
     }
 
     /// With its top left there.
@@ -164,6 +199,24 @@ impl Scene {
         }
         seen_through(ui, &self.front);
     }
+}
+
+/// A block, and the corners of some of it that are the least and the most.
+type Corners = (Block, Vec3, Vec3);
+
+/// Each side that's drawn of these blocks, so that what's behind an open door is found, and then all of each block, for
+/// the gaps in a rack.
+fn corners(blocks: &[(IVec3, Block)]) -> [Vec<Corners>; 2] {
+    let whole = |&(at, block): &(IVec3, Block)| (block, at.as_vec3(), at.as_vec3() + 1.0);
+    let sides = |built: &(IVec3, Block)| {
+        let side = |face: &[Vertex]| {
+            let corners = face.iter().map(|v| Vec3::from(v.pos));
+            let (min, max) = corners.fold((Vec3::MAX, Vec3::MIN), |(min, max), p| (min.min(p), max.max(p)));
+            (built.1, min, max)
+        };
+        mesh::alone(&[*built]).chunks_exact(4).map(side).collect::<Vec<_>>()
+    };
+    [blocks.iter().flat_map(sides).collect(), blocks.iter().map(whole).collect()]
 }
 
 /// An animal that faces whoever looks. A young one is this big, next to a grown one.
@@ -211,5 +264,20 @@ mod tests {
                 assert!(!scene.faces.is_empty() && scene.size(frame).cmple(frame.most).all(), "{way:?}");
             }
         }
+    }
+
+    #[test]
+    fn each_block_of_a_forge_is_found_where_it_is_drawn() {
+        let scene = Scene::of(Way::Cast);
+        let at = |p: Vec3| {
+            let p = (on_screen(p) - scene.middle) * scene.scale(LARGE) + scene.size(LARGE) / 2.0;
+            scene.block_at(p, LARGE)
+        };
+        // The middles of their fronts, and the flames.
+        assert_eq!(at(Vec3::new(-0.5, 0.5, 1.0)), Some(Block::Bellows));
+        assert_eq!(at(Vec3::new(0.5, 0.5, 0.5)), Some(Block::LitCampfire));
+        assert_eq!(at(Vec3::new(1.5, 0.5, 1.0)), Some(Block::Cast));
+        // Clay.
+        assert_eq!(at(Vec3::new(-0.5, 1.9, 0.5)), None);
     }
 }
