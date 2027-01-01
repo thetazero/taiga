@@ -214,7 +214,11 @@ impl Sim {
 impl Player {
     /// The same one, who stands still somewhere else.
     fn moved(&self, to: Point) -> Self {
-        Self { entity: Entity { yaw: self.yaw, health: self.health, ..Entity::at(to) }, pitch: self.pitch, ..Self::at(to) }
+        Self {
+            entity: Entity { yaw: self.yaw, health: self.health, ..Entity::at(to) },
+            pitch: self.pitch,
+            ..Self::at(to)
+        }
     }
 }
 
