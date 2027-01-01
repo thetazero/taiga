@@ -317,6 +317,33 @@ fn bandwidth_of_joining() {
     guest.report("Joining a world of which 5000 chunks are explored");
 }
 
+/// How far behind someone is who plays while the land around them still comes, over connections this slow.
+#[test]
+#[ignore = "it only measures"]
+fn lag_after_joining() {
+    for speed in [60e3, 120e3, 250e3] {
+        let mut guest = Guest::join(world(DAY / 2.0));
+        guest.speed = speed;
+        let near = crate::ChunkPos::containing(guest.sim().player.pos).within(LOAD_RADIUS);
+        let now = |guest: &Guest| guest.ticks as f64 / RATE as f64;
+        while guest.client.loading.is_some() {
+            guest.tick();
+        }
+        let (got_in, mut lags) = (now(&guest), Vec::new());
+        while near.iter().any(|pos| guest.client.world.chunk(*pos).is_none()) {
+            guest.tick();
+            lags.push((guest.busy_until - now(&guest)).max(0.0));
+        }
+        let average = lags.iter().sum::<f64>() / lags.len() as f64;
+        let most = lags.iter().copied().fold(0.0, f64::max);
+        println!(
+            "at {:.0} kB/s: in after {got_in:.1} s, all near them there after {:.1} s, {average:.1} s behind until then, {most:.1} at most",
+            speed / 1000.0,
+            now(&guest)
+        );
+    }
+}
+
 #[test]
 #[ignore = "it only measures"]
 fn bandwidth_of_standing_still() {

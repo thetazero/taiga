@@ -347,7 +347,7 @@ pub struct Client {
     sent_away: Option<String>,
     said: Vec<Said>,
     /// How far it is with loading, of 100, until the player is there.
-    loading: Option<u8>,
+    pub(crate) loading: Option<u8>,
     ticks_per_second: Option<u32>,
 }
 
