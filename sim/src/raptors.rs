@@ -4,7 +4,7 @@ use crate::animals::{Animal, Kind};
 use crate::birds::Flight;
 use crate::generate::Tree;
 use crate::noise::Random;
-use crate::senses::Creature;
+use crate::senses::{Creature, Who};
 use crate::{Flat, Point, Setting, Sound, TICK, Turn, World};
 use glam::{Vec2, Vec3};
 
@@ -75,8 +75,7 @@ impl Turn<'_> {
         Some((nearest.who.as_animal()?, nearest.seen_at))
     }
 
-    /// Returns which prey it struck, if it did.
-    pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) -> Option<u32> {
+    pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) {
         bird.until_meal -= bird.since_it_decided();
         // The young are fed by their mother.
         let hungry = bird.would_hunt(self.time) && !bird.is_young();
@@ -85,8 +84,7 @@ impl Turn<'_> {
         let way = quarry.and_then(|(i, at)| Some((i, at, self.swoop(bird, at)?)));
         let Some((i, at, mut flight)) = way else {
             bird.flight = bird.flight.take().filter(|f| !f.hunts);
-            self.tick_bird(bird, feared);
-            return None;
+            return self.tick_bird(bird, feared);
         };
         if bird.airborne == 0.0 && bird.kind == Kind::Eagle {
             self.make_noise(Some(bird.who()), Sound::Wings, bird.pos);
@@ -96,11 +94,10 @@ impl Turn<'_> {
         flight.time += TICK;
         bird.glide(&self.world, (flight.aim(middle) - middle).normalize_or_zero() * bird.speed());
         bird.flight = Some(flight);
-        let strikes = at.distance(middle) < STRIKES;
-        if strikes {
+        if at.distance(middle) < STRIKES {
             (bird.until_meal, bird.flight) = (RESTS, None);
+            self.sink_teeth(bird, Who::Animal(i));
         }
-        strikes.then_some(i)
     }
 }
 

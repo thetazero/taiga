@@ -349,7 +349,9 @@ impl Setting {
         }
         for noise in &self.heard {
             if let Some((reach, seconds)) = noise.sound.hushes() {
-                songbirds(all, noise.at, reach, &mut |bird| bird.singer.quiet = bird.singer.quiet.max(seconds));
+                songbirds(all, noise.at, noise.carries(reach), &mut |bird| {
+                    bird.singer.quiet = bird.singer.quiet.max(seconds)
+                });
             }
         }
     }

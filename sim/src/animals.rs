@@ -2198,11 +2198,9 @@ impl Sim {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 turn.tick_shy(animal, if small { &feared_by_small } else { &feared });
             } else if animal.kind == Kind::Beetle {
-                let bitten = turn.tick_beetle(animal, &fought_by_beetles);
-                turn.bites(animal, bitten);
+                turn.tick_beetle(animal, &fought_by_beetles);
             } else if animal.kind == Kind::Salamander {
-                let bitten = turn.tick_salamander(animal, &feared, for_salamanders);
-                turn.bites(animal, bitten);
+                turn.tick_salamander(animal, &feared, for_salamanders);
             } else if animal.kind == Kind::Bat {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
@@ -2214,15 +2212,13 @@ impl Sim {
                     let is_hers = |c: &(u32, Point)| c.0 == animal.life.id && c.1.distance(animal.pos) < CUB_CLOSE;
                     let has_cub = known.cubs.iter().any(is_hers);
                     let raids = animal.raids;
-                    let bitten = turn.tick_bear(animal, has_cub, fires, &feared, for_bears);
+                    turn.tick_bear(animal, has_cub, fires, &feared, for_bears);
                     // It did something else than go about its day.
                     if animal.raids == raids {
                         animal.raids = Raid::next(raids, None);
                     }
-                    turn.bites(animal, bitten);
                 } else {
-                    let bitten = turn.tick_wolf(animal, fires, &feared, wolves, game);
-                    turn.bites(animal, bitten);
+                    turn.tick_wolf(animal, fires, &feared, wolves, game);
                 }
                 turn.hear_paws(animal, walked);
             } else if turn.stays_in_nest(animal) {
@@ -2233,8 +2229,7 @@ impl Sim {
                 turn.tick_goose(animal, &feared);
             } else if animal.kind.is_raptor() {
                 let prey = if animal.kind == Kind::Owl { for_owls } else { for_eagles };
-                let bitten = turn.tick_raptor(animal, &feared, prey);
-                turn.bites(animal, bitten);
+                turn.tick_raptor(animal, &feared, prey);
             } else if animal.kind.flies() {
                 if animal.kind == Kind::Jay {
                     turn.keep_watch(animal, &hunters, &players, sitting);
@@ -2250,8 +2245,7 @@ impl Sim {
             } else if animal.kind == Kind::Squirrel {
                 turn.tick_squirrel(animal, &feared_by_small);
             } else if animal.kind.swims() {
-                let bitten = turn.tick_fish(animal, &players, fish, fishers, for_pike);
-                turn.bites(animal, bitten);
+                turn.tick_fish(animal, &players, fish, fishers, for_pike);
             } else {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 turn.tick_prey(animal, if small { &feared_by_small } else { &feared });
@@ -2305,14 +2299,6 @@ impl Setting {
 }
 
 impl Turn<'_> {
-    /// An animal bites another one, if it did.
-    fn bites(&mut self, animal: &mut Animal, bitten: Option<u32>) {
-        if let Some(id) = bitten {
-            let bite = Harm::bite(animal.kind.bite(), Vec3::ZERO);
-            self.hurt(Actor::Animal(animal), Who::Animal(id), bite);
-        }
-    }
-
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, threats: &[Creature]) {
         self.tick_among(animal, threats, &[]);
     }
@@ -2932,7 +2918,6 @@ impl Setting {
 }
 
 impl Turn<'_> {
-    /// Returns which animal it bit, if it did.
     pub(crate) fn tick_wolf(
         &mut self,
         wolf: &mut Animal,
@@ -2940,10 +2925,10 @@ impl Turn<'_> {
         others: &[Creature],
         pack: &[(u32, Point)],
         prey: &[Creature],
-    ) -> Option<u32> {
+    ) {
         if wolf.asleep && wolf.foe.is_none() && wolf.stays_idle(self.ticks) {
             wolf.idle();
-            return None;
+            return;
         }
         wolf.is_idle = false;
         let (speed, was_at) = (wolf.speed(), wolf.pos);
@@ -3004,7 +2989,6 @@ impl Turn<'_> {
         wolf.step(&self.world, wanted, wolf.hops);
         wolf.is_idle = wolf.asleep && wolf.on_ground && wolf.is_still_since(was_at);
         wolf.skipped = 0;
-        None
     }
 
     /// What matters the most to a wolf now, by what scares it, and who is too close.
@@ -3042,15 +3026,15 @@ impl Turn<'_> {
         from.map_or(WolfDoes::Roams, WolfDoes::BacksOff)
     }
 
-    /// Go for a foe, or if it isn't noticed, to where it was. Returns which animal it bit, if it did.
+    /// Go for a foe, or if it isn't noticed, to where it was.
     pub(crate) fn fight(
         &mut self,
         animal: &mut Animal,
         foe: Option<Creature>,
         fire: Option<Point>,
         pack: &[(u32, Point)],
-    ) -> Option<u32> {
-        let at = foe.map(|f| f.pos).or(animal.foe.map(|f| f.at))?;
+    ) {
+        let Some(at) = foe.map(|f| f.pos).or(animal.foe.map(|f| f.at)) else { return };
         // It isn't here any more, or out of reach.
         if foe.is_none() && (at - animal.pos).with_y(0.0).length() < LOOKED {
             animal.foe = None;
@@ -3138,20 +3122,12 @@ impl Turn<'_> {
         })
     }
 
-    /// Returns which animal it bit, if it did.
-    fn tick_bear(
-        &mut self,
-        bear: &mut Animal,
-        has_cub: bool,
-        fires: &[Point],
-        others: &[Creature],
-        game: &[Creature],
-    ) -> Option<u32> {
+    fn tick_bear(&mut self, bear: &mut Animal, has_cub: bool, fires: &[Point], others: &[Creature], game: &[Creature]) {
         let is_calm = bear.foe.is_none() && bear.warned.is_none() && bear.leaves.is_none();
         if is_calm && bear.stays_idle(self.ticks) {
             bear.did_at = self.ticks;
             bear.idle();
-            return None;
+            return;
         }
         bear.is_idle = false;
         let speed = bear.speed();
@@ -3193,7 +3169,7 @@ impl Turn<'_> {
                 let far = quarry.seen_at.distance(bear.pos) > BEAR_WARNS;
                 if let Some(wanted) = far.then(|| self.turn_out(bear, speed)).flatten() {
                     bear.step(&self.world, wanted, bear.hops);
-                    return None;
+                    return;
                 }
                 return self.go_for(bear, quarry, fire, &[]);
             }
@@ -3222,7 +3198,6 @@ impl Turn<'_> {
                 self.tick_prey(bear, &[]);
             }
         }
-        None
     }
 
     /// What matters the most to a bear now, by what scares it, and who is close.
@@ -3266,14 +3241,8 @@ impl Turn<'_> {
         bear.step(&self.world, wanted, bear.hops);
     }
 
-    /// Go for someone, whoever it is, around the nearest fire, and bite them. Returns which animal it bit, if it did.
-    pub(crate) fn go_for(
-        &mut self,
-        hunter: &mut Animal,
-        quarry: Quarry,
-        fire: Option<Point>,
-        pack: &[(u32, Point)],
-    ) -> Option<u32> {
+    /// Go for someone, whoever it is, around the nearest fire, and bite them. It backs off then, which is its `fear`.
+    pub(crate) fn go_for(&mut self, hunter: &mut Animal, quarry: Quarry, fire: Option<Point>, pack: &[(u32, Point)]) {
         let Quarry { who, aim, at, .. } = quarry;
         let is_prey = aim == Aim::Prey;
         let bites_back = !is_prey || matches!(who, Some(Who::Player(_)));
@@ -3281,11 +3250,7 @@ impl Turn<'_> {
             self.speak(hunter, at.distance(hunter.pos));
         }
         let is_close = who.is_some_and(|who| self.is_in_reach(hunter, who));
-        let bitten = who.filter(|_| hunter.fear <= 0.0).filter(|who| match who {
-            Who::Animal(_) => is_close,
-            Who::Player(_) => self.bite(hunter, *who),
-        });
-        if bitten.is_some() {
+        if hunter.fear <= 0.0 && who.is_some_and(|who| self.bite(hunter, who)) {
             hunter.fear = BACK_OFF;
         }
         // The way to prey is what it was picked by.
@@ -3321,7 +3286,6 @@ impl Turn<'_> {
             wanted -= inward * wanted.dot(inward).max(0.0);
         }
         hunter.step(&self.world, wanted, hunter.hops);
-        bitten?.as_animal()
     }
 
     /// Go on with the way it's on to someone, who's at `after`, and dig through what's in it: how it moves. Nothing if it's
@@ -3395,10 +3359,15 @@ impl Turn<'_> {
     pub(crate) fn bite(&mut self, biter: &mut Animal, victim: Who) -> bool {
         let reaches = self.is_in_reach(biter, victim);
         if reaches {
-            let bite = Harm::bite(biter.kind.bite(), Vec3::ZERO);
-            self.hurt(Actor::Animal(biter), victim, bite);
+            self.sink_teeth(biter, victim);
         }
         reaches
+    }
+
+    /// Bite someone who's in reach, or claw them.
+    pub(crate) fn sink_teeth(&mut self, biter: &mut Animal, victim: Who) {
+        let bite = Harm::bite(biter.kind.bite(), Vec3::ZERO);
+        self.hurt(Actor::Animal(biter), victim, bite);
     }
 }
 

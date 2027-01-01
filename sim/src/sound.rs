@@ -133,6 +133,11 @@ impl Noise {
     pub fn new(sound: Sound, at: impl Into<Point>, loud: f32) -> Self {
         Self { sound, at: at.into(), loud, by: None, foretold: None }
     }
+
+    /// How far off it's noticed, in blocks, by what notices such a sound from so far off usually.
+    pub(crate) fn carries(&self, usually: f32) -> f32 {
+        usually * self.loud
+    }
 }
 
 /// How far the player gets with a step, in blocks, walking and running.

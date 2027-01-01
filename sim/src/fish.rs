@@ -282,8 +282,7 @@ pub(crate) fn hunts_fish(animal: &Animal) -> bool {
 }
 
 impl Turn<'_> {
-    /// `others` is what fish there are, `hunters` is those of them that `hunts_fish`, and `prey` is what pike hunt. Returns
-    /// which of those it bit, if it did.
+    /// `others` is what fish there are, `hunters` is those of them that `hunts_fish`, and `prey` is what pike hunt.
     pub(crate) fn tick_fish(
         &mut self,
         fish: &mut Animal,
@@ -291,19 +290,19 @@ impl Turn<'_> {
         others: &[Creature],
         hunters: &[Creature],
         prey: &[Creature],
-    ) -> Option<u32> {
+    ) {
         let world = &self.world;
         let middle = fish.pos + Vec3::Y * fish.size().1 / 2.0;
         let Some(block) = world.at(middle.floor().as_ivec3()) else {
             // Where it isn't loaded yet, it waits.
             fish.hold_still();
-            return None;
+            return;
         };
         if let Some(time) = fish.leap {
             if fish.leap(world, time) {
                 self.make_noise(Some(fish.who()), Sound::Leap, fish.pos);
             }
-            return None;
+            return;
         }
         let cell = middle.floor().as_ivec3();
         // There's no room to swim around a block, like over a slab, even with water there.
@@ -327,7 +326,7 @@ impl Turn<'_> {
                     let to_middle = (cell.as_vec3() + 0.5 - middle).with_y(0.0).clamp_length_max(1.0);
                     let way = deeper.unwrap_or(to_middle);
                     fish.swim(world, way * WRIGGLES + Vec3::NEG_Y * SINKS);
-                    return None;
+                    return;
                 }
                 let way = if world.depth_from(cell) < fish.size().1 / 2.0 {
                     let gasps = fish.life.health(fish.kind) * fish.since_it_decided() / GASPS;
@@ -338,7 +337,7 @@ impl Turn<'_> {
                     (cell.as_vec3() + 0.5 - middle).with_y(0.0).clamp_length_max(1.0)
                 };
                 fish.step(&self.world, way * WRIGGLES, false);
-                return None;
+                return;
             }
         }
         let beside = |p: &Creature| p.pos.with_y(middle.y.clamp(p.pos.y, p.pos.y + 1.8));
@@ -386,16 +385,14 @@ impl Turn<'_> {
                 fish.swim(world, wanted);
             }
             FishDoes::Hunts(i, at) => {
-                let gets_it = self.is_in_reach(fish, Who::Animal(i));
                 let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at));
                 let to = around.map_or(at, |p| Point::from(p.as_vec3() + 0.5)) - middle;
                 fish.heading = heading::yaw(to);
                 fish.swim(world, to.normalize_or_zero() * fish.speed());
-                return gets_it.then_some(i);
+                self.bite(fish, Who::Animal(i));
             }
             FishDoes::SwimsOn => self.swim_on(fish, &water, scared, others),
         }
-        None
     }
 }
 
@@ -403,7 +400,7 @@ impl Setting {
     /// Have a fish hear what was loud just now, which is only there for a tick.
     pub(crate) fn startle(&self, fish: &mut Animal) {
         let (middle, hears) = (fish.middle(), fish.hears());
-        let scares = |n: &&Noise| n.at.distance(middle) < n.sound.scares_fish() * hears;
+        let scares = |n: &&Noise| n.at.distance(middle) < n.carries(n.sound.scares_fish()) * hears;
         if let Some(noise) = self.heard_by(fish.who()).find(scares).copied() {
             // What it already flees from is worse.
             if fish.fear <= 0.0 {
