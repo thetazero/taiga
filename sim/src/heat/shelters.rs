@@ -28,7 +28,7 @@ fn room(world: &World) -> Option<Room> {
 }
 
 fn is_room(schematic: &[u8]) -> bool {
-    let mut world = paste(schematic).world;
+    let mut world = paste(schematic).around.world;
     let Some(found) = room(&world) else { return false };
     for &p in &found.cells {
         let same = room_around(&world, p).is_some_and(|other| other.cells == found.cells);
@@ -38,7 +38,7 @@ fn is_room(schematic: &[u8]) -> bool {
     let first = found.cells.iter().copied().reduce(IVec3::min).expect("it has cells") - 5;
     let last = found.cells.iter().copied().reduce(IVec3::max).expect("it has cells") + 5;
     let doorway = [IVec3::new(first.x, first.y + 5, first.z + 5), IVec3::new(first.x + 5, last.y, first.z + 5)];
-    let mut built = paste(schematic).world;
+    let mut built = paste(schematic).around.world;
     for (x, y) in (first.x..=last.x).flat_map(|x| (first.y..=last.y).map(move |y| (x, y))) {
         for p in (first.z..=last.z).map(|z| IVec3::new(x, y, z)) {
             let is_shell = p.cmpeq(first).any() || p.cmpeq(last).any();

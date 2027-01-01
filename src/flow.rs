@@ -94,7 +94,7 @@ mod tests {
         for y in [250, 300, 500] {
             let mut sim = taiga_sim::made::sim(1, 1);
             sim.collapses = false;
-            let p = sim.player.pos.floor().as_ivec3().with_y(y);
+            let p = sim.entities.me.player.pos.floor().as_ivec3().with_y(y);
             let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z)));
             around.for_each(|off| {
                 [-IVec3::Y, IVec3::ZERO].iter().for_each(|&up| sim.world.set(p + off + up, Block::Stone))

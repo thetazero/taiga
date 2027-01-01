@@ -41,22 +41,23 @@ impl Outs {
 impl Sim {
     /// When everyone died who's dead, in a hardcore world, also those who aren't here.
     pub(crate) fn deaths_of_players(&self) -> HashMap<PlayerId, f64> {
-        let others = self.others.iter().chain(&self.away).map(|p| (p.id, p.death, p.died_at));
-        let all = std::iter::once((self.id, self.death, self.died_at)).chain(others);
+        let others = self.entities.me.others().chain(&self.away).map(|p| (p.id, p.death, p.died_at));
+        let all =
+            std::iter::once((self.entities.me.id, self.entities.me.death, self.entities.me.died_at)).chain(others);
         all.filter_map(|(id, death, died_at)| Some((id, death.and(died_at)?))).filter(|_| self.rules.hardcore).collect()
     }
 
     /// Whoever comes back after they were out starts again at once.
     pub(crate) fn come_back(&mut self) {
-        if self.rules.hardcore && self.death.is_some() {
+        if self.rules.hardcore && self.entities.me.death.is_some() {
             self.act(&Action::Respawn);
         }
     }
 
     /// Find out how long the player is still out.
     pub(crate) fn count_down(&mut self) {
-        let died_at = self.died_at.filter(|_| self.rules.hardcore && self.death.is_some());
-        self.out_for = died_at.map_or(0, |at| left(at, now()).ceil() as u32);
+        let died_at = self.entities.me.died_at.filter(|_| self.rules.hardcore && self.entities.me.death.is_some());
+        self.entities.me.out_for = died_at.map_or(0, |at| left(at, now()).ceil() as u32);
     }
 }
 
@@ -78,9 +79,9 @@ mod tests {
     fn dead(hardcore: bool) -> Sim {
         let mut sim = made::sim(1, 1);
         sim.rules.hardcore = hardcore;
-        sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
+        sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
         sim.tick(&Input::default());
-        assert!(sim.death.is_some());
+        assert!(sim.entities.me.death.is_some());
         sim
     }
 
@@ -88,14 +89,14 @@ mod tests {
     fn only_in_hardcore_worlds_do_the_dead_have_to_wait() {
         let mut sim = dead(false);
         sim.act(&Action::Respawn);
-        assert!(sim.death.is_none());
+        assert!(sim.entities.me.death.is_none());
 
         let mut sim = dead(true);
         sim.act(&Action::Respawn);
-        assert!(sim.death.is_some() && (590..=600).contains(&sim.out_for));
-        *sim.died_at.as_mut().unwrap() -= OUT;
+        assert!(sim.entities.me.death.is_some() && (590..=600).contains(&sim.entities.me.out_for));
+        *sim.entities.me.died_at.as_mut().unwrap() -= OUT;
         sim.act(&Action::Respawn);
-        assert!(sim.death.is_none() && sim.died_at.is_none());
+        assert!(sim.entities.me.death.is_none() && sim.entities.me.died_at.is_none());
     }
 
     #[test]
@@ -107,7 +108,7 @@ mod tests {
             [me, friend].map(|id| outs.left(id).map(|left| left.as_secs_f64().ceil()))
         };
         let mut sim = dead(true);
-        sim.id = me;
+        sim.entities.me.id = me;
         sim.join(friend);
         assert_eq!(outs(&sim), [Some(OUT), None]);
         sim.part(me);
@@ -116,9 +117,9 @@ mod tests {
         sim.join(me);
         for (since, is_out) in [(0.0, true), (OUT, false)] {
             sim.as_player(me, |sim| {
-                sim.died_at = sim.died_at.map(|at| at - since);
+                sim.entities.me.died_at = sim.entities.me.died_at.map(|at| at - since);
                 sim.come_back();
-                assert_eq!(sim.death.is_some(), is_out);
+                assert_eq!(sim.entities.me.death.is_some(), is_out);
             });
             assert_eq!(outs(&sim)[0].is_some(), is_out);
         }
@@ -128,19 +129,19 @@ mod tests {
     #[test]
     fn loading_the_world_again_does_not_let_the_dead_back_in() {
         let mut sim = dead(true);
-        sim.id = crate::PlayerId(4);
+        sim.entities.me.id = crate::PlayerId(4);
         let mut loaded = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap();
-        assert_eq!((loaded.rules, loaded.died_at), (sim.rules, sim.died_at));
+        assert_eq!((loaded.rules, loaded.entities.me.died_at), (sim.rules, sim.entities.me.died_at));
         loaded.act(&Action::Respawn);
-        assert!(loaded.death.is_some());
+        assert!(loaded.entities.me.death.is_some());
         // Nor does leaving, and coming back once another has played.
         loaded.start_as(crate::PlayerId(5));
         let mut loaded = Sim::load_on(&loaded.save(), 1, Some(made::land(1))).unwrap();
-        assert!(loaded.death.is_none());
-        loaded.join(sim.id);
-        loaded.as_player(sim.id, |back| {
+        assert!(loaded.entities.me.death.is_none());
+        loaded.join(sim.entities.me.id);
+        loaded.as_player(sim.entities.me.id, |back| {
             back.act(&Action::Respawn);
-            assert!(back.death.is_some() && back.out_for > 590);
+            assert!(back.entities.me.death.is_some() && back.entities.me.out_for > 590);
         });
     }
 }

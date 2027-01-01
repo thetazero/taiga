@@ -19,7 +19,7 @@ use crate::skies::Skies;
 use crate::sleep::is_bed_head;
 use crate::soils::Soils;
 use crate::turning::Turners;
-use crate::water::{FULL, Flow};
+use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
 use std::sync::Arc;
 use taiga_chunks::START;
@@ -604,30 +604,9 @@ impl World {
         self.chunks.is_covered(p)
     }
 
-    /// How much of a cell stops the player, from the bottom. What isn't loaded, and
-    /// what's below the world, stops them, so they can't fall out of it.
+    /// How much of a cell stops the player, from the bottom.
     pub fn standing_height(&self, x: i32, y: i32, z: i32) -> f32 {
-        self.standing_height_with(IVec3::new(x, y, z), 0)
-    }
-
-    /// The same, for someone who sinks this many more layers into loose snow.
-    pub(crate) fn standing_height_with(&self, p: IVec3, sinks: u8) -> f32 {
-        match self.at(p) {
-            Some(block) if p.y >= 0 => {
-                // Only into the topmost.
-                let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
-                let snow = Block::of_snow(self.buried(p));
-                let ice = if self.is_iced_with(p, block) { FULL } else { 0.0 };
-                block.standing_height_with(sinks).max(snow.standing_height_with(sinks)).max(ice)
-            }
-            _ => 1.0,
-        }
-    }
-
-    /// How far the sides of what stops the player are from those of its cell.
-    pub(crate) fn inset(&self, p: IVec3) -> Vec3 {
-        // Snow around it fills the cell.
-        self.at(p).filter(|_| self.buried(p) == 0).map_or(Vec3::ZERO, Block::inset)
+        self.chunks.standing_height(IVec3::new(x, y, z))
     }
 
     /// Whether some player is so close to a chunk that it's loaded.
@@ -710,7 +689,7 @@ mod tests {
     #[test]
     fn new_players_start_on_the_ground_at_the_start() {
         let sim = made::sim(1, 2);
-        let below = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        let below = sim.entities.me.player.pos.floor().as_ivec3() - IVec3::Y;
         assert_eq!(below.xz(), START);
         assert_eq!(below.y, sim.world.land.ground(START.x, START.y));
     }

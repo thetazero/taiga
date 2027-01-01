@@ -2,7 +2,7 @@
 
 pub mod houses;
 
-use super::{FIRE_HEAT, Heat, Room, Warm};
+use super::{FIRE_HEAT, Heat, Here, Room, Warm};
 use crate::bellows::BLOWN;
 use crate::climate::YEAR;
 use crate::{Block, DAY, Point, Weather, World};
@@ -49,6 +49,7 @@ struct Site {
     world: World,
     weather: Weather,
     heat: Heat,
+    here: Here,
     /// The corner of the air inside.
     corner: IVec3,
     size: IVec3,
@@ -97,8 +98,17 @@ impl Site {
             .filter(dark)
             .min_by(|a, b| off(a).total_cmp(&off(b)))
             .expect("a year has hours");
-        let mut site =
-            Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new(), burns: 1.0, embers: None };
+        let mut site = Self {
+            world,
+            weather,
+            heat: Heat::default(),
+            here: Here::default(),
+            corner,
+            size,
+            fires: Vec::new(),
+            burns: 1.0,
+            embers: None,
+        };
         // What's around has to be simulated before it can be cooled.
         site.heat.with_heated(&mut site.world, |heat, world| {
             heat.blocks.cover(&mut heat.heated.blocks, world, &[], &built, &[], &[], &site.weather);
@@ -139,12 +149,12 @@ impl Site {
                 heat.tick(world, &[head], std::iter::empty(), &warm, &self.weather, 1.0);
             });
             let feet = head.as_vec3() + glam::Vec3::new(0.5, -1.0, 0.5);
-            self.heat.feel(&self.world, feet.into(), head, &self.weather);
+            self.heat.feel(&mut self.here, &self.world, feet.into(), head, &self.weather);
         }
     }
 
     fn room(&self) -> &Room {
-        self.heat.here.place.and_then(|i| self.world.rooms().get(i)).expect("it's a room")
+        self.here.place.and_then(|i| self.world.rooms().get(i)).expect("it's a room")
     }
 
     fn temperature(&self) -> f32 {
@@ -248,7 +258,7 @@ fn walls(out: &mut String) {
             heat = f32::max(heat + off, 0.0);
             site.pass(1, (heat + 100.0 * off).max(0.0));
         }
-        let outdoors = site.heat.here.outdoors;
+        let outdoors = site.here.outdoors;
         let warm = site.temperature() - outdoors;
         let middle = site.corner + IVec3::new(-1, 3, 3);
         let m = material(layers[0]).expect("it holds heat");

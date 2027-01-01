@@ -54,7 +54,7 @@ impl Thermal {
     /// Returns what to ask to catch up with the simulation.
     pub fn ask(&mut self, queue: &wgpu::Queue, sim: &Sim) -> Vec<Question> {
         // Counted on from where it was, so that what's held is still next to it across the seam of the world.
-        let here = near(sim.player.pos.floor().as_ivec3(), self.center * SIZE);
+        let here = near(sim.entities.me.player.pos.floor().as_ivec3(), self.center * SIZE);
         self.center = here.div_euclid(IVec3::splat(SIZE));
         let is_loaded = |s: &IVec3| {
             (0..HEIGHT / SIZE).contains(&s.y) && sim.world.chunk(taiga_sim::ChunkPos::new(s.x, s.z)).is_some()

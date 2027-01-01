@@ -2,7 +2,7 @@
 
 use crate::heat::SIDES;
 use crate::places::{Places, same};
-use crate::{Block, Sim, Sound, TICK};
+use crate::{Block, Setting, Sim, Sound, TICK};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
@@ -49,7 +49,7 @@ pub(crate) fn burns(all: &Places<IVec3, Vec<Blow>>, fire: IVec3) -> f32 {
     (1.0 + (BLOWN - 1.0) * air).min(MOST_BLOWN)
 }
 
-impl Sim {
+impl Setting {
     /// How hard a fire is blown on, 0 to 1, which is by hand or harder.
     pub fn blown(&self, fire: IVec3) -> f32 {
         self.blown.get(&fire).map_or(0.0, |blows| air(blows).min(1.0))
@@ -58,13 +58,15 @@ impl Sim {
     pub(crate) fn burns(&self, fire: IVec3) -> f32 {
         burns(&self.blown, fire)
     }
+}
 
+impl Sim {
     /// A stroke of the bellows at a cell.
     pub(crate) fn pump(&mut self, bellows: IVec3) {
         // They only start to settle once the next stroke is late.
         self.blow(Blow::new(bellows, 1.0, SETTLES + STROKE + TICK));
-        self.hands.until_next_use = STROKE;
-        self.hands.swing = Some(0.0);
+        self.entities.me.hands.until_next_use = STROKE;
+        self.entities.me.hands.swing = Some(0.0);
         self.make_noise(Sound::Pump, bellows.as_vec3() + 0.5);
     }
 
@@ -81,8 +83,8 @@ impl Sim {
     }
 
     pub(crate) fn settle_fires(&mut self) {
-        let world = &self.world;
-        self.blown.retain(|&p, blows| {
+        let world = &self.around.world;
+        self.around.blown.retain(|&p, blows| {
             blows.iter_mut().for_each(|b| b.left -= TICK);
             blows.retain(|b| b.left > 0.0);
             !blows.is_empty() && world.at(p).is_some_and(|b: Block| b.fire() > 0.0)

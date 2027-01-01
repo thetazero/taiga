@@ -7,8 +7,8 @@ const RADIUS: i32 = 4;
 
 fn run(sim: &mut Sim, ticks: u32) {
     for _ in 0..ticks {
-        sim.vitals.warmth = 100.0;
-        sim.vitals.food = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
+        sim.entities.me.vitals.food = 100.0;
         sim.tick(&Input::default());
     }
 }
@@ -37,7 +37,7 @@ fn age(sim: &mut Sim, stages: f32) {
 /// All the grass near the player, from the bottom: where, and its stage.
 fn field(sim: &Sim) -> Vec<(IVec3, u8)> {
     let mut all = Vec::new();
-    for pos in ChunkPos::containing(sim.player.pos).within(RADIUS - 1) {
+    for pos in ChunkPos::containing(sim.entities.me.player.pos).within(RADIUS - 1) {
         for i in 0..16 * 16 * 256 {
             let p = IVec3::new(pos.x * 16 + i / 256 / 16, i % 256, pos.z * 16 + i / 256 % 16);
             let stage = stage(sim, p);
@@ -109,7 +109,7 @@ fn comes_up_before_all_snow_has_melted_but_not_through_it() {
     let mut sim = start();
     snow(&mut sim, 3.0);
     snow(&mut sim, -2.4);
-    let near = ChunkPos::containing(sim.player.pos).within(1);
+    let near = ChunkPos::containing(sim.entities.me.player.pos).within(1);
     let columns = near.iter().flat_map(|pos| (0..256).map(move |i| (pos.x * 16 + i / 16, pos.z * 16 + i % 16)));
     let tops = columns.map(|(x, z)| {
         let ground = (0..256).rev().find(|&y| sim.world.block(x, y, z).is_some_and(Block::is_solid)).unwrap();
@@ -124,7 +124,7 @@ fn comes_up_before_all_snow_has_melted_but_not_through_it() {
 #[test]
 fn stays_where_no_snow_fell() {
     let mut sim = start();
-    let center = ChunkPos::containing(sim.player.pos);
+    let center = ChunkPos::containing(sim.entities.me.player.pos);
     let near = center.within(RADIUS - 2);
     let before: Vec<_> = field(&sim).into_iter().filter(|g| near.contains(&ChunkPos::of_block(g.0.x, g.0.z))).collect();
     // So little that it's patchy.
@@ -149,7 +149,7 @@ fn cutting_snowy_grass_leaves_snow() {
     sim.animals.spawning = false;
     // From above, at the top of it or at the bottom.
     for (is_tall, aim) in [(true, 1), (false, 0)] {
-        let found = ChunkPos::containing(sim.player.pos).within(2).into_iter().find_map(|pos| {
+        let found = ChunkPos::containing(sim.entities.me.player.pos).within(2).into_iter().find_map(|pos| {
             (0..256 * 256).find_map(|i| {
                 let p = IVec3::new(pos.x * 16 + i / 256 / 16, i % 256, pos.z * 16 + i / 256 % 16);
                 (is_snowy(&sim, p) && top(&sim, p) == is_tall && sim.world.sees_sky(p)).then_some(p)
@@ -158,9 +158,9 @@ fn cutting_snowy_grass_leaves_snow() {
         let p = found.unwrap();
         let layers = sim.world.at(p).unwrap().snowy_grass().unwrap();
         for _ in 0..30 {
-            sim.player.pos = Point::from(p.as_vec3() + glam::Vec3::new(0.5, 2.5, 0.5));
-            sim.player.velocity = glam::Vec3::ZERO;
-            sim.player.pitch = -1.55;
+            sim.entities.me.player.pos = Point::from(p.as_vec3() + glam::Vec3::new(0.5, 2.5, 0.5));
+            sim.entities.me.player.velocity = glam::Vec3::ZERO;
+            sim.entities.me.player.pitch = -1.55;
             if is_snowy(&sim, p) {
                 assert_eq!(sim.target().unwrap().pos, p + IVec3::Y * aim);
                 sim.tick(&Input { dig: true, ..Default::default() });
@@ -174,7 +174,7 @@ fn cutting_snowy_grass_leaves_snow() {
 #[test]
 fn building_replaces_it() {
     let mut sim = start();
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     // A clearing of it in front of the player.
     for x in -3..=3 {
         for z in -5..=1 {
@@ -188,9 +188,9 @@ fn building_replaces_it() {
     let p = feet - IVec3::Z * 2;
     sim.world.set(p, Block::TallGrass5);
     sim.world.set(p + IVec3::Y, Block::TallGrassTop5);
-    sim.inventory.add(Item::Block(Block::Planks), 1);
+    sim.entities.me.inventory.add(Item::Block(Block::Planks), 1);
     // At the upper part.
-    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, 0.0);
     assert_eq!(sim.target().unwrap().pos, p + IVec3::Y);
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!([0, 1].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()), [Block::Planks, Block::Air]);

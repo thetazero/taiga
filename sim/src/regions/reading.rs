@@ -488,7 +488,7 @@ mod tests {
         let mut chunks = 0;
         for _ in 0..100 {
             let [x, z] = [0, 1].map(|_| random.next() * crate::torus::AROUND as f32);
-            (sim.player.pos.x, sim.player.pos.z) = (x.into(), z.into());
+            (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) = (x.into(), z.into());
             for _ in 0..3 {
                 sim.stream();
                 while !sim.world.is_settled() {
@@ -497,7 +497,7 @@ mod tests {
                 }
             }
             let mut here = [[0.0; FOOD]; 2];
-            for pos in ChunkPos::containing(sim.player.pos).within(3) {
+            for pos in ChunkPos::containing(sim.entities.me.player.pos).within(3) {
                 let chunk = &sim.world.chunks[&pos];
                 chunks += 1;
                 for i in 0..2 {
@@ -513,7 +513,7 @@ mod tests {
             println!("{x:>7.0} {z:>7.0} {}", shares.collect::<Vec<_>>().join("  "));
             let start = std::time::Instant::now();
             let mut new = [0.0; FOOD];
-            for pos in ChunkPos::containing(sim.player.pos).within(3) {
+            for pos in ChunkPos::containing(sim.entities.me.player.pos).within(3) {
                 for (x, z) in pos.columns().filter(|(x, z)| x % 4 == 0 && z % 4 == 0) {
                     let some = crate::forage::borne_on_new_land(1, x, z).unwrap_or_default();
                     new.iter_mut().zip(some).for_each(|(sum, some)| *sum += some * 16.0);

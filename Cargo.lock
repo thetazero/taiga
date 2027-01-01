@@ -3031,6 +3031,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "taiga-entities"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "taiga-chunks",
+ "taiga-matter",
+]
+
+[[package]]
 name = "taiga-launcher"
 version = "0.1.0"
 dependencies = [
@@ -3109,6 +3119,7 @@ dependencies = [
  "socket2",
  "taiga-chunks",
  "taiga-climate",
+ "taiga-entities",
  "taiga-matter",
  "taiga-metrics",
  "taiga-paths",

@@ -14,7 +14,7 @@ use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::sun::{beam, sun};
 use crate::torus::off;
-use crate::{Block, Point, Sim, TICK, World};
+use crate::{Block, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -66,7 +66,7 @@ impl Animal {
     pub fn hang_up(&mut self, world: &World) {
         if let Some(cell) = world.ceiling(self.middle().floor().as_ivec3()) {
             self.pos = self.hung_in(cell);
-            self.previous_pos = self.pos;
+            self.hold_still();
         }
     }
 
@@ -115,7 +115,7 @@ fn scorches(warmer: f32) -> f32 {
     warmer / SCORCHES
 }
 
-impl Sim {
+impl Setting {
     /// The sun hurts what lives in caves, for a second.
     pub(crate) fn scorch(&self, animal: &mut Animal) {
         if animal.kind.lives_in_caves() {
@@ -172,7 +172,9 @@ impl Sim {
         all.extend(if out { Vec::new() } else { nearest(false) });
         all
     }
+}
 
+impl Turn<'_> {
     /// Whether it goes there on foot, and how it moves then.
     fn go_in_or_out(&self, animal: &mut Animal) -> Option<Vec3> {
         let out = self.wants_out(animal).filter(|_| animal.fear <= 0.0)?;
@@ -198,7 +200,9 @@ impl Sim {
         let goes_on = bat.bound.is_some() && !self.is_sunny() && !self.world.is_in_a_hole(cell_of(bat));
         goes_on && (self.take_off(bat, None, true) || self.take_off(bat, None, false))
     }
+}
 
+impl Setting {
     /// The same for a spider: the cells that it tries to crawl to, the best first.
     pub(crate) fn crawls_in_or_out(&self, spider: &Animal) -> Vec<IVec3> {
         if let Some(out) = self.wants_out(spider) {
@@ -209,7 +213,9 @@ impl Sim {
         let at = self.world.place_to_stand(spider.pos + Vec3::new(on.x, 0.0, on.y));
         at.into_iter().map(|at| at.floor().as_ivec3()).collect()
     }
+}
 
+impl Turn<'_> {
     /// It hangs from the ceiling, by day for long and at night only now and then, and flies off from whoever comes near.
     pub(crate) fn tick_bat(&mut self, bat: &mut Animal, threats: &[Creature]) {
         let was_webbed = self.world.is_webbed(&bat.body());
@@ -245,15 +251,15 @@ impl Sim {
             return;
         }
         if looks && bat.until_turn <= 0.0 {
-            let random = &mut self.animals.random;
+            let random = &mut self.around.animals.random;
             let from = bat.middle();
             // Away from that, or on through its cave.
             let way = danger.map(|danger| from.angle_from(danger));
-            let on = bat
-                .bound
-                .filter(|to| random.next() < STEERS && self.populations.is_same_cave(from.xz(), *to) == Some(true));
+            let on = bat.bound.filter(|to| {
+                random.next() < STEERS && self.around.populations.is_same_cave(from.xz(), *to) == Some(true)
+            });
             let way = way.or_else(|| on.map(|to| (to - from.xz()).to_angle()));
-            let perch = self.world.perch(from, way, random);
+            let perch = self.around.world.perch(from, way, random);
             let (least, most) = if tired { RESTS } else { HANGS };
             let stays = random.between(least, most);
             if let Some(cell) = perch
@@ -266,13 +272,13 @@ impl Sim {
         if !hangs {
             return bat.step(&self.world, Vec3::ZERO, false);
         }
-        bat.previous_pos = bat.pos;
+        bat.hold_still();
         bat.since_hit += TICK;
         (bat.velocity, bat.airborne) = (Vec3::ZERO, 0.0);
     }
 
     /// It grazes on fungi, and minds nobody until it's hurt. Returns which animal it bit, if it did.
-    pub(crate) fn tick_beetle(&mut self, beetle: &mut Animal, others: &[Creature]) -> Option<usize> {
+    pub(crate) fn tick_beetle(&mut self, beetle: &mut Animal, others: &[Creature]) -> Option<u32> {
         beetle.fear -= TICK;
         let foe = self.watch_foe(beetle, others);
         if beetle.foe.is_some() {
@@ -293,7 +299,7 @@ impl Sim {
         salamander: &mut Animal,
         threats: &[Creature],
         prey: &[Creature],
-    ) -> Option<usize> {
+    ) -> Option<u32> {
         salamander.until_attack -= TICK;
         let is_calm = salamander.fear <= 0.0 && salamander.hears_any(threats).is_none();
         if is_calm && !salamander.is_young() && salamander.would_hunt(self.time) {
@@ -326,7 +332,9 @@ impl Sim {
         }
         self.tick_prey(animal, threats);
     }
+}
 
+impl Sim {
     /// One that comes to the dark floor of a cave, if none of the players would see it turn up.
     pub(crate) fn cave_comes(&mut self, like: &Animal, floor: IVec3) -> Option<Animal> {
         if like.kind == Kind::CaveSpider {
@@ -341,9 +349,9 @@ impl Sim {
         (new.life, new.yaw, new.heading) = (like.life, yaw, yaw);
         if like.kind == Kind::Bat {
             new.pos = new.hung_in(cell) + Vec3::Y * GAP;
-            new.previous_pos = new.pos;
+            new.hold_still();
         }
-        let fits = is_open && new.body().touched(&self.world).is_empty();
+        let fits = is_open && new.body().touched(&self.world.chunks).is_empty();
         (fits && !self.would_see(new.middle())).then_some(new)
     }
 }
@@ -352,7 +360,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::body::cells_between;
-    use crate::damage::{Harm, Victim};
+    use crate::damage::Harm;
+    use crate::senses::Who;
     use crate::{DAY, Input, made};
 
     /// An empty hall in stone, 4 high, with the player in one corner of it. Returns the middle of its floor.
@@ -361,13 +370,13 @@ mod tests {
         sim.animals.spawning = false;
         (sim.collapses, sim.flows, sim.time) = (false, false, DAY / 2.0);
         made::settle(&mut sim);
-        let middle = sim.player.pos.floor().as_ivec3().with_y(20);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3().with_y(20);
         for p in cells_between(middle - reach - 3, middle + reach + 3) {
             let off = p - middle;
             let is_open = off.x.abs() <= reach && off.z.abs() <= reach && (0..4).contains(&off.y);
             sim.world.set(p, if is_open { Block::Air } else { Block::Stone });
         }
-        sim.player.pos = center(middle - IVec3::new(reach, 0, reach));
+        sim.entities.me.player.pos = center(middle - IVec3::new(reach, 0, reach));
         (sim, middle)
     }
 
@@ -377,7 +386,7 @@ mod tests {
 
     fn until(sim: &mut Sim, seconds: f32, mut done: impl FnMut(&mut Sim) -> bool) -> bool {
         (0..(seconds / TICK) as u32).any(|_| {
-            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
             done(sim)
         })
@@ -388,23 +397,23 @@ mod tests {
         let (mut sim, middle) = hall(9);
         let mut bat = Animal::at(Kind::Bat, center(middle));
         bat.food = 0.9;
-        sim.animals.all.push(bat);
-        let hangs = |sim: &mut Sim| sim.animals.all[0].hangs_upside_down(&sim.world);
+        sim.entities.animals.push(bat);
+        let hangs = |sim: &mut Sim| sim.entities.animals[0].hangs_upside_down(&sim.world);
         assert!(until(&mut sim, 20.0, hangs), "it's on the floor");
-        let there = sim.animals.all[0].pos;
+        let there = sim.entities.animals[0].pos;
         assert!(there.y > middle.y as f32 + 3.0);
         // By day, nothing but someone near makes it leave.
-        assert!(!until(&mut sim, 3.0, |sim| sim.animals.all[0].flight.is_some()));
-        sim.player.pos = there.with_y(middle.y as f32 + 0.001);
+        assert!(!until(&mut sim, 3.0, |sim| sim.entities.animals[0].flight.is_some()));
+        sim.entities.me.player.pos = there.with_y(middle.y as f32 + 0.001);
         let runs = Input { walk: glam::Vec2::Y, run: true, ..Input::default() };
         let leaves = (0..60).any(|_| {
             sim.tick(&runs);
-            sim.animals.all[0].flight.is_some()
+            sim.entities.animals[0].flight.is_some()
         });
         assert!(leaves, "it sleeps on");
-        sim.player.pos = center(middle - IVec3::new(9, 0, 9));
+        sim.entities.me.player.pos = center(middle - IVec3::new(9, 0, 9));
         assert!(until(&mut sim, 20.0, hangs));
-        assert!(sim.animals.all[0].pos.distance(there) > 2.0);
+        assert!(sim.entities.animals[0].pos.distance(there) > 2.0);
     }
 
     #[test]
@@ -413,19 +422,19 @@ mod tests {
         for y in 0..4 {
             (-9..=9).for_each(|z| sim.world.set(middle + IVec3::new(3, y, z), Block::Web));
         }
-        sim.animals.all.push(Animal::at(Kind::Bat, center(middle + IVec3::Y * 2)));
-        let mut bat = sim.animals.all[0].clone();
+        sim.entities.animals.push(Animal::at(Kind::Bat, center(middle + IVec3::Y * 2)));
+        let mut bat = sim.entities.animals[0].clone();
         assert!(sim.fly_to(&mut bat, center(middle + IVec3::new(7, 2, 0)), 5.0, false));
-        sim.animals.all[0] = bat;
+        sim.entities.animals[0] = bat;
         let is_caught = |sim: &mut Sim| {
-            let bat = &sim.animals.all[0];
+            let bat = &sim.entities.animals[0];
             bat.flight.is_none() && sim.world.is_webbed(&bat.body())
         };
         assert!(until(&mut sim, 5.0, is_caught), "it flew through");
-        let there = sim.animals.all[0].pos;
+        let there = sim.entities.animals[0].pos;
         assert!(until(&mut sim, 10.0 * STRUGGLES, |sim| !is_caught(sim)));
-        assert!(sim.animals.all[0].pos.distance(there) < 1.0);
-        assert!(until(&mut sim, 20.0, |sim| !sim.world.is_webbed(&sim.animals.all[0].body())));
+        assert!(sim.entities.animals[0].pos.distance(there) < 1.0);
+        assert!(until(&mut sim, 20.0, |sim| !sim.world.is_webbed(&sim.entities.animals[0].body())));
     }
 
     /// The same hall with a tunnel to the outside. Returns a place outside, too.
@@ -435,14 +444,14 @@ mod tests {
         // On a day without clouds.
         let mut clear = |day: &i32| {
             sim.time = (f64::from(*day) + hour / 24.0) * DAY;
-            sim.weather().at(sim.player.pos).sunshine > 0.9
+            sim.weather().at(sim.entities.me.player.pos).sunshine > 0.9
         };
         assert!((15..40).any(|day| clear(&day)));
         let mouth = made::cave().mouth;
         sim.world.prepare(mouth.x, mouth.z);
-        sim.player.pos = center(mouth + IVec3::new(8, 40, 0));
+        sim.entities.me.player.pos = center(mouth + IVec3::new(8, 40, 0));
         while !sim.world.is_settled() {
-            sim.player.pos = center(mouth + IVec3::new(8, 40, 0));
+            sim.entities.me.player.pos = center(mouth + IVec3::new(8, 40, 0));
             sim.tick(&Input::default());
         }
         let outside = sim.world.place_to_stand(center(mouth + IVec3::X * 8)).unwrap();
@@ -453,16 +462,16 @@ mod tests {
     fn for_each(sim: &mut Sim, at: Point, check: impl Fn(&mut Sim, Kind)) {
         let time = sim.time;
         for kind in Kind::IN_CAVES {
-            (sim.animals.all, sim.time) = (vec![Animal::at(kind, at)], time);
+            (sim.entities.animals, sim.time) = ([Animal::at(kind, at)].into(), time);
             check(sim, kind);
         }
     }
 
     /// Let that go on for some seconds without anybody near.
     fn alone(sim: &mut Sim, seconds: f32, mut done: impl FnMut(&Sim) -> bool) -> bool {
-        let high = sim.player.pos;
+        let high = sim.entities.me.player.pos;
         until(sim, seconds, |sim| {
-            (sim.player.pos, sim.player.velocity) = (high, Vec3::ZERO);
+            (sim.entities.me.player.pos, sim.entities.me.player.velocity) = (high, Vec3::ZERO);
             done(sim)
         })
     }
@@ -477,31 +486,31 @@ mod tests {
             sim.world.set(p, if is_wall { Block::Stone } else { Block::Air });
         });
         for_each(&mut sim, outside, |sim, kind| {
-            let gets_in = alone(sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0])));
-            let animal = &sim.animals.all[0];
+            let gets_in = alone(sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.entities.animals[0])));
+            let animal = &sim.entities.animals[0];
             assert!(gets_in && animal.health < kind.health(), "{kind:?} at {:?}: {}", animal.pos, animal.health);
         });
         // A young one that has no mother there does, too.
         let mut young = Animal::at(Kind::Beetle, outside);
         young.life = crate::young::Life { age: 0.1, ..Default::default() };
         assert!(young.is_young());
-        (sim.animals.all, sim.time) = (vec![young], 0.5 * DAY);
-        assert!(alone(&mut sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0]))));
+        (sim.entities.animals, sim.time) = ([young].into(), 0.5 * DAY);
+        assert!(alone(&mut sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.entities.animals[0]))));
     }
 
     #[test]
     fn at_night_one_that_leaves_for_another_cave_gets_out_and_one_bound_for_this_one_goes_in() {
         let (mut sim, outside) = cave_mouth(23.0);
-        let is_in = |sim: &Sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0]));
+        let is_in = |sim: &Sim| sim.world.is_in_a_hole(cell_of(&sim.entities.animals[0]));
         for_each(&mut sim, center(made::cave().hall), |sim, kind| {
             alone(sim, 4.0, |_| false);
             assert!(is_in(sim), "{kind:?} stays");
-            sim.animals.all[0].bound = Some(outside.xz() + Vec2::X * 300.0);
-            assert!(alone(sim, 60.0, |sim| !is_in(sim)), "{kind:?} is at {:?}", sim.animals.all[0].pos);
+            sim.entities.animals[0].bound = Some(outside.xz() + Vec2::X * 300.0);
+            assert!(alone(sim, 60.0, |sim| !is_in(sim)), "{kind:?} is at {:?}", sim.entities.animals[0].pos);
         });
         for_each(&mut sim, outside, |sim, kind| {
-            sim.animals.all[0].bound = Some(center(made::cave().mouth).xz());
-            assert!(alone(sim, 60.0, is_in), "{kind:?} is at {:?}", sim.animals.all[0].pos);
+            sim.entities.animals[0].bound = Some(center(made::cave().mouth).xz());
+            assert!(alone(sim, 60.0, is_in), "{kind:?} is at {:?}", sim.entities.animals[0].pos);
         });
     }
 
@@ -520,30 +529,65 @@ mod tests {
     #[test]
     fn beetles_only_fight_those_that_hurt_them() {
         let (mut sim, middle) = hall(4);
-        sim.player.pos = center(middle - IVec3::X);
-        sim.animals.all.push(Animal::at(Kind::Beetle, center(middle + IVec3::X)));
-        assert!(!until(&mut sim, 5.0, |sim| sim.vitals.health < 100.0 || sim.animals.all[0].foe.is_some()));
-        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.id, sim.player.pos, Vec3::X));
-        assert!(until(&mut sim, 10.0, |sim| sim.vitals.health < 100.0));
+        sim.entities.me.player.pos = center(middle - IVec3::X);
+        sim.entities.animals.push(Animal::at(Kind::Beetle, center(middle + IVec3::X)));
+        assert!(
+            !until(&mut sim, 5.0, |sim| sim.entities.me.player.health < 100.0 || sim.entities.animals[0].foe.is_some())
+        );
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
+        );
+        assert!(until(&mut sim, 10.0, |sim| sim.entities.me.player.health < 100.0));
     }
 
     #[test]
     fn a_hungry_salamander_hunts_a_beetle_which_fights_back() {
-        let (mut sim, middle) = hall(4);
-        for (kind, at) in [(Kind::Beetle, IVec3::new(3, 0, 3)), (Kind::Salamander, IVec3::new(0, 0, 3))] {
-            let mut animal = Animal::at(kind, center(middle + at));
-            animal.food = 0.4;
-            sim.animals.all.push(animal);
+        // Whichever has its turn first.
+        for first in [Kind::Beetle, Kind::Salamander] {
+            let (mut sim, middle) = hall(4);
+            let mut both = [(Kind::Beetle, IVec3::new(3, 0, 3)), (Kind::Salamander, IVec3::new(0, 0, 3))];
+            both.sort_by_key(|(kind, _)| *kind != first);
+            for (kind, at) in both {
+                let mut animal = Animal::at(kind, center(middle + at));
+                animal.food = 0.4;
+                sim.entities.animals.push(animal);
+            }
+            // Out of the way.
+            sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
+            let mut fought = false;
+            let fed = until(&mut sim, 90.0, |sim| {
+                let salamander = sim.entities.animals.iter().find(|a| a.kind == Kind::Salamander).unwrap();
+                fought |= salamander.health < Kind::Salamander.health();
+                salamander.food > 0.5
+            });
+            assert!(fed && fought, "{first:?} first, fed: {fed}, fought: {fought}");
         }
-        // Out of the way.
-        sim.player.pos = center(middle + IVec3::Y * 40);
-        let mut fought = false;
-        let fed = until(&mut sim, 90.0, |sim| {
-            let salamander = sim.animals.all.iter().find(|a| a.kind == Kind::Salamander).unwrap();
-            fought |= salamander.health < Kind::Salamander.health();
-            salamander.food > 0.5
-        });
-        assert!(fed && fought, "fed: {fed}, fought: {fought}");
+    }
+
+    #[test]
+    fn a_spider_does_not_mind_that_others_bite_each_other() {
+        // Whether it has its turn before they do, or after.
+        for spider_at in [0, 2] {
+            let (mut sim, middle) = hall(9);
+            let mut all = vec![
+                Animal::at(Kind::Salamander, center(middle + IVec3::new(5, 0, 7))),
+                Animal::at(Kind::Beetle, center(middle + IVec3::new(7, 0, 7))),
+            ];
+            all[0].food = 0.4;
+            all.insert(spider_at, Animal::at(Kind::CaveSpider, center(middle - IVec3::X * 8)));
+            sim.entities.animals.extend(all);
+            // Out of the way.
+            sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
+            let mut roused = false;
+            let bitten = until(&mut sim, 60.0, |sim| {
+                roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
+                sim.entities.animals.iter().any(|a| a.kind == Kind::Beetle && a.health < Kind::Beetle.health())
+            });
+            sim.tick(&Input::default());
+            roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
+            assert!(bitten && !roused, "the spider is number {spider_at}, bitten: {bitten}, roused: {roused}");
+        }
     }
 
     #[test]
@@ -553,18 +597,19 @@ mod tests {
         let at =
             made::cave().floors(1, made::HILL.x - 64, made::HILL.y - 64, 128).find(|f| f.fungi).expect("some grow").at;
         sim.world.prepare(at.x, at.z);
-        sim.player.pos = center(at + IVec3::Y * 30);
+        sim.entities.me.player.pos = center(at + IVec3::Y * 30);
         while !sim.world.is_settled() {
-            sim.player.pos = center(at + IVec3::Y * 30);
+            sim.entities.me.player.pos = center(at + IVec3::Y * 30);
             sim.tick(&Input::default());
         }
         // Others may have eaten it before the land was loaded.
         sim.world.put(at, Block::CaveFungus);
         let mut beetle = Animal::at(Kind::Beetle, center(at));
         beetle.food = 0.3;
-        sim.animals.all.push(beetle);
-        assert!(until(&mut sim, 60.0, |sim| sim.animals.all[0].food > 0.35));
-        sim.animals.all.clear();
+        sim.entities.animals.push(beetle);
+        // A few bites, of which each lasts it for a twentieth of a day.
+        assert!(until(&mut sim, 60.0, |sim| sim.entities.animals[0].food > 0.304));
+        sim.entities.animals.clear();
         // It's so small that it leaves most of one.
         sim.world.lose_growth(at, false);
         assert_eq!(sim.world.at(at), Some(Block::Air));

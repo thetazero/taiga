@@ -41,6 +41,7 @@ pub mod loot;
 pub mod meat;
 pub mod metal;
 pub mod milk;
+pub mod mowing;
 pub mod nests;
 pub mod noise;
 pub mod noodles;

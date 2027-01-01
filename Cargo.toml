@@ -1,5 +1,5 @@
 [workspace]
-members = ["chunks", "climate", "launcher", "matter", "metrics", "paths", "say", "sim", "server", "worldgen"]
+members = ["chunks", "climate", "entities", "launcher", "matter", "metrics", "paths", "say", "sim", "server", "worldgen"]
 
 [package]
 name = "taiga"
@@ -37,6 +37,8 @@ opt-level = 3
 [profile.dev.package.taiga-chunks]
 opt-level = 3
 [profile.dev.package.taiga-climate]
+opt-level = 3
+[profile.dev.package.taiga-entities]
 opt-level = 3
 [profile.dev.package.taiga-matter]
 opt-level = 3

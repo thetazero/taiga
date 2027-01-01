@@ -92,14 +92,14 @@ fn linen_helps_but_less_than_leather() {
 fn fur_is_put_on_in_exchange_for_leather() {
     let mut sim = common::new(1);
     sim.animals.spawning = false;
-    sim.player.look(0.0, 1.5);
-    sim.inventory = dressed();
-    sim.inventory.add(Item::FurCoat, 1);
+    sim.entities.me.player.look(0.0, 1.5);
+    sim.entities.me.inventory = dressed();
+    sim.entities.me.inventory.add(Item::FurCoat, 1);
     click(&mut sim);
-    assert!(sim.inventory.wears(Item::FurCoat) && !sim.inventory.wears(Item::LeatherCoat));
-    assert_eq!(sim.inventory.held(), Some(Item::LeatherCoat));
+    assert!(sim.entities.me.inventory.wears(Item::FurCoat) && !sim.entities.me.inventory.wears(Item::LeatherCoat));
+    assert_eq!(sim.entities.me.inventory.held(), Some(Item::LeatherCoat));
     let loaded = common::load(&sim.save(), 1).unwrap();
-    assert!(loaded.inventory.wears(Item::FurCoat) && loaded.inventory.wears(Item::LeatherHat));
+    assert!(loaded.entities.me.inventory.wears(Item::FurCoat) && loaded.entities.me.inventory.wears(Item::LeatherHat));
 }
 
 #[test]
@@ -128,27 +128,30 @@ fn clothes_in_hand_are_put_on_and_saved_and_dropped() {
     let mut sim = common::new(1);
     sim.animals.spawning = false;
     // At the sky, so that there's nothing else to use.
-    sim.player.look(0.0, 1.5);
-    sim.inventory.add(Item::LeatherCoat, 1);
+    sim.entities.me.player.look(0.0, 1.5);
+    sim.entities.me.inventory.add(Item::LeatherCoat, 1);
     click(&mut sim);
-    assert!(sim.inventory.wears(Item::LeatherCoat) && sim.inventory.held().is_none());
+    assert!(sim.entities.me.inventory.wears(Item::LeatherCoat) && sim.entities.me.inventory.held().is_none());
     let loaded = common::load(&sim.save(), 1).unwrap();
-    assert!(loaded.inventory.wears(Item::LeatherCoat));
+    assert!(loaded.entities.me.inventory.wears(Item::LeatherCoat));
     sim.respawn();
-    assert!(!sim.inventory.wears(Item::LeatherCoat) && sim.drops.iter().any(|d| d.item == Item::LeatherCoat));
+    assert!(
+        !sim.entities.me.inventory.wears(Item::LeatherCoat)
+            && sim.entities.drops.iter().any(|d| d.item == Item::LeatherCoat)
+    );
 }
 
 #[test]
 fn clothes_wear_out_in_the_cold() {
     let mut sim = common::new(1);
     sim.animals.spawning = false;
-    sim.inventory = dressed();
+    sim.entities.me.inventory = dressed();
     // A spare, which isn't worn yet.
-    sim.inventory.add(Item::LeatherHat, 1);
+    sim.entities.me.inventory.add(Item::LeatherHat, 1);
     let soak = |sim: &mut Sim| {
         for _ in 0..600 {
-            sim.vitals = Default::default();
-            let p = sim.player.pos.floor().as_ivec3();
+            sim.heal();
+            let p = sim.entities.me.player.pos.floor().as_ivec3();
             (0..2).for_each(|y| {
                 sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
             });
@@ -157,9 +160,9 @@ fn clothes_wear_out_in_the_cold() {
     };
     soak(&mut sim);
     assert!(sim.felt() < vitals::COMFORTABLE);
-    let worn = |sim: &Sim| (CLOTHES_FROM..ARMOR).map(|i| sim.inventory.condition_in(i)).collect::<Vec<_>>();
+    let worn = |sim: &Sim| (CLOTHES_FROM..ARMOR).map(|i| sim.entities.me.inventory.condition_in(i)).collect::<Vec<_>>();
     assert!(worn(&sim).iter().all(|c| c.is_some_and(|c| c < 1.0)), "{:?}", worn(&sim));
-    assert_eq!(sim.inventory.condition_in(0), Some(1.0));
+    assert_eq!(sim.entities.me.inventory.condition_in(0), Some(1.0));
     assert_eq!(worn(&common::load(&sim.save(), 1).unwrap()), worn(&sim));
 
     let mut save = sim.save();
@@ -168,21 +171,21 @@ fn clothes_wear_out_in_the_cold() {
     let mut sim = common::load(&save, 1).unwrap();
     soak(&mut sim);
     // The spare is put on.
-    assert!(sim.inventory.wears(Item::LeatherHat) && sim.inventory.wears(Item::LeatherCoat));
-    assert!(sim.inventory.condition_in(CLOTHES_FROM).is_some_and(|c| c > 0.9));
-    assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 0);
+    assert!(sim.entities.me.inventory.wears(Item::LeatherHat) && sim.entities.me.inventory.wears(Item::LeatherCoat));
+    assert!(sim.entities.me.inventory.condition_in(CLOTHES_FROM).is_some_and(|c| c > 0.9));
+    assert_eq!(sim.entities.me.inventory.slots()[..SLOTS].iter().flatten().count(), 0);
 }
 
 #[test]
 fn clothes_are_heard_when_they_wear_out() {
     let mut sim = common::new(1);
     sim.animals.spawning = false;
-    sim.inventory = dressed();
-    sim.inventory.set_worn_in(CLOTHES_FROM + 1, Item::LeatherCoat.durability().unwrap() - 3);
+    sim.entities.me.inventory = dressed();
+    sim.entities.me.inventory.set_worn_in(CLOTHES_FROM + 1, Item::LeatherCoat.durability().unwrap() - 3);
     let mut heard = 0;
     for _ in 0..900 {
-        sim.vitals = Default::default();
-        let p = sim.player.pos.floor().as_ivec3();
+        sim.heal();
+        let p = sim.entities.me.player.pos.floor().as_ivec3();
         (0..2).for_each(|y| {
             sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
         });
@@ -190,7 +193,7 @@ fn clothes_are_heard_when_they_wear_out() {
         heard += sim.noises.iter().filter(|n| n.sound == Sound::Tear).count();
     }
     assert_eq!(heard, 1);
-    assert!(!sim.inventory.wears(Item::LeatherCoat));
+    assert!(!sim.entities.me.inventory.wears(Item::LeatherCoat));
 }
 
 #[test]
@@ -206,14 +209,17 @@ fn armor_is_put_on_over_a_coat_and_saved() {
     let armor = Item::Armor(Metal::Copper);
     let mut sim = common::new(1);
     sim.animals.spawning = false;
-    sim.player.look(0.0, 1.5);
-    sim.inventory = dressed();
-    sim.inventory.add(armor, 1);
+    sim.entities.me.player.look(0.0, 1.5);
+    sim.entities.me.inventory = dressed();
+    sim.entities.me.inventory.add(armor, 1);
     click(&mut sim);
     let mut save = sim.save();
-    assert!(common::load(&save, 1).unwrap().inventory.wears(armor) && sim.inventory.wears(Item::LeatherCoat));
+    assert!(
+        common::load(&save, 1).unwrap().entities.me.inventory.wears(armor)
+            && sim.entities.me.inventory.wears(Item::LeatherCoat)
+    );
     // Before there was armor, that slot was the cursor's.
     let slot = save.state.inventory.slots.iter_mut().find(|s| s.slot == ARMOR as u32).unwrap();
     (slot.item, slot.count, slot.worn) = ("rock".into(), 3, 0);
-    assert_eq!(common::load(&save, 1).unwrap().inventory.count(Item::Rock), 3);
+    assert_eq!(common::load(&save, 1).unwrap().entities.me.inventory.count(Item::Rock), 3);
 }

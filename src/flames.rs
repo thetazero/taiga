@@ -87,7 +87,7 @@ pub fn paint(sim: &Sim, view: &Viewpoint, t: f32) -> Vec<Vertex> {
     flames.sort_by_key(|f| Reverse((eye.distance_squared(f.corner) * 16.0) as i32));
     let held = |(tip, kind): (Vec3, TorchKind)| {
         let tip = hand::in_world(sim, eye, tip, wider, t);
-        Flame::of_torch(tip, sim.inventory.flame(kind), HELD_SIZE * size(kind) * wider, true, 0)
+        Flame::of_torch(tip, sim.entities.me.inventory.flame(kind), HELD_SIZE * size(kind) * wider, true, 0)
     };
     if view.is_first() {
         flames.extend(hand::torch_tips(sim, t).into_iter().map(held));

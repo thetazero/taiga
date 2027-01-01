@@ -8,7 +8,7 @@ use crate::hash::HashMap;
 use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::{Animal, DAY, EggOf, Flat, Item, PlayerId, Point, Sim};
+use crate::{Animal, DAY, EggOf, Flat, Item, PlayerId, Point, Setting, Turn};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -335,7 +335,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// Where the young of a kind go to be with their mother. No way leads up to a bird in a tree, and it takes long to find
     /// that out, so they wait under her, if there's somewhere to.
     fn beside_mother(&self, kind: Kind, mother: Point) -> PlaceSet<IVec3> {
@@ -343,7 +343,9 @@ impl Sim {
         let at = if is_up { self.world.place_to_stand(mother) } else { Some(mother) };
         at.map(|at| self.world.cell_under(at)).into_iter().collect()
     }
+}
 
+impl Turn<'_> {
     /// Go to its mother, if it's too far from her and can get closer: how it moves.
     pub(crate) fn follow(&self, animal: &mut Animal) -> Option<Vec3> {
         let mother = animal.strayed_from();

@@ -138,7 +138,9 @@ impl Load {
             Footing::Under(bodies) => {
                 let mut on = Vec::new();
                 for body in &bodies {
-                    on.extend(body.rests_on(world).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))));
+                    on.extend(
+                        body.rests_on(&world.chunks).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))),
+                    );
                 }
                 on
             }
@@ -266,9 +268,9 @@ impl Sim {
     /// All that's so heavy that ice or rails may break under it. There are thousands of animals, and hardly any are.
     fn each_heavy(&self, mut each: impl FnMut(&dyn Heavy)) {
         self.those_up().for_each(|p| each(&p));
-        self.sleds.iter().for_each(|s| each(s));
-        self.boats.iter().for_each(|b| each(b));
-        let animals = self.animals.all.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
+        self.entities.sleds.iter().for_each(|s| each(s));
+        self.entities.boats.iter().for_each(|b| each(b));
+        let animals = self.entities.animals.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
         let riders: Vec<_> = self.those_up().filter_map(|p| Some((p.player.rides?, p.heaviness()))).collect();
         animals.for_each(|a| match riders.iter().find(|r| r.0 == a.life.id) {
             Some(&(_, weight)) => each(&Ridden(a, weight)),
@@ -423,7 +425,7 @@ mod tests {
     fn all_on(block: Block, animals: Vec<Animal>) -> Sim {
         let mut sim = made::sim(1, 2);
         sim.world = world_with(&[([0, 0, 0], block)]);
-        sim.animals.all = animals;
+        sim.entities.animals = animals.into();
         sim
     }
 
@@ -479,7 +481,7 @@ mod tests {
             sim.world = world_with(&column);
             let bear = Animal::at(Kind::Bear, BASE.as_vec3() + Vec3::new(0.9, up, 0.5));
             assert_eq!(parts(&sim.world, &bear).len(), 1, "it's on {blocks:?}");
-            sim.animals.all = vec![bear];
+            sim.entities.animals = vec![bear].into();
             // The player is down on the ground.
             assert_eq!(sim.loads_that_strain().len(), usize::from(strains), "{blocks:?}");
         }
