@@ -288,7 +288,7 @@ pub fn strokes(c: char) -> Vec<[f32; 3]> {
     strokes
 }
 
-/// `named` is what other players are called and where that goes, `told` is what's told about what's looked at, and `chat` is
+/// `named` is what other players and animals are called, or how those are doing, and where that goes, `told` is what's told about what's looked at, and `chat` is
 /// what was said.
 pub fn paint(
     sim: &Sim,
@@ -296,7 +296,7 @@ pub fn paint(
     size: (u32, u32),
     view_proj: &Mat4,
     from: &Viewpoint,
-    named: &[(Vec3, String)],
+    named: &[(Vec3, Tag)],
     told: Option<String>,
     chat: &Chat,
 ) -> Vec<Vertex> {
@@ -344,6 +344,12 @@ pub fn paint(
     let is_covered = matches!(screen, Screen::Feats(_));
     if has_body && !is_covered {
         vitals(&mut ui, sim, pain);
+        if let Some(mount) = sim.ridden()
+            && is_up
+            && matches!(screen, Screen::Playing | Screen::Chat(_))
+        {
+            describe_mount(&mut ui, sim, &layout, mount);
+        }
         pelts_and_armor(&mut ui, sim);
     }
     // The inventory's clothes go there.
@@ -358,16 +364,12 @@ pub fn paint(
     if !is_covered {
         time_and_air(&mut ui, sim);
     }
-    let looked_at = sim.tame_looked_at().filter(|_| is_aiming && from.is_aimed());
-    // Not if an animal is in front of it.
-    let stored = sim.stored_in_reach().filter(|_| is_aiming && looked_at.is_none());
+    let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
     }
     if let Some((block, stored)) = stored {
         describe_stored(&mut ui, &layout, block, stored);
-    } else if is_aiming {
-        describe_animals(&mut ui, &layout, sim, sim.ridden().into_iter().chain(looked_at));
     }
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.died_of()
@@ -409,14 +411,42 @@ const NAME_PAD: f32 = 2.0;
 /// How far up from where it goes a name reaches, with that, and how far down.
 pub const NAME_REACHES: (f32, f32) = (LETTER + NAME_PAD, NAME_PAD);
 
+/// What's over someone on the screen: what they're called, or how healthy and how full an animal is, 0 to 1.
+pub enum Tag {
+    Name(String),
+    Bars([f32; 2]),
+}
+
+/// How big one of those bars is, and how far up from where they go both reach, with what's behind them.
+const TAG_BAR: Vec2 = Vec2::new(48.0, 4.0);
+pub const BARS_REACH: f32 = 2.0 * TAG_BAR.y + 3.0;
+
+/// How healthy and how full an animal is, 0 to 1, of what one of its size can be.
+pub fn condition(animal: &Animal) -> [f32; 2] {
+    [animal.health / animal.life.health(animal.kind), animal.food].map(|part| part.clamp(0.0, 1.0))
+}
+
 /// Each in the middle over whoever has it.
-fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, String)]) {
-    for (at, name) in named {
+fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, Tag)]) {
+    for (at, tag) in named {
         let Some((at, _)) = on_screen(view_proj, ui.size, *at) else { continue };
-        let width = name.chars().count() as f32 * LETTER;
-        let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
-        ui.rect(corner.x - 3.0, corner.y - NAME_PAD, width + 6.0, LETTER + 2.0 * NAME_PAD, [10, 14, 18, 110]);
-        ui.text(corner.x, corner.y, name, WHITE);
+        match tag {
+            Tag::Name(name) => {
+                let width = name.chars().count() as f32 * LETTER;
+                let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
+                ui.rect(corner.x - 3.0, corner.y - NAME_PAD, width + 6.0, LETTER + 2.0 * NAME_PAD, [10, 14, 18, 110]);
+                ui.text(corner.x, corner.y, name, WHITE);
+            }
+            Tag::Bars(parts) => {
+                let corner = (at - Vec2::new(TAG_BAR.x / 2.0, BARS_REACH)).round();
+                ui.boxed(corner - Vec2::X, Vec2::new(TAG_BAR.x + 2.0, BARS_REACH), None, [10, 14, 18, 200]);
+                // Like the player's own.
+                for (i, (part, color)) in parts.iter().zip([RED, GREEN]).enumerate() {
+                    let y = corner.y + 1.0 + i as f32 * (TAG_BAR.y + 1.0);
+                    ui.rect(corner.x, y, (TAG_BAR.x * part).ceil(), TAG_BAR.y, color);
+                }
+            }
+        }
     }
 }
 
@@ -683,6 +713,32 @@ fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     weight(ui, sim, top + bars.len() as f32 * 13.0);
 }
 
+/// How what the player rides is doing, in the bottom right, across from how they are.
+fn describe_mount(ui: &mut Painter, sim: &Sim, layout: &Layout, mount: &Animal) {
+    let name = sim.name_of(mount).map_or_else(|| feats::capital(mount.kind.name()), String::from);
+    let [health, food] = condition(mount);
+    let size = Vec2::new((name.chars().count() as f32 * LETTER + 10.0).max(136.0), 44.0);
+    let at = mount_panel(layout, size);
+    ui.boxed(at, size, None, SHADE);
+    ui.text(at.x + 5.0, at.y + 5.0, &name, WHITE);
+    // Its food is red when a sign over it would say so too.
+    let bars = [("Health", health, RED, health < 0.25), ("Food", food, GREEN, mount.wants_food())];
+    for (i, (name, part, color, is_low)) in bars.into_iter().enumerate() {
+        let y = at.y + 18.0 + i as f32 * 13.0;
+        ui.text(at.x + 5.0, y, name, if is_low { RED } else { WHITE });
+        ui.rect(at.x + 60.0, y, 70.0, 8.0, [0, 0, 0, 160]);
+        ui.rect(at.x + 60.0, y, (70.0 * part).ceil(), 8.0, color);
+    }
+}
+
+/// Where that goes, of this size: beside the hotbar if there's room, or else over it and the name of what's in hand.
+fn mount_panel(layout: &Layout, size: Vec2) -> Vec2 {
+    let at = layout.size - size - 6.0;
+    let hotbar = layout.slot(0);
+    let is_beside = at.x >= hotbar.x + HOTBAR as f32 * SLOT + 4.0;
+    if is_beside { at } else { at.with_y(hotbar.y - 18.0 - size.y) }
+}
+
 /// How much the player carries. Left of a notch is what they don't notice. Right of it is the speed they lose, so it's
 /// never quite full.
 fn weight(ui: &mut Painter, sim: &Sim, y: f32) {
@@ -895,34 +951,6 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         let row = at + Vec2::new(0.0, 22.0 + ages_high + 18.0 * i as f32);
         ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
         bar(ui, row + Vec2::new(left, 4.0), along, WHITE);
-    }
-}
-
-/// How healthy and how full a tame animal is, 0 to 1, of what one of its size can be.
-fn condition(animal: &Animal) -> [f32; 2] {
-    [animal.health / animal.life.health(animal.kind), animal.food].map(|part| part.clamp(0.0, 1.0))
-}
-
-/// How tame animals are doing, above the hotbar and the name of what's in hand: each over the last.
-fn describe_animals<'a>(ui: &mut Painter, layout: &Layout, sim: &Sim, animals: impl Iterator<Item = &'a Animal>) {
-    let hotbar = layout.slot(0);
-    let mut bottom = hotbar.y - 18.0;
-    for animal in animals {
-        let title = sim.name_of(animal).map_or_else(|| feats::capital(animal.kind.name()), String::from);
-        let [health, food] = condition(animal);
-        // Its food is red when the sign over it says so too.
-        let bars = [("Health", health, RED, health < 0.25), ("Food", food, GREEN, animal.wants_food())];
-        let size = Vec2::new((title.chars().count() as f32 * LETTER).max(125.0) + 10.0, 44.0);
-        let at = Vec2::new(hotbar.x + (HOTBAR as f32 * SLOT - size.x) / 2.0, bottom - size.y).round();
-        ui.boxed(at, size, None, SHADE);
-        ui.text(at.x + 5.0, at.y + 5.0, &title, WHITE);
-        for (i, (name, part, color, is_low)) in bars.into_iter().enumerate() {
-            let y = at.y + 18.0 + i as f32 * 13.0;
-            ui.text(at.x + 5.0, y, name, if is_low { RED } else { WHITE });
-            ui.rect(at.x + 60.0, y, 70.0, 8.0, [0, 0, 0, 160]);
-            ui.rect(at.x + 60.0, y, (70.0 * part).ceil(), 8.0, color);
-        }
-        bottom = at.y - 3.0;
     }
 }
 
@@ -1147,6 +1175,18 @@ mod tests {
             let layout = Layout::new(size);
             let bottom = layout.slot(ARMOR - 1).y + SLOT + CLOTHES_EDGE;
             assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn how_a_mount_is_doing_covers_no_slots() {
+        for (window, beside) in [(SMALLEST, false), ((1280, 800), true), ((1920, 1080), true)] {
+            let layout = Layout::new(window);
+            let size = Vec2::new(136.0, 44.0);
+            let at = mount_panel(&layout, size);
+            assert!((at + size).cmple(layout.size).all(), "{window:?}");
+            let (last, is_over) = (layout.slot(HOTBAR - 1), at.y + size.y <= layout.slot(0).y);
+            assert!(if beside { at.x >= last.x + SLOT } else { is_over }, "{window:?}: {at}");
         }
     }
 
