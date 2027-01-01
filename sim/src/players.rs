@@ -506,7 +506,7 @@ impl Look {
     pub fn person(self) -> Person {
         let Self { id, character, player, hands, inventory, line, sleep, is_dead, times_died, won } = self;
         // It isn't told of what.
-        let death = is_dead.then_some(Hazard::Cold.into());
+        let death = is_dead.then_some(Death::Unknown);
         Person {
             character,
             player,

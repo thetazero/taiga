@@ -96,6 +96,7 @@ mod tests {
             (Death::Player, "Another player killed Zoë."),
             (Death::OwnWeapon, "Zoë died of their own weapon."),
             (Hazard::Bees.into(), "Bees stung Zoë to death."),
+            (Death::Unknown, "Zoë died."),
         ] {
             assert_eq!(died("Zoë", death, None), told);
         }
