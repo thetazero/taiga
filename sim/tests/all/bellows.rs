@@ -93,7 +93,7 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
         };
         assert!(burned(&mut sim, 30.0, false).iter().all(|speed| (speed - 1.0).abs() < 0.01));
         assert_eq!(sim.crates[&cast].item, item);
-        let [next, far] = burned(&mut sim, 110.0, true);
+        let [next, far] = burned(&mut sim, 85.0, true);
         assert!((next - BLOWN).abs() < 0.1 && (far - 1.0).abs() < 0.01, "{next} {far}");
         assert_eq!(fires.map(|p| sim.blown(p)), [1.0, 0.0]);
         assert_eq!(sim.crates[&cast].molten(), Some(Metal::Copper));
@@ -118,7 +118,7 @@ fn iron_ingots_make_steel_only_once_an_engine_drives_the_bellows() {
     let fire = cast - IVec3::Z;
     sim.entities.me.inventory.add(iron, 3);
     use_at(&mut sim, cast);
-    pass(&mut sim, 145.0, true);
+    pass(&mut sim, 95.0, true);
     let by_hand = &sim.crates[&cast];
     assert_eq!(
         (by_hand.item, by_hand.molten()),

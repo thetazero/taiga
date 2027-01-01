@@ -7,7 +7,7 @@ use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
 /// How many times as fast a fire burns that's blown on by hand, and at most, by something that turns fast.
-pub const BLOWN: f32 = 6.0;
+pub const BLOWN: f32 = 9.0;
 pub const MOST_BLOWN: f32 = 20.0;
 /// Seconds between strokes while the button is held.
 pub(crate) const STROKE: f32 = 0.6;
