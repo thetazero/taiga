@@ -10,7 +10,7 @@ use crate::scenes::{self, AMONG_OTHERS, Frame, LARGE, Of, SMALL, Scene};
 use glam::Vec2;
 use taiga_sim::animals::Kind;
 use taiga_sim::methods::{METHODS, Method};
-use taiga_sim::sources::{SOURCES, Source};
+use taiga_sim::sources::{Deed, SOURCES, Source};
 use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, Need, RECIPES, Sim};
 
@@ -691,8 +691,15 @@ impl<'a> Picture<'a> {
     }
 
     fn step_at(&self, p: Vec2) -> Option<(&Step, Vec2)> {
-        let steps = self.sections.iter().flat_map(|s| placed(&s.steps, s.steps_at, IN_PICTURE));
-        steps.into_iter().find(|(_, at, size)| is_in(p, *at, *size)).map(|(step, at, _)| (step, p - at))
+        self.sections.iter().find_map(|section| {
+            let is_at = |(step, at, size): &(&Step, Vec2, Vec2)| match step {
+                // It's so low that it would be hard to point at.
+                Step::Arrow(_) => is_in(p, at.with_y(section.steps_at.y), size.with_y(section.steps_size.y)),
+                _ => is_in(p, *at, *size),
+            };
+            let (step, at, _) = placed(&section.steps, section.steps_at, IN_PICTURE).find(is_at)?;
+            Some((step, p - at))
+        })
     }
 
     fn link_at(&self, p: Vec2) -> Option<Link> {
@@ -712,7 +719,9 @@ impl<'a> Picture<'a> {
                     |i: &usize| is_in(p, place_of(*i, icons.len()) * IN_PICTURE.slot, Vec2::splat(IN_PICTURE.slot));
                 (0..icons.len()).find(is_at).map(|i| icons[i].name())
             }
-            _ => None,
+            (Step::Arrow(name), _) => Some(name),
+            (Step::Deed(deed), _) => Some(deed.name()),
+            (Step::Scene(_), _) => None,
         }
     }
 }
@@ -771,7 +780,10 @@ impl Row {
 /// Part of the picture of how something is made, from left to right.
 enum Step {
     Item(Item, u32),
-    Arrow,
+    /// What's before it is used up. This is what's done.
+    Arrow(&'static str),
+    /// What's done where nothing is used up.
+    Deed(Deed),
     Scene(&'static Scene),
     /// Any of these, in rows.
     Any(Vec<Icon>),
@@ -837,29 +849,56 @@ const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0, scene: LARGE };
 fn steps(method: &Method) -> Vec<Step> {
     let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
-    goes_in.chain([Step::Arrow, Step::Scene(Scene::of(Of::Way(method.way))), Step::Arrow]).chain(comes_out).collect()
+    let arrow = || Step::Arrow(method.way.name());
+    goes_in.chain([arrow(), Step::Scene(Scene::of(Of::Way(method.way))), arrow()]).chain(comes_out).collect()
 }
 
 /// The same for one of `RECIPES`, which takes no place.
 fn by_hand(i: usize) -> Vec<Step> {
     let goes_in = RECIPES[i].needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let (item, count) = RECIPES[i].makes;
-    goes_in.chain([Step::Arrow, Step::Item(item, count)]).collect()
+    goes_in.chain([Step::Arrow("craft"), Step::Item(item, count)]).collect()
 }
 
 /// Where something comes from, and that.
 fn from(item: Item, source: &Source) -> Vec<Step> {
-    let of_scene = |scene| vec![Step::Scene(Scene::of(scene)), Step::Arrow];
+    let scene = |of| Step::Scene(Scene::of(of));
     let before = match source {
-        Source::Animals(kinds) => vec![Step::Any(kinds.iter().copied().map(Icon::Animal).collect()), Step::Arrow],
-        Source::Trees(saplings) => vec![Step::Any(saplings.iter().copied().map(Icon::Item).collect()), Step::Arrow],
-        Source::Sown(sown) => {
-            [Step::Item(sown.seed(), 1), Step::Arrow].into_iter().chain(of_scene(Of::Crop(*sown))).collect()
-        }
-        Source::In(block) => of_scene(Of::Block(*block)),
+        Source::Animals(kinds) => vec![Step::Any(kinds.iter().copied().map(Icon::Animal).collect())],
+        Source::Trees(saplings) => vec![Step::Any(saplings.iter().copied().map(Icon::Item).collect())],
+        Source::Sown(sown) => vec![Step::Item(sown.seed(), 1), Step::Deed(Deed::Sow), scene(Of::Crop(*sown))],
+        Source::In(block) => vec![scene(Of::Block(*block))],
         Source::Found(_) => Vec::new(),
     };
-    before.into_iter().chain([Step::Item(item, 1)]).collect()
+    before.into_iter().chain(source.deed(item).map(Step::Deed)).chain([Step::Item(item, 1)]).collect()
+}
+
+/// An open hand, for what's done without a tool.
+const HAND: [&str; 12] = [
+    "     #      ",
+    "   # # #    ",
+    "   # # # #  ",
+    "   # # # #  ",
+    "   # # # #  ",
+    "   # # # #  ",
+    "#  #######  ",
+    "## #######  ",
+    " #########  ",
+    "  ########  ",
+    "   ######   ",
+    "    ####    ",
+];
+const SKIN: hud::Color = [226, 178, 140, 255];
+/// How big the picture of what's done is, of a slot.
+const DEED: f32 = 0.62;
+
+fn paint_hand(ui: &mut Painter, at: Vec2, size: f32) {
+    let pixel = size / HAND.len() as f32;
+    for (y, row) in HAND.iter().enumerate() {
+        for (x, _) in row.bytes().enumerate().filter(|(_, b)| *b == b'#') {
+            ui.boxed(at + Vec2::new(x as f32, y as f32) * pixel, Vec2::splat(pixel), None, SKIN);
+        }
+    }
 }
 
 /// How much room they take, side by side.
@@ -886,7 +925,8 @@ impl Step {
     fn size(&self, sizes: Sizes) -> Vec2 {
         match self {
             Step::Item(..) => Vec2::splat(sizes.slot),
-            Step::Arrow => ARROW * sizes.arrow,
+            Step::Arrow(_) => ARROW * sizes.arrow,
+            Step::Deed(_) => Vec2::splat(sizes.slot),
             Step::Scene(scene) => scene.size(sizes.scene),
             Step::Any(icons) => {
                 let columns = columns(icons.len());
@@ -909,7 +949,15 @@ impl Step {
                     hud::amount(ui, at + sizes.slot - SLOT + Vec2::new(0.0, 16.0), count, WHITE);
                 }
             }
-            Step::Arrow => {
+            Step::Deed(deed) => {
+                let size = (sizes.slot * DEED).round();
+                let at = at + ((sizes.slot - size) / 2.0).round();
+                match deed.tool() {
+                    Some(tool) => ui.item(at, size, tool, [255; 3]),
+                    None => paint_hand(ui, at, size),
+                }
+            }
+            Step::Arrow(_) => {
                 let mut rect = |x: f32, y: f32, wide: f32, high: f32| {
                     let k = sizes.arrow;
                     ui.rect(at.x + x * k, at.y + y * k, wide * k, high * k, WHITE);
@@ -1141,6 +1189,13 @@ mod tests {
         // Animals lead nowhere, but have names.
         let animals = picture.sections[0].steps_at + 5.0;
         assert_eq!((picture.link_at(animals), picture.name_at(animals)), (None, Some("hare")));
+        // And so does what's done with them, or with the fur.
+        let done = |section: usize, step: usize| {
+            let section = &picture.sections[section];
+            let (_, at, size) = placed(&section.steps, section.steps_at, IN_PICTURE).nth(step).unwrap();
+            picture.name_at(at + size / 2.0)
+        };
+        assert_eq!([done(0, 1), done(1, 1)], [Some("hunt"), Some("craft")]);
     }
 
     #[test]

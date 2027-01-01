@@ -23,6 +23,64 @@ pub enum Source {
     Found(Place),
 }
 
+/// What to do to get something from where it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Deed {
+    Hunt,
+    Fell,
+    Sow,
+    /// All others are done by hand.
+    Harvest,
+    Pick,
+    Peel,
+    /// Off a tree, along with its leaves.
+    Break,
+    /// Out of a nest.
+    Take,
+}
+
+impl Deed {
+    pub fn name(self) -> &'static str {
+        match self {
+            Deed::Hunt => "hunt",
+            Deed::Fell => "fell",
+            Deed::Sow => "sow",
+            Deed::Harvest => "harvest",
+            Deed::Pick => "pick",
+            Deed::Peel => "peel",
+            Deed::Break => "break leaves",
+            Deed::Take => "take from the nest",
+        }
+    }
+
+    /// What it's done with, if not by hand.
+    pub fn tool(self) -> Option<Item> {
+        match self {
+            Deed::Hunt => Some(Item::Spear),
+            Deed::Fell => Some(Item::Hatchet),
+            Deed::Sow => Some(Item::Hoe),
+            Deed::Harvest | Deed::Pick | Deed::Peel | Deed::Break | Deed::Take => None,
+        }
+    }
+}
+
+impl Source {
+    /// What to do in the end to get this item. Nothing but look, if it just lies there.
+    pub fn deed(&self, item: Item) -> Option<Deed> {
+        Some(match self {
+            Source::Animals(_) if matches!(item, Item::Egg(_)) => Deed::Take,
+            Source::Animals(_) => Deed::Hunt,
+            Source::Trees(_) if item == Item::BirchBark => Deed::Peel,
+            Source::Trees(_) if item == Item::Stick => Deed::Break,
+            Source::Trees(_) => Deed::Fell,
+            Source::Sown(_) => Deed::Harvest,
+            Source::In(block) if block.is_hive() => Deed::Take,
+            Source::In(_) => Deed::Pick,
+            Source::Found(_) => return None,
+        })
+    }
+}
+
 /// Where to look for something.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
@@ -176,6 +234,12 @@ mod tests {
             let gives = |x| crate::digging::drops(*block, IVec3::X * x, 0).iter().any(|d| d.0 == *item && d.1 > 0);
             assert!((0..50).any(gives), "{item:?}");
         }
+    }
+
+    #[test]
+    fn animals_are_hunted_but_not_for_their_eggs() {
+        let deed = |item| of(item)[0].deed(item);
+        assert_eq!([Item::Feather, Item::Egg(EggOf::Goose)].map(deed), [Some(Deed::Hunt), Some(Deed::Take)]);
     }
 
     #[test]
