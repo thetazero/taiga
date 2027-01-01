@@ -69,8 +69,8 @@ impl Turn<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::animals::{Biter, Kind};
-    use crate::damage::Harm;
+    use crate::animals::Kind;
+    use crate::damage::{Actor, Harm};
     use crate::senses::Who;
     use crate::{Animal, made};
     use glam::Vec3;
@@ -88,8 +88,7 @@ mod tests {
         let deer = sim.entities.animals[1].id;
         let (wolf, mut turn) = sim.turn_of(0);
         for victim in [Who::Animal(deer), Who::Player(me)] {
-            let bite = Harm::bite(Biter::of(wolf, 1000.0), Vec3::ZERO);
-            turn.strike(wolf, victim, bite);
+            turn.hurt(Actor::Animal(wolf), victim, Harm::bite(1000.0, Vec3::ZERO));
         }
         assert!(wolf.food > 0.3, "it has eaten");
         assert!(turn.entities.animals.get_mut(1).unwrap().is_dead());

@@ -1112,7 +1112,7 @@ pub fn take(options: &mut Options) {
         sim.entities.me.vitals.warmth = warmth;
     }
     if let Some(seconds) = options.out_for {
-        (sim.entities.me.death, sim.entities.me.out_for) = (Some("You froze to death."), seconds);
+        (sim.entities.me.death, sim.entities.me.out_for) = (Some(taiga_sim::death::Hazard::Cold.into()), seconds);
         (sim.entities.me.player.health, sim.entities.me.vitals.warmth) = (0.0, 0.0);
     }
     if let Some((ago, health)) = options.hurt {

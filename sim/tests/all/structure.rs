@@ -131,7 +131,7 @@ fn falling_blocks_hurt() {
     sim.entities.me.player.health = 1.0;
     sim.world.set(middle + IVec3::Y * 8, Block::Stone);
     run(&mut sim, 3);
-    assert_eq!(sim.entities.me.death, Some("You were crushed."));
+    assert_eq!(sim.died_of().as_deref(), Some("You were crushed."));
 }
 
 #[test]

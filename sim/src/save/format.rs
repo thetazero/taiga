@@ -2,6 +2,7 @@
 
 use super::Save;
 use crate::dark::Hole;
+use crate::death::Death;
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -47,7 +48,8 @@ taiga_chunks::saved! {
         health: f32,
         warmth: f32,
         food: f32,
-        death: Option<Name>,
+        /// If they're dead.
+        died_of: Option<Death>,
         /// What the player who killed them is called. Older saves don't say.
         killer: Option<String>,
         /// When that was, in real seconds since 1970.
@@ -130,7 +132,8 @@ taiga_chunks::saved! {
         health: f32,
         warmth: f32,
         food: f32,
-        death: Option<Name>,
+        /// If they're dead.
+        died_of: Option<Death>,
         /// What the player who killed them is called. Older saves don't say.
         killer: Option<String>,
         /// When that was, in real seconds since 1970.

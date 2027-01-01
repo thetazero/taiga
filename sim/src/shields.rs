@@ -106,9 +106,9 @@ impl Sim {
 
 impl Turn<'_> {
     /// Stop a hit with a shield, if one is up and in its way. Returns whether it was.
-    pub(crate) fn block(&mut self, harm: &Harm) -> bool {
+    pub(crate) fn block(&mut self, damage: Damage, harm: &Harm) -> bool {
         let Some((slot, shield)) = self.entities.me.inventory.shield() else { return false };
-        let from = harm.comes_from(self.entities.me.player.pos).filter(|_| harm.damage == Damage::Physical);
+        let from = harm.comes_from(self.entities.me.player.pos).filter(|_| damage == Damage::Physical);
         let is_stopped = |from| self.entities.me.someone(self.entities.me.id).is_some_and(|who| stops(&who, from));
         if !from.is_some_and(is_stopped) {
             return false;
@@ -134,6 +134,8 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::damage::Actor;
+    use crate::death::Hazard;
     use crate::hands::HIT_INTERVAL;
     use crate::players::Motion;
     use crate::senses::Who;
@@ -172,7 +174,8 @@ mod tests {
     fn hurts(sim: &mut Sim, from: Vec3) -> f32 {
         let was = sim.entities.me.player.health;
         let from = Some(sim.entities.me.player.pos + Vec3::Y + from);
-        sim.harm(Who::Player(sim.entities.me.id), Harm::accident(Damage::Physical, 10.0, crate::vitals::FELL, from));
+        let me = Who::Player(sim.entities.me.id);
+        sim.turn().hurt(Actor::Hazard(Hazard::FallingBlock), me, Harm::new(10.0, from));
         was - sim.entities.me.player.health
     }
 
@@ -210,8 +213,8 @@ mod tests {
             sim.entities.me.player.look_along(Vec3::new(up.cos(), up.sin(), 0.0));
             hold(&mut sim, &HOLDS, 1.0);
             // By the feet of whoever hits them.
-            let blow = Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos + Vec3::X, Vec3::NEG_X);
-            assert!(sim.turn().block(&blow), "{up}");
+            let blow = Harm::weapon(1.0, sim.entities.me.player.pos + Vec3::X, Vec3::NEG_X);
+            assert!(sim.turn().block(Damage::Physical, &blow), "{up}");
         }
     }
 
@@ -232,8 +235,8 @@ mod tests {
             let mut sim = holding(Some(Item::Shield), None);
             sim.entities.me.player.look_along(look);
             hold(&mut sim, &HOLDS, 1.0);
-            let blow = Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos + thrower, way).flying(way);
-            sim.turn().block(&blow)
+            let blow = Harm::weapon(1.0, sim.entities.me.player.pos + thrower, way).flying(way);
+            sim.turn().block(Damage::Physical, &blow)
         };
         // Their own arrow, as it comes down.
         assert!(stops(Vec3::new(0.1, 1.0, 0.0).normalize(), Vec3::NEG_Y, Vec3::ZERO));
@@ -261,12 +264,7 @@ mod tests {
         hold(&mut sim, &HOLDS, 1.0);
         let from: Option<Point> = Some(sim.entities.me.player.pos + Vec3::new(1.0, 1.0, 0.0));
         let harms = [(Damage::Pure, from), (Damage::Physical, None)];
-        assert!(!harms.iter().any(|&(kind, from)| sim.turn().block(&Harm::accident(
-            kind,
-            1.0,
-            crate::vitals::FELL,
-            from
-        ))));
+        assert!(!harms.iter().any(|&(kind, from)| sim.turn().block(kind, &Harm::new(1.0, from))));
     }
 
     #[test]

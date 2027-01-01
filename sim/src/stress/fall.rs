@@ -3,12 +3,12 @@
 use crate::body::Body;
 use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT};
-use crate::damage::{Damage, Harm};
+use crate::damage::{Actor, Harm};
+use crate::death::Hazard;
 use crate::food::Batch;
 use crate::item::Item;
 use crate::senses::Who;
 use crate::torus::off;
-use crate::vitals::CRUSHED;
 use crate::{Block, Entity, Point, Sim, Sound, TICK, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -207,7 +207,7 @@ impl Sim {
                 Who::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
                 Who::Animal(_) => 1.0,
             };
-            self.harm(who, Harm::accident(Damage::Physical, hurts * through, CRUSHED, Some(at)));
+            self.turn().hurt(Actor::Hazard(Hazard::FallingBlock), who, Harm::new(hurts * through, Some(at)));
         }
         for falling in landed {
             self.land_block(falling);

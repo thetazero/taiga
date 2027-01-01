@@ -526,7 +526,7 @@ impl Setting {
 mod tests {
     use super::*;
     use crate::birds::Alarm;
-    use crate::damage::Harm;
+    use crate::damage::{Actor, Harm};
     use crate::ecology::Newborn;
     use crate::food::{Batch, Stored};
     use crate::made;
@@ -715,10 +715,9 @@ mod tests {
         sim.entities.sleds[0].ropes = vec![Puller::Animal(1)];
         let (life, health) = (moose.life, moose.health);
         sim.entities.animals = vec![moose].into();
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
-        );
+        let (by, harm) = (sim.entities.me.id, Harm::weapon(0.1, sim.entities.me.player.pos, Vec3::X));
+        let animal = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Player(by), animal, harm);
         sim.tick_sleds();
         let moose = &sim.entities.animals[0];
         assert!(moose.health < health && moose.fear > 0.0);
@@ -731,10 +730,9 @@ mod tests {
         sim.animals.spawning = false;
         wolf.pos += Vec3::X * 1.5;
         sim.entities.animals = vec![wolf].into();
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
-        );
+        let (by, harm) = (sim.entities.me.id, Harm::weapon(0.1, sim.entities.me.player.pos, Vec3::X));
+        let animal = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Player(by), animal, harm);
         let health = sim.entities.me.player.health;
         for _ in 0..2 * TICK_RATE as u32 {
             sim.tick_animals();

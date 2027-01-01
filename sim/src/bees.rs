@@ -14,7 +14,8 @@ use crate::chunk::ChunkPos;
 use crate::chunk::SIZE;
 use crate::chunk::chunks_from;
 use crate::climate::{self, Season, WINTER, withers};
-use crate::damage::{Damage, Harm};
+use crate::damage::{Actor, Harm};
+use crate::death::Hazard;
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
@@ -87,8 +88,6 @@ const CHUNKS: usize = 16;
 /// How far they're heard, in blocks, and how often, in seconds.
 const HEARD: f32 = 20.0;
 const BUZZ_INTERVAL: u32 = 3;
-
-pub(crate) const STUNG: &str = "Bees stung you to death.";
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hive {
@@ -345,7 +344,7 @@ impl Sim {
         }
         for hive in stinging {
             if let Some((who, at)) = self.closest_to_bees(hive) {
-                self.harm(who, Harm::accident(Damage::Physical, STING, STUNG, Some(hive)));
+                self.turn().hurt(Actor::Hazard(Hazard::Bees), who, Harm::new(STING, Some(hive)));
                 self.make_noise(Sound::Buzz, at);
             }
         }

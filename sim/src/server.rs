@@ -8,6 +8,7 @@
 use crate::chat::{Said, called, checked_message, died};
 use crate::chunk::SIZE;
 use crate::client::Wait;
+use crate::death::Death;
 use crate::key::{Key, Me};
 use crate::lists::List;
 use crate::metrics;
@@ -552,7 +553,7 @@ struct Connection {
     /// Whether others were told that they came.
     has_come: bool,
     /// What they had died of when it was last looked.
-    death: Option<&'static str>,
+    death: Option<Death>,
 }
 
 impl Connection {
@@ -1206,7 +1207,7 @@ impl Server {
             }
             let death = death.flatten();
             if let Some((of, killer)) = death.as_ref().filter(|_| connection.death.is_none() && !is_alone) {
-                said.push(Said::Event(died(&name(), of, killer.as_deref())));
+                said.push(Said::Event(died(&name(), *of, killer.as_deref())));
             }
             has_died |= death.is_some() && connection.death.is_none();
             connection.death = death.map(|d| d.0);

@@ -67,7 +67,7 @@ fn wolves_kill() {
     let (mut sim, feet) = flat(NIGHT, Block::Dirt);
     add_pack(&mut sim, feet);
     assert!(!wait(&mut sim, 30));
-    assert_eq!(sim.entities.me.death, Some("Wolves killed you."));
+    assert_eq!(sim.died_of().as_deref(), Some("Wolves killed you."));
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.entities.me.death, sim.entities.me.death);
     assert_eq!(loaded.entities.animals.len(), 3);
@@ -711,7 +711,7 @@ fn bears_go_for_who_comes_close() {
     // It isn't hungry.
     sim.entities.animals[0].food = 1.0;
     assert!(!wait(&mut sim, 20));
-    assert_eq!(sim.entities.me.death, Some("A bear killed you."));
+    assert_eq!(sim.died_of().as_deref(), Some("A bear killed you."));
     assert_eq!(common::load(&sim.save(), 3).unwrap().entities.me.death, sim.entities.me.death);
 }
 

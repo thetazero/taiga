@@ -156,16 +156,15 @@ mod tests {
 
     #[test]
     fn a_hit_empties_its_hearts() {
-        use crate::damage::Harm;
+        use crate::damage::{Actor, Harm};
         use crate::senses::Who;
         let mut sim = made::sim(1, 1);
         let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos);
         moose.life.hearts = 3.0;
         sim.entities.animals = vec![moose].into();
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
-        );
+        let (by, harm) = (sim.entities.me.id, Harm::weapon(0.1, sim.entities.me.player.pos, Vec3::X));
+        let animal = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Player(by), animal, harm);
         let life = sim.entities.animals[0].life;
         assert_eq!((life.hearts, life.is_kept()), (0.0, false));
     }

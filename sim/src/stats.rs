@@ -282,7 +282,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::Harm;
+    use crate::damage::{By, Harm};
     use crate::food::{Batch, Holder, Stored};
     use crate::{Action, Animal, Berry, Bush, Input, Metal, Move, PlayerId, made};
     use glam::Vec3;
@@ -368,11 +368,11 @@ mod tests {
         let other = PlayerId(5);
         sim.join(other);
         let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
-        let blow = |by, amount| Harm::weapon(amount, by, Point::from(Vec3::ZERO), Vec3::X);
+        let blow = |amount| Harm::weapon(amount, Point::from(Vec3::ZERO), Vec3::X);
         let me = sim.entities.me.id;
-        sim.around.wound(&mut sim.entities.me, &mut deer, &blow(me, 1.0));
+        sim.around.wound(&mut sim.entities.me, &mut deer, &By::Player(me), &blow(1.0));
         assert_eq!(sim.entities.me.stats.total(Stat::Killed, None), 0.0);
-        sim.around.wound(&mut sim.entities.me, &mut deer, &blow(other, 1000.0));
+        sim.around.wound(&mut sim.entities.me, &mut deer, &By::Player(other), &blow(1000.0));
         assert_eq!(sim.entities.me.stats.total(Stat::Killed, None), 0.0);
         let killed = sim.as_player(other, |sim| sim.entities.me.stats.total(Stat::Killed, Some("deer")));
         assert_eq!(killed, Some(1.0));

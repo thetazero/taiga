@@ -64,8 +64,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::Damage;
-    use crate::{Input, made, vitals};
+    use crate::death::Hazard;
+    use crate::{Input, made};
 
     #[test]
     fn the_dead_are_out_for_ten_minutes() {
@@ -79,7 +79,7 @@ mod tests {
     fn dead(hardcore: bool) -> Sim {
         let mut sim = made::sim(1, 1);
         sim.rules.hardcore = hardcore;
-        sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
+        sim.turn().damage_player(1000.0, Hazard::Fall);
         sim.tick(&Input::default());
         assert!(sim.entities.me.death.is_some());
         sim
