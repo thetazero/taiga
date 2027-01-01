@@ -5,6 +5,7 @@ use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::players::PlayerId;
+use crate::senses::Who;
 use crate::songs::Song;
 use crate::{Block, Item, Point, Setting, Sim, TICK, World};
 use glam::{IVec3, Vec3};
@@ -120,6 +121,9 @@ pub struct Noise {
     pub at: Point,
     /// Next to how loud it usually is.
     pub loud: f32,
+    /// Who made it, if it was anyone. Only animals are told.
+    #[serde(skip)]
+    pub(crate) by: Option<Who>,
     /// Whose client makes it by itself, so that it's not to be told.
     #[serde(skip)]
     pub(crate) foretold: Option<PlayerId>,
@@ -127,7 +131,7 @@ pub struct Noise {
 
 impl Noise {
     pub fn new(sound: Sound, at: impl Into<Point>, loud: f32) -> Self {
-        Self { sound, at: at.into(), loud, foretold: None }
+        Self { sound, at: at.into(), loud, by: None, foretold: None }
     }
 }
 
@@ -280,36 +284,47 @@ impl World {
 }
 
 impl Setting {
-    pub(crate) fn make_noise(&mut self, sound: Sound, at: impl Into<Point>) {
+    /// `by` is who makes it, if anyone does.
+    pub(crate) fn make_noise(&mut self, by: Option<Who>, sound: Sound, at: impl Into<Point>) {
         let at = at.into();
-        self.make_noise_as_loud(sound, at, 1.0);
+        self.make_noise_as_loud(by, sound, at, 1.0);
     }
 
-    pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: impl Into<Point>, loud: f32) {
-        self.noises.push(Noise::new(sound, at, loud));
+    pub(crate) fn make_noise_as_loud(&mut self, by: Option<Who>, sound: Sound, at: impl Into<Point>, loud: f32) {
+        self.noises.push(Noise { by, ..Noise::new(sound, at, loud) });
     }
 
-    /// What animals hear.
-    pub(crate) fn audible(&self) -> impl Iterator<Item = &Noise> {
-        self.late_noises.iter().chain(&self.noises)
+    /// What someone hears: all that others did in the last tick, whoever of them had their turn first.
+    pub(crate) fn heard_by(&self, who: Who) -> impl Iterator<Item = &Noise> {
+        self.heard.iter().filter(move |noise| noise.by != Some(who))
     }
 }
 
 impl Sim {
+    /// The player whose turn it is makes a noise.
+    pub(crate) fn my_noise(&mut self, sound: Sound, at: impl Into<Point>) {
+        self.around.make_noise(Some(self.entities.me.who()), sound, at);
+    }
+
+    /// The same with a block.
+    pub(crate) fn my_block_noise(&mut self, sound: impl Fn(Material) -> Sound, block: Block, p: IVec3) {
+        self.around.block_noise(Some(self.entities.me.who()), sound, block, p);
+    }
+
     /// Use a tool or weapon, which may be the last time.
     pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
         let before = self.entities.me.inventory.count(tool);
         self.entities.me.inventory.wear(tool, uses);
         if self.entities.me.inventory.count(tool) < before {
-            self.around.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
+            self.my_noise(Sound::Snap, self.entities.me.player.eye(1.0));
         }
     }
 }
 
 impl Setting {
-    pub(crate) fn block_noise(&mut self, sound: impl Fn(Material) -> Sound, block: Block, p: IVec3) {
+    pub(crate) fn block_noise(&mut self, by: Option<Who>, sound: impl Fn(Material) -> Sound, block: Block, p: IVec3) {
         if let Some(material) = Material::of(block) {
-            self.make_noise(sound(material), p.as_vec3() + 0.5);
+            self.make_noise(by, sound(material), p.as_vec3() + 0.5);
         }
     }
 }
@@ -325,7 +340,7 @@ impl Sim {
         let was_in_water = self.entities.me.here.in_water;
         let in_water = self.entities.me.player.in_water(&self.world);
         if in_water && !was_in_water && falling > HEARD_FALL {
-            self.make_noise(Sound::Break(Material::Water), at);
+            self.my_noise(Sound::Break(Material::Water), at);
         }
         // Its rungs are heard like steps, and so are picks.
         let climbing = self.entities.me.player.hangs(&self.world);
@@ -342,7 +357,7 @@ impl Sim {
         };
         if falling > HEARD_FALL && !in_water && !climbing {
             self.entities.me.stride = 0.0;
-            return self.make_noise(Sound::Land(material), at);
+            return self.my_noise(Sound::Land(material), at);
         }
         // Not how far a boat took them.
         let moved = match self.entities.me.player.aboard {
@@ -370,7 +385,7 @@ impl Sim {
         };
         if self.entities.me.stride >= stride {
             self.entities.me.stride = 0.0;
-            self.make_noise(Sound::Step(material), at);
+            self.my_noise(Sound::Step(material), at);
         }
     }
 }

@@ -485,7 +485,7 @@ impl Sim {
         let in_hand = in_hand.filter(|_| input.use_held && !input.dig);
         let Person { hands, inventory, player, vitals, stats, .. } = &mut *self.entities.me;
         if let Some(sound) = hands.eat(in_hand, inventory, &mut player.health, vitals, stats) {
-            self.around.make_noise(sound, self.entities.me.player.eye(1.0));
+            self.my_noise(sound, self.entities.me.player.eye(1.0));
         }
         let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
         let raises = self.entities.me.hands.eating.is_some_and(|(_, time)| time < chewed);
@@ -758,7 +758,7 @@ impl Sim {
             let (block, target) = sim.to_place(Some(used.target), used.pressed)?;
             let sign = if block.is_sign() { sim.placed(block, target).first().map(|&(p, _)| p) } else { None };
             if let Some((pos, placed)) = sim.put(block, target) {
-                sim.block_noise(Sound::Place, placed, pos);
+                sim.my_block_noise(Sound::Place, placed, pos);
             }
             sign
         })
@@ -802,7 +802,7 @@ impl Sim {
         if !drops(block, pos, self.ticks).iter().all(|&(item, _)| self.entities.me.inventory.has_room_for(item)) {
             return;
         }
-        self.block_noise(Sound::PickUp, block, pos);
+        self.my_block_noise(Sound::PickUp, block, pos);
         for (item, batch) in self.turn().gather(pos, block) {
             self.entities.me.inventory.add_food(item, batch);
         }
@@ -828,7 +828,7 @@ impl Sim {
         let left = time * (1.0 - self.entities.me.hands.progress);
         if left > BREAK_SOUND + TICK && self.entities.me.hands.until_dig_sound <= 0.0 {
             self.entities.me.hands.until_dig_sound = DIG_SOUND;
-            self.block_noise(Sound::Dig, dug, pos);
+            self.my_block_noise(Sound::Dig, dug, pos);
         }
         // It stays there until the player's client says that it's done.
         self.entities.me.hands.progress = (self.entities.me.hands.progress + TICK / time).min(1.0);
@@ -874,7 +874,7 @@ impl Sim {
     fn sound_broken(&mut self, block: Block, pos: IVec3) {
         if self.entities.me.hands.until_dig_sound <= DIG_SOUND - BREAK_SOUND {
             self.entities.me.hands.until_dig_sound = DIG_SOUND;
-            self.block_noise(Sound::Break, block, pos);
+            self.my_block_noise(Sound::Break, block, pos);
         }
     }
 }
@@ -1136,7 +1136,7 @@ impl Sim {
             Click::FillPot => {
                 if self.entities.me.inventory.take(Item::Block(Block::Pot), 1) {
                     self.entities.me.inventory.add(Item::Block(Block::PotOfWater), 1);
-                    self.around.make_noise(Sound::Place(Material::Water), self.entities.me.player.eye(1.0));
+                    self.my_noise(Sound::Place(Material::Water), self.entities.me.player.eye(1.0));
                 }
             }
             Click::Pump(pos) => self.pump(pos),
@@ -1148,7 +1148,7 @@ impl Sim {
             }
             Click::Pick(pos, block) => {
                 self.entities.me.hands.picking = true;
-                self.block_noise(Sound::Break, block, pos);
+                self.my_block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.turn().gather(pos, block) {
                     self.entities.me.inventory.add_food(item, batch);
@@ -1160,24 +1160,24 @@ impl Sim {
                     self.entities.me.hands.until_next_use = PLACE_INTERVAL / hoe.speed();
                     if is_frozen {
                         // It's as hard as rock.
-                        self.block_noise(Sound::Dig, Block::Stone, ground);
+                        self.my_block_noise(Sound::Dig, Block::Stone, ground);
                         return;
                     }
                     self.till(ground);
                     self.wear_tool(hoe, 1);
-                    self.block_noise(Sound::Dig, Block::Soil, ground);
+                    self.my_block_noise(Sound::Dig, Block::Soil, ground);
                 }
             }
             Click::Sow(seed, pos, sown) => {
                 if self.sow(pos, sown) {
                     self.entities.me.inventory.take(seed, 1);
-                    self.block_noise(Sound::Place, Block::Soil, pos);
+                    self.my_block_noise(Sound::Place, Block::Soil, pos);
                 }
             }
             Click::Fertilize(pos) => {
                 if self.fertilize(pos) {
                     self.entities.me.inventory.take(Item::Bone, 1);
-                    self.block_noise(Sound::Place, Block::Soil, pos);
+                    self.my_block_noise(Sound::Place, Block::Soil, pos);
                 }
             }
             Click::Place(block, target) => {
@@ -1197,7 +1197,7 @@ impl Sim {
             Click::OpenChest(pos, block) => {
                 self.unseal(pos);
                 self.entities.me.open_chest = Some(OpenChest::At(pos));
-                self.block_noise(Sound::Place, block, pos);
+                self.my_block_noise(Sound::Place, block, pos);
             }
             Click::UseTable(pos) => self.use_table(pos),
             Click::Sleep(pos) => self.go_to_sleep(pos),
@@ -1205,7 +1205,7 @@ impl Sim {
             // Whoever clicked says what, once they've typed it.
             Click::Write(_) => {}
             Click::TakeEggs(pos, block) => {
-                self.block_noise(Sound::PickUp, block, pos);
+                self.my_block_noise(Sound::PickUp, block, pos);
                 let egg = self.egg_in(pos, block).unwrap_or(Item::Egg(EggOf::Goose));
                 let (eggs, feathers) = self.take_eggs(pos);
                 self.entities.me.inventory.add(egg, eggs);
@@ -1218,7 +1218,7 @@ impl Sim {
                 }
                 let combs = self.take_comb(pos);
                 if combs > 0 {
-                    self.block_noise(Sound::PickUp, block, pos);
+                    self.my_block_noise(Sound::PickUp, block, pos);
                     for (item, count) in out_of_combs(combs) {
                         self.entities.me.inventory.add(item, count);
                     }
@@ -1268,7 +1268,7 @@ impl Sim {
                 self.entities.me.inventory.take(snow, 1);
             }
             self.entities.me.inventory.add(Item::Dough, 1);
-            self.around.make_noise(Sound::Place(Material::Water), self.entities.me.player.eye(1.0));
+            self.my_noise(Sound::Place(Material::Water), self.entities.me.player.eye(1.0));
         }
     }
 
@@ -1286,13 +1286,13 @@ impl Sim {
                     self.entities.me.inventory.add(Item::Flour, 1);
                     self.entities.me.hands.until_next_use = GRIND_INTERVAL;
                     self.entities.me.hands.swing = Some(0.0);
-                    self.block_noise(Sound::Dig, block, pos);
+                    self.my_block_noise(Sound::Dig, block, pos);
                 }
             }
             // For as long as the button is held, as big ones hold a lot.
             Tending::Stoke => {
                 if self.stoke(pos, item) {
-                    self.block_noise(Sound::Place, Block::Campfire, pos);
+                    self.my_block_noise(Sound::Place, Block::Campfire, pos);
                 }
             }
             Tending::MakeDough => self.make_dough(Some(Item::Block(Block::Snow1))),
@@ -1300,7 +1300,7 @@ impl Sim {
             Tending::FillPot => {
                 if self.entities.me.inventory.take(item, 1) {
                     self.world.set(pos, Block::PotOfWater);
-                    self.block_noise(Sound::Place, Block::Snow1, pos);
+                    self.my_block_noise(Sound::Place, Block::Snow1, pos);
                 }
             }
             Tending::Fuel(fuel) => {
@@ -1309,7 +1309,7 @@ impl Sim {
                     self.fires.insert(pos, left + fuel);
                     let block = Block::of_fire(left + fuel);
                     self.world.set(pos, block);
-                    self.block_noise(Sound::Place, block, pos);
+                    self.my_block_noise(Sound::Place, block, pos);
                 }
             }
             Tending::Light | Tending::LightBlock => {
@@ -1317,7 +1317,7 @@ impl Sim {
                 let is_lit =
                     if in_hand { self.entities.me.inventory.light_torch(slot) } else { self.set_lit(pos, true) };
                 if is_lit {
-                    self.block_noise(Sound::Place, Block::Torch, pos);
+                    self.my_block_noise(Sound::Place, Block::Torch, pos);
                 }
             }
         }
@@ -1328,7 +1328,7 @@ impl Sim {
         if pressed {
             self.entities.me.hands.taking_from = None;
             if self.store(holder) {
-                return self.block_noise(Sound::Place, block, p);
+                return self.my_block_noise(Sound::Place, block, p);
             }
             // What's taken may end up in hand, and shouldn't go back in.
             self.entities.me.hands.taking_from = Some(holder);
@@ -1336,7 +1336,7 @@ impl Sim {
         }
         let part = if pressed { 0 } else { self.count_in(holder) / ARMFUL };
         if self.entities.me.hands.taking_from == Some(holder) && self.take_stored(holder, HANDFUL.max(part)) {
-            self.block_noise(Sound::Place, block, p);
+            self.my_block_noise(Sound::Place, block, p);
         }
     }
 
@@ -1375,7 +1375,7 @@ impl Sim {
         if block == Block::Beehive {
             self.put_beehive(pos);
         }
-        self.block_noise(Sound::Place, placed, pos);
+        self.my_block_noise(Sound::Place, placed, pos);
     }
 
     /// All of that which a client does too, before it's told. Returns what was placed, and where.
@@ -1669,7 +1669,7 @@ impl Sim {
             return;
         }
         let is_clay = block.forge_door().is_some();
-        self.make_noise(if is_clay { Sound::Place(Material::Stone) } else { Sound::Door }, pos.as_vec3() + 0.5);
+        self.my_noise(if is_clay { Sound::Place(Material::Stone) } else { Sound::Door }, pos.as_vec3() + 0.5);
         for p in doors {
             if let Some(to) = self.world.at(p).and_then(Block::toggled) {
                 self.world.set(p, to);

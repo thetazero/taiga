@@ -564,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn a_spider_does_not_mind_that_others_bite_each_other() {
+    fn a_hungry_spider_comes_to_where_others_fight_and_eats_one() {
         // Whether it has its turn before they do, or after.
         for spider_at in [0, 2] {
             let (mut sim, middle) = hall(9);
@@ -574,17 +574,18 @@ mod tests {
             ];
             all[0].food = 0.4;
             all.insert(spider_at, Animal::at(Kind::CaveSpider, center(middle - IVec3::X * 8)));
+            all[spider_at].food = 0.4;
             sim.entities.animals.extend(all);
             // Out of the way.
             sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
-            let mut roused = false;
+            let spider = |sim: &Sim| sim.entities.animals.iter().find(|a| a.kind == Kind::CaveSpider).unwrap().clone();
             let bitten = until(&mut sim, 60.0, |sim| {
-                roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
                 sim.entities.animals.iter().any(|a| a.kind == Kind::Beetle && a.health < Kind::Beetle.health())
             });
+            assert!(bitten && !spider(&sim).is_roused(), "the spider is number {spider_at}, bitten: {bitten}");
             sim.tick(&Input::default());
-            roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
-            assert!(bitten && !roused, "the spider is number {spider_at}, bitten: {bitten}, roused: {roused}");
+            assert!(spider(&sim).is_roused(), "the spider is number {spider_at}");
+            assert!(until(&mut sim, 30.0, |sim| spider(sim).food > 0.4), "it eats one, as number {spider_at}");
         }
     }
 

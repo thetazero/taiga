@@ -692,7 +692,7 @@ impl Turn<'_> {
     fn break_through(&mut self, animal: &mut Animal, p: IVec3) -> bool {
         match self.world.ice_in(p) {
             Some(Block::ThinIce) => {
-                self.block_noise(Sound::Break, Block::ThinIce, p);
+                self.block_noise(Some(animal.who()), Sound::Break, Block::ThinIce, p);
                 self.world.break_ice(p);
                 true
             }
@@ -1130,7 +1130,7 @@ impl Turn<'_> {
             self.drop_log(animal);
         }
         if let Some(log) = animal.carries.take() {
-            self.block_noise(Sound::Place, log, animal.pos.floor().as_ivec3());
+            self.block_noise(Some(animal.who()), Sound::Place, log, animal.pos.floor().as_ivec3());
         }
     }
 }
@@ -1243,7 +1243,7 @@ impl Turn<'_> {
             animal.felling = None;
             // First comes what falls.
             animal.until_fell = UNTIL_NEXT;
-            self.block_noise(Sound::Break, log, tree);
+            self.block_noise(Some(animal.who()), Sound::Break, log, tree);
         }
         Some(Vec3::ZERO)
     }
@@ -1262,7 +1262,7 @@ impl Turn<'_> {
             self.entities.drops[n].batch.count -= 1;
             let at = self.entities.drops[n].cell();
             if let Item::Block(log) = self.entities.drops[n].item {
-                self.block_noise(Sound::Dig, log, at);
+                self.block_noise(Some(animal.who()), Sound::Dig, log, at);
                 animal.carries = Some(log);
             }
             if self.entities.drops[n].batch.count == 0 {

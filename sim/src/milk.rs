@@ -62,7 +62,7 @@ impl Sim {
             let at = animal.middle();
             self.entities.me.inventory.add(Item::Milk(vessel), 1);
             self.entities.me.hands.swing = Some(0.0);
-            self.make_noise(Sound::Place(Material::Water), at);
+            self.my_noise(Sound::Place(Material::Water), at);
         }
     }
 }

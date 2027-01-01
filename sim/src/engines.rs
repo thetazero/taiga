@@ -114,7 +114,7 @@ impl Sim {
             }
         }
         for p in heard {
-            self.make_noise(Sound::Chuff, p.as_vec3() + Vec3::splat(0.5));
+            self.make_noise(None, Sound::Chuff, p.as_vec3() + Vec3::splat(0.5));
         }
         for (&p, engine) in self.around.engines.iter_mut() {
             // Where it isn't loaded, nothing needs the work, and nobody knows how big it is.

@@ -289,7 +289,7 @@ impl Sim {
                 if (lo.y..=hi.y).contains(&p.y)
                     && let Some(ice) = self.world.ice_against(p, body.pos.y)
                 {
-                    self.block_noise(Sound::Break, ice, p);
+                    self.block_noise(None, Sound::Break, ice, p);
                     self.world.break_ice(p);
                 }
             }
@@ -311,14 +311,14 @@ impl Sim {
                 let Some(thick) = thick else { continue };
                 let needed = carries(weight);
                 if thick < needed {
-                    self.block_noise(Sound::Break, Block::Ice, ice);
+                    self.block_noise(None, Sound::Break, Block::Ice, ice);
                     self.world.break_ice(ice);
                 } else if weight > UNNOTICED && thick < needed + CREAKS {
                     creaks = creaks.or(Some(ice));
                 }
             }
             if let Some(ice) = creaks.filter(|_| load.steps) {
-                self.block_noise(Sound::Creak, Block::Ice, ice);
+                self.block_noise(None, Sound::Creak, Block::Ice, ice);
             }
         }
     }

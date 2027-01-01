@@ -209,13 +209,7 @@ impl Turn<'_> {
     pub(crate) fn hurt(&mut self, actor: Actor, victim: Who, harm: Harm) {
         let (by, animal) = actor.apart();
         let harm = harm.done_by(&by);
-        let before = self.noises.len();
-        let is_hidden = animal.is_some() && victim.as_animal().is_some();
         self.hit(&by, animal, victim, &harm);
-        if is_hidden {
-            let made = self.around.noises.split_off(before);
-            self.fights.extend(made);
-        }
     }
 
     /// `biter` is the animal whose turn it is, if it did that.
@@ -269,7 +263,7 @@ impl Turn<'_> {
             By::Animal(biter) => biter.sound(),
             _ => Sound::Strike,
         };
-        self.around.make_noise(sound, self.entities.me.player.pos + Vec3::Y);
+        self.around.make_noise(by.who(), sound, self.entities.me.player.pos + Vec3::Y);
     }
 }
 
@@ -300,14 +294,14 @@ impl Setting {
         let push = harm.push * budges(animal);
         animal.velocity += push;
         let sound = match by {
-            // Spiders don't mind it from each other, or each meal would rouse them.
+            // It eats what it bites, and others nearby aren't to take each meal for a fight.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
             By::Animal(biter) => Some(biter.sound()),
             _ => (by.death(None).damage() == Damage::Physical).then_some(Sound::Strike),
         };
         let at = animal.middle();
-        sound.into_iter().for_each(|sound| self.make_noise(sound, at));
-        self.cry_out(animal.kind, at);
+        sound.into_iter().for_each(|sound| self.make_noise(by.who(), sound, at));
+        self.cry_out(animal.who(), animal.kind, at);
     }
 }
 
@@ -376,7 +370,11 @@ impl Turn<'_> {
         }
         let (hurts, broke) = by.damage().get_through(amount, &mut self.entities.me.inventory);
         if broke {
-            self.around.make_noise(Sound::Snap, self.entities.me.player.pos + glam::Vec3::Y);
+            self.around.make_noise(
+                Some(self.entities.me.who()),
+                Sound::Snap,
+                self.entities.me.player.pos + glam::Vec3::Y,
+            );
         }
         self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
         (self.entities.me.hurt_by, self.entities.me.killer) = (by, None);

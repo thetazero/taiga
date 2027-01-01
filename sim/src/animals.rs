@@ -2158,7 +2158,7 @@ impl Sim {
                 animal.go_on(&turn.world, on, turn.ticks);
                 turn.hear_paws(animal, walked);
                 if animal.goes_in(&turn.world) {
-                    turn.make_noise(Sound::Leap, animal.pos);
+                    turn.make_noise(Some(animal.who()), Sound::Leap, animal.pos);
                 }
                 continue;
             }
@@ -2256,7 +2256,7 @@ impl Sim {
             }
             animal.went_on = 0;
             if animal.goes_in(&turn.world) {
-                turn.make_noise(Sound::Leap, animal.pos);
+                turn.make_noise(Some(animal.who()), Sound::Leap, animal.pos);
             }
         }
         let mut warned = HashSet::default();
@@ -2268,7 +2268,6 @@ impl Sim {
             }
         }
         self.around.hear_songs(&mut self.entities.animals);
-        self.around.noises.append(&mut self.around.fights);
         let (crowd, sees_dragons) = (self.entities.me.whereabouts(), self.sees_dragons());
         let all = &mut self.entities.animals;
         self.around.tend_kills(all);
@@ -2298,7 +2297,7 @@ impl Setting {
         if (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
             && let Some(material) = Material::underfoot(&self.world, animal.pos)
         {
-            self.make_noise(Sound::Paw(material), animal.pos);
+            self.make_noise(Some(animal.who()), Sound::Paw(material), animal.pos);
         }
     }
 }
@@ -2543,7 +2542,7 @@ impl Setting {
     /// An animal takes a bite of its meal, if others weren't there first: at most the whole plant.
     fn eat_meal(&mut self, animal: &mut Animal, (p, meal): (IVec3, Meal)) -> Mouthful {
         if meal == Meal::Nest {
-            self.make_noise(Sound::Eat, animal.middle());
+            self.make_noise(Some(animal.who()), Sound::Eat, animal.middle());
             return self.eat_comb(p);
         }
         let kind = animal.kind;
@@ -2837,7 +2836,7 @@ impl Turn<'_> {
         if let Some((holder, at)) = on_sled.or_else(|| self.entities.boats.iter().find_map(in_boat)) {
             rat.turn_to((at - rat.pos).with_y(0.0));
             if self.nibble(rat, Larder::Stored(holder)) {
-                self.block_noise(Sound::Dig, Block::Crate, here);
+                self.block_noise(Some(rat.who()), Sound::Dig, Block::Crate, here);
             }
             return Some(Vec3::ZERO);
         }
@@ -2852,7 +2851,7 @@ impl Turn<'_> {
         if let Some((larder, block)) = stored {
             rat.turn_to(toward(rat, next));
             if self.nibble(rat, larder) {
-                self.block_noise(Sound::Dig, block, next);
+                self.block_noise(Some(rat.who()), Sound::Dig, block, next);
             }
             return Some(Vec3::ZERO);
         }
@@ -3350,20 +3349,20 @@ impl Setting {
             _ => return,
         };
         wolf.until_voice = self.animals.voices.between(least, most);
-        self.make_noise(sound, wolf.middle());
+        self.make_noise(Some(wolf.who()), sound, wolf.middle());
     }
 
     /// Now and then, apart from when it's after someone.
     pub(crate) fn speak_idly(&mut self, animal: &Animal, sound: Sound, every: f32) {
         if self.animals.voices.next() < TICK / every && !self.is_hushed(animal) {
-            self.make_noise(sound, animal.middle());
+            self.make_noise(Some(animal.who()), sound, animal.middle());
         }
     }
 
     /// Once each time it's scared, as soon as it can.
     pub(crate) fn alarm(&mut self, animal: &mut Animal, sound: Sound, can: bool) {
         if animal.fear > 0.0 && can && !animal.alarmed {
-            self.make_noise(sound, animal.middle());
+            self.make_noise(Some(animal.who()), sound, animal.middle());
             animal.alarmed = true;
         }
         animal.alarmed &= animal.fear > 0.0;
@@ -3414,11 +3413,11 @@ impl Sim {
 
 impl Setting {
     /// As it's hurt.
-    pub(crate) fn cry_out(&mut self, kind: Kind, at: Point) {
+    pub(crate) fn cry_out(&mut self, who: Who, kind: Kind, at: Point) {
         match kind {
-            Kind::Wolf => self.make_noise(Sound::Yelp, at),
-            Kind::Bear | Kind::IceDragon => self.make_noise(Sound::BearGrowl, at),
-            Kind::FrostWalker => self.make_noise(Sound::Creak(Material::Stone), at),
+            Kind::Wolf => self.make_noise(Some(who), Sound::Yelp, at),
+            Kind::Bear | Kind::IceDragon => self.make_noise(Some(who), Sound::BearGrowl, at),
+            Kind::FrostWalker => self.make_noise(Some(who), Sound::Creak(Material::Stone), at),
             _ => {}
         }
     }

@@ -89,7 +89,7 @@ impl Turn<'_> {
             return None;
         };
         if bird.airborne == 0.0 && bird.kind == Kind::Eagle {
-            self.make_noise(Sound::Wings, bird.pos);
+            self.make_noise(Some(bird.who()), Sound::Wings, bird.pos);
         }
         bird.asleep = false;
         let middle = bird.middle();

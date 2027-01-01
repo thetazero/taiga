@@ -137,6 +137,10 @@ pub(crate) struct Foe {
 }
 
 impl Animal {
+    pub(crate) fn who(&self) -> Who {
+        Who::Animal(self.id)
+    }
+
     fn moves(&self) -> bool {
         self.velocity.length() > 0.1
     }

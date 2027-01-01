@@ -86,7 +86,7 @@ impl Sim {
         animal.cut += TICK / cut_time(animal.life.health(animal.kind), held);
         let (is_done, at) = (animal.cut >= 1.0, animal.pos.with_y(animal.lying(&self.around.world).pos.y));
         if slices {
-            self.make_noise(Sound::Cut, at);
+            self.my_noise(Sound::Cut, at);
             if let Some(knife) = held.filter(|item| item.tool() == Some(Tool::Knife)) {
                 self.wear_tool(knife, 1);
             }

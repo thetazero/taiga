@@ -220,7 +220,7 @@ impl Sim {
             animal.life.saddled = true;
             let at = animal.middle();
             self.entities.me.hands.swing = Some(0.0);
-            self.make_noise(Sound::Place(Material::Grass), at);
+            self.my_noise(Sound::Place(Material::Grass), at);
         }
     }
 

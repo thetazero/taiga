@@ -210,8 +210,6 @@ const _: fn(Sim) = |sim| {
         flows: _,
         forced_weather: _,
         ticks: _,
-        late_noises: _,
-        fights: _,
         heard: _,
         // It works that out by itself.
         drifted: _,

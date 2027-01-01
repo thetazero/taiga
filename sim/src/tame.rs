@@ -284,7 +284,7 @@ impl Sim {
                 self.animals.ecology.tally.note(kind, Why::Tamed);
             }
             self.entities.me.hands.swing = Some(0.0);
-            self.make_noise(Sound::Eat, at);
+            self.my_noise(Sound::Eat, at);
             self.keep_loaded();
         }
     }
@@ -416,7 +416,7 @@ impl Turn<'_> {
     /// It takes a bite of fodder, which takes a while: several pieces if it's big, and a small one may leave the piece.
     fn eat_from(&mut self, animal: &mut Animal, larder: Larder) {
         if self.finishes(animal, EATS_PLANT) {
-            self.make_noise(Sound::Eat, animal.middle());
+            self.make_noise(Some(animal.who()), Sound::Eat, animal.middle());
             let mut left = animal.kind.bite_of_fodder();
             // Once those that lie there are gone, others may have their number.
             let pieces = if let Larder::Lying(i) = larder { self.entities.drops[i].batch.count } else { u32::MAX };

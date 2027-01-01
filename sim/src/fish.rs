@@ -8,6 +8,7 @@ use crate::noise::Random;
 use crate::paths::Aim;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
+use crate::sound::Noise;
 use crate::{Block, Flat, Land, Point, Setting, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec3};
 use taiga_chunks::lookup::Lookup;
@@ -299,7 +300,7 @@ impl Turn<'_> {
         };
         if let Some(time) = fish.leap {
             if fish.leap(world, time) {
-                self.make_noise(Sound::Leap, fish.pos);
+                self.make_noise(Some(fish.who()), Sound::Leap, fish.pos);
             }
             return None;
         }
@@ -399,7 +400,8 @@ impl Setting {
     /// Have a fish hear what was loud just now, which is only there for a tick.
     pub(crate) fn startle(&self, fish: &mut Animal) {
         let (middle, hears) = (fish.middle(), fish.hears());
-        if let Some(noise) = self.audible().find(|n| n.at.distance(middle) < n.sound.scares_fish() * hears) {
+        let scares = |n: &&Noise| n.at.distance(middle) < n.sound.scares_fish() * hears;
+        if let Some(noise) = self.heard_by(fish.who()).find(scares).copied() {
             // What it already flees from is worse.
             if fish.fear <= 0.0 {
                 fish.flees_from = noise.at;

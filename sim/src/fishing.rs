@@ -310,7 +310,7 @@ impl Sim {
             pulled: None,
         });
         self.entities.me.hands.swing = Some(0.0);
-        self.make_noise(Sound::Throw, eye);
+        self.my_noise(Sound::Throw, eye);
     }
 }
 
@@ -339,7 +339,7 @@ impl Sim {
         }
         self.entities.me.hands.swing = Some(0.0);
         if floats {
-            self.make_noise(Sound::Plop, at);
+            self.my_noise(Sound::Plop, at);
         }
     }
 
@@ -412,10 +412,10 @@ impl Sim {
             }
         }
         if fell_in {
-            self.make_noise(Sound::Plop, at);
+            self.my_noise(Sound::Plop, at);
         }
         if dips {
-            self.make_noise(Sound::Dip, at);
+            self.my_noise(Sound::Dip, at);
         }
     }
 }

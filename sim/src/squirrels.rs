@@ -436,7 +436,7 @@ impl Setting {
         if is_there && afraid && squirrel.until_voice <= 0.0 {
             squirrel.until_voice = self.animals.voices.between(SCOLDS.0, SCOLDS.1);
             climb.peeks = self.animals.random.between(1.0, 2.0);
-            self.make_noise(Sound::Chatter, squirrel.middle());
+            self.make_noise(Some(squirrel.who()), Sound::Chatter, squirrel.middle());
             // Someone may stay below for days.
             if is_hungry(squirrel.food) {
                 self.take_cone(squirrel, &climb);
@@ -484,7 +484,7 @@ impl Setting {
     fn eat_cone_at(&mut self, squirrel: &mut Animal, p: IVec3) {
         let used_up = self.animals.random.next() < squirrel.kind.uses_up();
         let eaten = self.world.eat_cone(p, used_up);
-        self.make_noise(Sound::Eat, squirrel.middle());
+        self.make_noise(Some(squirrel.who()), Sound::Eat, squirrel.middle());
         squirrel.eats(eaten);
     }
 
@@ -515,7 +515,7 @@ impl Turn<'_> {
                 if let Some(more) = self.world.at(p).and_then(with_another) {
                     self.world.set(p, more);
                     self.world.note_cones(p, more);
-                    self.block_noise(Sound::Place, more, p);
+                    self.block_noise(Some(squirrel.who()), Sound::Place, more, p);
                     squirrel.carries = None;
                 }
                 squirrel.route = None;
@@ -533,7 +533,7 @@ impl Turn<'_> {
 
 impl Setting {
     fn eat_carried_cone(&mut self, squirrel: &mut Animal) {
-        self.make_noise(Sound::Eat, squirrel.middle());
+        self.make_noise(Some(squirrel.who()), Sound::Eat, squirrel.middle());
         let eaten = squirrel.eat_carried();
         squirrel.eats(eaten);
     }
@@ -947,7 +947,7 @@ mod tests {
             for _ in 0..(6.0 / TICK) as u32 {
                 (sim.entities.me.player.pos, sim.entities.me.player.velocity) = (trunk + from * 4.0, Vec3::ZERO);
                 sim.tick(&walks);
-                scolded |= sim.audible().any(|n| n.sound == Sound::Chatter);
+                scolded |= sim.noises.iter().any(|n| n.sound == Sound::Chatter);
             }
             let squirrel = &sim.entities.animals[0];
             assert!(squirrel.is_on_trunk() && squirrel.pos.y > trunk.y + 2.0, "{}", squirrel.pos);

@@ -67,7 +67,7 @@ impl Sim {
         self.blow(Blow::new(bellows, 1.0, SETTLES + STROKE + TICK));
         self.entities.me.hands.until_next_use = STROKE;
         self.entities.me.hands.swing = Some(0.0);
-        self.make_noise(Sound::Pump, bellows.as_vec3() + 0.5);
+        self.my_noise(Sound::Pump, bellows.as_vec3() + 0.5);
     }
 
     /// Blow on the fires next to bellows, which share the air.
