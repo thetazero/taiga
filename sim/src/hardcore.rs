@@ -79,7 +79,7 @@ mod tests {
     fn dead(hardcore: bool) -> Sim {
         let mut sim = made::sim(1, 1);
         sim.rules.hardcore = hardcore;
-        sim.turn().damage_player(1000.0, Hazard::Fall);
+        sim.turn().hurt_me(Hazard::Fall, 1000.0);
         sim.tick(&Input::default());
         assert!(sim.entities.me.death.is_some());
         sim
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn who_was_killed_right_before_the_world_was_saved_still_dies() {
         let mut sim = made::sim(1, 1);
-        sim.turn().damage_player(1000.0, Hazard::Fall);
+        sim.turn().hurt_me(Hazard::Fall, 1000.0);
         let mut loaded = made::load(&sim.save(), 1).unwrap();
         assert_eq!((loaded.entities.me.death, loaded.entities.me.times_died), (None, 0));
         loaded.tick(&Input::default());
