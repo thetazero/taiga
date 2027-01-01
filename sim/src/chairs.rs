@@ -27,8 +27,8 @@ impl Sim {
         if is_taken || !self.world.lets_sit(p) {
             return;
         }
-        self.let_go();
-        self.give_up_seat();
+        self.turn().let_go();
+        self.turn().give_up_seat();
         (self.entities.me.player.seated, self.entities.me.player.chair) = (true, Some(p));
         // They looked down at the seat.
         self.entities.me.player.look_along(-back.as_vec3());
@@ -50,7 +50,7 @@ impl Sim {
     /// Get up from a chair: in front of it or beside it, or else onto it. Returns whether they were in one.
     pub(crate) fn leave_chair(&mut self) -> bool {
         let Some(p) = self.entities.me.player.chair else { return false };
-        self.give_up_seat();
+        self.turn().give_up_seat();
         self.entities.me.player.velocity = Vec3::ZERO;
         // If it's gone, they're left where they were, over what's under it.
         let Some(back) = self.world.at(p).and_then(Block::chair) else { return true };

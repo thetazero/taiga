@@ -16,7 +16,7 @@ fn deaths_and_waypoints_are_saved() {
         Waypoint::new(IVec2::new(7, -8)),
     ];
     let p = sim.entities.me.player.pos.floor().as_ivec3();
-    sim.entities.me.player.health = 0.0;
+    sim.strike_down();
     // It's marked just once.
     for _ in 0..10 {
         sim.tick(&Input::default());

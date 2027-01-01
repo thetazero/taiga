@@ -531,7 +531,7 @@ impl Sim {
         }
         // Or it would keep them from hitting with what they hold by now.
         if self.entities.me.inventory.held() != Some(Item::FishingRod) {
-            self.take_in_line();
+            self.turn().take_in_line();
         }
         // Any click pulls out a fishing line, and does nothing else.
         if self.entities.me.line.is_some() {
