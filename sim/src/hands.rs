@@ -326,7 +326,7 @@ pub struct Did {
     pub(crate) guards: bool,
 }
 
-/// The chunks that something done in a cell may change something in: a bed is two blocks long.
+/// The chunks that something done in a cell may change something in: a bed is two blocks long, and a scythe cuts as far.
 pub(crate) fn chunks_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
     let corners = [(-2, -2), (-2, 2), (2, -2), (2, 2)];
     corners.into_iter().map(move |(x, z)| ChunkPos::of_block(p.x + x, p.z + z))
@@ -838,7 +838,7 @@ impl Sim {
     }
 
     /// Be through with digging what's in a cell.
-    fn finish_digging(&mut self, pos: IVec3) {
+    pub(crate) fn finish_digging(&mut self, pos: IVec3) {
         self.hands.stop_digging();
         let Some(dug) = self.world.outermost(pos) else { return };
         if self.is_molten(pos) {
@@ -846,8 +846,12 @@ impl Sim {
         }
         let tool = self.inventory.held().filter(|&held| time_with(dug, Some(held)).1 && wears_tools(dug));
         self.sound_broken(dug, pos);
-        self.count_dug(dug, pos);
-        self.dig_out(pos);
+        if dug.is_mown() && tool.is_some_and(|tool| tool.tool() == Some(Tool::Scythe)) {
+            self.mow(pos);
+        } else {
+            self.count_dug(dug, pos);
+            self.dig_out(pos);
+        }
         if let Some(tool) = tool {
             self.wear_tool(tool, 1);
         }
@@ -967,7 +971,7 @@ impl Sim {
     }
 
     /// The bottom of the grass or reeds that a cell has the top of, unless snow buried the grass.
-    fn under_grass_top(&self, p: IVec3) -> Option<Block> {
+    pub(crate) fn under_grass_top(&self, p: IVec3) -> Option<Block> {
         let bottom = self.world.at(p - IVec3::Y)?;
         if bottom == Block::Reeds && self.world.at(p)? == Block::ReedsTop {
             return Some(bottom);

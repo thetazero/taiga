@@ -1,0 +1,86 @@
+//! Cutting all that's ripe around with a scythe.
+
+use crate::food::Batch;
+use crate::{Item, Sim};
+use glam::IVec3;
+use taiga_matter::mowing::in_stroke;
+
+impl Sim {
+    /// Cut all that one stroke of a scythe gets, and leave it in a pile where that was aimed at. What snow covers stays.
+    pub(crate) fn mow(&mut self, pos: IVec3) {
+        // From the ground, whichever part of the grass was aimed at.
+        let at = if self.under_grass_top(pos).is_some() { pos - IVec3::Y } else { pos };
+        let mut pile: Vec<(Item, u32)> = Vec::new();
+        for p in in_stroke(at) {
+            let Some(block) = self.world.outermost(p).filter(|b| b.is_mown() && !b.is_grass_top()) else { continue };
+            self.count_dug(block, p);
+            for (item, batch) in self.gather(p, block) {
+                match pile.iter_mut().find(|(other, _)| *other == item) {
+                    Some((_, count)) => *count += batch.count,
+                    None => pile.push((item, batch.count)),
+                }
+            }
+        }
+        for (item, count) in pile {
+            self.drop_item(item, Batch { rot: 0.0, count }, at.as_vec3() + 0.5);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Block, Item, Metal, Sim, Sown, Tool, made};
+    use glam::IVec3;
+
+    /// With a copper scythe in hand, and where there's bare ground all around.
+    fn mower() -> (Sim, IVec3) {
+        let mut sim = made::sim(1, 1);
+        sim.inventory = Default::default();
+        sim.inventory.add(Item::Tool(Tool::Scythe, Metal::Copper), 1);
+        let at = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 0, -4);
+        for p in (-4..=4).flat_map(|x| (-4..=4).map(move |z| at + IVec3::new(x, 0, z))) {
+            sim.world.set(p - IVec3::Y, Block::Soil);
+            (0..3).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
+        }
+        sim.drops.clear();
+        (sim, at)
+    }
+
+    #[test]
+    fn a_stroke_cuts_what_is_ripe_within_two_blocks_and_wears_the_scythe_once() {
+        let (mut sim, at) = mower();
+        let [grass, ripe, unripe, clover, small, far] =
+            [(0, 0), (2, 2), (1, 0), (-2, 1), (0, -1), (3, 0)].map(|(x, z)| at + IVec3::new(x, 0, z));
+        sim.world.set(grass, Block::TallGrass4);
+        sim.world.set(grass + IVec3::Y, Block::TallGrassTop4);
+        sim.world.set(ripe, Sown::Barley.stage(3));
+        sim.world.set(unripe, Sown::Barley.stage(2));
+        sim.world.set(clover, Block::Clover);
+        sim.world.set(small, Block::SmallClover);
+        sim.world.set(far, Block::Clover);
+        // At its top.
+        sim.finish_digging(grass + IVec3::Y);
+        let left = [grass, grass + IVec3::Y, ripe, unripe, clover, small, far].map(|p| sim.world.at(p).unwrap());
+        let (air, little) = (Block::Air, Block::SmallClover);
+        assert_eq!(left, [air, air, air, Sown::Barley.stage(2), little, little, Block::Clover]);
+        // The fiber of grass, straw and clover is one pile.
+        let given: Vec<_> = sim.drops.iter().map(|d| (d.item, d.batch.count)).collect();
+        assert!(given.len() == 2 && given.contains(&(Item::Fiber, 2 + 2 + 18)) && given.contains(&(Item::Grain, 3)));
+        let scythe = Item::Tool(Tool::Scythe, Metal::Copper);
+        let uses = scythe.durability().unwrap() as f32;
+        assert_eq!(sim.inventory.condition(scythe), Some(1.0 - 1.0 / uses));
+    }
+
+    #[test]
+    fn a_stroke_goes_up_and_down_a_step_and_leaves_what_snow_covers() {
+        let (mut sim, at) = mower();
+        let [up, down, covered] = [IVec3::new(1, 1, 0), IVec3::new(-1, -1, 0), IVec3::Z].map(|by| at + by);
+        sim.world.set(up - IVec3::Y, Block::Soil);
+        sim.world.set(down - IVec3::Y, Block::Soil);
+        [at, up, down, covered].map(|p| sim.world.set(p, Sown::Turnip.stage(3)));
+        sim.world.bury(covered, 2);
+        sim.finish_digging(at);
+        assert_eq!([at, up, down].map(|p| sim.world.at(p)), [Some(Block::Air); 3]);
+        assert_eq!((sim.world.at(covered), sim.world.buried(covered)), (Some(Sown::Turnip.stage(3)), 2));
+    }
+}
