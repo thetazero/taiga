@@ -12,7 +12,11 @@ impl Sim {
         let at = if self.under_grass_top(pos).is_some() { pos - IVec3::Y } else { pos };
         let mut pile: Vec<(Item, u32)> = Vec::new();
         for p in in_stroke(at) {
-            let Some(block) = self.world.outermost(p).filter(|b| b.is_mown() && !b.is_grass_top()) else { continue };
+            // The top of grass comes off with what's under it, unless snow hides that.
+            let Some(block) = self.world.outermost(p).filter(|b| b.is_mown()) else { continue };
+            if self.under_grass_top(p).is_some() {
+                continue;
+            }
             self.count_dug(block, p);
             for (item, batch) in self.gather(p, block) {
                 match pile.iter_mut().find(|(other, _)| *other == item) {
@@ -82,5 +86,18 @@ mod tests {
         sim.finish_digging(at);
         assert_eq!([at, up, down].map(|p| sim.world.at(p)), [Some(Block::Air); 3]);
         assert_eq!((sim.world.at(covered), sim.world.buried(covered)), (Some(Sown::Turnip.stage(3)), 2));
+    }
+
+    #[test]
+    fn tops_of_grass_that_stick_out_of_deep_snow_are_cut() {
+        let (mut sim, at) = mower();
+        let tops = [IVec3::Y, IVec3::new(2, 1, 0)].map(|by| at + by);
+        for top in tops {
+            sim.world.set(top - IVec3::Y, Block::of_snow(8));
+            sim.world.set(top, Block::TallGrassTop4);
+        }
+        sim.finish_digging(tops[0]);
+        assert_eq!(tops.map(|p| sim.world.at(p)), [Some(Block::Air); 2]);
+        assert_eq!(tops.map(|p| sim.world.at(p - IVec3::Y)), [Some(Block::of_snow(8)); 2]);
     }
 }

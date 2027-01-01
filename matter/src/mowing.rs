@@ -17,9 +17,9 @@ impl Block {
         self.is_tall_grass() || self.snowy_grass().is_some() || self == Block::Clover || self.is_ripe_crop()
     }
 
-    /// Whether it's a plant that a scythe spares, so that it gets to ripen.
+    /// Whether it's a plant that a scythe spares, so that it gets to ripen. One that froze never does.
     fn is_spared(self) -> bool {
-        self == Block::SmallClover || (self.is_crop() && !self.is_ripe_crop())
+        self == Block::SmallClover || (self.is_edible_crop() && !self.is_ripe_crop())
     }
 }
 
@@ -62,7 +62,8 @@ mod tests {
             assert!(!block.is_mown() && time(block, Metal::Steel).0.is_infinite(), "{block:?}");
             assert!(time_with(block, None).0.is_finite());
         }
-        for block in [Block::Reeds, Berry::Blueberry.bush(Bush::Ripe), Block::Dirt] {
+        let frozen = Block::ALL.iter().copied().filter(|b| b.is_frozen_crop());
+        for block in frozen.chain([Block::Reeds, Berry::Blueberry.bush(Bush::Ripe), Block::Dirt]) {
             assert!(!block.is_mown() && time(block, Metal::Steel) == time_with(block, None), "{block:?}");
         }
     }
