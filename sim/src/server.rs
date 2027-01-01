@@ -909,8 +909,9 @@ impl Server {
             }
             Order::Ban | Order::Op => {
                 let list = self.list(*order)?;
-                // By their ID, also those who are yet to come.
-                let stranger = who.trim().parse().ok().filter(|id| known.iter().all(|known| known.id != *id));
+                // By their ID, also those who are yet to come. Old ones are as short as a name can be.
+                let id = who.trim().parse::<PlayerId>().ok().filter(|id| !id.is_old());
+                let stranger = id.filter(|id| known.iter().all(|known| known.id != *id));
                 let stranger = stranger.map(|id| Known::listed(id, String::new()));
                 let who = match &stranger {
                     Some(stranger) => stranger,

@@ -3188,6 +3188,10 @@ mod tests {
         assert!(std::fs::read_to_string(&banned).unwrap().ends_with(&format!("\n{} Zoë\n", friend.id())));
         assert!(matches!(join(&friend, "Zoë"), Err(Refusal::Other(why)) if why.contains("banned")));
 
+        // A name can look like an old ID.
+        a.command(order(Order::Ban, "deadbeefdeadbeef"));
+        play_all(&mut [&mut a], IDLE, |all| hears(all[0], "deadbeefdeadbeef hasn't played here."));
+
         a.command(order(Order::Unban, "Zoë"));
         a.command(order(Order::Op, "Zoë"));
         a.ask_names();

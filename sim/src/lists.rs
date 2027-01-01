@@ -145,6 +145,10 @@ impl ListFile {
     /// Change what the file says now, which someone may have just edited.
     fn change(&mut self, change: impl FnOnce(&[u8]) -> Vec<u8>) -> Result<(), String> {
         let text = read(&self.file, self.kind).map_err(|error| format!("{}: {error}", self.file.display()))?;
+        // Some programs empty a file before they write to it. All of it would be lost.
+        if text.is_empty() && !self.text.is_empty() {
+            return Err(format!("{} is being changed. Try again.", self.file.display()));
+        }
         let text = change(&text);
         write(&self.file, &text)?;
         self.take_in(lossy(&text));
@@ -293,6 +297,10 @@ mod tests {
         list.add(b, "Bo").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("# Mine\n{a} Zoë\n{b} Bo\n"));
         assert!(list.has(a) && list.has(b) && !list.look());
+        let text = std::fs::read(&file).unwrap();
+        std::fs::write(&file, "").unwrap();
+        assert!(list.remove(a).is_err() && std::fs::read(&file).unwrap().is_empty(), "it's being written");
+        std::fs::write(&file, text).unwrap();
         list.remove(a).unwrap();
         assert!(!list.has(a) && list.all() == [(b, "Bo".into())]);
         std::fs::remove_dir_all(folder).unwrap();

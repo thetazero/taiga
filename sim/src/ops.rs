@@ -201,6 +201,8 @@ impl Sim {
         if self.player.is_spectating() {
             self.player.spectate();
         }
+        // Nothing happens to whoever still looks at the end of the winter.
+        self.carry_on();
         self.damage_player(Damage::Pure, f32::MAX, vitals::STRUCK_DOWN);
     }
 }
@@ -302,6 +304,7 @@ mod tests {
     #[test]
     fn whoever_is_struck_down_is_dead_after_a_tick() {
         let mut sim = made::sim(1, 1);
+        sim.won = true;
         sim.strike_down();
         sim.tick(&Input::default());
         assert_eq!(sim.death, Some(vitals::STRUCK_DOWN));
