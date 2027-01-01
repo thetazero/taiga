@@ -143,7 +143,7 @@ impl Item {
         matches!(self, Item::Grain | Item::DriedGrain)
     }
 
-    /// What it becomes when it's salted, if it can be.
+    /// What it becomes when it's salted, if it can be. It's crafted: see `RECIPES`.
     pub fn salted(self) -> Option<Self> {
         match self {
             Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Salted)),

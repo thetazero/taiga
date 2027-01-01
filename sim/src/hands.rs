@@ -300,7 +300,6 @@ enum Click {
     PutOn(Item),
     /// Hold up a shield: see `shields`.
     Guard,
-    Salt,
     Till(Item, IVec3),
     Sow(Item, IVec3, Sown),
     /// With a bone.
@@ -1087,7 +1086,6 @@ impl Sim {
             _ if worn_in(item).is_some() => Click::PutOn(item),
             _ if let Some(click) = self.click_at_water(item) => click,
             Item::Rotten => Click::ThrowAway(item),
-            Item::Salt => Click::Salt,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
             _ if let Some(sown) = item.sows() => Click::Sow(item, target?.pos, sown),
             Item::Bone => Click::Fertilize(target?.pos),
@@ -1144,11 +1142,6 @@ impl Sim {
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
                     self.inventory.add_food(item, batch);
-                }
-            }
-            Click::Salt => {
-                if self.inventory.salt_food() {
-                    self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
                 }
             }
             Click::Till(hoe, pos) => {

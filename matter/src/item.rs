@@ -732,6 +732,32 @@ macro_rules! noodles {
 
 const NOODLES: [Recipe; EggOf::ALL.len()] = noodles!(Songbird Jay Grouse Goose Owl Eagle Dragon);
 
+/// Each takes as much salt, however big it is.
+macro_rules! salted {
+    ($($raw:expr => $salted:expr),* $(,)?) => {
+        &[$(Recipe { group: Group::Food, makes: ($salted, 1), needs: &[(One($raw), 1), (One(Item::Salt), 1)] }),*]
+    };
+}
+
+/// The same as `Item::salted` says.
+const SALTED: &[Recipe] = {
+    use crate::Piece::{Large, Medium, Small, Tiny};
+    use Cure::{Raw, Salted};
+    use Meat::{Fish, Game};
+    salted!(
+        Item::Meat(Game(Tiny), Raw) => Item::Meat(Game(Tiny), Salted),
+        Item::Meat(Game(Small), Raw) => Item::Meat(Game(Small), Salted),
+        Item::Meat(Game(Medium), Raw) => Item::Meat(Game(Medium), Salted),
+        Item::Meat(Game(Large), Raw) => Item::Meat(Game(Large), Salted),
+        Item::Meat(Fish(Tiny), Raw) => Item::Meat(Fish(Tiny), Salted),
+        Item::Meat(Fish(Small), Raw) => Item::Meat(Fish(Small), Salted),
+        Item::Meat(Fish(Medium), Raw) => Item::Meat(Fish(Medium), Salted),
+        Item::Meat(Fish(Large), Raw) => Item::Meat(Fish(Large), Salted),
+        Item::Mushroom => Item::SaltedMushroom,
+        Item::Cabbage => Item::Sauerkraut,
+    )
+};
+
 const WOODEN: [[Recipe; Wood::ALL.len()]; 18] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
@@ -795,6 +821,7 @@ pub const RECIPES: &[Recipe] = &{
         &METAL_ARMOR,
         &RIMMED_SHIELDS,
         &NOODLES,
+        SALTED,
     ];
     const COUNT: usize = PLANKS_FROM_LOGS.len()
         + WOODEN.as_flattened().len()
@@ -804,7 +831,8 @@ pub const RECIPES: &[Recipe] = &{
         + METAL_TOOLS.as_flattened().len()
         + METAL_ARMOR.len()
         + RIMMED_SHIELDS.len()
-        + NOODLES.len();
+        + NOODLES.len()
+        + SALTED.len();
     let mut all = [SIMPLE[0]; COUNT];
     let (mut i, mut part) = (0, 0);
     while part < parts.len() {
@@ -1044,6 +1072,16 @@ const SIMPLE: &[Recipe] = &[
 mod tests {
     use super::*;
     use crate::DAY;
+
+    #[test]
+    fn all_that_can_be_salted_has_a_recipe() {
+        let can_be = Item::all().filter_map(|item| Some((item, item.salted()?))).collect::<Vec<_>>();
+        for &(item, salted) in &can_be {
+            let recipe = RECIPES.iter().find(|r| r.makes == (salted, 1)).expect("there's one");
+            assert_eq!(recipe.needs, [(One(item), 1), (One(Item::Salt), 1)]);
+        }
+        assert_eq!(can_be.len(), SALTED.len());
+    }
 
     #[test]
     fn a_fire_of_four_logs_or_as_much_in_sticks_lasts_a_night() {

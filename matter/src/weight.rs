@@ -96,9 +96,11 @@ impl Block {
 const INGOT: f32 = 0.2;
 
 /// What wood, stone and reeds are cut up into, rather than put together from. They have weights of their own, which
-/// everything that's made of them adds up from.
+/// everything that's made of them adds up from. So does salted food: salt draws out about as much water as it weighs.
 fn is_material(item: Item) -> bool {
-    matches!(item, Item::Stick | Item::Rock | Item::Fiber) || matches!(item, Item::Block(block) if block.is_planks())
+    matches!(item, Item::Stick | Item::Rock | Item::Fiber)
+        || matches!(item, Item::Meat(..) | Item::SaltedMushroom | Item::Sauerkraut)
+        || matches!(item, Item::Block(block) if block.is_planks())
 }
 
 impl Item {

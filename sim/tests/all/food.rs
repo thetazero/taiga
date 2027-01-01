@@ -10,7 +10,6 @@ const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Roast);
 const SMOKED_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Smoked);
 const DRIED_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Dried);
-const SALTED_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Salted);
 
 const FOOD: [Item; 6] = [BERRIES, Item::Mushroom, RAW_MEAT, ROAST_MEAT, Item::Dough, Item::Flour];
 const CRATE: IVec3 = IVec3::new(2, 0, 1);
@@ -156,7 +155,7 @@ fn saving_keeps_how_old_food_is() {
 }
 
 #[test]
-fn rock_salt_is_dug_for_salt_which_is_used_with_the_button_held() {
+fn rock_salt_is_dug_for_salt() {
     let (mut sim, feet) = room(DAY / 2.0);
     sim.inventory.add(Item::Pick, 1);
     sim.world.set(feet + CRATE, Block::RockSalt);
@@ -168,9 +167,6 @@ fn rock_salt_is_dug_for_salt_which_is_used_with_the_button_held() {
     }
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::Salt), 2);
-    sim.inventory.add(RAW_MEAT, 3);
-    press(&mut sim, feet, 1, 60);
-    assert_eq!([Item::Salt, RAW_MEAT, SALTED_MEAT].map(|i| sim.inventory.count(i)), [0, 1, 2]);
 }
 
 #[test]

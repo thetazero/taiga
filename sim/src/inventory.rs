@@ -783,15 +783,22 @@ impl Inventory {
         if !self.can_craft(recipe) {
             return false;
         }
+        let (makes, count) = recipe.makes;
+        let mut made = vec![Batch { rot: 0.0, count }];
         for (need, count) in recipe.needs {
             let mut left = *count;
             for &item in need.items() {
-                let taken = self.count(item).min(left);
-                self.take(item, taken);
-                left -= taken;
+                let taken = self.take_food(item, left);
+                left -= taken.iter().map(|batch| batch.count).sum::<u32>();
+                // It's no fresher for it.
+                if item.salted() == Some(makes) {
+                    made = taken;
+                }
             }
         }
-        self.add(recipe.makes.0, recipe.makes.1);
+        for batch in made {
+            self.add_food(makes, batch);
+        }
         true
     }
 

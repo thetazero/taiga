@@ -17,8 +17,6 @@ pub enum Way {
     Fire,
     /// In a pot of water over a fire.
     Boiling,
-    /// Nowhere in particular: it's the salt in hand that's used, on food that's carried.
-    Salt,
     /// On a rack.
     Drying,
     /// On a rack over a fire.
@@ -37,12 +35,11 @@ const FORGE: &str =
     "Build a cube of clay, 3 blocks wide, around a campfire. In the middle of its sides go bellows, a forge door and";
 
 impl Way {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Way::Mill,
         Way::Water,
         Way::Fire,
         Way::Boiling,
-        Way::Salt,
         Way::Drying,
         Way::Smoke,
         Way::Retort,
@@ -68,7 +65,6 @@ impl Way {
                 Some(Made { gives: [roast].into_iter().chain(item.emptied().map(|e| (e, 1))).collect(), ..one(item) })
             }
             Way::Boiling => item.boiled().map(one),
-            Way::Salt => item.salted().map(|salted| Made { with: Some((Item::Salt, 1)), ..one(salted) }),
             Way::Drying => item.dried().map(one),
             Way::Smoke => item.smoked().map(one),
             Way::Retort => item.chars_into().map(|n| Made { gives: vec![(Item::Charcoal, n)], ..one(item) }),
@@ -131,7 +127,6 @@ impl Method {
                 "Put a pot of water on a burning campfire, and right-click it with the food. It's done once the water boils."
                     .into()
             }
-            Way::Salt => "Right-click with salt in hand. Each time, it salts one piece of food that you carry.".into(),
             Way::Drying => "Hang it on a rack for half a day. Under a roof, it also dries while it rains.".into(),
             Way::Smoke => {
                 "Hang it on a rack over a burning campfire. The thicker the smoke, the sooner it's done.".into()
