@@ -70,7 +70,7 @@ impl Animal {
     pub(crate) fn radiates_cold(&self) -> Option<Warm> {
         let (at, heat) = (self.middle(), HEAT * self.formed());
         let cold =
-            Warm { pos: at.floor().as_ivec3(), heat, flame: Some(at), smoke: 0.0, in_burrow: false, waits: false };
+            Warm { pos: at.floor().as_ivec3(), heat, flame: Some(at), smoke: 0.0, in_burrow: false, waits: false, who: 0, stands: 0.0 };
         (self.kind == Kind::FrostWalker).then_some(cold)
     }
 

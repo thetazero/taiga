@@ -132,7 +132,7 @@ impl Site {
     }
 
     fn pass(&mut self, seconds: u32, heat: f32) {
-        let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+        let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false, waits: false, who: 0, stands: 0.0 };
         for _ in 0..seconds {
             let air = self.fires.first().map_or(0.0, |&fire| self.world.temperature(&self.weather, fire));
             let burns = FIRE_HEAT * self.burns;
@@ -141,7 +141,7 @@ impl Site {
             let heat = gives(embers, air);
             let fires = self.fires.iter().map(|&pos| {
                 let flame = Some(Point::from(pos.as_vec3() + 0.5));
-                Warm { pos, heat, flame, smoke: self.burns, in_burrow: false, waits: false }
+                Warm { pos, heat, flame, smoke: self.burns, in_burrow: false, waits: false, who: 0, stands: 0.0 }
             });
             let warm: Vec<_> = fires.chain([inside]).collect();
             let head = self.inside();

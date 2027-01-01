@@ -176,6 +176,7 @@ const _: fn(Sim) = |sim| {
         world: _,
         heat: _,
         full_heat: _,
+        trial: _,
         animals: _,
         noises: _,
         chests: _,

@@ -7,6 +7,7 @@ mod houses;
 mod known;
 mod land;
 mod ticks;
+mod trial;
 mod walkers;
 
 fn main() -> Result<(), String> {
@@ -17,6 +18,7 @@ fn main() -> Result<(), String> {
         Some("known") => known::main(),
         Some("land") => land::main(),
         Some("ticks") => ticks::main()?,
+        Some("trial") => trial::main()?,
         Some("walkers") => walkers::main(),
         _ => return Err("measure floods, heat, houses, known, land, ticks or walkers".into()),
     }

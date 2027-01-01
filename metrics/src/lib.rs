@@ -91,7 +91,7 @@ impl Seconds {
         self.0.fetch_add(time.as_nanos() as u64, Relaxed);
     }
 
-    fn get(&self) -> f64 {
+    pub fn get(&self) -> f64 {
         self.0.load(Relaxed) as f64 / 1e9
     }
 }
