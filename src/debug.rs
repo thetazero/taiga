@@ -79,7 +79,8 @@ pub fn boxes(sim: &Sim, t: f32) -> Vec<(Hitbox, Color)> {
     bodies.chain(sim.hitboxes(t).into_iter().map(|b| (b, WHITE))).collect()
 }
 
-/// `view_proj` is for the world's own coordinates around the player.
+/// `view_proj` is for the world's own coordinates around the player, seen `from` where the picture is taken, which may be away from
+/// their eyes.
 pub fn paint(
     debug: Debug,
     card: &str,
@@ -87,6 +88,7 @@ pub fn paint(
     screen: &Screen,
     size: (u32, u32),
     view_proj: &Mat4,
+    from: Vec3,
     hitboxes: &[(Hitbox, Color)],
 ) -> Vec<hud::Vertex> {
     let mut ui = Painter::new(size);
@@ -104,7 +106,7 @@ pub fn paint(
             let at = hitbox.at.near(eye);
             for ends in hitbox.edges() {
                 let ends = ends.map(|end| at + end);
-                let [a, b] = if *color == BUMPS { ends.map(|end| nearer(end, eye.raw())) } else { ends };
+                let [a, b] = if *color == BUMPS { ends.map(|end| nearer(end, from)) } else { ends };
                 hud::edge(&mut ui, a, b, *color, view_proj);
             }
         }
