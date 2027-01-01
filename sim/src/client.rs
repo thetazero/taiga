@@ -2278,6 +2278,31 @@ mod tests {
     }
 
     #[test]
+    fn what_a_scythe_cuts_around_is_gone_at_once_and_stays_gone() {
+        let (mut party, who, at) = digger(Some(0.3));
+        let id = PlayerId(party.all[who].id.into());
+        let grass = at + IVec3::Y;
+        fill(&mut party.server.sim, grass, (-2, 0, -2), (2, 0, 2), |_| Block::TallGrass3);
+        party.server.sim.as_player(id, |sim| {
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Tool(crate::Tool::Scythe, crate::Metal::Copper), 1);
+        });
+        party.play(2.0);
+        let left =
+            |sim: &Sim| cells((-2, 0, -2), (2, 0, 2)).filter(|&p| sim.world.at(grass + p) != Some(Block::Air)).count();
+        let target = party.all[who].client.target().unwrap().pos;
+        assert_eq!((left(&party.all[who].client), target.y), (25, grass.y));
+        dig_out(&mut party, who, target);
+        let now = left(&party.all[who].client);
+        assert!(now < 25 && left(&party.server.sim) == 25, "{now} are left before the server knows");
+        for _ in 0..90 {
+            party.play(1.0 / 60.0);
+            assert_eq!(left(&party.all[who].client), now, "none comes back");
+        }
+        assert_eq!(left(&party.server.sim), now);
+    }
+
+    #[test]
     fn digging_counts_while_the_server_itself_stalls() {
         let (mut party, who, _) = digger(Some(0.05));
         let feet = party.pos(party.all[who].id).floor().as_ivec3();
