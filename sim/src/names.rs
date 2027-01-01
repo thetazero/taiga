@@ -1,7 +1,6 @@
 //! What tame animals are called. Anyone can name one, or call it something else, and everyone sees it.
 
 use crate::character::checked_name;
-use crate::damage::Victim;
 use crate::{Animal, Sim};
 
 /// From how far off players see how a tame animal is doing that they look at, in blocks.
@@ -35,12 +34,10 @@ impl Sim {
     /// The tame animal that the player looks at, from a bit farther off than they reach, and also over or between the boards
     /// of a fence.
     pub fn tame_looked_at(&self) -> Option<&Animal> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        // They'd often look down on what they ride.
-        let spared = [Some(Victim::Player(self.id)), self.mount().map(Victim::Animal)];
-        let (who, far) = self.first_hit(eye, direction, 0, |who| spared.contains(&Some(who)))?;
+        let (who, far) = self.first_looked_at(0)?;
         let animal = &self.animals.all[who.as_animal()?];
-        let is_seen = far <= TELLS && self.room_toward(eye, direction, far, 0.0) >= far;
+        let is_seen =
+            far <= TELLS && self.room_toward(self.player.eye(1.0), self.player.look_direction(), far, 0.0) >= far;
         (animal.life.tame && is_seen).then_some(animal)
     }
 

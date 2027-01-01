@@ -737,12 +737,11 @@ fn describe_mount(ui: &mut Painter, sim: &Sim, layout: &Layout, mount: &Animal) 
     }
 }
 
-/// Where that goes, of this size: beside the hotbar if there's room, or else over it and the name of what's in hand.
+/// Where that goes, of this size: beside the hotbar if there's room, or else under the time.
 fn mount_panel(layout: &Layout, size: Vec2) -> Vec2 {
     let at = layout.size - size - 6.0;
-    let hotbar = layout.slot(0);
-    let is_beside = at.x >= hotbar.x + HOTBAR as f32 * SLOT + 4.0;
-    if is_beside { at } else { at.with_y(hotbar.y - 18.0 - size.y) }
+    let is_beside = at.x >= layout.slot(HOTBAR - 1).x + SLOT + 4.0;
+    if is_beside { at } else { at.with_y(TIME) }
 }
 
 /// How much the player carries. Left of a notch is what they don't notice. Right of it is the speed they lose, so it's
@@ -1191,8 +1190,8 @@ mod tests {
             let size = Vec2::new(136.0, 44.0);
             let at = mount_panel(&layout, size);
             assert!((at + size).cmple(layout.size).all(), "{window:?}");
-            let (last, is_over) = (layout.slot(HOTBAR - 1), at.y + size.y <= layout.slot(0).y);
-            assert!(if beside { at.x >= last.x + SLOT } else { is_over }, "{window:?}: {at}");
+            let is_beside = at.x >= layout.slot(HOTBAR - 1).x + SLOT;
+            assert!(is_beside == beside && (beside || at.y == TIME), "{window:?}: {at}");
         }
     }
 
