@@ -3,6 +3,7 @@
 use crate::body::Body;
 use glam::{Quat, Vec3};
 use taiga_matter::Point;
+use taiga_matter::shape::Part;
 
 /// A box that's turned around a point, and reaches this far from there before that.
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +19,13 @@ impl Hitbox {
     pub fn of(body: Body, moved: Vec3) -> Self {
         let (min, max) = body.reaches();
         Self { at: body.pos + moved, turn: Quat::IDENTITY, min, max }
+    }
+
+    /// How far along a ray it's hit, if it is.
+    pub fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
+        let back = self.turn.inverse();
+        let part = Part { min: self.min, max: self.max, capped: false };
+        Some(part.hit(back * (from - self.at), back * direction)?.0)
     }
 
     /// From `at` to the ends of each of its edges.

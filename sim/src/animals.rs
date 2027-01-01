@@ -1136,7 +1136,7 @@ impl Animal {
         Body { pos: self.pos, width, height, in_snow, fits_flaps: self.fits_flaps() }
     }
 
-    /// All of it, as others see it, and hit it.
+    /// The same, as tall as others see it.
     pub(crate) fn upright(&self) -> Body {
         Body { height: self.tall(), ..self.body() }
     }
@@ -1866,9 +1866,10 @@ impl Animals {
     }
 
     /// Take a goose that was between two points so many ticks ago out of its flock, to be hit like any other.
-    pub(crate) fn single_out(&mut self, from: Point, to: Point, ago: u32) -> Option<Animal> {
+    pub(crate) fn single_out(&mut self, world: &World, from: Point, to: Point, ago: u32) -> Option<Animal> {
         let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
-        let is_hit = |g: &Animal| g.hit(from + flown_since(g.velocity, ago), direction).is_some_and(|d| d <= far);
+        let hit = |g: &Animal| g.hit(world, from + flown_since(g.velocity, ago), direction);
+        let is_hit = |g: &Animal| hit(g).is_some_and(|d| d <= far);
         for flock in &mut self.flocks {
             if let Some(i) = flock.geese.iter().position(is_hit) {
                 return Some(flock.geese.remove(i));

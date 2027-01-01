@@ -99,6 +99,10 @@ impl Motion {
 }
 
 impl Motion {
+    pub(crate) fn pos(&self) -> Point {
+        self.pos
+    }
+
     fn is_finite(&self) -> bool {
         let Self { pos, velocity, fell, crashed, rise, stood, came_down, crouched, .. } = self;
         pos.raw().is_finite()
@@ -991,7 +995,7 @@ mod tests {
             (0..60).for_each(|_| sim.entities.me.hands.limits.wait(TICK));
             let here = Some((Motion::of(&sim.entities.me.player), sim.entities.me.moves));
             let way = (sim.entities.me.player.yaw, sim.entities.me.player.pitch);
-            let did = Did { dug: Some(under), ..Did::default() };
+            let did = Did { dug: Some(crate::hands::Dug { pos: under, yaw: way.0 }), ..Did::default() };
             sim.entities.me.steps =
                 vec![Step { went: here, way, did, ..Step::here(first) }, Step { went: here, way, ..Step::here(last) }];
             sim.do_steps();
