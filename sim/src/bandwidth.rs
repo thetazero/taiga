@@ -2,13 +2,14 @@
 //! `cargo test --release -p taiga-sim bandwidth -- --ignored --nocapture --test-threads 1`.
 
 use crate::animals::{Animal, Kind};
+use crate::chunk::SIZE;
 use crate::client::Client;
 use crate::hash::HashMap;
 use crate::net::{Message, Reader, Writer};
 use crate::news::{News, Question, Teller};
 use crate::ranks::Sorts;
 use crate::server::{Heard, Link, Request, Server};
-use crate::{Block, DAY, Input, LOAD_RADIUS, PlayerId, Sim, climate};
+use crate::{Block, ChunkPos, DAY, FAR_VIEW, Input, LOAD_RADIUS, PlayerId, Sim, climate};
 use glam::{IVec3, Vec3};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -317,30 +318,40 @@ fn bandwidth_of_joining() {
     guest.report("Joining a world of which 5000 chunks are explored");
 }
 
-/// How far behind someone is who plays while the land around them still comes, over connections this slow.
+/// How far behind someone is who plays while the land around them and the horizon still come, over connections this slow.
+/// `WORLD` is a saved one that's explored as far as they see, such as `server/tests/cost.rs` makes.
 #[test]
 #[ignore = "it only measures"]
 fn lag_after_joining() {
+    let file = std::env::var("WORLD").expect("there's a world to join");
+    let now = |guest: &Guest| guest.ticks as f64 / RATE as f64;
     for speed in [60e3, 120e3, 250e3] {
-        let mut guest = Guest::join(world(DAY / 2.0));
+        let mut sim = crate::worlds::read(file.as_ref(), LOAD_RADIUS).unwrap();
+        sim.world.see_far(FAR_VIEW / SIZE);
+        sim.finish_far_view();
+        let mut guest = Guest::join(sim);
         guest.speed = speed;
-        let near = crate::ChunkPos::containing(guest.sim().player.pos).within(LOAD_RADIUS);
-        let now = |guest: &Guest| guest.ticks as f64 / RATE as f64;
         while guest.client.loading.is_some() {
             guest.tick();
         }
-        let (got_in, mut lags) = (now(&guest), Vec::new());
-        while near.iter().any(|pos| guest.client.world.chunk(*pos).is_none()) {
-            guest.tick();
-            lags.push((guest.busy_until - now(&guest)).max(0.0));
+        println!("at {:.0} kB/s: in after {:.1} s", speed / 1000.0, now(&guest));
+        let here = ChunkPos::containing(guest.client.player.pos);
+        let is_near = |client: &Client, pos: &ChunkPos| client.world.chunk(*pos).is_some();
+        let is_far = |client: &Client, pos: &ChunkPos| client.world.land.seen(pos.x * SIZE, pos.z * SIZE).is_some();
+        type IsThere<'a> = &'a dyn Fn(&Client, &ChunkPos) -> bool;
+        let parts: [(&str, i32, IsThere); 2] =
+            [("all near them", LOAD_RADIUS, &is_near), ("the horizon", FAR_VIEW / SIZE - 1, &is_far)];
+        for (what, radius, is_there) in parts {
+            let (all, mut lags) = (here.within(radius), vec![0.0_f64]);
+            while !all.iter().all(|pos| is_there(&guest.client, pos)) {
+                for _ in 0..RATE / 2 {
+                    guest.tick();
+                    lags.push((guest.busy_until - now(&guest)).max(0.0));
+                }
+            }
+            let (average, most) = (lags.iter().sum::<f64>() / lags.len() as f64, lags.into_iter().fold(0.0, f64::max));
+            println!("  {what} after {:.1} s, {average:.1} s behind meanwhile, {most:.1} at most", now(&guest));
         }
-        let average = lags.iter().sum::<f64>() / lags.len() as f64;
-        let most = lags.iter().copied().fold(0.0, f64::max);
-        println!(
-            "at {:.0} kB/s: in after {got_in:.1} s, all near them there after {:.1} s, {average:.1} s behind until then, {most:.1} at most",
-            speed / 1000.0,
-            now(&guest)
-        );
     }
 }
 
