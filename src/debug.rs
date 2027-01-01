@@ -21,6 +21,8 @@ const BORDER: Color = [255, 220, 40, 255];
 const NEXT: Color = [235, 60, 50, 255];
 /// What of animals bumps into blocks. What can be hit is white.
 const BUMPS: Color = [70, 200, 255, 255];
+/// How much nearer that's drawn, in blocks, so that it isn't hidden inside of them.
+const NEARER: f32 = 2.0;
 
 /// What of it is shown.
 #[derive(Clone, Copy, Default)]
@@ -100,8 +102,10 @@ pub fn paint(
     if debug.hitboxes {
         for (hitbox, color) in hitboxes {
             let at = hitbox.at.near(eye);
-            for [a, b] in hitbox.edges() {
-                hud::edge(&mut ui, at + a, at + b, *color, view_proj);
+            for ends in hitbox.edges() {
+                let ends = ends.map(|end| at + end);
+                let [a, b] = if *color == BUMPS { ends.map(|end| nearer(end, eye.raw())) } else { ends };
+                hud::edge(&mut ui, a, b, *color, view_proj);
             }
         }
     }
@@ -114,6 +118,11 @@ pub fn paint(
         }
     }
     ui.out
+}
+
+/// A place that's seen right in front of this one, but never right at the eye.
+fn nearer(place: Vec3, eye: Vec3) -> Vec3 {
+    place.lerp(eye, (NEARER / place.distance(eye)).min(0.5))
 }
 
 fn lines(sim: &Sim, debug: Debug, card: &str) -> [String; 6] {
@@ -199,6 +208,15 @@ mod tests {
         assert!(!debug.press(KeyCode::KeyG, false) && !debug.press(KeyCode::KeyB, false));
         assert!(!debug.press(KeyCode::KeyW, true));
         assert!(!debug.hitboxes && !debug.chunks);
+    }
+
+    #[test]
+    fn what_is_drawn_nearer_stays_in_the_same_direction() {
+        let eye = Vec3::new(1.0, 60.0, 2.0);
+        for (far, drawn) in [(10.0, 8.0), (3.0, 1.5), (0.5, 0.25)] {
+            let way = Vec3::new(0.6, 0.0, -0.8);
+            assert!(nearer(eye + way * far, eye).distance(eye + way * drawn) < 1e-4, "{far} away");
+        }
     }
 
     #[test]
