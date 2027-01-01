@@ -14,13 +14,13 @@ use crate::dragons::{Bolt, Thrown, throw};
 use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::noise::Random;
-use crate::paths::Aim;
+use crate::paths::{Aim, MOST};
 use crate::places::PlaceSet;
 use crate::senses::{Creature, Who};
 use crate::sound::{Material, Noise};
 use crate::torus::near;
 use crate::young::Life;
-use crate::{Block, Point, Sim, Sound, TICK, TICK_RATE, Turn, World};
+use crate::{Block, Point, Setting, Sim, Sound, TICK, TICK_RATE, Turn, World};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -46,8 +46,7 @@ const CRAWLS: f32 = 0.9;
 /// How far from home they crawl about, in blocks, and seconds between that.
 const STRAYS: f32 = 9.0;
 const RESTS: (f32, f32) = (4.0, 16.0);
-/// How many cells they look at for a way, at most, and seconds until they look again.
-const MOST: usize = 3000;
+/// How many seconds pass until they look for a way again.
 const LOOKS: (f32, f32) = (0.6, 1.1);
 /// The same if there was no way all the way there, as they won't find one soon.
 const LOOKS_IN_VAIN: (f32, f32) = (2.0, 4.0);
@@ -179,8 +178,9 @@ impl World {
         }
     }
 
-    /// The cells on the way from one to the nearest of others, along what it can hold on to and down from there, or as near as it gets.
-    fn crawlway(&self, from: IVec3, to: &[IVec3], digs: bool, crowd: &PlaceSet<IVec3>) -> Vec<IVec3> {
+    /// The cells on the way from one to the nearest of others, along what it can hold on to and down from there, or as near as it gets. Also returns how
+    /// many cells it looked at.
+    fn crawlway(&self, from: IVec3, to: &[IVec3], digs: bool, crowd: &PlaceSet<IVec3>) -> (Vec<IVec3>, usize) {
         let left = |p: IVec3| to.iter().map(|&to| steps(p, to) as u32).min().unwrap_or(0);
         let mut came = HashMap::from_iter([(from, (from, 0))]);
         let mut next = BinaryHeap::from([Reverse((left(from) * 10, 0, from.to_array()))]);
@@ -217,7 +217,19 @@ impl World {
         let back = std::iter::successors(Some(best.1), |p| Some(came[p].0).filter(|q| q != p));
         let mut way: Vec<_> = back.take_while(|&p| p != from).collect();
         way.reverse();
-        way
+        (way, came.len())
+    }
+}
+
+impl Setting {
+    /// The same, unless all animals have looked at so much in this tick that it has to wait for the next.
+    fn finds_crawlway(&self, from: IVec3, to: &[IVec3], digs: bool, crowd: &PlaceSet<IVec3>) -> Option<Vec<IVec3>> {
+        if self.have_looked_enough() {
+            return None;
+        }
+        let (way, looked) = self.world.crawlway(from, to, digs, crowd);
+        self.animals.looks.set(self.animals.looks.get() + looked);
+        Some(way)
     }
 }
 
@@ -378,7 +390,7 @@ impl Turn<'_> {
         }
         let here = spider.cell();
         let to: Vec<_> = food.iter().map(|at| near(at.floor().as_ivec3(), here)).collect();
-        let end = self.world.crawlway(here, &to, true, crowd).last().copied().unwrap_or(here);
+        let end = self.finds_crawlway(here, &to, true, crowd)?.last().copied().unwrap_or(here);
         let gets_there = to.iter().any(|&to| steps(end, to) <= 1);
         if !gets_there {
             spider.looked[Aim::Prey as usize] = self.ticks + LEAVES_FOOD;
@@ -421,12 +433,12 @@ impl Turn<'_> {
     /// Get on towards whom it's after, through what's in the way. Returns whether it can get to them, as far as it knows.
     fn come_for(&mut self, spider: &mut Animal, target: &Creature, crowd: &PlaceSet<IVec3>) -> bool {
         let mut gets_there = true;
-        if spider.crawl.until_look <= 0.0 {
+        if spider.crawl.until_look <= 0.0 && !self.have_looked_enough() {
             // Not while it's on its way through something, or it would never get there.
             if !spider.is_digging(self.ticks) {
                 let here = spider.cell();
                 let to = near(target.pos.floor().as_ivec3(), here);
-                spider.crawl.way = self.world.crawlway(here, &[to], true, crowd);
+                spider.crawl.way = self.finds_crawlway(here, &[to], true, crowd).unwrap_or_default();
                 gets_there = steps(spider.crawl.way.last().copied().unwrap_or(here), to) <= 1;
             }
             let (least, most) = if gets_there { LOOKS } else { LOOKS_IN_VAIN };
@@ -464,15 +476,16 @@ impl Turn<'_> {
 
     /// Crawl about near its home, or just sit there, unless it has to get into the dark, or goes to another cave.
     fn laze(&mut self, spider: &mut Animal, home: IVec3) {
-        let looks = (spider.bound.is_some() || self.is_sunny()) && spider.crawl.until_look <= 0.0;
+        let may_look = !self.have_looked_enough();
+        let looks = (spider.bound.is_some() || self.is_sunny()) && spider.crawl.until_look <= 0.0 && may_look;
         if looks {
             spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
         }
         let tries = if looks { self.crawls_in_or_out(spider) } else { Vec::new() };
         let here = spider.cell();
-        let mut ways = tries.into_iter().map(|to| {
+        let mut ways = tries.into_iter().filter_map(|to| {
             let to = near(to, here);
-            (self.world.crawlway(here, &[to], false, &PlaceSet::default()), to)
+            Some((self.finds_crawlway(here, &[to], false, &PlaceSet::default())?, to))
         });
         let gets_there = |(way, to): &(Vec<IVec3>, IVec3)| steps(way.last().copied().unwrap_or(here), *to) <= 1;
         // If it gets to none, it goes towards the nearest.
@@ -487,13 +500,13 @@ impl Turn<'_> {
             // It stays there.
             (spider.crawl.home, spider.until_turn) = (Some(to), RESTS.0);
         }
-        if spider.crawl.way.is_empty() && spider.until_turn <= 0.0 {
+        if spider.crawl.way.is_empty() && spider.until_turn <= 0.0 && !self.have_looked_enough() {
             let here = spider.cell();
             let is_away = spider.middle().distance(home.as_vec3() + 0.5) > STRAYS;
             let random = &mut self.around.animals.random;
             spider.until_turn = random.between(RESTS.0, RESTS.1);
             spider.crawl.way = if is_away {
-                self.world.crawlway(here, &[home], false, &PlaceSet::default())
+                self.finds_crawlway(here, &[home], false, &PlaceSet::default()).unwrap_or_default()
             } else {
                 let steps = random.between(2.0, 7.0) as usize;
                 let way = self.around.world.stray(here, steps, random);
@@ -693,6 +706,7 @@ mod tests {
 
     /// Whom it's after from now on, if it could hunt this.
     fn goes_for(sim: &mut Sim, spider: &mut Animal, prey: &[Creature]) -> Option<u32> {
+        sim.animals.looks.set(0);
         let mut turn = sim.turn();
         let target = turn.track(spider, &[], prey, &PlaceSet::default());
         turn.change(spider, target.map_or(State::Chilling, |target| State::LockedOn(target.who)));
@@ -773,6 +787,36 @@ mod tests {
     }
 
     #[test]
+    fn a_nest_does_not_look_for_ways_all_at_once() {
+        let (mut sim, middle) = hollow(5);
+        for p in cells_between(middle - 12, middle + 12) {
+            if sim.world.at(p) == Some(Block::Stone) {
+                sim.world.set(p, Block::Dirt);
+            }
+        }
+        // Behind stone.
+        let there = middle + IVec3::X * 11;
+        cells_between(there - 2, there + 2).for_each(|p| sim.world.set(p, Block::Stone));
+        sim.world.set(there, Block::Air);
+        let mut wolf = Animal::at(Kind::Wolf, there.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+        wolf.id = 1;
+        sim.entities.animals = vec![wolf].into();
+        let nest = (-2..=2).map(|z| {
+            let mut spider = put_at(&sim.world, middle + IVec3::Z * z, Vec3::Y, Life::default());
+            spider.crawl.state = State::LockedOn(Who::Animal(1));
+            spider
+        });
+        let mut nest: Vec<_> = nest.collect();
+        let mut looked = Vec::new();
+        for _ in 0..nest.len() {
+            sim.animals.looks.set(0);
+            nest.iter_mut().for_each(|spider| sim.turn().tick_spider(spider, &[], &[], &PlaceSet::default()));
+            looked.push(nest.iter().filter(|spider| spider.crawl.until_look > 0.0).count());
+        }
+        assert_eq!(looked, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
     fn they_bite_big_ones_from_their_feet_but_not_through_stone() {
         let (mut sim, middle) = hollow(5);
         let mut moose = Animal::at(Kind::Moose, middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
@@ -806,20 +850,20 @@ mod tests {
         let (mut sim, middle) = hollow(5);
         let none = PlaceSet::default();
         let top = middle + IVec3::new(4, 4, 0);
-        let way = sim.world.crawlway(middle, &[top], false, &none);
+        let way = sim.world.crawlway(middle, &[top], false, &none).0;
         assert!(way.last().is_some_and(|p| (*p - top).abs().element_sum() <= 1), "{way:?}");
         assert!(way.iter().all(|&p| sim.world.clings(p)), "{way:?}");
         // All across.
         for p in cells_between(middle + IVec3::new(2, 0, -5), middle + IVec3::new(2, 4, 5)) {
             sim.world.set(p, Block::Planks);
         }
-        assert!(sim.world.crawlway(middle, &[top], false, &none).iter().all(|p| p.x < middle.x + 2));
-        let through = sim.world.crawlway(middle, &[top], true, &none);
+        assert!(sim.world.crawlway(middle, &[top], false, &none).0.iter().all(|p| p.x < middle.x + 2));
+        let through = sim.world.crawlway(middle, &[top], true, &none).0;
         assert_eq!(through.iter().filter(|&&p| sim.world.at(p) == Some(Block::Planks)).count(), 1, "{through:?}");
         for p in cells_between(middle + IVec3::new(2, 0, -5), middle + IVec3::new(2, 4, 5)) {
             sim.world.set(p, Block::Stone);
         }
-        assert!(sim.world.crawlway(middle, &[top], true, &none).iter().all(|p| p.x < middle.x + 2));
+        assert!(sim.world.crawlway(middle, &[top], true, &none).0.iter().all(|p| p.x < middle.x + 2));
     }
 
     #[test]
