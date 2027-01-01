@@ -3462,7 +3462,7 @@ impl Sim {
     }
 
     /// Those die that starved, or are too old.
-    fn waste_away(&mut self) {
+    pub(crate) fn waste_away(&mut self) {
         for i in 0..self.entities.animals.len() {
             let (animal, mut turn) = self.turn_of(i);
             if let Some(hazard) = animal.wastes_away() {

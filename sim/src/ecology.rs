@@ -4,6 +4,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
+use crate::death::Hazard;
 use crate::dragons::is_lair;
 use crate::eating::Mouthful;
 use crate::hash::HashSet;
@@ -169,6 +170,19 @@ pub(crate) enum Expected {
 /// Finds a place for the nest of a bird that's here, away from the others there are: see `World::place_for_nest`.
 pub(crate) type NestPlace<'a> = dyn Fn(Kind, Flat, &[IVec3], &mut Random) -> Option<IVec3> + 'a;
 
+impl Animal {
+    /// What it dies of now, if it starved or is too old.
+    pub(crate) fn wastes_away(&self) -> Option<Hazard> {
+        if self.is_dead() || !self.kind.multiplies() {
+            None
+        } else if self.life.is_over(self.kind) {
+            Some(Hazard::Age)
+        } else {
+            (self.food <= 0.0).then_some(Hazard::Hunger)
+        }
+    }
+}
+
 /// What's around the animals.
 pub(crate) struct Around<'a> {
     pub is_loaded: &'a dyn Fn(Flat) -> bool,
@@ -230,7 +244,8 @@ impl Ecology {
         }
     }
 
-    /// Let time pass for all animals that are real. Returns those that were born.
+    /// Let time pass for all animals that are real. Returns those that were born. Those that starved or are too old by then
+    /// still have to die: see `wastes_away`.
     pub(crate) fn advance(&mut self, all: &mut [Animal], around: &Around, time: f64) -> Vec<Newborn> {
         self.notice_edits();
         self.count_residents(all);
@@ -279,15 +294,12 @@ impl Ecology {
         for animal in &mut living {
             self.feed(animal, around, time);
             animal.grow(DAYS, time);
-            if animal.food <= 0.0 || animal.life.is_over(animal.kind) {
-                animal.health = 0.0;
-            }
         }
         crate::milk::make(&mut living, DAYS);
         crate::wool::grow(&mut living, DAYS);
         let mut born = self.breed(&mut living, around, time);
         born.extend(self.hatch(&mut living, around, time));
-        away.retain(|a| !a.is_dead());
+        away.retain(|a| !a.is_dead() && a.wastes_away().is_none());
         self.dragons = away;
         self.count_residents(all);
         born
@@ -727,7 +739,7 @@ mod tests {
             let mut all = vec![one(kind, 0.7, Life::default())];
             let days = kind.species().endures;
             (0..(days / DAYS) as u32).for_each(|_| drop(pass(&mut e, &mut all, AUTUMN, left)));
-            assert_eq!(all[0].is_dead(), starves, "{kind:?} {left}");
+            assert_eq!(all[0].wastes_away().is_some(), starves, "{kind:?} {left}");
         }
     }
 

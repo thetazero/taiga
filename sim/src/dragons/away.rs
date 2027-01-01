@@ -453,14 +453,14 @@ mod tests {
             let brought = live(&mut one, 10.0, &mut wilds);
             caught.append(&mut wilds.caught);
             // It'd be told of twice.
-            assert!(one.carcass.as_ref().is_none_or(|c| Why::died(c, true).is_none()));
+            assert!(one.carcass.as_ref().is_none_or(|c| Why::died(c).is_none()));
             far = far.max(one.pos.distance(lair(0).middle()));
             brought
         });
         assert!(brought.is_some_and(|eaten| eaten.kcal() > 0.0) && real.is_empty() && far > 1200.0, "{far}");
         assert!(one.pos.distance(lair(0).middle()) < 2.0 * THERE && one.carcass.is_none());
         let [deer] = &caught[..] else { panic!("it caught {}", caught.len()) };
-        assert_eq!(Why::died(deer, true), Some(Why::Killed));
+        assert_eq!(Why::died(deer), Some(Why::Killed));
         assert_eq!(deer.died_of, Some((Death::Animal(Kind::IceDragon), None)));
     }
 

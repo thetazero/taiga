@@ -15,6 +15,7 @@ mod territory;
 
 use crate::List;
 use crate::damage::{Actor, Harm};
+use crate::death::Hazard;
 use crate::paths::{ARRIVES, Aim, center};
 use crate::places::same;
 use crate::ranks::Sorts;
@@ -864,7 +865,9 @@ impl Setting {
     fn warmth_for_ice(&self, at: Point) -> f32 {
         self.temperature(at.floor().as_ivec3()) + FLAMES * self.heat.warm_radiation_at(&self.world, at)
     }
+}
 
+impl Turn<'_> {
     /// It melts where it's warm.
     fn melt(&mut self, dragon: &mut Animal) {
         if !self.ticks.wrapping_add(dragon.id).is_multiple_of(TICK_RATE as u32) {
@@ -874,7 +877,7 @@ impl Setting {
         let warm = self.warmth_for_ice(at);
         dragon.too_warm = warm > WARMEST;
         let melts = melts(warm, dragon.life.size(dragon.kind), TICK_RATE as f32 * TICK);
-        dragon.health -= dragon.life.health(dragon.kind) * melts;
+        self.drain(Hazard::Melting, dragon, dragon.life.health(dragon.kind) * melts);
     }
 }
 

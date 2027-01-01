@@ -242,7 +242,7 @@ impl Sim {
 
 impl Turn<'_> {
     /// Hurt someone, if they're still alive. What that does to them is up to them. All that hurts anyone goes through here,
-    /// but for dragons where there are no players: see `dragons::away`.
+    /// but for what dragons do and go through where no player sees it, as they have no `Turn` there.
     pub(crate) fn hurt<'a>(&mut self, actor: Actor, victim: impl Into<Victim<'a>>, harm: Harm) {
         let (by, animal) = actor.apart();
         let victim = match victim.into() {
@@ -517,6 +517,32 @@ mod tests {
         assert_eq!(told(true, "Bella", player), ["Someone killed Bella."]);
         assert!(told(true, "", player).is_empty(), "it was kept to be eaten");
         assert!(told(false, "", bear).is_empty(), "it's wild");
+    }
+
+    #[test]
+    fn what_wears_an_animal_down_kills_it_without_a_sound() {
+        let mut sim = made::sim(1, 1);
+        let mut heard = |hazard: Hazard| {
+            let mut wolf = Animal::at(Kind::Wolf, Vec3::ZERO);
+            sim.noises.clear();
+            sim.turn().drain(hazard, &mut wolf, 1000.0);
+            assert!(wolf.is_dead() && wolf.died_of == Some((hazard.into(), None)));
+            !sim.noises.is_empty()
+        };
+        assert_eq!(
+            [Hazard::Cold, Hazard::Hunger, Hazard::Age, Hazard::Fire].map(&mut heard),
+            [false, false, false, true]
+        );
+    }
+
+    #[test]
+    fn those_that_starved_die_of_it() {
+        let mut sim = made::sim(1, 1);
+        sim.entities.animals = vec![Animal::at(Kind::Deer, Vec3::ZERO), Animal::at(Kind::Deer, Vec3::ZERO)].into();
+        (sim.entities.animals[0].food, sim.entities.animals[1].food) = (0.0, 0.5);
+        sim.waste_away();
+        let died_of: Vec<_> = sim.entities.animals.iter().map(|a| a.died_of.as_ref().map(|d| d.0)).collect();
+        assert_eq!(died_of, [Some(Hazard::Hunger.into()), None]);
     }
 
     /// How much health a deer and the player each lose where `prepare` puts them, in some seconds.
