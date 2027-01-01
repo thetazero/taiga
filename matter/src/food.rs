@@ -1,13 +1,14 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Hung up it dries, and smoke preserves it. Also what
 //! becomes of other things that lie somewhere: ore in a cast, wood in a pot, and grain in a mill.
 
+use crate::about::Keeps;
 use crate::charcoal::{CHARS_AT, RETORT_HOLDS};
 use crate::pots::{BOILS, POT_HOLDS};
 use crate::ranks::Sorts;
-use crate::{Berry, Block, Cure, DAY, Item, Metal, Noodles, Vessel};
+use crate::{Block, Cure, DAY, Item, Metal, Noodles, Vessel};
 use serde::{Deserialize, Serialize};
 
-/// At this temperature, food lasts as long as `Item::keeps`.
+/// At this temperature, food lasts as long as `Item::keeps` says.
 pub const WARM: f32 = 15.0;
 /// The weight of what fits in a wooden crate: see `Block::capacity`. That of planks is 1.
 pub const CRATE_HOLDS: f32 = 40.0;
@@ -43,46 +44,10 @@ fn spoiling(temperature: f32) -> f32 {
 }
 
 impl Item {
-    /// How long it keeps where it's warm, in seconds, if it's food. Forever, if it never goes bad.
-    pub fn keeps(self) -> Option<f32> {
-        let days = match self {
-            Item::Meat(_, Cure::Raw)
-            | Item::Noodles(_, Noodles::Raw)
-            | Item::Mushroom
-            | Item::Dough
-            | Item::Milk(_) => 1.0,
-            // As sour as they are, they keep for long.
-            Item::Berries(Berry::Lingonberry) => 6.0,
-            Item::Turnip => 10.0,
-            Item::Cabbage => 5.0,
-            Item::RoastTurnip => 2.0,
-            Item::Berries(_) | Item::RoastEgg(_) | Item::Meat(_, Cure::Roast) => 2.0,
-            Item::Noodles(_, Noodles::Boiled) => 2.0,
-            // A year.
-            Item::Noodles(_, Noodles::Dried) => 24.0,
-            Item::Egg(_) => 3.0,
-            Item::Grain | Item::Flour => 6.0,
-            Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 12.0,
-            Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries(_) => 12.0,
-            // Longer than a year.
-            Item::DriedGrain | Item::Flatbread => 30.0,
-            Item::Honey => f32::INFINITY,
-            // Longer than a winter.
-            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut | Item::Cheese | Item::Cone => 15.0,
-            _ => return None,
-        };
-        Some(days * DAY as f32)
-    }
-
-    /// Whether it's food that goes bad.
-    pub fn goes_bad(self) -> bool {
-        self.keeps().is_some_and(f32::is_finite)
-    }
-
     /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't
     /// go bad. Crates hold anything.
     pub fn can_hang(self) -> bool {
-        let is_food = self.keeps().is_some() && !self.is_loose();
+        let is_food = self.is_food() && !self.is_loose();
         is_food || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
     }
 
@@ -189,10 +154,13 @@ impl Batch {
 
     /// Let it lie for a while.
     pub fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
-        if let Some(keeps) = item.keeps() {
+        match item.keeps() {
+            Some(Keeps::Days(days)) => {
+                self.rot = (self.rot + spoiling(temperature) * dt / (days * DAY as f32)).min(1.0);
+            }
             // In older worlds, honey went bad.
-            let rot = if item.goes_bad() { self.rot } else { 0.0 };
-            self.rot = (rot + spoiling(temperature) * dt / keeps).min(1.0);
+            Some(Keeps::Forever) => self.rot = 0.0,
+            None => {}
         }
     }
 }
@@ -473,7 +441,7 @@ impl Stored {
         match self.hung {
             Some(Hung::InTheOpen) if around.rain > 0.0 => {
                 // Hides only stay wet.
-                if self.item.keeps().is_some() {
+                if self.item.is_food() {
                     self.pile.rain_on(around.rain, dt);
                 }
             }
@@ -548,7 +516,7 @@ impl Stored {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Meat, Piece};
+    use crate::{Berry, Meat, Piece};
 
     /// On a rack under a roof, where it freezes.
     const HUNG: Around = Around {
@@ -604,7 +572,9 @@ mod tests {
                 let done = left(item, around, DRYING + 2.0);
                 assert_eq!((done.item, done.dried, done.pile.rotten()), (dried, 0.0, 0));
             }
-            assert!(item.keeps().is_none() || dried.keeps() > item.keeps().map(|k| k * 1.9), "{item:?}");
+            if let Some(Keeps::Days(days)) = item.keeps() {
+                assert!(dried.keeps() > Some(Keeps::Days(days * 1.9)), "{item:?}");
+            }
         }
     }
 

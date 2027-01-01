@@ -1000,7 +1000,7 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
 pub fn fills(item: Item) -> Option<String> {
     match item {
         Item::Block(block) if block.is_chest() || block.is_crate() => Some(format!("holds {}", block.capacity())),
-        _ => item.food().map(|kcal| format!("{kcal} kcal")),
+        _ => item.kcal().map(|kcal| format!("{kcal} kcal")),
     }
 }
 
@@ -1111,7 +1111,8 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         let bait = seen.bait(i);
         let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
         let fills = fills(item);
-        let second = on_it.map(|on_it| (on_it, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
+        let likes = if let Item::Block(block) = item { block.likes() } else { None };
+        let second = on_it.or(likes).map(|text| (text, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
         let bait = bait.map(|b| b.1);
         let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
         let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));

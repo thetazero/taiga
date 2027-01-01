@@ -203,7 +203,7 @@ fn group(item: Item) -> Group {
         Item::Block(Block::Pot | Block::PotOfWater) => Group::Home,
         Item::Block(_) => Group::Building,
         Item::Rawhide | Item::Leather | Item::Wool => Group::Clothes,
-        _ if item.keeps().is_some() => Group::Food,
+        _ if item.is_food() => Group::Food,
         _ => Group::Tools,
     }
 }

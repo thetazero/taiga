@@ -85,6 +85,8 @@ pub(crate) fn dangers(burning: bool, smothered: bool, smoke: bool) -> impl Itera
 /// How many kcal a player who's full has, and how many just living takes, per second: that's 2,000 in a day.
 const FULL: f32 = 2000.0;
 const LIVING: f32 = 2000.0 / DAY as f32;
+/// The most that a player eats in a bite, in percent of `FULL`, unless a single piece is more.
+const BITE: f32 = 10.0;
 
 /// Each 0 to 100, in percent. Food is how full they are, of `FULL`.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -111,6 +113,12 @@ pub fn warming_in_water(water: f32) -> f32 {
     BODY_HEAT - HEAT_LOSS * WATER_TAKES * (BODY - water)
 }
 
+/// How many whole pieces with so many kcal each fit in so many percent of `FULL`.
+fn pieces_in(percent: f32, kcal: f32) -> u32 {
+    // Float sums fall a little short.
+    (percent / Vitals::filled_by(kcal) + 0.01) as u32
+}
+
 impl Vitals {
     /// Whether something to eat or drink does them any good now.
     pub(crate) fn have_use_for(&self, item: Item) -> bool {
@@ -120,6 +128,16 @@ impl Vitals {
     /// How much fuller so many kcal make a player, in percent.
     pub(crate) fn filled_by(kcal: f32) -> f32 {
         kcal / FULL * 100.0
+    }
+
+    /// How many pieces with so many kcal each they have room for.
+    pub(crate) fn fits(&self, kcal: f32) -> u32 {
+        pieces_in(100.0 - self.food, kcal)
+    }
+
+    /// How many pieces with so many kcal each they eat in a bite, if they have that many: at least one.
+    pub(crate) fn bite(&self, kcal: f32) -> u32 {
+        self.fits(kcal).min(pieces_in(BITE, kcal)).max(1)
     }
 
     /// `warming` is how fast warmth changes, per second, and `exertion` is how many calories moving takes, compared to just
@@ -152,6 +170,14 @@ impl Vitals {
 mod tests {
     use super::*;
     use crate::{Cure, Meat, Piece};
+
+    #[test]
+    fn a_bite_is_up_to_a_tenth_of_the_bar_and_no_more_than_there_is_room_for() {
+        let bite = |food, kcal| Vitals { food, ..Vitals::default() }.bite(kcal);
+        assert_eq!([10.0, 20.0, 47.0, 60.0, 120.0, 1000.0].map(|kcal| bite(50.0, kcal)), [20, 10, 4, 3, 1, 1]);
+        assert_eq!(bite(95.0, 10.0), 10, "room for only 10 cones");
+        assert_eq!(bite(98.0, 60.0), 1, "a piece is never cut up");
+    }
 
     #[test]
     fn no_piece_of_meat_is_more_than_a_player_can_eat() {
