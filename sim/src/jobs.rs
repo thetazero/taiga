@@ -39,6 +39,8 @@ pub(crate) enum Job {
     TurnUp,
     /// Geese set off, or pass by.
     Geese,
+    /// Flocks go for a swim elsewhere, at dusk and dawn.
+    FlyOut,
     /// How high flocks have to fly.
     FlockHeight,
     /// Flocks that are down join each other.
@@ -48,7 +50,7 @@ pub(crate) enum Job {
 }
 
 impl Job {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 22] = [
         Self::Heat,
         Self::Crops,
         Self::Roofed,
@@ -67,6 +69,7 @@ impl Job {
         Self::Burrows,
         Self::TurnUp,
         Self::Geese,
+        Self::FlyOut,
         Self::FlockHeight,
         Self::Rafts,
         Self::Advancements,
@@ -94,6 +97,7 @@ impl Job {
             Self::WearClothes => (SECOND, 41),
             Self::BurnTorches => (SECOND, 44),
             Self::Advancements => (SECOND, 48),
+            Self::FlyOut => (SECOND, 51),
             Self::FlockHeight => (SECOND, 56),
             Self::Rafts => (SECOND, 59),
             Self::Roofed => (40 * SECOND, 27),

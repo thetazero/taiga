@@ -412,6 +412,8 @@ impl Kind {
     pub(crate) fn keen(self) -> f32 {
         match self {
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 1.2,
+            // The one that keeps watch.
+            Kind::Goose => 1.4,
             Kind::Pike | Kind::Beetle | Kind::Salamander => 1.5,
             Kind::Jay => 2.1,
             Kind::Wolf | Kind::Bear => 3.0,
@@ -496,6 +498,8 @@ pub struct Animal {
     pub(crate) until_nest: f32,
     /// Whether it sits in it.
     pub in_nest: bool,
+    /// How far down a goose has its head to feed, 0 to 1.
+    pub bows: f32,
     /// Whether it has chicks that walk after it, as their nest is gone.
     pub(crate) leads_chicks: bool,
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
@@ -673,7 +677,7 @@ const STRAYS: f32 = 0.7;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 44;
+pub(crate) const ANIMAL: usize = 45;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -961,6 +965,7 @@ impl Animal {
         all[38..42].copy_from_slice(&raid);
         all[42] = fine(life.shorn);
         all[43] = fine(life.hearts);
+        all[44] = fine(self.bows);
         all
     }
 
@@ -968,7 +973,8 @@ impl Animal {
     pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
         let fine = |v: i32| v as f32 / STEPS;
         let time = |v: i32| v as f32 / TIME_STEPS;
-        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, shorn, hearts]) = row.split_first_chunk::<36>()?
+        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, shorn, hearts, bows]) =
+            row.split_first_chunk::<36>()?
         else {
             return None;
         };
@@ -1030,6 +1036,7 @@ impl Animal {
             },
             crawl: Crawl::held(Vec3::from_array(up.map(fine))),
             stands: fine(stands),
+            bows: fine(bows),
             raids: is(11).then(|| Raid {
                 nest: IVec3::new(nest_x, nest_y, nest_z),
                 eats: is(12),

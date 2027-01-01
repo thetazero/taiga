@@ -196,8 +196,19 @@ impl Animal {
     /// The nearest that scares it. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
     /// don't mind players or each other, and those with some of their hearts full let them get closer.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
-        let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.is_friend_of_tame()));
-        self.nearest(threats, |c| minds(c) && self.hears_from(c, self.kind.wary() * self.shyness_of(c)))
+        self.nearest(threats, |c| self.minds(c, self.kind.wary()))
+    }
+
+    /// All that it minds of those it notices, also from farther off than they scare it.
+    pub(crate) fn notices_all(&self, threats: &[Creature]) -> impl Iterator<Item = Creature> {
+        let others = threats.iter().filter(|c| c.kind != Some(self.kind));
+        others.filter(|c| self.notices(c) && self.minds(c, self.kind.keen())).copied()
+    }
+
+    /// Whether it hears someone this well whom it isn't used to.
+    fn minds(&self, other: &Creature, well: f32) -> bool {
+        let is_used_to = other.offers_to(self.kind) || (self.life.tame && other.is_friend_of_tame());
+        !is_used_to && self.hears_from(other, well * self.shyness_of(other))
     }
 
     /// How near it lets someone come, of how near a wild one does: see `shyness`. That's only for players.

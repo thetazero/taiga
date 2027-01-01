@@ -52,12 +52,17 @@ fn long(kind: Kind, flying: bool) -> Option<([f32; 2], f32, &'static [Out])> {
     })
 }
 
+/// Where the head and neck of a goose are once it has them down to feed: how high, and where along it.
+const BOWED: [[f32; 2]; 2] = [[0.4, 9.0], [-11.2, -6.0]];
+
 /// What its boxes go by that can change from one tick to the next.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pose {
     yaw: f32,
     asleep: bool,
     flying: bool,
+    /// How far down a goose has its head, 0 to 1.
+    bows: f32,
     /// How far over its feet it's drawn.
     over: f32,
 }
@@ -79,11 +84,11 @@ impl Animal {
         // Those that are asleep lie on top of snow that they'd sink into, but for a grouse that sleeps under it.
         let on_snow = asleep && !self.is_on_trunk() && !flying && !world.is_under_snow(self);
         let over = if on_snow { world.on_snow(self.pos) - self.pos.y } else { 0.0 };
-        Pose { yaw: self.yaw, asleep, flying, over }
+        Pose { yaw: self.yaw, asleep, flying, bows: self.bows, over }
     }
 
     /// All that can be hit of it in this pose.
-    fn hitboxes(&self, Pose { yaw, asleep, flying, over }: Pose) -> Vec<Hitbox> {
+    fn hitboxes(&self, Pose { yaw, asleep, flying, bows, over }: Pose) -> Vec<Hitbox> {
         let over = Vec3::Y * over;
         let Some(([front, back], lies, out)) = long(self.kind, flying).filter(|_| self.is_level() && !self.is_chick())
         else {
@@ -97,7 +102,14 @@ impl Animal {
         let body = Hitbox { at, turn, min, max };
         let out = out.iter().map(|&(half, [low, high], [from, to], lies)| {
             // Asleep, it has its head on the ground.
-            let [low, high] = if asleep { [0.0, lies] } else { [low, high] };
+            let [[low, high], [from, to]] = match asleep {
+                true => [[0.0, lies], [from, to]],
+                false if flying || bows == 0.0 => [[low, high], [from, to]],
+                false => {
+                    let down = |up: [f32; 2], down: [f32; 2]| [0, 1].map(|i| up[i] + (down[i] - up[i]) * bows);
+                    [down([low, high], BOWED[0]), down([from, to], BOWED[1])]
+                }
+            };
             let (min, max) = (Vec3::new(-half, low, from) * scale, Vec3::new(half, high, to) * scale);
             Hitbox { at, turn, min, max }
         });

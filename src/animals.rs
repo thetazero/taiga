@@ -952,6 +952,7 @@ fn placed(animal: &Animal, i: usize, parts: &[Part]) -> Option<([f32; 3], [f32; 
     let place = match lying {
         true => asleep(kind, i, part)?,
         false if flying => in_flight(kind, i, part),
+        false if animal.bows > 0.0 && !animal.is_dead() => bowed(i, part, animal.bows),
         false => (part.min, part.max),
     };
     if kind == Kind::Sheep && i >= FLEECE {
@@ -964,7 +965,11 @@ fn placed(animal: &Animal, i: usize, parts: &[Part]) -> Option<([f32; 3], [f32; 
         return Some(place);
     }
     let young = if animal.is_young() { (1.0 - animal.life.size(kind)) / 0.55 } else { 0.0 };
-    Some(enlarge(&parts[*head.start()], place, 1.0 + (YOUNG_HEAD - 1.0) * young))
+    let big_head = 1.0 + (YOUNG_HEAD - 1.0) * young;
+    // A goose's may be down to feed.
+    let (min, max) = enlarge(&parts[*head.start()], (part.min, part.max), big_head);
+    let moved = |to: [f32; 3], from: [f32; 3], big: [f32; 3]| std::array::from_fn(|i| big[i] + to[i] - from[i]);
+    Some((moved(place.0, part.min, min), moved(place.1, part.max, max)))
 }
 
 /// How much lower than standing an animal's body is, in blocks as big as it.
@@ -1133,6 +1138,19 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Beaver, 3..=9) => down(1.2),
         _ => down(0.0),
     }
+}
+
+/// Where a part of a goose is while it feeds, with its head this far down, 0 to 1.
+fn bowed(i: usize, part: &Part, down: f32) -> ([f32; 3], [f32; 3]) {
+    let (min, max) = match i {
+        3 => ([-1.1, 3.6, -8.4], [1.1, 9.0, -6.2]),
+        4 => ([-1.4, 1.0, -9.6], [1.4, 3.9, -6.0]),
+        5 => ([-0.8, 0.4, -11.2], [0.8, 1.6, -9.0]),
+        6 => ([-1.5, 1.2, -8.2], [1.5, 2.8, -6.8]),
+        _ => return (part.min, part.max),
+    };
+    let mix = |from: [f32; 3], to: [f32; 3]| Vec3::from(from).lerp(to.into(), down).to_array();
+    (mix(part.min, min), mix(part.max, max))
 }
 
 /// Where a part of `shape` is in flight: a goose stretches out its neck.
@@ -1737,11 +1755,12 @@ mod tests {
         // These have boxes of their own.
         let others = [Kind::Bat, Kind::IceDragon, Kind::CaveSpider, Kind::FrostWalker];
         let kinds = Kind::ALL.into_iter().filter(|kind| !others.contains(kind));
-        for (kind, airborne, asleep) in
-            kinds.flat_map(|kind| [(kind, 0.0, false), (kind, 1.0, false), (kind, 0.0, true)])
-        {
+        let poses = kinds.flat_map(|kind| [(kind, 0.0, false, 0.0), (kind, 1.0, false, 0.0), (kind, 0.0, true, 0.0)]);
+        let feeds = [0.5, 1.0].map(|bows| (Kind::Goose, 0.0, false, bows));
+        for (kind, airborne, asleep, bows) in poses.chain(feeds) {
             let mut animal = Animal::at(kind, Vec3::Y * 100.0);
             (animal.life.age, animal.yaw, animal.airborne, animal.asleep) = (1000.0, 0.7, airborne, asleep);
+            animal.bows = bows;
             sim.entities.animals = vec![animal].into();
             let (animal, boxes) = (&sim.entities.animals[0], sim.hitboxes(1.0));
             let turn = Mat3::from_rotation_y(-animal.yaw);
