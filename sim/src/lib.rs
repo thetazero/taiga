@@ -83,6 +83,7 @@ pub mod made;
 pub mod methods;
 pub mod metrics;
 mod milk;
+mod mowing;
 mod names;
 mod nearby;
 pub mod nests;

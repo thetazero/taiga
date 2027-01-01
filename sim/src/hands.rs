@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 pub use taiga_matter::digging::*;
 pub use taiga_matter::feeding::FLOUR_PER_DOUGH;
+use taiga_matter::mowing::stroke_reach;
 pub use taiga_matter::placing::*;
 pub(crate) use taiga_matter::rays::{Step, march};
 
@@ -312,17 +313,29 @@ enum Click {
 pub struct Did {
     /// Whom they hit, or what they threw or shot.
     pub(crate) blow: Option<Blow>,
-    /// The cell that they're through with digging something out of.
-    pub(crate) dug: Option<IVec3>,
+    pub(crate) dug: Option<Dug>,
     pub(crate) used: Option<Use>,
     /// Whether the button holds up a shield. What it would do instead may be elsewhere by now.
     pub(crate) guards: bool,
 }
 
 /// The chunks that something done in a cell may change something in: a bed is two blocks long.
-pub(crate) fn chunks_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
-    let corners = [(-2, -2), (-2, 2), (2, -2), (2, 2)];
+fn chunks_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
+    chunks_within(p, 2)
+}
+
+/// Those with anything in them that's so many blocks from a cell, which is less than a chunk.
+fn chunks_within(p: IVec3, far: i32) -> impl Iterator<Item = ChunkPos> {
+    let corners = [(-far, -far), (-far, far), (far, -far), (far, far)];
     corners.into_iter().map(move |(x, z)| ChunkPos::of_block(p.x + x, p.z + z))
+}
+
+/// They're through with digging something out.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Dug {
+    pub(crate) pos: IVec3,
+    /// Which way they looked. A scythe cuts what's in front of them.
+    pub(crate) yaw: f32,
 }
 
 /// They placed what's in hand, or opened or closed a door.
@@ -580,8 +593,8 @@ impl Sim {
             }
             _ => self.entities.me.hands.stop_digging(),
         }
-        if let Some(pos) = did.dug {
-            self.dig_as_told(pos, from);
+        if let Some(dug) = did.dug {
+            self.dig_as_told(dug, from);
         }
 
         if input.use_held {
@@ -630,15 +643,18 @@ impl Sim {
     }
 
     /// The player dug that out, as their client says.
-    fn dig_as_told(&mut self, pos: IVec3, from: Motion) {
+    fn dig_as_told(&mut self, Dug { pos, yaw }: Dug, from: Motion) {
+        if !yaw.is_finite() {
+            return;
+        }
         let time = self.world.outermost(pos).map(|dug| time_with(dug, self.entities.me.inventory.held()).0);
-        let way = (self.entities.me.player.yaw, self.entities.me.player.pitch);
+        let way = (yaw, self.entities.me.player.pitch);
         let may = reaches(self.standing(from, way, |sim| sim.entities.me.player.eye(1.0)), pos)
             && self.is_dug_ahead(pos)
             && time.is_some_and(|time| self.entities.me.hands.limits.allow(Doing::Dig, time));
         if may {
             let since = self.noises.len();
-            self.finish_digging(pos);
+            self.standing(from, way, |sim| sim.finish_digging(pos));
             self.are_foretold(since, true);
         }
     }
@@ -701,7 +717,7 @@ impl Sim {
 
     /// For a client, after each step: whether the player is through with digging something out now, and where. The rest of what
     /// that button does is for the server.
-    pub(crate) fn digs_now(&mut self, moved: Option<&Moved>) -> Option<IVec3> {
+    pub(crate) fn digs_now(&mut self, moved: Option<&Moved>) -> Option<Dug> {
         self.entities.me.hands.until_dig_sound -= TICK;
         self.entities.me.hands.digs_there = false;
         let digs = moved.is_some_and(|moved| moved.digs && !moved.aims && moved.victim.is_none());
@@ -715,7 +731,7 @@ impl Sim {
             self.entities.me.hands.digs_there = true;
             return None;
         };
-        self.dig(pos).then_some(pos)
+        self.dig(pos).then_some(Dug { pos, yaw: self.entities.me.player.yaw })
     }
 
     /// Whether a client knows all that comes of digging what's in a cell, so that it doesn't wait for the server. It's only what's
@@ -727,11 +743,18 @@ impl Sim {
                 && self.world.at(pos + IVec3::Y).is_none_or(comes_off))
     }
 
-    /// For a client: dig that out as the server is about to. What it drops comes with the news.
-    pub(crate) fn dig_ahead(&mut self, pos: IVec3) {
+    /// For a client: the chunks that digging that out from there may change something in.
+    pub(crate) fn chunks_dug(&self, dug: Dug, from: Motion) -> impl Iterator<Item = ChunkPos> + use<> {
+        let reach = self.entities.me.inventory.held().and_then(stroke_reach);
+        let feet = from.pos().floor().as_ivec3();
+        chunks_around(dug.pos).chain(reach.into_iter().flat_map(move |reach| chunks_within(feet, reach)))
+    }
+
+    /// For a client: dig that out from there as the server is about to. What it drops comes with the news.
+    pub(crate) fn dig_ahead(&mut self, Dug { pos, yaw }: Dug, from: Motion) {
         if self.is_dug_ahead(pos) {
             let drops = self.entities.drops.len();
-            self.finish_digging(pos);
+            self.standing(from, (yaw, self.entities.me.player.pitch), |sim| sim.finish_digging(pos));
             self.entities.drops.truncate(drops);
         }
     }
@@ -841,7 +864,7 @@ impl Sim {
     }
 
     /// Be through with digging what's in a cell.
-    fn finish_digging(&mut self, pos: IVec3) {
+    pub(crate) fn finish_digging(&mut self, pos: IVec3) {
         self.entities.me.hands.stop_digging();
         let Some(dug) = self.world.outermost(pos) else { return };
         if self.is_molten(pos) {
@@ -849,8 +872,12 @@ impl Sim {
         }
         let tool = self.entities.me.inventory.held().filter(|&held| time_with(dug, Some(held)).1 && wears_tools(dug));
         self.sound_broken(dug, pos);
-        self.count_dug(dug, pos);
-        self.turn().dig_out(pos);
+        if let Some(reach) = tool.and_then(stroke_reach).filter(|_| dug.is_mown()) {
+            self.mow(pos, reach);
+        } else {
+            self.count_dug(dug, pos);
+            self.turn().dig_out(pos);
+        }
         if let Some(tool) = tool {
             self.wear_tool(tool, 1);
         }
@@ -974,7 +1001,7 @@ impl Turn<'_> {
 
 impl Setting {
     /// The bottom of the grass or reeds that a cell has the top of, unless snow buried the grass.
-    fn under_grass_top(&self, p: IVec3) -> Option<Block> {
+    pub(crate) fn under_grass_top(&self, p: IVec3) -> Option<Block> {
         let bottom = self.world.at(p - IVec3::Y)?;
         if bottom == Block::Reeds && self.world.at(p)? == Block::ReedsTop {
             return Some(bottom);
