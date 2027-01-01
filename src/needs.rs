@@ -108,10 +108,11 @@ fn hearts(animal: &Animal) -> Option<(u8, f32)> {
     (life.hearts > 0.0 && !life.tame && !animal.is_dead()).then(|| (animal.kind.hearts(), life.hearts))
 }
 
-/// Whether the eye can see an animal, whatever hides its sign.
-fn is_seen(sim: &Sim, eye: Point, animal: &Animal, t: f32) -> bool {
+/// Whether the eye can see an animal, whatever hides its sign. The one that's looked at is, also over or through a fence.
+fn is_seen(sim: &Sim, screen: &Screen, animal: &Animal, t: f32) -> bool {
     let pos = animal.previous_pos.lerp(animal.pos, t);
-    pos.distance(eye) < SEEN && sim.is_clear(eye, pos + Vec3::Y * animal.size().1 * 0.8)
+    let is_clear = || sim.is_clear(screen.eye, pos + Vec3::Y * animal.size().1 * 0.8);
+    screen.has_bars(animal) || pos.distance(screen.eye) < SEEN && is_clear()
 }
 
 /// The middle of a sign, or lower if there's a ceiling over the animal. It's for those whose names aren't shown, as behind
@@ -158,7 +159,7 @@ pub fn tags(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, Tag)> {
     let mut tags = Vec::new();
     for animal in sim.animals.all.iter().filter(|a| !is_under(sim, a)) {
         let (name, has_bars) = (sim.name_of(animal), screen.has_bars(animal));
-        if name.is_none() && !has_bars || !is_seen(sim, screen.eye, animal, t) && !has_bars {
+        if name.is_none() && !has_bars || !is_seen(sim, screen, animal, t) {
             continue;
         }
         let [name_at, bars_at, _] = screen.over(screen.top(sim, animal, t), name.is_some(), has_bars);
@@ -177,7 +178,7 @@ pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex>
         if item.is_none() && hearts.is_none() || pos.distance(screen.eye) >= SEEN || is_under(sim, animal) {
             continue;
         }
-        let is_seen = is_seen(sim, screen.eye, animal, t);
+        let is_seen = is_seen(sim, screen, animal, t);
         let (hearts_at, sign_at) = places(sim, screen, animal, t, is_seen);
         let mut put = |at: Point, wide: f32, paint: &dyn Fn(&mut Vec<Vertex>, Lit, &dyn Fn(Vec3) -> Vec3)| {
             let to = screen.eye - at;
@@ -328,6 +329,7 @@ mod tests {
         (moose.life.hearts, moose.food) = (2.0, 0.6);
         let screen = Screen { eye, ahead: Vec3::NEG_Z, up: Vec3::Y, unit: 0.0035, edge: 0.7, looked_at: None };
         let [open, behind_glass] = [true, false].map(|is_seen| places(&sim, &screen, &moose, 1.0, is_seen));
+        assert!(is_seen(&sim, &Screen { looked_at: Some(&moose), ..screen }, &moose, 1.0), "its bars show");
         let apart = |(hearts, sign): (Point, Point)| sign - hearts;
         assert!(behind_glass.1.raw().y + SIGN.y < ceiling.y as f32 && open.1.raw().y + SIGN.y > ceiling.y as f32);
         assert!(apart(open).abs_diff_eq(apart(behind_glass), 0.001) && apart(open).y > SIGN.y, "{}", apart(open));

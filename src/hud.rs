@@ -697,16 +697,25 @@ fn pip(ui: &mut Painter, at: Vec2, item: Item, parts: u8, kind: u8, color: Color
     }
 }
 
+/// A vital is red under this, 0 to 1.
+const LOW: f32 = 0.25;
+
+/// One of the rows from `at` down that say how someone is: its name, and a bar that's filled this much, 0 to 1.
+fn vital(ui: &mut Painter, at: Vec2, row: usize, name: &str, filled: f32, color: Color, is_low: bool) {
+    let at = at + Vec2::Y * 13.0 * row as f32;
+    ui.text(at.x, at.y, name, if is_low { RED } else { WHITE });
+    ui.rect(at.x + 55.0, at.y, 70.0, 8.0, [0, 0, 0, 160]);
+    ui.rect(at.x + 55.0, at.y, (70.0 * filled).ceil(), 8.0, color);
+}
+
 fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     let v = sim.vitals;
     let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
     let top = ui.size.y - 59.0;
     ui.rect(6.0, top - 5.0, 136.0, 58.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
-        let y = top + i as f32 * 13.0;
-        ui.text(11.0, y, name, if value < 25.0 { RED } else { WHITE });
-        ui.rect(66.0, y, 70.0, 8.0, [0, 0, 0, 160]);
-        ui.rect(66.0, y, (70.0 * value / 100.0).ceil(), 8.0, color);
+        let part = value / 100.0;
+        vital(ui, Vec2::new(11.0, top), i, name, part, color, part < LOW);
     }
     // Health flashes when it's lost.
     ui.rect(66.0, top, (70.0 * v.health / 100.0).ceil(), 8.0, [255, 255, 255, (pain * 200.0) as u8]);
@@ -722,12 +731,9 @@ fn describe_mount(ui: &mut Painter, sim: &Sim, layout: &Layout, mount: &Animal) 
     ui.boxed(at, size, None, SHADE);
     ui.text(at.x + 5.0, at.y + 5.0, &name, WHITE);
     // Its food is red when a sign over it would say so too.
-    let bars = [("Health", health, RED, health < 0.25), ("Food", food, GREEN, mount.wants_food())];
+    let bars = [("Health", health, RED, health < LOW), ("Food", food, GREEN, mount.wants_food())];
     for (i, (name, part, color, is_low)) in bars.into_iter().enumerate() {
-        let y = at.y + 18.0 + i as f32 * 13.0;
-        ui.text(at.x + 5.0, y, name, if is_low { RED } else { WHITE });
-        ui.rect(at.x + 60.0, y, 70.0, 8.0, [0, 0, 0, 160]);
-        ui.rect(at.x + 60.0, y, (70.0 * part).ceil(), 8.0, color);
+        vital(ui, at + Vec2::new(5.0, 18.0), i, name, part, color, is_low);
     }
 }
 
