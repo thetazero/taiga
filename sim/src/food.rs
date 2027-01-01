@@ -32,20 +32,6 @@ impl Inventory {
         }
     }
 
-    /// Salt a piece of the food that's carried: the first kind that can be, and the oldest of it.
-    /// What has already gone bad of it stays. Returns whether there was any.
-    pub(crate) fn salt_food(&mut self) -> bool {
-        let mut carried = self.slots().iter().flatten();
-        let Some((item, salted)) = carried.find_map(|&(item, _)| Some((item, item.salted()?))) else { return false };
-        if !self.has_room_for(salted) || !self.take(Item::Salt, 1) {
-            return false;
-        }
-        for batch in self.take_food(item, 1) {
-            self.add_food(salted, batch);
-        }
-        true
-    }
-
     /// Put what's in hand with what's `stored` in a block, or in a crate if that's none: of tools, only that one. Returns
     /// whether it's for that, even if it's full. In a cast, charcoal goes with ore that needs it, whichever is there first.
     fn store(&mut self, stored: &mut Option<Stored>, block: Option<Block>, is_driven: bool) -> bool {
@@ -307,7 +293,7 @@ impl Sim {
 impl Setting {
     /// Some food in a crate or on a rack that rats can get at.
     pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
-        let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.keeps().is_some())?;
+        let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.is_food())?;
         (!self.world.at(p).is_some_and(Block::is_sturdy_store)).then_some(food)
     }
 }
@@ -357,7 +343,7 @@ impl Sim {
         self.entities.me.stats.add_of(Stat::Smelted, item.name(), smelted.into());
         self.turn().put_stored(holder, stored);
         for batch in taken {
-            let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { item.gone_bad() } else { item };
+            let becomes = if item.is_food() && batch.rot >= 1.0 { item.gone_bad() } else { item };
             if !self.entities.me.inventory.pick_up(becomes, batch, worn) {
                 let at = self.entities.me.player.pos + Vec3::Y * 0.5;
                 self.turn().drop_worn(item, batch, worn, at);
@@ -529,16 +515,16 @@ mod tests {
 
     #[test]
     fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
-        let (berries, salted) = (Item::Berries(Berry::Blueberry), Item::Meat(Meat::Game(Piece::Medium), Cure::Salted));
+        let salted = RAW.salted().expect("it can be");
+        let recipe = crate::RECIPES.iter().find(|r| r.makes.0 == salted).expect("it's crafted");
         let mut inventory = Inventory::default();
         inventory.add(Item::Salt, 3);
-        inventory.add(berries, 1);
-        assert!(!inventory.salt_food() && inventory.count(Item::Salt) == 3, "it stays without anything to salt");
+        assert!(!inventory.craft(recipe) && inventory.count(Item::Salt) == 3, "it stays without anything to salt");
         inventory.add(RAW, 4);
         inventory.spoil(WARM, 0.2 * DAY as f32);
         let rot = inventory.rot(RAW);
-        assert_eq!([(); 4].map(|()| inventory.salt_food()), [true, true, true, false]);
-        assert_eq!([Item::Salt, RAW, salted, berries].map(|i| inventory.count(i)), [0, 1, 3, 1]);
+        assert_eq!(inventory.craft_all(recipe), 3);
+        assert_eq!([Item::Salt, RAW, salted].map(|i| inventory.count(i)), [0, 1, 3]);
         assert!(rot > 0.0 && inventory.rot(salted) >= rot, "it's no fresher for it");
         inventory.spoil(WARM, 2.0 * DAY as f32);
         assert_eq!([RAW, salted].map(|i| inventory.count(i)), [0, 3]);
@@ -554,15 +540,5 @@ mod tests {
         assert_eq!([RAW, roast].map(|i| (inventory.count(i), inventory.rot(i))), [(1, 0.5); 2]);
         let kept = [Cure::Roast, Cure::Smoked, Cure::Dried];
         assert!(kept.iter().all(|&cure| Item::Meat(Meat::Game(Piece::Medium), cure).roasted().is_none()));
-    }
-
-    #[test]
-    fn cabbage_is_salted() {
-        let mut inventory = Inventory::default();
-        inventory.add(Item::Cabbage, 1);
-        inventory.add(Item::Salt, 1);
-        assert!(inventory.salt_food());
-        assert_eq!([Item::Cabbage, Item::Salt, Item::Sauerkraut].map(|i| inventory.count(i)), [0, 0, 1]);
-        assert!(Item::Sauerkraut.keeps() > Item::Cabbage.keeps());
     }
 }

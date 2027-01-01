@@ -6,13 +6,14 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Read, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::Duration;
+use taiga_sim::Whereabouts;
 use taiga_sim::animals::Kind;
 use taiga_sim::census::{Count, Far, Near};
 use taiga_sim::chunk::SIZE;
+use taiga_sim::ops::is_called;
 use taiga_sim::regions::SIDE;
 use taiga_sim::server::Asker;
 use taiga_sim::torus::{AROUND, wrap};
-use taiga_sim::{PlayerId, Whereabouts};
 
 /// Where it listens, unless another port is set.
 pub const PORT: u16 = 24_545;
@@ -228,10 +229,7 @@ fn places(kind: Kind, near: &[Near], far: &[Far]) -> String {
 
 /// Where whoever has this name or ID is. Several can have the same name, and then it says who's who.
 fn player(who: &str, all: &[Whereabouts]) -> String {
-    // As it came: with one space between words.
-    let plain = |name: &str| name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let id = who.parse::<PlayerId>().ok();
-    let found: Vec<_> = all.iter().filter(|p| Some(p.id) == id || plain(&p.name) == plain(who)).collect();
+    let found: Vec<_> = all.iter().filter(|p| is_called(who, p.id, &p.name)).collect();
     if found.is_empty() {
         let names: BTreeSet<_> = all.iter().map(|p| p.name.as_str()).collect();
         let names = names.into_iter().collect::<Vec<_>>().join(", ");
@@ -253,7 +251,7 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use taiga_sim::server::{Host, Start};
-    use taiga_sim::{Action, Advancements, Character, Client, Guard, Input, Key, MOST_PUBLIC, UNNAMED};
+    use taiga_sim::{Action, Advancements, Character, Client, Guard, Input, Key, MOST_PUBLIC, PlayerId, UNNAMED};
 
     #[test]
     fn questions_are_understood_and_sent_as_they_were() {

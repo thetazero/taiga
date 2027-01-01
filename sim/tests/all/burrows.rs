@@ -75,7 +75,10 @@ fn a_burrow_is_dug_slept_in_left_and_dug_out_again() {
 
     // Once it's out, nothing is left after another.
     sim.entities.animals.clear();
-    sim.cave_in(0);
+    // It may just have caved in by itself.
+    if !sim.animals.burrows.is_empty() {
+        sim.cave_in(0);
+    }
     assert!(way[1..].iter().all(|&p| !is_open(&sim, p)));
     assert_eq!(heaps(&sim), 0);
 }
