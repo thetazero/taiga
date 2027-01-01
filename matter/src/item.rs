@@ -1,6 +1,5 @@
 //! Things that can be carried, and what can be made of them.
 
-use crate::feeding::{FLOUR_KCAL, FLOUR_PER_DOUGH};
 use crate::meat::{Cure, Meat, once_named};
 use crate::metal::{Metal, Tool};
 use crate::milk::Vessel;
@@ -156,112 +155,6 @@ pub enum Item {
 }
 
 impl Item {
-    pub fn name(self) -> &'static str {
-        match self {
-            Item::Block(block) => block.name(),
-            Item::Stick => "stick",
-            Item::Rock => "rock",
-            Item::Berries(Berry::Blueberry) => "blueberries",
-            Item::Berries(Berry::Lingonberry) => "lingonberries",
-            Item::Berries(Berry::Raspberry) => "raspberries",
-            Item::Mushroom => "mushroom",
-            Item::Fiber => "fiber",
-            Item::Reeds => "reeds",
-            Item::BirchBark => "birch bark",
-            Item::Hatchet => "hatchet",
-            Item::Pick => "stone pick",
-            Item::Shovel => "stone shovel",
-            Item::Hoe => "stone hoe",
-            Item::Spear => "spear",
-            Item::ToothSpear => "dragon tooth spear",
-            Item::Knife => "stone knife",
-            Item::Tool(tool, metal) => metal.tool_name(tool),
-            Item::Armor(metal) => metal.armor_name(),
-            Item::Shield => "wooden shield",
-            Item::RimmedShield(metal) => metal.shield_name(),
-            Item::Nugget(metal) => metal.nugget_name(),
-            Item::Ingot(metal) => metal.ingot_name(),
-            Item::Charcoal => "charcoal",
-            Item::Coal => "coal",
-            Item::Bow => "bow",
-            Item::Arrow => "arrow",
-            Item::FishingRod => "fishing rod",
-            Item::Saddle => "saddle",
-            Item::Sled => "sled",
-            Item::BigSled => "big sled",
-            Item::Cart => "cart",
-            Item::EngineCar => "engine car",
-            Item::TrainCar => "train car",
-            Item::Keel => "keel",
-            Item::Ribs => "ribs",
-            Item::HidePanel => "hide panel",
-            Item::WoodPanel => "wood panel",
-            Item::Seat => "seat",
-            Item::Meat(meat, cure) => meat.name(cure),
-            Item::SmokedMushroom => "smoked mushroom",
-            Item::DriedMushroom => "dried mushroom",
-            Item::DriedBerries(Berry::Blueberry) => "dried blueberries",
-            Item::DriedBerries(Berry::Lingonberry) => "dried lingonberries",
-            Item::DriedBerries(Berry::Raspberry) => "dried raspberries",
-            Item::DriedGrain => "dried grain",
-            Item::Grain => "barley grain",
-            Item::Flour => "flour",
-            Item::Dough => "dough",
-            Item::Flatbread => "flatbread",
-            Item::Salt => "salt",
-            Item::SaltedMushroom => "salted mushroom",
-            Item::Turnip => "turnip",
-            Item::RoastTurnip => "roast turnip",
-            Item::Cabbage => "cabbage",
-            Item::Sauerkraut => "sauerkraut",
-            Item::Flax => "flax",
-            Item::Linen => "linen",
-            Item::TurnipSeeds => "turnip seeds",
-            Item::CabbageSeeds => "cabbage seeds",
-            Item::FlaxSeeds => "flax seeds",
-            Item::Hide => "hide",
-            Item::Rawhide => "rawhide",
-            Item::Leather => "leather",
-            Item::LeatherHat => "leather hat",
-            Item::LeatherCoat => "leather coat",
-            Item::LeatherTrousers => "leather trousers",
-            Item::LeatherBoots => "leather boots",
-            Item::LinenHat => "linen hat",
-            Item::LinenShirt => "linen shirt",
-            Item::LinenTrousers => "linen trousers",
-            Item::LinenShoes => "linen shoes",
-            Item::Fur => "fur",
-            Item::FurHat => "fur hat",
-            Item::FurCoat => "fur coat",
-            Item::FurTrousers => "fur trousers",
-            Item::FurBoots => "fur boots",
-            Item::Wool => "wool",
-            Item::WoolHat => "wool hat",
-            Item::WoolSweater => "wool sweater",
-            Item::WoolTrousers => "wool trousers",
-            Item::FeltBoots => "felt boots",
-            Item::MinersHelmet => "miner's helmet",
-            Item::Skis => "skis",
-            Item::Egg(of) => of.name(false),
-            Item::RoastEgg(of) => of.name(true),
-            Item::Noodles(of, noodles) => noodles.name(of),
-            Item::Honey => "honey",
-            Item::WeakPotion => "weak health potion",
-            Item::Wax => "wax",
-            Item::UnfiredPot => "unfired pot",
-            Item::Bucket => "copper bucket",
-            Item::Shears => "copper shears",
-            Item::Milk(Vessel::Pot) => "pot of milk",
-            Item::Milk(Vessel::Bucket) => "bucket of milk",
-            Item::Cheese => "cheese",
-            Item::Feather => "feather",
-            Item::Fat => "fat",
-            Item::Bone => "bone",
-            Item::Rotten => "rotten food",
-            Item::Cone => "cone",
-        }
-    }
-
     /// All meat there is, however it's prepared.
     pub fn meats() -> impl Iterator<Item = Self> {
         Meat::ALL.into_iter().flat_map(|meat| Cure::ALL.map(|cure| Item::Meat(meat, cure)))
@@ -383,114 +276,6 @@ impl Item {
         let is_worn = matches!(self, Item::Skis | Item::MinersHelmet | Item::Armor(_));
         let is_other = is_worn || matches!(self, Item::Bow | Item::FishingRod | Item::Shears);
         self.tool().is_some() || self.is_shield() || is_other || self.clothes().is_some()
-    }
-
-    /// Which part of a set of clothes it is, if it's one, from 0 for the head to 3 for the feet.
-    pub fn clothes(self) -> Option<usize> {
-        [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES].iter().find_map(|set| set.iter().position(|&c| c == self))
-    }
-
-    /// How much less heat a body loses with it on, 0 to 1.
-    pub fn insulates(self) -> f32 {
-        match self {
-            Item::LinenHat => 0.025,
-            Item::LinenShirt => 0.05,
-            Item::LinenTrousers => 0.035,
-            Item::LinenShoes => 0.02,
-            Item::LeatherHat => 0.04,
-            Item::LeatherCoat => 0.08,
-            Item::LeatherTrousers => 0.05,
-            Item::LeatherBoots => 0.03,
-            Item::WoolHat => 0.05,
-            Item::WoolSweater => 0.1,
-            Item::WoolTrousers => 0.065,
-            Item::FeltBoots => 0.035,
-            // All four are just enough at -7°C.
-            Item::FurHat => 0.06,
-            Item::FurCoat => 0.12,
-            Item::FurTrousers => 0.08,
-            Item::FurBoots => 0.04,
-            _ => 0.0,
-        }
-    }
-
-    /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor, a shield or clothes.
-    pub fn durability(self) -> Option<u32> {
-        match self {
-            // In arrows.
-            Item::Bow => Some(30),
-            // In fish.
-            Item::FishingRod => Some(15),
-            // In fleeces.
-            Item::Shears => Some(40),
-            // In tenths of damage.
-            Item::Armor(_) => Some(self.armor_lasts()),
-            Item::Shield | Item::RimmedShield(_) => Some(self.shield_lasts()),
-            // In seconds of gliding over snow.
-            Item::Skis => Some(2400),
-            // In seconds in the cold: 5 days.
-            _ if self.clothes().is_some() => Some(4800),
-            // In seconds.
-            _ if let Some((kind, _)) = self.torch() => Some(kind.lasts()),
-            _ => self.tool_lasts(),
-        }
-    }
-
-    /// How much health it gives back to whoever drinks it, in percent, if it does.
-    pub fn heals(self) -> Option<f32> {
-        (self == Item::WeakPotion).then_some(30.0)
-    }
-
-    /// Whether a player eats or drinks it.
-    pub fn is_eaten(self) -> bool {
-        self.food().is_some() || self.heals().is_some()
-    }
-
-    /// How many kcal a player gets from it.
-    pub fn food(self) -> Option<f32> {
-        match self {
-            Item::Berries(_) | Item::DriedBerries(_) => Some(20.0),
-            Item::Cone => Some(10.0),
-            Item::Turnip => Some(47.0),
-            Item::RoastTurnip => Some(93.0),
-            Item::Cabbage | Item::Sauerkraut => Some(120.0),
-            Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(60.0),
-            Item::Meat(meat, cure) => Some(meat.food(cure)),
-            Item::Flatbread => Some(FLOUR_PER_DOUGH as f32 * FLOUR_KCAL),
-            Item::Egg(of) => Some(of.food(false)),
-            Item::RoastEgg(of) => Some(of.food(true)),
-            Item::Noodles(of, noodles) => Some(noodles.food(of)),
-            Item::Honey => Some(133.0),
-            Item::Milk(vessel) => Some(vessel.feeds()),
-            Item::Cheese => Some(100.0),
-            _ => None,
-        }
-    }
-
-    /// How long it burns, in seconds. Four logs last a night.
-    pub fn fuel(self) -> Option<f32> {
-        match self {
-            Item::Block(block) if block.is_full_log() => Some(160.0),
-            Item::Block(block) if block.is_thin_log() => Some(80.0),
-            Item::Block(block) if block.is_planks() => Some(40.0),
-            Item::Stick => Some(20.0),
-            // Most of a night: as long as three logs.
-            Item::Coal => Some(480.0),
-            // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
-            Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
-            _ if self.durability().is_some() => None,
-            // As long as the wood that it's made of.
-            _ => {
-                let recipe = RECIPES.iter().find(|r| r.makes.0 == self)?;
-                // The metal would be lost.
-                if recipe.needs.iter().any(|(need, _)| matches!(need, One(Item::Ingot(_)))) {
-                    return None;
-                }
-                let wood: f32 =
-                    recipe.needs.iter().filter_map(|(need, n)| Some(need.items()[0].fuel()? * *n as f32)).sum();
-                (wood > 0.0).then_some(wood / recipe.makes.1 as f32)
-            }
-        }
     }
 }
 
@@ -732,6 +517,32 @@ macro_rules! noodles {
 
 const NOODLES: [Recipe; EggOf::ALL.len()] = noodles!(Songbird Jay Grouse Goose Owl Eagle Dragon);
 
+/// Each takes as much salt, however big it is.
+macro_rules! salted {
+    ($($raw:expr => $salted:expr),* $(,)?) => {
+        &[$(Recipe { group: Group::Food, makes: ($salted, 1), needs: &[(One($raw), 1), (One(Item::Salt), 1)] }),*]
+    };
+}
+
+/// The same as `Item::salted` says.
+const SALTED: &[Recipe] = {
+    use crate::Piece::{Large, Medium, Small, Tiny};
+    use Cure::{Raw, Salted};
+    use Meat::{Fish, Game};
+    salted!(
+        Item::Meat(Game(Tiny), Raw) => Item::Meat(Game(Tiny), Salted),
+        Item::Meat(Game(Small), Raw) => Item::Meat(Game(Small), Salted),
+        Item::Meat(Game(Medium), Raw) => Item::Meat(Game(Medium), Salted),
+        Item::Meat(Game(Large), Raw) => Item::Meat(Game(Large), Salted),
+        Item::Meat(Fish(Tiny), Raw) => Item::Meat(Fish(Tiny), Salted),
+        Item::Meat(Fish(Small), Raw) => Item::Meat(Fish(Small), Salted),
+        Item::Meat(Fish(Medium), Raw) => Item::Meat(Fish(Medium), Salted),
+        Item::Meat(Fish(Large), Raw) => Item::Meat(Fish(Large), Salted),
+        Item::Mushroom => Item::SaltedMushroom,
+        Item::Cabbage => Item::Sauerkraut,
+    )
+};
+
 const WOODEN: [[Recipe; Wood::ALL.len()]; 18] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
@@ -795,6 +606,7 @@ pub const RECIPES: &[Recipe] = &{
         &METAL_ARMOR,
         &RIMMED_SHIELDS,
         &NOODLES,
+        SALTED,
     ];
     const COUNT: usize = PLANKS_FROM_LOGS.len()
         + WOODEN.as_flattened().len()
@@ -804,7 +616,8 @@ pub const RECIPES: &[Recipe] = &{
         + METAL_TOOLS.as_flattened().len()
         + METAL_ARMOR.len()
         + RIMMED_SHIELDS.len()
-        + NOODLES.len();
+        + NOODLES.len()
+        + SALTED.len();
     let mut all = [SIMPLE[0]; COUNT];
     let (mut i, mut part) = (0, 0);
     while part < parts.len() {
@@ -1044,6 +857,16 @@ const SIMPLE: &[Recipe] = &[
 mod tests {
     use super::*;
     use crate::DAY;
+
+    #[test]
+    fn all_that_can_be_salted_has_a_recipe() {
+        let can_be = Item::all().filter_map(|item| Some((item, item.salted()?))).collect::<Vec<_>>();
+        for &(item, salted) in &can_be {
+            let recipe = RECIPES.iter().find(|r| r.makes == (salted, 1)).expect("there's one");
+            assert_eq!(recipe.needs, [(One(item), 1), (One(Item::Salt), 1)]);
+        }
+        assert_eq!(can_be.len(), SALTED.len());
+    }
 
     #[test]
     fn a_fire_of_four_logs_or_as_much_in_sticks_lasts_a_night() {

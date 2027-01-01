@@ -592,10 +592,10 @@ fn holding_the_button_eats_until_full_without_waste() {
     };
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
-    sim.vitals.food = 93.0;
+    sim.vitals.food = 83.0;
     sim.inventory.add(BERRIES, 25);
-    // Small things are eaten several at a time.
-    for (left, ticks) in [(25, 59), (22, 2), (22, 58), (19, 2), (19, 300)] {
+    // First a whole bite, then one of what there is still room for.
+    for (left, ticks) in [(25, 59), (15, 2), (15, 58), (8, 2), (8, 300)] {
         eat(&mut sim, ticks);
         assert_eq!(sim.inventory.count(BERRIES), left, "they all take the same time");
     }
@@ -609,20 +609,20 @@ fn holding_the_button_eats_until_full_without_waste() {
     eat(&mut sim, 1);
     sim.inventory.select(0);
     eat(&mut sim, 200);
-    assert_eq!(sim.inventory.count(BERRIES), 19);
+    assert_eq!(sim.inventory.count(BERRIES), 8);
     // What comes to be in hand while the button is held for something else isn't eaten.
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
     sim.vitals.food = 20.0;
     eat(&mut sim, 1);
-    sim.inventory.add(BERRIES, 10);
+    sim.inventory.add(BERRIES, 25);
     eat(&mut sim, 200);
-    assert_eq!(sim.inventory.count(BERRIES), 10);
+    assert_eq!(sim.inventory.count(BERRIES), 25);
     // From the off-hand, too.
     sim.inventory.swap_hands();
     sim.tick(&Input::default());
     eat(&mut sim, 65);
-    assert!(sim.inventory.count(BERRIES) == 7 && sim.vitals.food > 21.0);
+    assert!(sim.inventory.count(BERRIES) == 15 && sim.vitals.food > 21.0);
 }
 
 #[test]

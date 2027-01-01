@@ -128,7 +128,7 @@ impl Stat {
                 }
                 (Self::Crafted, _) => RECIPES.iter().any(|recipe| recipe.makes.0 == item),
                 (Self::Smelted, _) => matches!(item, Item::Ingot(metal) if metal.melts_at().is_some()),
-                _ => item.food().is_some(),
+                _ => item.kcal().is_some(),
             }),
             By::Way => WAYS.contains(&name),
         }

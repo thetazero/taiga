@@ -5,7 +5,7 @@ use crate::audio::{AFTER, Audio};
 use crate::book::Book;
 use crate::chat::Chat;
 use crate::clicks::Button;
-use crate::command::Command;
+use crate::command::{Command, Does};
 use crate::controls::{self, Hold, On, Once, Presses, Source};
 use crate::feats;
 use crate::gpu_times::GpuTimes;
@@ -856,8 +856,9 @@ impl App {
         if self.is_playing && self.client.is_lost() {
             let died = self.client.died_of().filter(|_| self.client.out_for > 0);
             let back = Instant::now() + Duration::from_secs(self.client.out_for.into());
+            let why = self.client.sent_away().unwrap_or("The connection to that world was lost").to_string();
             let _ = self.client.leave();
-            self.stop_playing(died.is_none().then(|| "The connection to that world was lost".into()));
+            self.stop_playing(died.is_none().then_some(why));
             if let (hud::Screen::Menu(menu), Some(death)) = (&mut self.mode, died) {
                 (menu.died, menu.back) = (Some(death), Some(back));
             }
@@ -1004,11 +1005,13 @@ impl App {
             && event.text.as_deref() == Some("/")
             && matches!(self.mode, hud::Screen::Playing)
             && self.is_playing
-            && self.client.rules.cheats
+            && self.client.has_cheats()
             && is_up;
         if opens {
             self.let_go();
-            self.set_mode(hud::Screen::Command(Command::default()));
+            // For Tab.
+            self.client.ask_names();
+            self.set_mode(hud::Screen::Command(Command::new(self.client.is_op)));
         }
         opens
     }
@@ -1026,8 +1029,11 @@ impl App {
             Key::Named(NamedKey::Escape) => self.play(),
             Key::Named(NamedKey::Enter) => {
                 // Or it stays, to be corrected.
-                if let Some(action) = command.action() {
-                    self.client.act(action);
+                if let Some(does) = command.does() {
+                    match does {
+                        Does::Act(action) => self.client.act(action),
+                        Does::Order(order) => self.client.command(order),
+                    }
                     self.play();
                 }
             }
@@ -1469,6 +1475,11 @@ impl App {
             self.open_writing(at);
         }
         self.chat.hear(self.client.said());
+        if let Some(names) = self.client.names()
+            && let hud::Screen::Command(command) = &mut self.mode
+        {
+            command.learn(names);
+        }
         // Not behind a menu, or it could fade before it's seen.
         if let Some(screen) = self
             .screen
