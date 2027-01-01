@@ -76,6 +76,8 @@ impl Sim {
     pub(crate) fn tick_flying(&mut self) {
         let mut drops = std::mem::take(&mut self.entities.drops);
         drops.retain_mut(|drop| !drop.flying || self.fly(drop, 0));
+        // Whoever died of it dropped what they had.
+        drops.append(&mut self.entities.drops);
         self.entities.drops = drops;
     }
 

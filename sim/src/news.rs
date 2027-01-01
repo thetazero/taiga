@@ -251,7 +251,6 @@ const _: fn(Person) = |person| {
         killer: _,
         // Not at all.
         died_at: _,
-        hurt_by: _,
         steps: _,
         told_uses: _,
         held: _,

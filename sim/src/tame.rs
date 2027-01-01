@@ -223,7 +223,7 @@ impl Sim {
 
     /// Tie a sled that the player pulls to an animal, or take its rope back.
     fn harness(&mut self, i: usize, sled: usize, ties: bool) {
-        self.let_go();
+        self.turn().let_go();
         let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         let animal = Puller::Animal(ecology.name(&mut all[i].life));
         if ties {

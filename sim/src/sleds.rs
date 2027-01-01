@@ -1006,8 +1006,8 @@ impl Sim {
         if !has_room || sled.is_wet(&self.world) {
             return;
         }
-        self.let_go();
-        self.give_up_seat();
+        self.turn().let_go();
+        self.turn().give_up_seat();
         let sled = &mut self.entities.sleds[i];
         if sled.kind.is_pushed_by_rider()
             && angle(self.entities.me.player.yaw - sled.yaw).abs() > std::f32::consts::FRAC_PI_2
@@ -1037,7 +1037,7 @@ impl Sim {
         let Some(i) = self.entities.sleds.iter().position(|s| s.rider == Some(self.entities.me.id)) else {
             return false;
         };
-        self.give_up_seat();
+        self.turn().give_up_seat();
         let sled = &self.entities.sleds[i];
         let along = Sled::turn(sled.yaw) * Vec3::NEG_Z;
         let far = |p: &Point| p.distance(sled.pos) + (*p - sled.pos).dot(along).abs();
@@ -1158,7 +1158,7 @@ impl Sim {
                 if self.cart_seat().is_some() || self.entities.me.player.rides.is_some() {
                     return;
                 }
-                self.let_go();
+                self.turn().let_go();
                 if !drops {
                     self.entities.sleds[i].ropes.push(me);
                 }

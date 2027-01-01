@@ -200,14 +200,19 @@ impl Sim {
         }
     }
 
-    /// The player dies in the next tick, whatever they wear.
-    pub(crate) fn strike_down(&mut self) {
+    /// The player dies, whatever they wear. Returns whether they did: not while what's around them isn't loaded, where they'd
+    /// drop all that they have.
+    pub fn strike_down(&mut self) -> bool {
+        if self.entities.me.arriving {
+            return false;
+        }
         if self.entities.me.player.is_spectating() {
             self.entities.me.player.spectate();
         }
         // Nothing happens to whoever still looks at the end of the winter.
         self.carry_on();
         self.turn().hurt_me(Hazard::Command, f32::MAX);
+        true
     }
 }
 
@@ -225,7 +230,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, Input, made};
+    use crate::{Action, made};
     use glam::Vec3;
 
     const ME: PlayerId = PlayerId(1);
@@ -312,11 +317,12 @@ mod tests {
     }
 
     #[test]
-    fn whoever_is_struck_down_is_dead_after_a_tick() {
+    fn whoever_is_struck_down_is_dead_at_once_but_not_before_they_arrived() {
         let mut sim = made::sim(1, 1);
-        sim.entities.me.won = true;
-        sim.strike_down();
-        sim.tick(&Input::default());
+        (sim.entities.me.won, sim.entities.me.arriving) = (true, true);
+        assert!(!sim.strike_down() && sim.entities.me.death.is_none() && !sim.entities.me.player.is_dead());
+        sim.entities.me.arriving = false;
+        assert!(sim.strike_down());
         assert_eq!(sim.entities.me.death, Some(Hazard::Command.into()));
     }
 }

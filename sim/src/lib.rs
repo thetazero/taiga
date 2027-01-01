@@ -240,7 +240,7 @@ use crate::hash::HashSet;
 use crate::jobs::Job;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
-use glam::{IVec2, IVec3, Vec3};
+use glam::{IVec3, Vec3};
 use heat::Warm;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
@@ -640,25 +640,10 @@ impl Sim {
                     + if self.is_running() { 0.8 } else { 0.0 }
             }
         };
-        if !self.entities.me.player.is_dead() {
-            let warming = self.warming();
-            let Person { player, vitals, .. } = &mut *self.entities.me;
-            for (hurts, by) in vitals.tick(&mut player.health, warming, burning, smoke, smothered, exertion) {
-                self.turn().hurt_me(by, hurts);
-            }
-        }
-        self.entities.me.death = self.entities.me.player.is_dead().then_some(self.entities.me.hurt_by);
-        if self.entities.me.death.is_some() {
-            let p = self.entities.me.player.pos.floor().as_ivec3();
-            self.entities.me.deaths.push(IVec2::new(p.x, p.z));
-            self.entities.me.times_died += 1;
-            self.entities.me.died_at = Some(hardcore::now());
-            // Others go on without them, and may want their seat, or what they pulled.
-            self.take_in_line();
-            self.let_go();
-            self.give_up_seat();
-            self.entities.me.player.aboard = false;
-            self.drop_inventory();
+        let warming = self.warming();
+        let Person { player, vitals, .. } = &mut *self.entities.me;
+        for (hurts, by) in vitals.tick(&mut player.health, warming, burning, smoke, smothered, exertion) {
+            self.turn().hurt_me(by, hurts);
         }
     }
 
@@ -838,9 +823,9 @@ impl Sim {
 
     /// After dying: start again in the same world, at the same time, by the bed if there is one.
     pub fn respawn(&mut self) {
-        self.take_in_line();
+        self.turn().take_in_line();
         // In older saves, the dead still have their things.
-        self.drop_inventory();
+        self.turn().drop_inventory();
         if let Some(pos) = self.by_bed() {
             self.entities.me.player = Player::at(pos);
         } else {
@@ -853,8 +838,8 @@ impl Sim {
         let limits = std::mem::take(&mut self.entities.me.hands.limits);
         self.entities.me.hands = Hands::default();
         self.entities.me.hands.limits = limits;
-        self.let_go();
-        self.give_up_seat();
+        self.turn().let_go();
+        self.turn().give_up_seat();
         (self.entities.me.death, self.entities.me.killer, self.entities.me.died_at, self.entities.me.out_for) =
             (None, None, None, 0);
         // They were put there, and didn't go.

@@ -6,7 +6,7 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::players::PlayerId;
 use crate::songs::Song;
-use crate::{Block, Item, Point, Setting, Sim, TICK, World};
+use crate::{Block, Item, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -296,6 +296,12 @@ impl Setting {
 }
 
 impl Sim {
+    pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
+        self.turn().wear_tool(tool, uses);
+    }
+}
+
+impl Turn<'_> {
     /// Use a tool or weapon, which may be the last time.
     pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
         let before = self.entities.me.inventory.count(tool);

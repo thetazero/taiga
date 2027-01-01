@@ -467,7 +467,7 @@ fn dying_changes_only_the_player() {
     run(&mut sim, 1.0);
     sim.world.add_snow(12.0);
     run(&mut sim, 1.0);
-    sim.entities.me.player.health = 0.0;
+    sim.strike_down();
     sim.tick(&Input::default());
     let saved = |sim: &Sim| {
         let mut save = sim.save();
@@ -496,7 +496,7 @@ fn deep_snow_does_not_move_or_bury_the_start() {
             run(&mut sim, 5.0);
             sim.world.add_snow(12.0);
             run(&mut sim, 1.0);
-            sim.entities.me.player.health = 0.0;
+            sim.strike_down();
             sim.tick(&Input::default());
             sim.respawn();
             for _ in 0..300 {
