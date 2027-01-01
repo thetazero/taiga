@@ -10,9 +10,9 @@ pub enum Tending {
     Grind,
     /// An engine.
     Stoke,
-    /// Of flour, with snow that melts at a fire.
+    /// Of flour, with the water in a pot.
     MakeDough,
-    /// A pot, with snow, which melts in it.
+    /// A pot, with snow, which melts in it if it's over a fire.
     FillPot,
     /// It burns in a campfire for so many seconds.
     Fuel(f32),
@@ -32,7 +32,7 @@ impl Block {
             _ if self == Block::Pot && item == Item::Block(Block::Snow1) => Some(Tending::FillPot),
             _ if self == Block::Mill && item.is_grain() => Some(Tending::Grind),
             _ if self.in_engine() && item.engine_fuel().is_some() => Some(Tending::Stoke),
-            _ if burns && item == Item::Flour => Some(Tending::MakeDough),
+            _ if self == Block::PotOfWater && item == Item::Flour => Some(Tending::MakeDough),
             _ if let Some(fuel) = item.fuel().filter(|_| self.is_campfire()) => Some(Tending::Fuel(fuel)),
             Some((_, false)) if burns || torch.is_some_and(|t| t.lit) => Some(Tending::Light),
             Some((_, true)) if torch.is_some_and(|t| !t.lit) => Some(Tending::LightBlock),

@@ -70,11 +70,12 @@ impl Way {
         match self {
             Way::Mill => "Right-click a hand mill with grain. If an axle turns the mill, leave the grain in it.".into(),
             Way::Water => {
-                "Right-click water with a pot or flour in hand. A pot that's put down can be filled with snow instead."
+                "Right-click water with a pot or flour in hand, or a pot of water with flour. Without water, put a pot on a \
+                 burning campfire, and right-click it with snow."
                     .into()
             }
             Way::Fire => {
-                "Right-click a burning campfire with it. Flour takes snow too, which melts. Torches and candles can also be \
+                "Right-click a burning campfire with it. Torches and candles can also be \
                  lit with one that burns."
                     .into()
             }
@@ -116,10 +117,6 @@ impl Way {
             Way::Water if item == Item::Block(Block::Pot) => Some(one(Item::Block(Block::PotOfWater))),
             Way::Water => (item == Item::Flour).then(|| Made { count: FLOUR_PER_DOUGH, ..one(Item::Dough) }),
             Way::Fire if let Some((kind, false)) = item.torch() => Some(one(kind.item(true))),
-            Way::Fire if item == Item::Flour => {
-                let snow = Some((Item::Block(Block::Snow1), 1));
-                Some(Made { count: FLOUR_PER_DOUGH, with: snow, ..one(Item::Dough) })
-            }
             Way::Fire => {
                 let roast = (item.roasted()?, item.roasts_into());
                 Some(Made { gives: [roast].into_iter().chain(item.emptied().map(|e| (e, 1))).collect(), ..one(item) })
@@ -264,8 +261,6 @@ mod tests {
     fn what_is_made_the_same_way_of_something_else_is_alike() {
         let alike = |item| of(item)[0].alike().map(|m| m.needs[0].0.name()).collect::<Vec<_>>();
         assert_eq!(alike(Item::Charcoal), ["any thick log", "any thin log"]);
-        // At water, and in a fire.
-        assert_eq!((of(Item::Dough).len(), alike(Item::Dough).len()), (2, 1));
     }
 
     #[test]

@@ -1275,8 +1275,6 @@ mod tests {
         assert_eq!(charcoal.chosen(&Inventory::default()), charcoal);
         inventory.add(Item::Block(Block::BirchLog), 1);
         assert_eq!(charcoal.chosen(&inventory).makes().1, 2);
-        // At water, and in a fire.
-        assert_eq!(made(Item::Dough).len(), 2);
         for method in METHODS.iter() {
             assert_eq!(
                 made(method.makes().0)

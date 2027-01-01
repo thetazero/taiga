@@ -165,14 +165,21 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     sim.tick(&Input::default());
     assert_eq!(counts(&sim), [0, 4, 0, 0]);
 
-    // With snow that's melted at the fire.
+    // With snow that's melted in a pot over the fire.
+    let (pot, snow) = (fire + IVec3::Y, Item::Block(Block::Snow1));
+    sim.world.set(pot, Block::Pot);
+    sim.entities.me.player.look_at(pot.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     hold(&mut sim, Item::Flour);
-    sim.entities.me.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     click(&mut sim);
     assert_eq!(counts(&sim), [0, 4, 0, 0], "there's no water");
-    sim.entities.me.inventory.add(Item::Block(Block::Snow1), 1);
+    sim.entities.me.inventory.add(snow, 1);
+    hold(&mut sim, snow);
     click(&mut sim);
-    assert_eq!((counts(&sim), sim.entities.me.inventory.count(Item::Block(Block::Snow1))), ([0, 2, 1, 0], 0));
+    assert_eq!((sim.world.at(pot), sim.entities.me.inventory.count(snow)), (Some(Block::PotOfWater), 0));
+    hold(&mut sim, Item::Flour);
+    click(&mut sim);
+    assert_eq!((sim.world.at(pot), counts(&sim)), (Some(Block::Pot), [0, 2, 1, 0]));
+    sim.world.set(pot, Block::Air);
 
     // Or with water.
     sim.entities.me.inventory.add(Item::Flour, 2);
