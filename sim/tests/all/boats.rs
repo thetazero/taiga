@@ -291,7 +291,7 @@ fn boats_are_saved() {
 }
 
 #[test]
-fn they_steer_and_stay_in_the_water_unless_ice_holds_them() {
+fn they_steer_and_break_thin_ice_but_lie_on_thicker_ice() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
     let start = sim.entities.boats[0].pos;
     let around = (-3..=3).flat_map(|x| (-5..=5).map(move |z| start.floor().as_ivec3() + IVec3::new(x, 0, z)));
@@ -299,15 +299,18 @@ fn they_steer_and_stay_in_the_water_unless_ice_holds_them() {
     wet.iter().for_each(|&p| sim.world.set(p, Block::Ice));
     wait(&mut sim, 0.1);
     let start = sim.entities.boats[0].pos;
+    assert!(start.y >= wet[0].y as f32 + 1.0, "it's on the ice");
     row(&mut sim, Vec2::new(1.0, 1.0), 2.0);
     assert_eq!(sim.entities.boats[0].pos, start);
-    wet.iter().for_each(|&p| sim.world.set(p, Block::Water));
+    wet.iter().for_each(|&p| sim.world.set(p, Block::ThinIce));
     wait(&mut sim, 1.0);
     let yaw = sim.entities.me.player.yaw - sim.entities.boats[0].yaw;
     row(&mut sim, Vec2::X, 1.5);
     assert!(sim.entities.boats[0].yaw > 0.4 && sim.entities.boats[0].yaw < 3.0, "{}", sim.entities.boats[0].yaw);
     assert!((sim.entities.me.player.yaw - yaw - sim.entities.boats[0].yaw).cos() > 0.995, "they turn with it");
     row(&mut sim, Vec2::Y, 15.0);
+    assert!(wet.iter().any(|&p| sim.world.at(p) == Some(Block::Water)), "it breaks the ice");
+    assert!((sim.entities.boats[0].pos - start).with_y(0.0).length() > 3.0, "and isn't held by it");
     let boat = &sim.entities.boats[0];
     assert_eq!(boat.water, 0.0);
     assert!(!sim.entities.me.here.in_water, "they aren't wet");

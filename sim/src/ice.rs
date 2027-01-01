@@ -4,6 +4,7 @@
 //! of a chunk has its ice too, also around blocks.
 
 use crate::FLAT_SIDES;
+use crate::boats::Boat;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, in_chunk};
 use crate::hash::HashMap;
@@ -277,12 +278,14 @@ fn surface_under(world: &World, body: &Body) -> Vec<IVec3> {
 }
 
 impl Sim {
-    /// Players fall through thin ice, and none forms around them. Nor is any left where sleds move through it.
+    /// Players fall through thin ice, and none forms around them. Nor is any left where sleds and boats move through it.
     pub(crate) fn fall_through_ice(&mut self) {
         let moves = |s: &&Sled| s.velocity.y < -1.0 || s.moved().with_y(0.0) != Vec3::ZERO;
         let sleds = self.entities.sleds.iter().filter(moves).map(Sled::body);
+        let turns = |b: &&Boat| b.yaw != b.previous_yaw || b.moved().with_y(0.0) != Vec3::ZERO;
+        let boats = self.entities.boats.iter().filter(turns).flat_map(Boat::bodies).map(|(_, body)| body);
         let players = self.those_up().map(|p| p.player).filter(|p| !p.seated && !p.aboard);
-        let bodies: Vec<_> = sleds.chain(players.map(Player::body)).collect();
+        let bodies: Vec<_> = sleds.chain(boats).chain(players.map(Player::body)).collect();
         for body in bodies {
             let (lo, hi) = body.cells();
             for p in surface_under(&self.world, &body) {
