@@ -4,7 +4,7 @@
 use super::{Aim, MOST, Reach, Route, center};
 use crate::animals::{Animal, FINDS_NOTHING};
 use crate::forage::{FINDS, FINDS_UP};
-use crate::{Point, Sim, TICK_RATE};
+use crate::{Point, Setting, TICK_RATE};
 use glam::{IVec3, Vec3};
 
 /// How well fed one is that stays on its ledge. Below that, they eat all that they can, also bark.
@@ -17,7 +17,7 @@ fn is_searched(from: &[Point], p: IVec3) -> bool {
     from.iter().map(|from| center(p) - *from).any(|to| to.with_y(0.0).length() < FINDS && to.y.abs() < FINDS_UP)
 }
 
-impl Sim {
+impl Setting {
     /// An animal found no food where it is. If it's hungry, and can't walk away from this land, it sets off to look on the
     /// rest of it, or jumps off once it has looked everywhere.
     pub(crate) fn look_off_ledge(&self, animal: &mut Animal) {
@@ -70,6 +70,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Sim;
     use crate::animals::{Doing, Kind};
     use crate::food::{Batch, Stored};
     use crate::{Block, ChunkPos, FLAT_SIDES, Item, made};
@@ -158,9 +159,9 @@ mod tests {
                 sim.ticks += 1;
                 sim.animals.looks.set(0);
                 if kind == Kind::Wolf {
-                    sim.tick_wolf(&mut animal, &[], &[], &[], &[]);
+                    sim.turn().tick_wolf(&mut animal, &[], &[], &[], &[]);
                 } else {
-                    sim.tick_prey(&mut animal, &[]);
+                    sim.turn().tick_prey(&mut animal, &[]);
                 }
                 animal.pos.y < middle.y as f32 - 3.0
             });
@@ -178,7 +179,7 @@ mod tests {
             let mut tick = |wolf: &mut Animal| {
                 sim.ticks += 1;
                 sim.animals.looks.set(0);
-                sim.tick_wolf(wolf, &[], &[], &[], &[]);
+                sim.turn().tick_wolf(wolf, &[], &[], &[], &[]);
             };
             if was_hungry {
                 let is_off = |wolf: &Animal| wolf.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge);
@@ -210,7 +211,7 @@ mod tests {
         for _ in 0..15 * TICK_RATE as u32 {
             sim.ticks += 1;
             sim.animals.looks.set(0);
-            sim.tick_prey(&mut deer, &[]);
+            sim.turn().tick_prey(&mut deer, &[]);
             assert!(deer.route.as_ref().is_none_or(|r| r.aim != Aim::Ledge), "it sets off");
         }
         assert!(sim.crates[&hay].pile.count() < 60);
@@ -228,7 +229,7 @@ mod tests {
         sim.ticks += 1;
         hare.did_at = sim.ticks;
         sim.animals.looks.set(0);
-        sim.tick_prey(&mut hare, &[]);
+        sim.turn().tick_prey(&mut hare, &[]);
         let next = hare.route.as_ref().filter(|r| r.aim == Aim::Ledge).and_then(|r| r.end());
         assert!(next.is_some_and(|next| next != first), "{:?} {next:?}", hare.doing);
         assert_eq!(hare.doing, Some(Doing::LeavesLedge));

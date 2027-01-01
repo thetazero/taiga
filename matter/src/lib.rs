@@ -5,6 +5,7 @@
 //! looked up in the world is in `taiga-sim`: also animals, players, saves and the network. Time and weather are in
 //! `taiga-climate`.
 
+pub mod about;
 pub mod antlers;
 pub mod beds;
 pub mod bees;
@@ -40,6 +41,7 @@ pub mod loot;
 pub mod meat;
 pub mod metal;
 pub mod milk;
+pub mod mowing;
 pub mod nests;
 pub mod noise;
 pub mod noodles;
@@ -72,6 +74,7 @@ pub mod water;
 pub mod weight;
 pub mod wood;
 
+pub use about::Keeps;
 pub use block::Block;
 pub use chunk::{Chunk, ChunkPos};
 pub use crops::{Berry, Bush, Sown};

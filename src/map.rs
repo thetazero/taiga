@@ -416,9 +416,31 @@ impl Map {
         self.copies(layout, mark.as_vec2() + 0.5).map(move |at| at - up)
     }
 
-    fn is_pointed_at(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> bool {
+    /// Where the middle of the mark that's pointed at is, if it's this one.
+    fn pointed_at(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> Option<Vec2> {
         let cursor = self.cursor / layout.scale;
-        !self.is_torus() && self.middles(layout, icon, mark).any(|middle| (middle - cursor).abs().max_element() <= MARK)
+        self.middles(layout, icon, mark).find(|middle| (middle - cursor).abs().max_element() <= MARK)
+    }
+
+    fn is_pointed_at(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> bool {
+        self.pointed_at(layout, icon, mark).is_some()
+    }
+
+    /// The lines that say what the mark that's pointed at is, and where its middle is. Only the one on top says it, for names
+    /// to never cover each other.
+    fn told<'a>(&self, layout: &Layout, sim: &'a Sim) -> Option<(Vec2, Vec<(&'a str, Color)>)> {
+        let at = |waypoint: &Waypoint| self.pointed_at(layout, icon(waypoint.sign), waypoint.at);
+        let yours = || self.yours(sim).iter().rev().find_map(|w| Some((at(w)?, vec![(&w.name[..], WHITE)])));
+        let theirs = || {
+            let shown = if self.settings.is_on(Setting::OthersWaypoints) { &sim.theirs[..] } else { &[] };
+            let lines = |t: &'a Theirs| vec![(&t.waypoint.name[..], WHITE), (&t.by[..], OTHERS)];
+            shown.iter().rev().find_map(|t| Some((at(&t.waypoint)?, lines(t))))
+        };
+        let nest = || {
+            let middle = self.dragon_nests.iter().rev().find_map(|&p| self.pointed_at(layout, &DRAGON, p))?;
+            Some((middle, vec![("Dragon nest", WHITE)]))
+        };
+        yours().or_else(theirs).or_else(nest)
     }
 
     /// The switch at the cursor, if there is one.
@@ -433,7 +455,7 @@ impl Map {
 
     /// The player's waypoints that are shown.
     fn yours<'a>(&self, sim: &'a Sim) -> &'a [Waypoint] {
-        if self.settings.is_on(Setting::YourWaypoints) { &sim.waypoints } else { &[] }
+        if self.settings.is_on(Setting::YourWaypoints) { &sim.entities.me.waypoints } else { &[] }
     }
 
     /// Edit the waypoint that's pointed at, or remove such a death, or stop editing, or else place a waypoint there.
@@ -450,13 +472,13 @@ impl Map {
             self.editing = pointed_at;
             return None;
         }
-        if let Some(&death) = sim.deaths.iter().rfind(|&&p| self.is_pointed_at(layout, &SKULL, p)) {
+        if let Some(&death) = sim.entities.me.deaths.iter().rfind(|&&p| self.is_pointed_at(layout, &SKULL, p)) {
             return Some(Action::RemoveDeath(death));
         }
         if !self.settings.is_on(Setting::YourWaypoints) {
             return None;
         }
-        self.editing = Some(sim.waypoints.len());
+        self.editing = Some(sim.entities.me.waypoints.len());
         Some(Action::AddWaypoint(Waypoint::new(at.floor().as_ivec2().map(wrap))))
     }
 
@@ -473,7 +495,7 @@ impl Map {
     }
 
     fn editor(&self, layout: &Layout, sim: &Sim) -> Option<Editor> {
-        let waypoint = sim.waypoints.get(self.editing?)?;
+        let waypoint = sim.entities.me.waypoints.get(self.editing?)?;
         let at = waypoint.at.as_vec2() + 0.5;
         let at = Vec2::new(closest(at.x, self.beside.x), closest(at.y, self.beside.y));
         Some(Editor::new(layout, self.on_screen(layout, at) - Vec2::Y * icon(waypoint.sign).up * PIXEL))
@@ -485,7 +507,7 @@ impl Map {
         let p = self.cursor / layout.scale;
         let action = editor.at(p).map(|spot| match spot {
             Spot::Sign(sign) => Action::SetSign(i, sign),
-            Spot::Public => Action::SetPublic(i, !sim.waypoints[i].public),
+            Spot::Public => Action::SetPublic(i, !sim.entities.me.waypoints[i].public),
             Spot::Remove => {
                 self.editing = None;
                 Action::RemoveWaypoint(i)
@@ -497,7 +519,7 @@ impl Map {
     /// Add to the name of the waypoint that's edited, if it's something that can be typed.
     pub fn type_in(&self, sim: &Sim, text: &str) -> Option<Action> {
         let i = self.editing?;
-        let mut name = sim.waypoints.get(i)?.name.clone();
+        let mut name = sim.entities.me.waypoints.get(i)?.name.clone();
         if text.is_empty() || text.contains(char::is_control) {
             return None;
         }
@@ -509,7 +531,7 @@ impl Map {
 
     pub fn erase(&self, sim: &Sim) -> Option<Action> {
         let i = self.editing?;
-        let mut name = sim.waypoints.get(i)?.name.clone();
+        let mut name = sim.entities.me.waypoints.get(i)?.name.clone();
         name.pop();
         Some(Action::Rename(i, name))
     }
@@ -932,12 +954,8 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         paint_flat(ui, layout, map);
     }
     for &p in &map.dragon_nests {
-        // It doesn't light up, as it can't be changed, but says what it is.
-        let name = if map.is_pointed_at(layout, &DRAGON, p) { "Dragon nest" } else { "" };
-        for middle in map.middles(layout, &DRAGON, p) {
-            paint_icon(ui, middle, &DRAGON, DRAGON.color);
-            paint_name(ui, middle + Vec2::Y * UNDER, name, WHITE);
-        }
+        // It doesn't light up, as it can't be changed.
+        map.middles(layout, &DRAGON, p).for_each(|middle| paint_icon(ui, middle, &DRAGON, DRAGON.color));
     }
     let bed = map.bed.map(|p| Vec2::new(p.x as f32, p.z as f32) + 0.5);
     for at in bed.into_iter().flat_map(|p| map.copies(layout, p)).map(Vec2::round) {
@@ -945,41 +963,41 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         ui.boxed(at - 10.0, Vec2::splat(20.0), None, [196, 178, 140, 255]);
         ui.item(at - 9.0, 18.0, Item::Block(Block::Bed), [255; 3]);
     }
-    let color = |icon: &Icon, p: IVec2| if map.is_pointed_at(layout, icon, p) { WHITE } else { icon.color };
+    // On the torus, nothing can be changed.
+    let lights_up = |icon: &Icon, p: IVec2| !map.is_torus() && map.is_pointed_at(layout, icon, p);
+    let color = |icon: &Icon, p: IVec2| if lights_up(icon, p) { WHITE } else { icon.color };
     if map.settings.is_on(Setting::OthersWaypoints) {
-        for Theirs { by, waypoint } in &sim.theirs {
+        for Theirs { waypoint, .. } in &sim.theirs {
             // Unlike the player's own, they don't light up, as they can't be changed.
             let icon = icon(waypoint.sign);
-            for middle in map.middles(layout, icon, waypoint.at) {
-                paint_icon(ui, middle, icon, icon.color);
-                let under = middle + Vec2::Y * UNDER;
-                paint_name(ui, under, &waypoint.name, WHITE);
-                let lines = if waypoint.name.trim().is_empty() { 0.0 } else { LETTER + 4.0 };
-                paint_name(ui, under + Vec2::Y * lines, by, OTHERS);
-            }
+            map.middles(layout, icon, waypoint.at).for_each(|middle| paint_icon(ui, middle, icon, icon.color));
         }
     }
-    for &p in &sim.deaths {
+    for &p in &sim.entities.me.deaths {
         let color = color(&SKULL, p);
         map.middles(layout, &SKULL, p).for_each(|middle| paint_icon(ui, middle, &SKULL, color));
     }
     for waypoint in map.yours(sim) {
         let icon = icon(waypoint.sign);
         let color = color(icon, waypoint.at);
-        for middle in map.middles(layout, icon, waypoint.at) {
-            paint_icon(ui, middle, icon, color);
-            paint_name(ui, middle + Vec2::Y * UNDER, &waypoint.name, WHITE);
-        }
+        map.middles(layout, icon, waypoint.at).for_each(|middle| paint_icon(ui, middle, icon, color));
     }
     for other in friends::seen(sim) {
         paint_other(ui, layout, map, &other);
     }
-    for at in map.copies(layout, sim.player.pos.xz().raw()) {
-        arrow(ui, at, map.ahead(layout, &sim.player), ME);
+    for at in map.copies(layout, sim.entities.me.player.pos.xz().raw()) {
+        arrow(ui, at, map.ahead(layout, &sim.entities.me.player), ME);
+    }
+    if let Some((middle, lines)) = map.told(layout, sim) {
+        let mut top = middle + Vec2::Y * UNDER;
+        for (line, color) in lines.into_iter().filter(|(line, _)| !line.trim().is_empty()) {
+            paint_name(ui, top, line, color);
+            top.y += LETTER + 4.0;
+        }
     }
     paint_switches(ui, layout, map);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
-        editor.paint(ui, sim, &sim.waypoints[i], map.cursor / layout.scale);
+        editor.paint(ui, sim, &sim.entities.me.waypoints[i], map.cursor / layout.scale);
     }
 }
 
@@ -1037,7 +1055,7 @@ type SoakedTops = HashMap<(i32, i32), (i32, Block)>;
 
 impl Loaded {
     fn of(sim: &Sim) -> Self {
-        let near = ChunkPos::containing(sim.player.pos).within(sim.world.load_radius());
+        let near = ChunkPos::containing(sim.entities.me.player.pos).within(sim.world.load_radius());
         // The outermost aren't frozen as they should be.
         let near = near.into_iter().filter(|&pos| sim.world.is_snowed(pos));
         let known = |pos| Some((sim.world.chunk(pos)?.clone(), sim.world.soaked_tops(pos).collect()));
@@ -1648,25 +1666,43 @@ mod tests {
         map.press();
         assert!(map.release());
         act(&mut sim, |sim| map.mark(&layout, sim));
-        assert_eq!(sim.waypoints, [Waypoint::new(IVec2::new(1000, -201))]);
+        assert_eq!(sim.entities.me.waypoints, [Waypoint::new(IVec2::new(1000, -201))]);
         assert!(act(&mut sim, |sim| map.type_in(sim, "Campp")));
         act(&mut sim, |sim| map.erase(sim));
         assert!(map.type_in(&sim, "\u{1b}").is_none());
-        assert_eq!(sim.waypoints[0].name, "Camp");
+        assert_eq!(sim.entities.me.waypoints[0].name, "Camp");
         act(&mut sim, |sim| map.type_in(sim, &"x".repeat(100)));
-        assert_eq!(sim.waypoints[0].name.len(), MAX_NAME);
+        assert_eq!(sim.entities.me.waypoints[0].name.len(), MAX_NAME);
 
         // Elsewhere, it's done, and then it's another one.
         map.move_cursor(&layout, Vec2::new(900.0, 250.0));
         act(&mut sim, |sim| map.mark(&layout, sim));
-        assert!(!map.is_editing() && sim.waypoints.len() == 1);
+        assert!(!map.is_editing() && sim.entities.me.waypoints.len() == 1);
         act(&mut sim, |sim| map.mark(&layout, sim));
-        assert_eq!(sim.waypoints[1], Waypoint::new(IVec2::new(1100, -401)));
+        assert_eq!(sim.entities.me.waypoints[1], Waypoint::new(IVec2::new(1100, -401)));
 
         // From one to the other.
         map.move_cursor(&layout, Vec2::new(800.0, 450.0));
         act(&mut sim, |sim| map.mark(&layout, sim));
-        assert_eq!((map.editing, sim.waypoints.len()), (Some(0), 2));
+        assert_eq!((map.editing, sim.entities.me.waypoints.len()), (Some(0), 2));
+    }
+
+    #[test]
+    fn only_the_waypoint_on_top_where_you_point_says_its_name() {
+        let mut sim = taiga_sim::made::sim(1, 1);
+        let layout = Layout::new(WINDOW);
+        let mut map = Map::new(Vec3::new(1000.5, 60.0, -200.5), Vec2::new(800.0, 450.0), Settings::default());
+        let named = |name: &str| Waypoint { name: name.into(), ..Waypoint::new(IVec2::new(1000, -201)) };
+        let told = |map: &Map, sim: &Sim| {
+            let lines = map.told(&layout, sim).map(|(_, lines)| lines).unwrap_or_default();
+            lines.into_iter().map(|(line, _)| line.to_string()).collect::<Vec<_>>()
+        };
+        sim.theirs = vec![Theirs { by: "Friend".into(), waypoint: named("Theirs") }];
+        assert_eq!(told(&map, &sim), ["Theirs", "Friend"]);
+        sim.entities.me.waypoints = vec![named("Under"), named("Over")];
+        assert_eq!(told(&map, &sim), ["Over"]);
+        map.move_cursor(&layout, Vec2::new(900.0, 250.0));
+        assert!(told(&map, &sim).is_empty());
     }
 
     #[test]
@@ -1683,12 +1719,12 @@ mod tests {
                     assert!((editor.corner + EDITOR).cmple(layout.size).all());
                     map.move_cursor(&layout, (editor.sign(sign) + 5.0) * layout.scale);
                     assert!(act(&mut sim, |sim| map.press_editor(&layout, sim).unwrap()));
-                    assert_eq!(sim.waypoints[0].sign, sign);
+                    assert_eq!(sim.entities.me.waypoints[0].sign, sign);
                 }
                 let editor = map.editor(&layout, &sim).unwrap();
                 map.move_cursor(&layout, (editor.remove() + 5.0) * layout.scale);
                 assert!(act(&mut sim, |sim| map.press_editor(&layout, sim).unwrap()));
-                assert!(sim.waypoints.is_empty() && !map.is_editing());
+                assert!(sim.entities.me.waypoints.is_empty() && !map.is_editing());
             }
         }
     }
@@ -1706,7 +1742,7 @@ mod tests {
             map.move_cursor(&layout, (public + 5.0) * layout.scale);
             for is_public in is_public {
                 act(&mut sim, |sim| map.press_editor(&layout, sim).unwrap());
-                assert_eq!(sim.waypoints.last().unwrap().public, is_public);
+                assert_eq!(sim.entities.me.waypoints.last().unwrap().public, is_public);
             }
         }
         assert_eq!(publicity(true, 3, 10), ("Public (3 of 10)".into(), true));
@@ -1731,7 +1767,7 @@ mod tests {
             map.move_cursor(&layout, at);
             assert!(!act(&mut sim, |sim| map.mark(&layout, sim)) && !map.is_editing());
         }
-        assert_eq!(sim.waypoints.len(), 1);
+        assert_eq!(sim.entities.me.waypoints.len(), 1);
     }
 
     #[test]
@@ -2017,7 +2053,7 @@ mod tests {
         sim.animals.spawning = false;
         let run = |sim: &mut Sim, seconds: u32| {
             for _ in 0..seconds * 60 {
-                (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
+                sim.heal();
                 sim.tick(&Default::default());
             }
         };

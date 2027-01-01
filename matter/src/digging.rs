@@ -2,6 +2,7 @@
 
 use crate::bees::out_of_combs;
 use crate::item::ICE;
+use crate::mowing::stroke_time;
 use crate::noise::place_hash;
 use crate::{Block, Bush, EggOf, Item, Metal, Tool};
 use glam::IVec3;
@@ -92,6 +93,9 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
 
 /// Seconds to dig a block with this in hand, and whether that's the tool that helps.
 pub fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
+    if let Some(time) = held.and_then(|held| stroke_time(block, held)) {
+        return (time, true);
+    }
     let (by_hand, tool) = dig_time(block);
     let helps = tool.zip(held).filter(|((tool, _), held)| held.tool() == Some(*tool));
     helps.map_or((by_hand, false), |((_, time), held)| (time / held.speed(), true))
@@ -325,7 +329,7 @@ mod tests {
     #[test]
     fn cave_fungi_give_something_to_eat() {
         let given = drops(Block::CaveFungus, IVec3::ZERO, 0);
-        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
+        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.kcal().is_some() && *count > 0));
     }
 
     #[test]

@@ -8,14 +8,14 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
         for y in -2..8 {
             let block = if y < 0 { ground } else { Block::Air };
             sim.world.set(feet + IVec3::new(x, y, z), block);
         }
     }
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     sim.tick(&Input::default());
     (sim, feet)
 }
@@ -44,12 +44,12 @@ fn digging_and_placing() {
     let heard = hear(&mut sim, Input { dig: true, ..Input::default() }, 1.05);
     assert!(heard.contains(&Sound::Dig(Material::Wood)), "{heard:?}");
     assert_eq!(heard.iter().filter(|s| matches!(s, Sound::Break(_))).count(), 1, "{heard:?}");
-    sim.player.pitch = -0.7;
+    sim.entities.me.player.pitch = -0.7;
     fetch(&mut sim);
     // With the one that was dug, that's two.
-    sim.inventory.add(Item::Block(Block::Planks), 1);
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some()).unwrap();
-    sim.inventory.select(slot);
+    sim.entities.me.inventory.add(Item::Block(Block::Planks), 1);
+    let slot = sim.entities.me.inventory.slots().iter().position(|s| s.is_some()).unwrap();
+    sim.entities.me.inventory.select(slot);
     let heard = hear(&mut sim, Input { use_held: true, ..Input::default() }, 0.5);
     assert_eq!(heard, [Sound::Place(Material::Wood); 2]);
 }
@@ -59,18 +59,18 @@ fn wolves_and_fights() {
     // Nothing comes up on it.
     let (mut sim, feet) = flat(Block::Clay);
     sim.time = 23.0 / 24.0 * DAY;
-    sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -13.5)));
+    sim.entities.animals.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -13.5)));
     let mut bitten = 0;
     let mut heard = Vec::new();
     for _ in 0..600 {
-        let health = sim.vitals.health;
+        let health = sim.entities.me.player.health;
         // They only hit back.
         if bitten > 0 {
-            let wolf = sim.animals.all[0].pos;
-            sim.player.look_at(wolf + Vec3::Y * 0.5);
+            let wolf = sim.entities.animals[0].pos;
+            sim.entities.me.player.look_at(wolf + Vec3::Y * 0.5);
         }
         sim.tick(&Input { dig: true, ..Input::default() });
-        bitten += u32::from(sim.vitals.health < health - 5.0);
+        bitten += u32::from(sim.entities.me.player.health < health - 5.0);
         heard.extend(sim.noises.iter().map(|n| n.sound));
     }
     let count = |sound| heard.iter().filter(|&&s| s == sound).count() as u32;
@@ -84,9 +84,9 @@ fn wolves_and_fights() {
 fn hear_animal(sim: &mut Sim, seconds: u32) -> Vec<(Sound, f32)> {
     let mut heard = Vec::new();
     for _ in 0..seconds * 60 {
-        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        (sim.entities.me.vitals.warmth, sim.entities.me.vitals.food) = (100.0, 100.0);
         sim.tick(&Input::default());
-        let at = sim.animals.all[0].pos;
+        let at = sim.entities.animals[0].pos;
         heard.extend(sim.noises.iter().map(|n| (n.sound, n.at.distance(at))));
     }
     heard
@@ -104,10 +104,10 @@ fn bears_and_deer_are_heard_from_where_they_are() {
     ] {
         let (mut sim, feet) = flat(Block::Dirt);
         sim.time = day * DAY;
-        sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::new(0.5, 0.0, -far)));
+        sim.entities.animals.push(Animal::at(kind, feet.as_vec3() + Vec3::new(0.5, 0.0, -far)));
         if kind == Kind::Bear {
             // Or it would hunt the player.
-            sim.animals.all[0].food = 1.0;
+            sim.entities.animals[0].food = 1.0;
         }
         let heard = (0..300).find_map(|_| hear_animal(&mut sim, 1).into_iter().find(|h| h.0 == sound));
         assert!(heard.is_some_and(|h| h.1 < 2.0), "{sound:?}: {heard:?}");
@@ -125,13 +125,16 @@ fn rocks_and_sticks_are_picked_up_at_once() {
         // There are gaps between the pieces.
         let aim = (0..256).any(|i| {
             let to = p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0;
-            sim.player.look_at(to);
+            sim.entities.me.player.look_at(to);
             sim.target().is_some_and(|t| t.pos == p)
         });
         assert!(aim, "{block:?}");
         sim.tick(&button);
         assert_eq!(sim.noises.iter().map(|n| n.sound).collect::<Vec<_>>(), [Sound::PickUp(material)]);
-        assert_eq!((sim.world.at(p), sim.inventory.count(item), sim.drops.len()), (Some(Block::Air), 2, 0));
+        assert_eq!(
+            (sim.world.at(p), sim.entities.me.inventory.count(item), sim.entities.drops.len()),
+            (Some(Block::Air), 2, 0)
+        );
     }
 }
 
@@ -139,8 +142,8 @@ fn rocks_and_sticks_are_picked_up_at_once() {
 fn hear_dug(block: Block, tool: Option<Item>) -> Vec<Sound> {
     let (mut sim, feet) = flat(Block::Stone);
     if let Some(tool) = tool {
-        sim.inventory.add(tool, 1);
-        sim.inventory.wear(tool, tool.durability().unwrap() - 1);
+        sim.entities.me.inventory.add(tool, 1);
+        sim.entities.me.inventory.wear(tool, tool.durability().unwrap() - 1);
     }
     let wall = feet + IVec3::new(0, 1, -2);
     sim.world.set(wall, block);
@@ -149,7 +152,7 @@ fn hear_dug(block: Block, tool: Option<Item>) -> Vec<Sound> {
         sim.tick(&Input { dig: true, ..Input::default() });
         heard.extend(sim.noises.iter().map(|n| n.sound));
         if sim.world.at(wall) != Some(block) {
-            assert!(tool.is_none_or(|tool| sim.inventory.count(tool) == 0));
+            assert!(tool.is_none_or(|tool| sim.entities.me.inventory.count(tool) == 0));
             return heard;
         }
     }
@@ -185,7 +188,7 @@ fn steps_and_landings_are_heard_at_the_edge_of_a_block() {
         for z in -12..=12 {
             sim.world.set(feet + IVec3::new(0, drop - 1, z), Block::Planks);
         }
-        sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.2, drop as f32 + 0.001, 0.5));
+        sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.2, drop as f32 + 0.001, 0.5));
         sim.tick(&Input::default());
         sim.tick(&Input { jump: true, ..Input::default() });
         assert_eq!(hear(&mut sim, Input::default(), 1.5), [Sound::Land(Material::Wood)], "{drop}");

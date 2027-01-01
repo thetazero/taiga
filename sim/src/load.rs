@@ -37,7 +37,7 @@ impl Inventory {
 impl Sim {
     /// How much of the player's speed what they carry and pull takes, 0 to 1.
     pub fn slows(&self) -> f32 {
-        1.0 - speed(self.inventory.load() + self.player.pull)
+        1.0 - speed(self.entities.me.inventory.load() + self.entities.me.player.pull)
     }
 }
 

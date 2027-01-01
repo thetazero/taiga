@@ -2,8 +2,8 @@
 //! block that they come down makes them faster, and each that they get up slower. How they're drawn, and what they see, goes
 //! along a plane through the steps around them.
 
+use crate::falling::GRAVITY;
 use crate::load::CARRIES;
-use crate::player::GRAVITY;
 use crate::sound::Sound;
 use crate::{Block, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
@@ -256,12 +256,15 @@ impl Player {
 impl Sim {
     /// Wear the skis that the player moves on, for a second.
     pub(crate) fn wear_skis(&mut self) {
-        if !self.walks() || !self.player.on_ground || self.player.velocity.with_y(0.0).length() < 1.0 {
+        if !self.walks()
+            || !self.entities.me.player.on_ground
+            || self.entities.me.player.velocity.with_y(0.0).length() < 1.0
+        {
             return;
         }
-        let by = if self.world.is_skied(self.player.pos) { 1 } else { DRY_WEARS };
-        if self.inventory.wear_skis(by) {
-            self.make_noise(Sound::Snap, self.player.pos);
+        let by = if self.world.is_skied(self.entities.me.player.pos) { 1 } else { DRY_WEARS };
+        if self.entities.me.inventory.wear_skis(by) {
+            self.around.make_noise(Sound::Snap, self.entities.me.player.pos);
         }
     }
 }
@@ -395,7 +398,9 @@ mod tests {
             }
         }
         let feet = Vec3::new(0.5, high(12) as f32 + 1.0, 12.5);
-        (world, Player { skis: true, on_ground: true, ..Player::at(feet) })
+        let mut player = Player { skis: true, ..Player::at(feet) };
+        player.on_ground = true;
+        (world, player)
     }
 
     #[test]
@@ -424,7 +429,8 @@ mod tests {
         }
         let start = Player::at(Vec3::new(0.5, made::GROUND as f32 + 1.0, 12.5));
         let gets = |world: &World, start: &Player, skis: bool, load: f32| {
-            let mut player = Player { skis, load: load * CARRIES, on_ground: true, ..start.clone() };
+            let mut player = Player { skis, load: load * CARRIES, ..start.clone() };
+            player.on_ground = true;
             (0..150).for_each(|_| player.tick(world, &Input { walk: Vec2::Y, ..Input::default() }));
             ((start.pos - player.pos).z, player.pos.y)
         };

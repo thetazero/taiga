@@ -15,9 +15,9 @@ fn stands_still_on_the_ground() {
         let mut sim = Sim::new(seed, 2);
         sim.world.waits = true;
         (0..120).for_each(|_| sim.tick(&Input::default()));
-        assert!(sim.player.on_ground, "seed {seed}");
-        assert!(!sim.player.is_stuck(&sim.world), "seed {seed}");
-        assert_eq!(sim.player.pos, sim.player.previous_pos, "seed {seed}");
+        assert!(sim.entities.me.player.on_ground, "seed {seed}");
+        assert!(!sim.entities.me.player.is_stuck(&sim.world), "seed {seed}");
+        assert_eq!(sim.entities.me.player.pos, sim.entities.me.player.previous_pos, "seed {seed}");
     };
     std::thread::scope(|scope| (0..3).for_each(|seed| drop(scope.spawn(move || check(seed)))));
 }
@@ -411,12 +411,12 @@ fn stays_as_it_is(from: (i32, i32)) {
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
     sim.animals.spawning = false;
-    sim.animals.all.clear();
-    sim.player.pos = sim.world.prepare(x, z);
+    sim.entities.animals.clear();
+    sim.entities.me.player.pos = sim.world.prepare(x, z);
     common::settle(&mut sim);
     let run = |sim: &mut Sim, seconds: u32| {
         for _ in 0..seconds * 60 {
-            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.heal();
             sim.tick(&Input::default());
         }
     };

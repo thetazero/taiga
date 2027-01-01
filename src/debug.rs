@@ -19,6 +19,10 @@ const AROUND: i32 = 32;
 const BORDER: Color = [255, 220, 40, 255];
 /// The corners of the chunks next to it.
 const NEXT: Color = [235, 60, 50, 255];
+/// What of animals bumps into blocks. What can be hit is white.
+const BUMPS: Color = [70, 200, 255, 255];
+/// How much nearer that's drawn, in blocks, so that it isn't hidden inside of them.
+const NEARER: f32 = 2.0;
 
 /// What of it is shown.
 #[derive(Clone, Copy, Default)]
@@ -69,7 +73,14 @@ impl Frames {
     }
 }
 
-/// `view_proj` is for the world's own coordinates around the player.
+/// The boxes that F3 + B shows, where they are `t` (0 to 1) of the way from the last tick to this one. What can be hit goes on top.
+pub fn boxes(sim: &Sim, t: f32) -> Vec<(Hitbox, Color)> {
+    let bodies = sim.animal_bodies(t).into_iter().map(|b| (b, BUMPS));
+    bodies.chain(sim.hitboxes(t).into_iter().map(|b| (b, WHITE))).collect()
+}
+
+/// `view_proj` is for the world's own coordinates around the player, seen `from` where the picture is taken, which may be away from
+/// their eyes.
 pub fn paint(
     debug: Debug,
     card: &str,
@@ -77,23 +88,26 @@ pub fn paint(
     screen: &Screen,
     size: (u32, u32),
     view_proj: &Mat4,
-    hitboxes: &[Hitbox],
+    from: Vec3,
+    hitboxes: &[(Hitbox, Color)],
 ) -> Vec<hud::Vertex> {
     let mut ui = Painter::new(size);
     if !screen.is_in_world() {
         return ui.out;
     }
-    let eye = sim.player.eye(1.0);
+    let eye = sim.entities.me.player.eye(1.0);
     if debug.chunks {
         for (ends, color) in borders(eye.raw()) {
             hud::edge(&mut ui, ends[0], ends[1], color, view_proj);
         }
     }
     if debug.hitboxes {
-        for hitbox in hitboxes {
+        for (hitbox, color) in hitboxes {
             let at = hitbox.at.near(eye);
-            for [a, b] in hitbox.edges() {
-                hud::edge(&mut ui, at + a, at + b, WHITE, view_proj);
+            for ends in hitbox.edges() {
+                let ends = ends.map(|end| at + end);
+                let [a, b] = if *color == BUMPS { ends.map(|end| nearer(end, from)) } else { ends };
+                hud::edge(&mut ui, a, b, *color, view_proj);
             }
         }
     }
@@ -108,8 +122,13 @@ pub fn paint(
     ui.out
 }
 
+/// A place that's seen right in front of this one, but never right at the eye.
+fn nearer(place: Vec3, eye: Vec3) -> Vec3 {
+    place.lerp(eye, (NEARER / place.distance(eye)).min(0.5))
+}
+
 fn lines(sim: &Sim, debug: Debug, card: &str) -> [String; 6] {
-    let player = &sim.player;
+    let player = &sim.entities.me.player;
     let at = player.pos.raw();
     let looked_at = sim.looked_at(LOOKS).and_then(|p| Some((p, sim.world.at(p)?)));
     [
@@ -191,6 +210,15 @@ mod tests {
         assert!(!debug.press(KeyCode::KeyG, false) && !debug.press(KeyCode::KeyB, false));
         assert!(!debug.press(KeyCode::KeyW, true));
         assert!(!debug.hitboxes && !debug.chunks);
+    }
+
+    #[test]
+    fn what_is_drawn_nearer_stays_in_the_same_direction() {
+        let eye = Vec3::new(1.0, 60.0, 2.0);
+        for (far, drawn) in [(10.0, 8.0), (3.0, 1.5), (0.5, 0.25)] {
+            let way = Vec3::new(0.6, 0.0, -0.8);
+            assert!(nearer(eye + way * far, eye).distance(eye + way * drawn) < 1e-4, "{far} away");
+        }
     }
 
     #[test]

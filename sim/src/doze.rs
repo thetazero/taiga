@@ -1,13 +1,13 @@
 //! While everyone sleeps, so do most animals, or a night would take as long as when they're up: those that no player could
 //! tell it of stay where they are, and only live on in the long steps of `ecology`.
 //!
-//! Those that doze come first in `Animals::all`. They're put aside for most ticks, so that nothing goes over them, and are
+//! Those that doze come first in `Entities::animals`. They're put aside for most ticks, so that nothing goes over them, and are
 //! there again in each that has a `Job` that goes over all of them, and between ticks.
 
-use crate::animals::{Animal, Animals, Kind};
+use crate::animals::{Animal, Kind};
 use crate::players::Crowd;
 use crate::ranks::Sorts;
-use crate::{Sim, jobs};
+use crate::{Entities, Sim, jobs};
 
 /// Animals this close to a player who sleeps go on as always, in blocks.
 const NEAR: f32 = 32.0;
@@ -28,26 +28,26 @@ impl Animal {
     }
 }
 
-impl Animals {
+impl Entities {
     /// Find out which doze now, and put those first.
     fn settle_down(&mut self, sleepers: &Crowd, time: f64) {
-        for animal in &mut self.all {
+        for animal in &mut self.animals {
             animal.dozes = animal.may_doze(sleepers.distance(animal.pos.xz()), time);
             if animal.dozes {
-                animal.previous_pos = animal.pos;
+                animal.hold_still();
             }
         }
         // The others stay in order.
-        self.all.sort_by_rank(|a| !a.dozes);
+        self.animals.sort_by_rank(|a| !a.dozes);
     }
 
     /// Take out those that doze.
     fn put_aside(&mut self) {
-        let awake = self.all.split_off(self.all.partition_point(|a| a.dozes));
-        self.aside = std::mem::replace(&mut self.all, awake);
+        self.aside = self.animals.split_off(self.animals.partition_point(|a| a.dozes));
+        self.animals.swap_all(&mut self.aside);
     }
 
-    /// Whether some are missing in `all` right now.
+    /// Whether some are missing in `animals` right now.
     pub(crate) fn are_aside(&self) -> bool {
         !self.aside.is_empty()
     }
@@ -58,26 +58,27 @@ impl Sim {
     pub(crate) fn let_doze(&mut self) {
         if !self.all_sleep() {
             // They come first.
-            self.animals.all.iter_mut().take_while(|a| a.dozes).for_each(|a| a.dozes = false);
+            self.entities.animals.iter_mut().take_while(|a| a.dozes).for_each(|a| a.dozes = false);
         } else if !jobs::need_all_animals(self.ticks) {
-            self.animals.put_aside();
+            self.entities.put_aside();
         }
     }
 
     /// After what's done with all animals, and before each does something.
     pub(crate) fn settle_animals(&mut self) {
-        if !self.animals.are_aside() && self.all_sleep() && jobs::need_all_animals(self.ticks) {
-            self.animals.settle_down(&self.whereabouts(), self.time);
-            self.animals.put_aside();
+        if !self.entities.are_aside() && self.all_sleep() && jobs::need_all_animals(self.ticks) {
+            let sleepers = self.entities.me.whereabouts();
+            self.entities.settle_down(&sleepers, self.around.time);
+            self.entities.put_aside();
         }
     }
 
     /// After a tick, all are there.
     pub(crate) fn bring_back(&mut self) {
-        let Animals { all, aside, .. } = &mut self.animals;
+        let Entities { animals, aside, .. } = &mut self.entities;
         if !aside.is_empty() {
-            aside.append(all);
-            std::mem::swap(all, aside);
+            animals.swap_all(aside);
+            animals.extend(aside.drain(..));
         }
     }
 }
@@ -124,28 +125,28 @@ mod tests {
         while !sim.is_night() {
             sim.time += DAY / 24.0;
         }
-        let foot = sim.player.pos.floor().as_ivec3() + IVec3::Z * 2;
+        let foot = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Z * 2;
         sim.world.set(foot, Block::Bed);
         sim.world.set(foot - IVec3::Z, Block::BedHead);
         sim.go_to_sleep(foot);
         for away in [6.0, 45.0] {
-            let at = sim.world.place_to_stand(sim.player.pos + Vec3::X * away).unwrap();
-            sim.animals.all.push(Animal::at(Kind::Hare, at));
+            let at = sim.world.place_to_stand(sim.entities.me.player.pos + Vec3::X * away).unwrap();
+            sim.entities.animals.push(Animal::at(Kind::Hare, at));
         }
         let mut dozed = Vec::new();
         for _ in 0..TICK_RATE as u32 {
-            let before: Vec<_> = sim.animals.all.iter().filter(|a| a.dozes).map(|a| (a.tag, a.pos)).collect();
-            sim.vitals = Default::default();
+            let before: Vec<_> = sim.entities.animals.iter().filter(|a| a.dozes).map(|a| (a.id, a.pos)).collect();
+            sim.heal();
             sim.pass();
-            assert!(sim.all_sleep() && sim.animals.all.len() == 2 && !sim.animals.are_aside());
-            for (tag, pos) in &before {
-                assert!(sim.animals.all.iter().any(|a| a.tag == *tag && a.pos == *pos));
+            assert!(sim.all_sleep() && sim.entities.animals.len() == 2 && !sim.entities.are_aside());
+            for (id, pos) in &before {
+                assert!(sim.entities.animals.iter().any(|a| a.id == *id && a.pos == *pos));
             }
             dozed.push(before.len());
         }
         assert_eq!(dozed.last(), Some(&1));
-        sim.sleep = None;
+        sim.entities.me.sleep = None;
         sim.pass();
-        assert!(sim.animals.all.iter().all(|a| !a.dozes));
+        assert!(sim.entities.animals.iter().all(|a| !a.dozes));
     }
 }

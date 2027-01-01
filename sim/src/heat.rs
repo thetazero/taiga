@@ -48,7 +48,7 @@ use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
 use crate::torus::off;
-use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
+use crate::{BODY, Block, ChunkPos, Point, Setting, Sim, Weather, World};
 use blocks::{Blocks, SWEEP, Section, is_noticeable};
 use flames::{Flame, Hits, radiates};
 use glam::IVec3;
@@ -110,6 +110,13 @@ pub struct Here {
     pub rained_on: f32,
 }
 
+impl Here {
+    /// They go. There are other rooms by the time they're back.
+    pub(crate) fn leave_room(&mut self) {
+        self.place = None;
+    }
+}
+
 impl Default for Here {
     fn default() -> Self {
         Self {
@@ -145,8 +152,6 @@ pub struct Heat {
     in_rooms: Places<IVec3, usize>,
     behind: Vec<IVec3>,
     blocks: Blocks,
-    /// Where the player is.
-    pub here: Here,
     flames: Vec<Flame>,
     /// What those hit in the last few sweeps, on average, and how many there were since that was last empty.
     hits: Hits,
@@ -173,7 +178,6 @@ impl Default for Heat {
             in_rooms: Places::default(),
             behind: Vec::new(),
             blocks: Blocks::default(),
-            here: Here::default(),
             flames: Vec::new(),
             hits: HashMap::default(),
             sweeps: 0,
@@ -194,16 +198,6 @@ impl Heat {
         let done = does(self, world);
         world.chunks.heated = std::mem::take(&mut self.heated);
         done
-    }
-
-    /// What a server told.
-    pub(crate) fn learn(&mut self, here: Option<Here>) {
-        self.here = here.unwrap_or(self.here);
-    }
-
-    /// The player goes. There are other rooms by the time they're back.
-    pub(crate) fn leave_room(&mut self) {
-        self.here.place = None;
     }
 
     /// `heads` are where the players' are, and `grows` where something grows, so that it matters how warm that is. Call `feel`
@@ -377,11 +371,11 @@ impl Heat {
     }
 
     /// How warm it is where a player is, who stands here and whose head is in this cell.
-    pub(crate) fn feel(&mut self, world: &World, feet: Point, head: IVec3, weather: &Weather) {
+    pub(crate) fn feel(&self, here: &mut Here, world: &World, feet: Point, head: IVec3, weather: &Weather) {
         let place = world.rooms().iter().position(|r| r.cells.contains(&head));
         let (outdoors, unheated) = (weather.outdoors(head.as_vec3()), world.unheated(weather, head));
         let radiation = self.feels_warmer(world, weather, feet + BODY);
-        self.here = Here { place, outdoors, unheated, radiation, ..self.here };
+        *here = Here { place, outdoors, unheated, radiation, ..*here };
     }
 
     /// Make what was just put in a cell as cold as outdoors, or as what was there if that's colder: the room's air, or a
@@ -532,17 +526,17 @@ impl World {
 impl Sim {
     /// The room that the player is in.
     pub fn room(&self) -> Option<&Room> {
-        self.heat.here.place.and_then(|i| self.world.rooms().get(i))
+        self.entities.me.here.place.and_then(|i| self.world.rooms().get(i))
     }
 
     /// The temperature of the air around the player.
     pub fn air(&self) -> f32 {
-        self.room().map_or(self.heat.here.unheated, |room| room.temperature)
+        self.room().map_or(self.entities.me.here.unheated, |room| room.temperature)
     }
 
     /// The temperature the player feels.
     pub fn felt(&self) -> f32 {
-        let Here { in_water, water, radiation, rained_on, .. } = self.heat.here;
+        let Here { in_water, water, radiation, rained_on, .. } = self.entities.me.here;
         if in_water { water } else { self.air() + radiation - RAIN_CHILL * rained_on }
     }
 
@@ -553,11 +547,16 @@ impl Sim {
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
         let grows = self.crops.keys().copied().chain(self.world.roofed_bushes()).collect::<Vec<_>>().into_iter();
-        if let Some(full) = &mut self.full_heat {
-            full.tick(&self.world, &heads, grows.clone(), &warm, &weather, dt);
+        if let Some(full) = &mut self.around.full_heat {
+            full.tick(&self.around.world, &heads, grows.clone(), &warm, &weather, dt);
         }
-        self.heat.with_heated(&mut self.world, |heat, world| heat.tick(world, &heads, grows, &warm, &weather, dt));
-        self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
+        self.around
+            .heat
+            .with_heated(&mut self.around.world, |heat, world| heat.tick(world, &heads, grows, &warm, &weather, dt));
+        for person in self.entities.me.all_mut() {
+            let (feet, head) = (person.player.pos, person.player.head());
+            self.around.heat.feel(&mut person.here, &self.around.world, feet, head, &weather);
+        }
         self.warm_water();
         self.melt_ice();
         self.know_far_ground();
@@ -566,18 +565,22 @@ impl Sim {
     /// Between that, do a tick's share of what it takes.
     pub(crate) fn go_on_with_heat(&mut self) {
         let weather = self.weather();
-        self.heat.with_heated(&mut self.world, |heat, world| heat.go_on(world, &weather));
-        if let Some(full) = &mut self.full_heat {
-            full.go_on(&self.world, &weather);
+        self.around.heat.with_heated(&mut self.around.world, |heat, world| heat.go_on(world, &weather));
+        if let Some(full) = &mut self.around.full_heat {
+            full.go_on(&self.around.world, &weather);
         }
     }
+}
 
+impl Setting {
     /// How warm it feels in a place, to any animal, if it's dry there.
     pub fn feels(&self, body: impl Into<Point>) -> f32 {
         let body = body.into();
         self.temperature(body.floor().as_ivec3()) + self.heat.feels_warmer(&self.world, &self.weather(), body)
     }
+}
 
+impl Sim {
     /// For a block that was just placed, or fell there. It's cold, or else digging out and placing blocks would warm a
     /// room for free.
     pub(crate) fn chill(&mut self, p: IVec3) {
@@ -590,9 +593,9 @@ impl Sim {
                 heat.chill(p, weather.outdoors(p.as_vec3()));
             }
         };
-        self.heat.with_heated(&mut self.world, chill);
-        if let Some(full) = &mut self.full_heat {
-            chill(full, &self.world);
+        self.around.heat.with_heated(&mut self.around.world, chill);
+        if let Some(full) = &mut self.around.full_heat {
+            chill(full, &self.around.world);
         }
     }
 }
@@ -700,12 +703,12 @@ mod tests {
             let (mut sim, middle) = closed();
             let at = |x: i32| crate::Point::from((middle + IVec3::X * x).as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5));
             let mut deer = crate::animals::Animal::at(crate::animals::Kind::Deer, at(0));
-            deer.tag = 7;
-            sim.animals.all = vec![deer];
+            deer.id = 7;
+            sim.entities.animals = vec![deer].into();
             for i in 0..1200 {
                 sim.ticks += Job::Heat.ticks();
-                let deer = &mut sim.animals.all[0];
-                deer.previous_pos = deer.pos;
+                let deer = &mut sim.entities.animals[0];
+                deer.hold_still();
                 if walks {
                     deer.pos = at(i % 2);
                 }

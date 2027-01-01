@@ -2,7 +2,7 @@
 //! arrows that fly, whom they hit, and how that sounds. It's gone once the server tells of the same.
 
 use crate::blows::{Blow, What};
-use crate::damage::Victim;
+use crate::senses::Who;
 use crate::{Drop, Noise, Sim, Sound, TICK, shields};
 use glam::Vec3;
 
@@ -12,9 +12,9 @@ const SOUNDS: f32 = 1.5;
 /// How far from where it was heard the server may have a sound, in blocks: whoever made it may have moved.
 const ASIDE: f32 = 6.0;
 
-/// An animal that was hit, by its tag.
+/// An animal that was hit, by its `id`.
 struct Struck {
-    tag: u32,
+    id: u32,
     since: f32,
 }
 
@@ -22,7 +22,7 @@ struct Struck {
 pub(crate) struct Ahead {
     /// What flies, and the number of the action that it's from.
     flying: Vec<(u64, Drop)>,
-    /// How many of those are in `Sim::drops`, at the end.
+    /// How many of those are in `Entities::drops`, at the end.
     shown: usize,
     struck: Vec<Struck>,
     /// What's to be heard next.
@@ -34,7 +34,7 @@ pub(crate) struct Ahead {
 impl Ahead {
     /// The player does this, which is the action with this number.
     pub fn deal(&mut self, sim: &mut Sim, blow: &Blow, number: u64) {
-        let eye = sim.player.eye(1.0);
+        let eye = sim.entities.me.player.eye(1.0);
         match blow.what {
             What::Strike => {
                 if let Some(victim) = sim.victim_in_reach() {
@@ -53,17 +53,17 @@ impl Ahead {
     }
 
     /// Someone was hit, by what flew this way if it did. Returns how that sounds.
-    fn strike(&mut self, sim: &Sim, victim: Victim, flew: Option<Vec3>) -> Option<Noise> {
+    fn strike(&mut self, sim: &Sim, victim: Who, flew: Option<Vec3>) -> Option<Noise> {
         let at = match victim {
-            Victim::Animal(i) => {
-                let animal = &sim.animals.all[i];
-                self.struck.push(Struck { tag: animal.tag(), since: 0.0 });
+            Who::Animal(id) => {
+                let animal = sim.entities.animals.by_id(id)?;
+                self.struck.push(Struck { id: animal.id, since: 0.0 });
                 animal.middle()
             }
-            Victim::Player(id) => {
+            Who::Player(id) => {
                 let who = sim.someone(id)?;
                 let feet = who.player.pos;
-                let from = flew.map_or_else(|| sim.player.pos - feet, |way| -way);
+                let from = flew.map_or_else(|| sim.entities.me.player.pos - feet, |way| -way);
                 if shields::stops(&who, from) {
                     return Some(Noise::new(shields::BLOCKED, feet + Vec3::Y, 1.0));
                 }
@@ -75,8 +75,8 @@ impl Ahead {
 
     /// Before there's news.
     pub fn take_back(&mut self, sim: &mut Sim) {
-        let left = sim.drops.len().saturating_sub(std::mem::take(&mut self.shown));
-        sim.drops.truncate(left);
+        let left = sim.entities.drops.len().saturating_sub(std::mem::take(&mut self.shown));
+        sim.entities.drops.truncate(left);
     }
 
     /// After news of another tick, unless time stands still. The server has done as many actions as that by now.
@@ -111,12 +111,12 @@ impl Ahead {
         }
         sim.noises.extend(mine);
         for struck in &self.struck {
-            let is_it = |a: &&mut crate::Animal| a.tag() == struck.tag && struck.tag != 0;
+            let is_it = |a: &&mut crate::Animal| a.id == struck.id && struck.id != 0;
             // As the server has it, it would have been later, and it would flash again.
-            sim.animals.all.iter_mut().filter(is_it).for_each(|a| a.since_hit = struck.since);
+            sim.entities.animals.iter_mut().filter(is_it).for_each(|a| a.since_hit = struck.since);
         }
         self.shown = self.flying.len();
-        sim.drops.extend(self.flying.iter().map(|(_, drop)| drop.clone()));
+        sim.entities.drops.extend(self.flying.iter().map(|(_, drop)| drop.clone()));
     }
 }
 
@@ -129,7 +129,7 @@ mod tests {
     fn what_was_heard_already_is_not_heard_again() {
         let mut sim = made::sim(1, 1);
         let mut ahead = Ahead::default();
-        let at = sim.player.pos;
+        let at = sim.entities.me.player.pos;
         let noise = |sound: Sound, at| Noise::new(sound, at, 1.0);
         ahead.noises.push(noise(Sound::Strike, at));
         sim.noises.clear();
@@ -150,16 +150,19 @@ mod tests {
         let sounds = |looks_at_them: bool| {
             let mut sim = made::sim(1, 1);
             let input = crate::Input { use_held: true, ..Default::default() };
-            sim.inventory = crate::Inventory::default();
-            sim.inventory.add(crate::Item::Shield, 1);
-            sim.player.look_along(if looks_at_them { Vec3::X } else { Vec3::NEG_X });
+            sim.entities.me.inventory = crate::Inventory::default();
+            sim.entities.me.inventory.add(crate::Item::Shield, 1);
+            sim.entities.me.player.look_along(if looks_at_them { Vec3::X } else { Vec3::NEG_X });
             (0..30).for_each(|_| sim.use_hands(&input));
             // Then it's the turn of someone who hits them.
-            let who = sim.id;
-            let mut hitter = crate::players::Person::new(crate::PlayerId(5), sim.player.pos + Vec3::X);
-            sim.trade(&mut hitter);
-            sim.others.push(hitter);
-            Ahead::default().strike(&sim, Victim::Player(who), None).map(|noise| noise.sound)
+            let who = sim.entities.me.id;
+            let hitter = crate::PlayerId(5);
+            sim.join(hitter);
+            sim.as_player(hitter, |sim| {
+                sim.entities.me.player.pos = sim.someone(who).expect("they're here").player.pos + Vec3::X;
+                Ahead::default().strike(sim, Who::Player(who), None).map(|noise| noise.sound)
+            })
+            .flatten()
         };
         assert_eq!([true, false].map(sounds), [Some(shields::BLOCKED), Some(Sound::Strike)]);
     }

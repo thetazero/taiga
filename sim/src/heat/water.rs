@@ -820,8 +820,8 @@ mod tests {
     fn carries_until_it_is_too_thin(block: Block) {
         let (mut sim, p, becomes) = around(Block::Fence);
         sim.world.set(p, block);
-        sim.inventory.add(crate::Item::Block(Block::SpruceLog), 30);
-        sim.player = crate::Player::at(p.as_vec3() + Vec3::new(0.5, crate::water::FULL, 0.5));
+        sim.entities.me.inventory.add(crate::Item::Block(Block::SpruceLog), 30);
+        sim.entities.me.player = crate::Player::at(p.as_vec3() + Vec3::new(0.5, crate::water::FULL, 0.5));
         let mut step = |ice: f32| {
             becomes(&mut sim.world, 0.0, ice);
             sim.fall_through_ice();
@@ -836,9 +836,9 @@ mod tests {
     #[test]
     fn ice_around_a_post_does_not_bear_who_stands_on_top_of_that() {
         let (mut sim, p, becomes) = around(Block::Fence);
-        sim.inventory.add(crate::Item::Block(Block::SpruceLog), 30);
+        sim.entities.me.inventory.add(crate::Item::Block(Block::SpruceLog), 30);
         let top = Block::Fence.standing_height();
-        sim.player = crate::Player::at(p.as_vec3() + Vec3::new(0.5, top, 0.5));
+        sim.entities.me.player = crate::Player::at(p.as_vec3() + Vec3::new(0.5, top, 0.5));
         becomes(&mut sim.world, 0.0, CARRIES);
         let loads = sim.loads_that_strain();
         sim.strain_ice(&loads);
@@ -851,9 +851,9 @@ mod tests {
         sim.world.set(p + IVec3::Y, Block::Rails);
         becomes(&mut sim.world, 0.0, CARRIES);
         assert_eq!(sim.world.ice_in(p), Some(Block::Ice));
-        sim.player.pos = (p.as_vec3() + Vec3::Y * 9.0).into();
+        sim.entities.me.player.pos = (p.as_vec3() + Vec3::Y * 9.0).into();
         let on_rails = Vec3::new(0.5, 1.0 + crate::rails::RAIL + crate::body::GAP, 0.5);
-        sim.sleds.push(crate::Sled::cart_at(p.as_vec3() + on_rails, 0.0));
+        sim.entities.sleds.push(crate::Sled::cart_at(p.as_vec3() + on_rails, 0.0));
         let loads = sim.loads_that_strain();
         assert!(!loads.is_empty() && loads.iter().all(|load| load.blocks.is_empty() && !load.rails.is_empty()));
     }
@@ -865,7 +865,7 @@ mod tests {
         sim.world.set(p + IVec3::X, Block::Planks);
         let on = |x: f32, y: f32| {
             let pos = p.as_vec3() + Vec3::new(x, y + crate::body::GAP, 0.5);
-            crate::Sled::at(pos, 0.0).body().rests_on(&sim.world).into_iter().map(|on| on.1).sum::<f32>()
+            crate::Sled::at(pos, 0.0).body().rests_on(&sim.world.chunks).into_iter().map(|on| on.1).sum::<f32>()
         };
         let (ice, planks) = (on(0.5, crate::water::FULL), on(1.5, 1.0));
         assert!(ice > 0.0 && (ice - planks).abs() < 0.01, "{ice}, {planks}");
@@ -885,10 +885,10 @@ mod tests {
         becomes(&mut sim.world, 0.0, 0.4);
         let top = p.y as f32 + crate::water::FULL;
         let mut sled = crate::Sled::at(p.as_vec3() + Vec3::new(0.5, crate::water::FULL + crate::body::GAP, 0.5), 0.0);
-        sled.ropes = vec![Puller::Player(sim.id)];
-        sim.sleds = vec![sled];
+        sled.ropes = vec![Puller::Player(sim.entities.me.id)];
+        sim.entities.sleds = vec![sled].into();
         // Out of the way, and near enough to keep the rope.
-        sim.player.pos = (p.as_vec3() + Vec3::new(0.5, 1.0, -1.5)).into();
+        sim.entities.me.player.pos = (p.as_vec3() + Vec3::new(0.5, 1.0, -1.5)).into();
         let step = |sim: &mut crate::Sim| {
             sim.tick_sleds();
             sim.fall_through_ice();
@@ -897,21 +897,25 @@ mod tests {
         };
         let holes = |sim: &crate::Sim| (-1..=1).filter(|&z| sim.world.at(p + IVec3::Z * z).unwrap().is_water()).count();
         (0..60).for_each(|_| step(&mut sim));
-        assert_eq!((holes(&sim), sim.sleds[0].pos.y >= top), (0, true), "it holds an empty one");
+        assert_eq!((holes(&sim), sim.entities.sleds[0].pos.y >= top), (0, true), "it holds an empty one");
         let mut logs = Stored::new(crate::Item::Block(Block::SpruceLog));
         logs.pile.add(Batch { rot: 0.0, count: 60 });
-        sim.sleds[0].crates[..4].fill(Some(Loaded { stored: Some(logs), ..Default::default() }));
+        sim.entities.sleds[0].crates[..4].fill(Some(Loaded { stored: Some(logs), ..Default::default() }));
         (0..60).for_each(|_| step(&mut sim));
-        assert!(holes(&sim) > 0 && sim.sleds[0].pos.y < top - 0.5, "it sinks: {} of {top}", sim.sleds[0].pos.y);
-        sim.sleds[0].crates = Default::default();
+        assert!(
+            holes(&sim) > 0 && sim.entities.sleds[0].pos.y < top - 0.5,
+            "it sinks: {} of {top}",
+            sim.entities.sleds[0].pos.y
+        );
+        sim.entities.sleds[0].crates = Default::default();
         (0..120).for_each(|_| step(&mut sim));
         // Onto the stone, as ice breaks where it moves.
         for _ in 0..240 {
-            sim.player.previous_pos = sim.player.pos;
-            sim.player.pos += Vec3::NEG_Z * 0.03;
+            sim.entities.me.player.hold_still();
+            sim.entities.me.player.pos += Vec3::NEG_Z * 0.03;
             step(&mut sim);
         }
-        let sled = &sim.sleds[0];
+        let sled = &sim.entities.sleds[0];
         assert!(sled.ropes.len() == 1 && sled.pos.z - p.z < -4.0 && sled.pos.y >= top, "{} of {top}", sled.pos);
     }
 

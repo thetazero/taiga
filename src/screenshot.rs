@@ -32,6 +32,7 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::kills::{Grip, Kill};
 use taiga_sim::nests::{Egg, Nest};
 use taiga_sim::news::Teller;
+use taiga_sim::ops::Names;
 use taiga_sim::overview::Progress;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::skeletons::TALL;
@@ -603,7 +604,13 @@ impl Options {
                             options.said = some_chat();
                             if value == "chat" { Screen::Chat("On my way".into()) } else { Screen::Playing }
                         }
-                        "command" => Screen::Command(Command::of("/weather s")),
+                        "command" => Screen::Command(Command::of("/weather s", false, Names::default())),
+                        // By an op, whom it can be about.
+                        "ops" => Screen::Command(Command::of("/", true, Names::default())),
+                        "teleport" => {
+                            let known = ["Aino", "Bo", "Mikko", "Mira", "Zoë"].map(String::from).into();
+                            Screen::Command(Command::of("/tp Zoë ", true, Names { known, ..Names::default() }))
+                        }
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
@@ -785,14 +792,14 @@ fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
                 _ => *place = None,
             }
         }
-        sim.sleds.push(car);
+        sim.entities.sleds.push(car);
     }
 }
 
 /// Let time pass, which doesn't harm the player.
 pub fn pass(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds / TICK) as u32 {
-        (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -802,16 +809,16 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
     let settle = |sim: &mut Sim| {
         pass(sim, 1.0);
         while !sim.world.is_settled() {
-            assert!(sim.death.is_none(), "the player died");
+            assert!(sim.entities.me.death.is_none(), "the player died");
             pass(sim, TICK);
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    let home = sim.player.pos;
+    let home = sim.entities.me.player.pos;
     let stand = |sim: &mut Sim, off: i32| {
-        let (yaw, pitch) = (sim.player.yaw, sim.player.pitch);
-        sim.player = Player::at(sim.world.prepare(home.x.floor() as i32 + off, home.z.floor() as i32));
-        (sim.player.yaw, sim.player.pitch) = (yaw, pitch);
+        let (yaw, pitch) = (sim.entities.me.player.yaw, sim.entities.me.player.pitch);
+        sim.entities.me.player = Player::at(sim.world.prepare(home.x.floor() as i32 + off, home.z.floor() as i32));
+        (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (yaw, pitch);
     };
     pass(sim, 8.0);
     settle(sim);
@@ -832,11 +839,11 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
 
 /// Let each dragon that's near have laid an egg so many days ago.
 fn lay_dragon_eggs(sim: &mut Sim, days: f32) {
-    for (dragon, id) in sim.animals.all.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
+    for (dragon, id) in sim.entities.animals.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
         dragon.life.id = id;
         let mut nest = Nest::new(dragon.kind, id, dragon.pos.xz());
         nest.eggs.push(Egg::warmed(f64::from(days) * DAY));
-        sim.animals.ecology.nests.push(nest);
+        sim.around.animals.ecology.nests.push(nest);
     }
 }
 
@@ -846,7 +853,7 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
     let nests = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind);
     let nests = nests.filter_map(|n| Some((n.place.filter(is_nest)?, n.eggs.len())));
     // Farther off, not everything is drawn.
-    let near = nests.filter(|n| sim.player.pos.distance(n.0.as_vec3()) < 100.0);
+    let near = nests.filter(|n| sim.entities.me.player.pos.distance(n.0.as_vec3()) < 100.0);
     let views = near.filter_map(|(p, eggs)| {
         let at = p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5);
         let sees = |eye: &glam::Vec3| {
@@ -855,7 +862,7 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
         };
         let ways = (0..16).map(|i| glam::Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0));
         let eye = ways.map(|way| at + glam::Vec3::new(way.x * 1.5, 0.9, way.y * 1.5)).find(sees)?;
-        let birds = sim.animals.all.iter().filter(|a| a.in_nest && a.pos.distance(at) < 1.0).count();
+        let birds = sim.entities.animals.near(at.into(), 1.0).filter(|a| a.in_nest).count();
         Some(((birds, eggs), eye, (at - eye).normalize()))
     });
     views.max_by_key(|v| v.0).map(|v| (v.1, v.2))
@@ -937,9 +944,9 @@ pub fn take(options: &mut Options) {
         // With the snow there is by then.
         let reloaded = Sim::load(&sim.save(), LOAD_RADIUS);
         sim = reloaded.expect("couldn't load what was just saved");
-        let p = sim.player.pos.floor();
+        let p = sim.entities.me.player.pos.floor();
         if options.save.is_none() {
-            sim.player.pos = sim.world.prepare(p.x as i32, p.z as i32);
+            sim.entities.me.player.pos = sim.world.prepare(p.x as i32, p.z as i32);
         }
     }
     if let Some(corners) = options.ground {
@@ -949,35 +956,46 @@ pub fn take(options: &mut Options) {
         sim.world.let_grow(hours as f32 / 24.0);
     }
     if let Some((x, z)) = options.at.or(options.eye.map(|e| (e.x.floor(), e.z.floor()))) {
-        sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
+        // As hurt as they were.
+        let health = sim.entities.me.player.health;
+        sim.entities.me.player = Player::at(sim.world.prepare(x as i32, z as i32));
+        sim.entities.me.player.health = health;
     }
     if !options.animals.is_empty() || options.burrow.is_some() {
         sim.animals.spawning = false;
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
     }
     for &item in &options.wear {
-        sim.inventory.add(item, 1);
-        sim.inventory.send_across(0);
+        sim.entities.me.inventory.add(item, 1);
+        sim.entities.me.inventory.send_across(0);
     }
     if let Some(item) = options.off_hand {
-        sim.inventory.add(item, 1);
-        sim.inventory.swap_hands();
+        sim.entities.me.inventory.add(item, 1);
+        sim.entities.me.inventory.swap_hands();
     }
     for &item in &options.carry {
-        sim.inventory.add(item, 1);
+        sim.entities.me.inventory.add(item, 1);
     }
     if let Some((item, count)) = options.bait {
-        sim.inventory.add(item, count);
-        let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("there's room");
-        sim.inventory.lift(slot, false);
-        sim.inventory.put_down(sim.inventory.selected(), false);
+        sim.entities.me.inventory.add(item, count);
+        let slot = sim
+            .entities
+            .me
+            .inventory
+            .slots()
+            .iter()
+            .position(|s| s.is_some_and(|s| s.0 == item))
+            .expect("there's room");
+        sim.entities.me.inventory.lift(slot, false);
+        let selected = sim.entities.me.inventory.selected();
+        sim.entities.me.inventory.put_down(selected, false);
         sim.clear_cursor();
     }
     if options.nest.is_some() {
         // Chicks are there as land loads.
         sim.set_up_animals(&Progress::default()).expect("nobody cancels it");
     }
-    sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
+    sim.entities.me.player.look(options.look.0.to_radians(), options.look.1.to_radians());
     know_weather(&mut sim);
 
     sim.collapses = !options.still;
@@ -991,13 +1009,13 @@ pub fn take(options: &mut Options) {
     let mut viewer = Viewer { renderer, teller: Teller::default(), seen };
     viewer.load(&mut sim);
     if let Some((kind, (x, z))) = options.burrow {
-        let near = glam::Vec3::new(x, sim.player.pos.y, z);
+        let near = glam::Vec3::new(x, sim.entities.me.player.pos.y, z);
         let (start, bed) = sim.settle(kind, near.into()).expect("there's no place for a burrow");
         println!("a burrow from {start} to {bed}");
         let mut animal = Animal::at(kind, bed);
         (animal.asleep, animal.hibernating) = (true, true);
         animal.food = options.animals_fed.unwrap_or(animal.food);
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
         viewer.settle(&sim);
     }
     if let Some(layers) = options.snow {
@@ -1036,12 +1054,13 @@ pub fn take(options: &mut Options) {
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
         options.eye = Some(eye);
-        sim.player.look_along(look);
+        sim.entities.me.player.look_along(look);
     }
     if let Some((far, robbed)) = options.hive {
         let count = sim.hives.len();
-        let distance = |h: &taiga_sim::bees::Hive| h.middle().distance(sim.player.pos);
-        let hives = sim.hives.iter_mut().filter(|h| !h.gone && sim.world.at(h.place).is_some_and(Block::is_hive));
+        let distance = |h: &taiga_sim::bees::Hive| h.middle().distance(sim.entities.me.player.pos);
+        let hives =
+            sim.around.hives.iter_mut().filter(|h| !h.gone && sim.around.world.at(h.place).is_some_and(Block::is_hive));
         let hive = hives.min_by(|a, b| distance(a).total_cmp(&distance(b))).expect("there's no bees' nest");
         println!("of {} bees' nests, one is at {}, with {} flowers near it", count, hive.place, hive.flowers);
         hive.angry = robbed;
@@ -1049,7 +1068,7 @@ pub fn take(options: &mut Options) {
         let eye = hive.middle() + away.normalize() * far + glam::Vec3::Y * -1.2;
         let look = (hive.middle() - eye).normalize();
         options.eye = Some(eye.raw());
-        sim.player.look_along(look);
+        sim.entities.me.player.look_along(look);
         pass(&mut sim, TICK);
     }
     if !options.then_put.is_empty() {
@@ -1072,7 +1091,8 @@ pub fn take(options: &mut Options) {
         viewer.settle(&sim);
     }
     if let Some(progress) = options.dig {
-        let done = |sim: &Sim| sim.carcass_in_reach().map_or(sim.hands.progress, |i| sim.animals.all[i].cut);
+        let done =
+            |sim: &Sim| sim.carcass_in_reach().map_or(sim.entities.me.hands.progress, |i| sim.entities.animals[i].cut);
         while done(&sim) < progress {
             sim.tick(&Input { dig: true, ..Default::default() });
             assert!(done(&sim) > 0.0, "there's nothing to dig, or it broke");
@@ -1080,7 +1100,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(seconds) = options.asleep {
         sim.tick(&Input { use_held: true, ..Default::default() });
-        while sim.sleep.as_ref().expect("the player can't sleep").time < seconds {
+        while sim.entities.me.sleep.as_ref().expect("the player can't sleep").time < seconds {
             sim.tick(&Input::default());
         }
         viewer.update(&sim);
@@ -1096,14 +1116,14 @@ pub fn take(options: &mut Options) {
         }
     }
     if let Some(warmth) = options.warmth {
-        sim.vitals.warmth = warmth;
+        sim.entities.me.vitals.warmth = warmth;
     }
     if let Some(seconds) = options.out_for {
-        (sim.death, sim.out_for) = (Some("You froze to death."), seconds);
-        (sim.vitals.health, sim.vitals.warmth) = (0.0, 0.0);
+        (sim.entities.me.death, sim.entities.me.out_for) = (Some("You froze to death."), seconds);
+        (sim.entities.me.player.health, sim.entities.me.vitals.warmth) = (0.0, 0.0);
     }
     if let Some((ago, health)) = options.hurt {
-        (sim.since_hurt, sim.vitals.health) = (ago, health);
+        (sim.entities.me.since_hurt, sim.entities.me.player.health) = (ago, health);
     }
     if let Some(at) = options.flock {
         sim.add_flock(at.into(), 11, true, None);
@@ -1111,7 +1131,7 @@ pub fn take(options: &mut Options) {
     // Now, so that they're where they were put.
     for (&(kind, [x, z, yaw, health, since_hit], height), young) in options.animals.iter().zip(&options.young) {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
-        let near = sim.player.pos.y as i32;
+        let near = sim.entities.me.player.pos.y as i32;
         // The ground near the player's height, rather than the top of a tree.
         let ground = (near - 12..near + 4).rev().find(|&y| {
             let height = |y| sim.world.standing_height(cell_x, y, cell_z);
@@ -1119,7 +1139,8 @@ pub fn take(options: &mut Options) {
         });
         // Under ice too.
         let ground = if kind.swims() { Some(sim.world.land.ground(cell_x, cell_z)) } else { ground };
-        let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
+        let y =
+            ground.map_or(sim.entities.me.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
         let y = if options.animals_on_top { sim.world.prepare(cell_x, cell_z).y } else { y };
         let floats = sim
             .world
@@ -1133,7 +1154,7 @@ pub fn take(options: &mut Options) {
         if let Some(up) = options.animals_up {
             // Not all with their wings at the same height.
             (animal.pos.y, animal.airborne) = (animal.pos.y + up, 1.0 + x.abs());
-            animal.previous_pos = animal.pos;
+            animal.hold_still();
         }
         if kind == Kind::Bat && options.animals_up.is_none() {
             animal.hang_up(&sim.world);
@@ -1168,7 +1189,7 @@ pub fn take(options: &mut Options) {
             animal.yaw = yaw.to_radians();
         }
         if kind == Kind::Skeleton {
-            let before = sim.animals.all.iter().filter(|a| a.kind == kind).count();
+            let before = sim.entities.animals.iter().filter(|a| a.kind == kind).count();
             animal.stands = TALL * options.skeletons_up.get(before).copied().unwrap_or(1.0);
         }
         if kind == Kind::IceDragon {
@@ -1181,16 +1202,16 @@ pub fn take(options: &mut Options) {
                     Grip::Eaten => animal.at_mouth(&sim.world, &deer),
                     _ => animal.in_claws(&deer),
                 };
-                deer.previous_pos = deer.pos;
+                deer.hold_still();
                 animal.kill = Some(Kill::seen(grip));
-                sim.animals.all.push(deer);
+                sim.entities.animals.push(deer);
             }
         }
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
     }
-    if let [.., lives, comes] = &mut sim.animals.all[..]
+    if let [.., lives, comes] = &mut sim.entities.animals[..]
         && options.dragons_raid
     {
         lives.be_raided_by(comes, 1500);
@@ -1198,7 +1219,7 @@ pub fn take(options: &mut Options) {
         sim.animals.spawning = true;
     }
     for (i, name) in options.animals_named.iter().enumerate() {
-        sim.animals.all[i].life.tame = true;
+        sim.entities.animals[i].life.tame = true;
         sim.give_name(i, name);
     }
     if let Some([x, z, yaw, crates]) = options.sled {
@@ -1211,12 +1232,12 @@ pub fn take(options: &mut Options) {
         let first = if sled.seat { 2 } else { 0 };
         load(&mut sled, first + crates as usize);
         sled.crates[..first].fill(None);
-        for (i, animal) in sim.animals.all.iter_mut().enumerate() {
+        for (i, animal) in sim.entities.animals.iter_mut().enumerate() {
             // Nobody else is called that.
             (animal.life.tame, animal.life.id) = (true, u32::MAX - i as u32);
             sled.ropes.push(Puller::Animal(animal.life.id));
         }
-        sim.sleds.push(sled);
+        sim.entities.sleds.push(sled);
     }
     for &[x, z, yaw, crates] in &options.carts {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
@@ -1226,7 +1247,7 @@ pub fn take(options: &mut Options) {
         let y = (0..=top as i32).rev().find(is_rails).map_or(top, |y| y as f32);
         let mut cart = Sled::cart_at(glam::Vec3::new(x, y, z), yaw.to_radians());
         load(&mut cart, crates as usize);
-        sim.sleds.push(cart);
+        sim.entities.sleds.push(cart);
     }
     for (at, cars) in &options.trains {
         put_train(&mut sim, *at, cars);
@@ -1243,24 +1264,24 @@ pub fn take(options: &mut Options) {
         sim.join(id);
         sim.as_player(id, |sim| {
             let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
-            sim.player = Player::at(glam::Vec3::new(*x, height.unwrap_or(ground.y), *z));
-            sim.player.look(yaw.to_radians(), pitch.to_radians());
+            sim.entities.me.player = Player::at(glam::Vec3::new(*x, height.unwrap_or(ground.y), *z));
+            sim.entities.me.player.look(yaw.to_radians(), pitch.to_radians());
             if let Some(character) = options.characters.get(n) {
                 sim.act(&Action::Become(character.clone()));
             }
             // To have something in the list.
-            sim.times_died = [2, 0, 14][n % 3];
+            sim.entities.me.times_died = [2, 0, 14][n % 3];
             // So that they can eat.
-            sim.vitals.food = 50.0;
+            sim.entities.me.vitals.food = 50.0;
             for &item in has {
-                let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
+                let slot = sim.entities.me.inventory.slots().iter().position(Option::is_none).expect("there's room");
                 // One for each hand.
-                if item.tool() == Some(taiga_sim::Tool::ClimbingPick) && sim.inventory.holds(item) {
-                    sim.inventory.swap_hands();
+                if item.tool() == Some(taiga_sim::Tool::ClimbingPick) && sim.entities.me.inventory.holds(item) {
+                    sim.entities.me.inventory.swap_hands();
                 }
-                sim.inventory.add(item, 1);
+                sim.entities.me.inventory.add(item, 1);
                 if taiga_sim::worn_in(item).is_some() {
-                    sim.inventory.send_across(slot);
+                    sim.entities.me.inventory.send_across(slot);
                 }
             }
         });
@@ -1268,22 +1289,24 @@ pub fn take(options: &mut Options) {
     let mut rowers = (1..=options.friends.len() as u128).map(PlayerId);
     options.boats.iter().for_each(|boat| boat.launch(&mut sim, &mut rowers));
     if let Some(by_player) = options.carts_ridden {
-        let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
-        for cart in sim.sleds.iter_mut().filter(|s| s.kind.has_wheels() && s.crates.iter().all(Option::is_none)) {
+        let mut riders = by_player.then_some(sim.entities.me.id).into_iter().chain(&mut rowers);
+        for cart in
+            sim.entities.sleds.iter_mut().filter(|s| s.kind.has_wheels() && s.crates.iter().all(Option::is_none))
+        {
             cart.rider = riders.next();
         }
         pass(&mut sim, 0.5);
     }
     if let Some(by_player) = options.sled_driven {
-        let driver = if by_player { sim.id } else { PlayerId(1) };
-        let yaw = sim.sleds[0].yaw;
-        sim.sleds[0].rider = Some(driver);
-        sim.as_player(driver, |sim| (sim.player.seated, sim.player.yaw) = (true, yaw));
+        let driver = if by_player { sim.entities.me.id } else { PlayerId(1) };
+        let yaw = sim.entities.sleds[0].yaw;
+        sim.entities.sleds[0].rider = Some(driver);
+        sim.as_player(driver, |sim| (sim.entities.me.player.seated, sim.entities.me.player.yaw) = (true, yaw));
         pass(&mut sim, 0.2);
     }
     if let Some(by_player) = options.animals_ridden {
-        let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
-        let saddled = (0..sim.animals.all.len()).filter(|&i| sim.animals.all[i].life.saddled);
+        let mut riders = by_player.then_some(sim.entities.me.id).into_iter().chain(&mut rowers);
+        let saddled = (0..sim.entities.animals.len()).filter(|&i| sim.entities.animals[i].life.saddled);
         for i in saddled.collect::<Vec<_>>() {
             riders.next().and_then(|id| sim.as_player(id, |sim| sim.get_on(i)));
         }
@@ -1310,7 +1333,7 @@ pub fn take(options: &mut Options) {
     viewer.seen.force_weather(options.weather);
     viewer.settle(&sim);
     if let Some(seconds) = options.eat {
-        sim.vitals.food = 50.0;
+        sim.entities.me.vitals.food = 50.0;
         // One more, to press it.
         for _ in 0..=(seconds / TICK) as u32 {
             sim.tick(&Input { use_held: true, ..Default::default() });
@@ -1332,32 +1355,32 @@ pub fn take(options: &mut Options) {
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
-        let line = sim.line.as_ref().expect("there's no rod, or it was pulled out");
+        let line = sim.entities.me.line.as_ref().expect("there's no rod, or it was pulled out");
         println!("the float is at {}, {}", line.pos, if line.bitten.is_some() { "bitten" } else { "not bitten" });
     }
     if let Some(seconds) = options.walk {
-        let use_held = sim.inventory.climbing_picks().is_some();
+        let use_held = sim.entities.me.inventory.climbing_picks().is_some();
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input { walk: glam::Vec2::Y, use_held, ..Default::default() });
         }
         // Or what draws this wouldn't be told: it would be thought to know.
-        sim.player.velocity = glam::Vec3::ZERO;
+        sim.entities.me.player.velocity = glam::Vec3::ZERO;
     }
     if let Some((yaw, pitch)) = options.turn {
-        sim.player.look(yaw.to_radians(), pitch.to_radians());
+        sim.entities.me.player.look(yaw.to_radians(), pitch.to_radians());
     }
     if let Some(up) = options.up {
-        let (x, z) = (sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
-        sim.player.pos.y = sim.world.land.ground(x, z) as f32 + 1.0 + up;
-        sim.player.previous_pos = sim.player.pos;
+        let (x, z) = (sim.entities.me.player.pos.x.floor() as i32, sim.entities.me.player.pos.z.floor() as i32);
+        sim.entities.me.player.pos.y = sim.world.land.ground(x, z) as f32 + 1.0 + up;
+        sim.entities.me.player.hold_still();
     }
     if let Some(eye) = options.eye {
         // From in there, all that's solid would be see-through, down to the sky under the world.
         let within = sim.world.at(eye.floor().as_ivec3()).filter(|b| b.is_opaque());
         let within = within.filter(|_| !sim.world.is_in_loose_snow(eye.into()));
         assert!(within.is_none(), "--eye {eye} is inside a block: {within:?}");
-        sim.player.pos = (eye - glam::Vec3::Y * EYE_HEIGHT).into();
-        sim.player.previous_pos = sim.player.pos;
+        sim.entities.me.player.pos = (eye - glam::Vec3::Y * EYE_HEIGHT).into();
+        sim.entities.me.player.hold_still();
     }
     if options.unnoticed {
         sim.rules.cheats = true;
@@ -1387,32 +1410,32 @@ pub fn take(options: &mut Options) {
         viewer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));
-    let nearest = lodges.min_by_key(|l| off(l.0, sim.player.pos.floor().as_ivec3()).length_squared());
+    let nearest = lodges.min_by_key(|l| off(l.0, sim.entities.me.player.pos.floor().as_ivec3()).length_squared());
     if let Some((middle, out)) = nearest {
         println!("the nearest lodge is at {middle}, with its entrance {out} of that");
     }
-    println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
+    println!("at {} looking {}", sim.entities.me.player.pos, sim.entities.me.player.look_direction());
 
     let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
         let chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p).is_some_and(Block::is_chest));
-        sim.open_chest = chest.map(taiga_sim::OpenChest::At);
-        assert!(sim.open_chest.is_some(), "there's no chest");
+        sim.entities.me.open_chest = chest.map(taiga_sim::OpenChest::At);
+        assert!(sim.entities.me.open_chest.is_some(), "there's no chest");
         for &(item, count) in items {
-            let free = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
-            sim.inventory.add(item, count);
-            sim.with_chest(|sim| sim.inventory.send_across(free));
+            let free = sim.entities.me.inventory.slots().iter().position(Option::is_none).expect("there's room");
+            sim.entities.me.inventory.add(item, count);
+            sim.with_chest(|sim| sim.entities.me.inventory.send_across(free));
         }
     }
     if let Some(Screen::Inventory(open)) = &mut options.hud {
-        open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
+        open.book.update(&sim.entities.me.inventory, &hud::Layout::new((width, height)), open.cursor);
     }
     if let Some(Screen::Feats(page)) = &mut options.hud {
         page.cursor = options.cursor.into();
         page.press(&hud::Layout::new((width, height)));
     }
     if let Some(Screen::Map(map)) = &mut options.hud {
-        *map = Map::new(sim.player.pos.raw(), options.cursor.into(), options.settings);
+        *map = Map::new(sim.entities.me.player.pos.raw(), options.cursor.into(), options.settings);
         options.map_at.into_iter().for_each(|at| map.look_at(at.into()));
         if let Some([yaw, pitch, far]) = options.map_torus {
             map.orbit = Orbit::new(yaw.to_radians(), pitch.to_radians(), far);
@@ -1420,13 +1443,13 @@ pub fn take(options: &mut Options) {
         for _ in 0..options.zoom_out {
             map.zoom_out();
         }
-        sim.waypoints.append(&mut options.waypoints);
+        sim.entities.me.waypoints.append(&mut options.waypoints);
         (0..options.public_waypoints).for_each(|i| sim.act(&Action::SetPublic(i, true)));
         for (n, waypoint) in options.friends_waypoints.iter().enumerate() {
             let friend = PlayerId((n % options.friends.len().max(1)) as u128 + 1);
             let place = |sim: &mut Sim| {
                 sim.act(&Action::AddWaypoint(waypoint.clone()));
-                sim.act(&Action::SetPublic(sim.waypoints.len() - 1, true));
+                sim.act(&Action::SetPublic(sim.entities.me.waypoints.len() - 1, true));
             };
             sim.as_player(friend, place).expect("there are friends");
         }
@@ -1459,8 +1482,8 @@ pub fn take(options: &mut Options) {
             let frames_per_tick = if options.frame_ticks.is_some() { 1 } else { FRAMES_PER_TICK };
             let part = frame % frames_per_tick;
             for _ in 0..if part == 0 { options.frame_ticks.unwrap_or(1) } else { 0 } {
-                let drives = |id: PlayerId| sim.sleds.iter().any(|sled| sled.seat && sled.rider == Some(id));
-                if sim.player.rides.is_some() || drives(sim.id) {
+                let drives = |id: PlayerId| sim.entities.sleds.iter().any(|sled| sled.seat && sled.rider == Some(id));
+                if sim.entities.me.player.rides.is_some() || drives(sim.entities.me.id) {
                     // What they ride goes, as fast as it does by itself.
                     sim.tick(&Input { walk: glam::Vec2::Y, run: speed > GALLOPS, ..Default::default() });
                     viewer.update(&sim);
@@ -1474,12 +1497,12 @@ pub fn take(options: &mut Options) {
                     continue;
                 }
                 pass(&mut sim, TICK);
-                sim.vitals.warmth = options.warmth.unwrap_or(sim.vitals.warmth);
+                sim.entities.me.vitals.warmth = options.warmth.unwrap_or(sim.entities.me.vitals.warmth);
                 // Where the eye was set to be, not where they fell to.
-                let way = sim.player.look_direction().with_y(0.0).normalize_or_zero();
-                sim.player.pos = sim.player.previous_pos;
-                sim.player.pos += way * speed * TICK;
-                sim.player.velocity = glam::Vec3::ZERO;
+                let way = sim.entities.me.player.look_direction().with_y(0.0).normalize_or_zero();
+                sim.entities.me.player.pos = sim.entities.me.player.previous_pos;
+                sim.entities.me.player.pos += way * speed * TICK;
+                sim.entities.me.player.velocity = glam::Vec3::ZERO;
                 viewer.update(&sim);
             }
             let Viewer { renderer, seen, .. } = &mut viewer;

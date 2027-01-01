@@ -16,11 +16,11 @@ fn shore() -> (Sim, Point) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = 12.0 / 24.0 * DAY;
-    sim.player.pos = sim.world.prepare(x - 25, z);
+    sim.entities.me.player.pos = sim.world.prepare(x - 25, z);
     common::settle(&mut sim);
     let feet = sim.world.prepare(x, z);
-    sim.animals.all.clear();
-    sim.animals.all.push(Animal::at(Kind::Beaver, feet));
+    sim.entities.animals.clear();
+    sim.entities.animals.push(Animal::at(Kind::Beaver, feet));
     (sim, feet)
 }
 
@@ -37,12 +37,12 @@ fn take_pile(sim: &mut Sim) {
 }
 
 fn tick(sim: &mut Sim) {
-    (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+    (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
     sim.tick(&Input::default());
 }
 
 fn swims(sim: &Sim) -> bool {
-    sim.world.at((sim.animals.all[0].pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water)
+    sim.world.at((sim.entities.animals[0].pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water)
 }
 
 #[test]
@@ -52,13 +52,13 @@ fn beavers_go_in_and_out_of_the_water() {
     let seconds = 400;
     for _ in 0..seconds * 60 {
         sim.time = 12.0 / 24.0 * DAY;
-        sim.animals.all[0].food = 0.9;
+        sim.entities.animals[0].food = 0.9;
         tick(&mut sim);
         let now = swims(&sim);
         swam += usize::from(now);
         changes += usize::from(now != was);
         was = now;
-        let beaver = &sim.animals.all[0];
+        let beaver = &sim.entities.animals[0];
         assert!(!now || beaver.velocity.y.abs() < 9.0);
         assert!(beaver.pos.distance(start) < 80.0, "{} {start}", beaver.pos);
     }
@@ -71,17 +71,17 @@ fn beavers_flee_into_the_water() {
     let (mut sim, feet) = shore();
     // It's been on land for a bit.
     (0..70).for_each(|_| tick(&mut sim));
-    sim.player.pos = Point::from(feet - Point::from(Vec3::X * 2.5));
-    sim.player.pos.y += 0.5;
+    sim.entities.me.player.pos = Point::from(feet - Point::from(Vec3::X * 2.5));
+    sim.entities.me.player.pos.y += 0.5;
     let mut plops = 0;
     for _ in 0..8 * 60 {
         tick(&mut sim);
         for noise in sim.noises.iter().filter(|n| n.sound == Sound::Leap) {
             plops += 1;
-            assert!(noise.at.distance(sim.animals.all[0].pos) < 1.5);
+            assert!(noise.at.distance(sim.entities.animals[0].pos) < 1.5);
         }
     }
-    assert!(swims(&sim), "{} {feet}", sim.animals.all[0].pos);
+    assert!(swims(&sim), "{} {feet}", sim.entities.animals[0].pos);
     // Not all the time that it swims.
     assert!((1..=2).contains(&plops), "{plops}");
 }
@@ -90,17 +90,17 @@ fn beavers_flee_into_the_water() {
 fn beavers_float_and_get_on_top_of_ice() {
     let (mut sim, feet) = shore();
     let at = sim.world.place_to_float(feet.xz() + Vec2::X * 14.0).unwrap();
-    sim.animals.all[0] = Animal::at(Kind::Beaver, at - Point::from(Vec3::Y * 1.5));
+    sim.entities.animals[0] = Animal::at(Kind::Beaver, at - Point::from(Vec3::Y * 1.5));
     for _ in 0..3 * 60 {
         tick(&mut sim);
     }
-    let pos = sim.animals.all[0].pos;
+    let pos = sim.entities.animals[0].pos;
     assert!(swims(&sim) && (pos.y - at.y).abs() < 0.05, "{pos} {at}");
     for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
         sim.world.set(pos.floor().as_ivec3() + IVec3::new(x, 0, z), Block::ThickIce);
     }
     tick(&mut sim);
-    assert!(sim.animals.all[0].pos.y >= WATER_LEVEL as f32 + 1.0);
+    assert!(sim.entities.animals[0].pos.y >= WATER_LEVEL as f32 + 1.0);
 }
 
 /// A lodge that just turned up at a lake on a day of the year, with the player some blocks behind it, and no animals but a
@@ -112,20 +112,20 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
     sim.time = day * DAY;
     let near = common::lake() + IVec3::new(made::LAKE as i32 - 20, 0, -40);
     // It doesn't turn up right by the player.
-    sim.player.pos = Point::from(IVec3::new(near.x + 60, 90, near.z).as_vec3());
+    sim.entities.me.player.pos = Point::from(IVec3::new(near.x + 60, 90, near.z).as_vec3());
     made::lodge(&mut sim, near.xz(), 1);
     let l = &sim.animals.ecology.lodges.all[0];
     let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
     let at = (l.middle + l.out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-    sim.player.pos = sim.world.prepare(x, z);
-    sim.animals.all = vec![Animal::at(Kind::Beaver, at)];
+    sim.entities.me.player.pos = sim.world.prepare(x, z);
+    sim.entities.animals = vec![Animal::at(Kind::Beaver, at)].into();
     while !sim.world.is_settled() {
         tick(&mut sim);
     }
     // They're looked at every half a second.
     (0..30).for_each(|_| tick(&mut sim));
     sim.time = day * DAY;
-    sim.animals.all = vec![Animal::at(Kind::Beaver, at)];
+    sim.entities.animals = vec![Animal::at(Kind::Beaver, at)].into();
     (sim, 0)
 }
 
@@ -143,7 +143,7 @@ fn beavers_fell_trees_in_autumn() {
     let before = stumps(&sim);
     let took_some = (0..600 * 60).any(|n| {
         sim.time = day * DAY;
-        sim.animals.all[0].food = 0.9;
+        sim.entities.animals[0].food = 0.9;
         tick(&mut sim);
         n % 60 == 0 && !pile(&sim).is_empty()
     });
@@ -164,14 +164,14 @@ fn beavers_get_around_their_lodge() {
         let y = (0..8).find(|y| !sim.world.at(p + IVec3::Y * *y).unwrap().is_solid()).unwrap();
         (p + IVec3::Y * y).as_vec3() + Vec3::new(0.5, 0.1, 0.5)
     });
-    sim.animals.all = starts.map(|p| Animal::at(Kind::Beaver, p)).into();
+    sim.entities.animals = starts.map(|p| Animal::at(Kind::Beaver, p)).into();
     // Each has been in once.
     let mut was_in = [false; 4];
     let all_were = (0..50 * 60).any(|_| {
         // They want to get to the pile.
-        sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
+        sim.entities.animals.iter_mut().for_each(|a| a.food = 0.3);
         tick(&mut sim);
-        for (was_in, beaver) in was_in.iter_mut().zip(&sim.animals.all) {
+        for (was_in, beaver) in was_in.iter_mut().zip(&sim.entities.animals) {
             *was_in |= beaver.pos.distance(middle) < 9.0 && beaver.pos.y < middle.y + 0.1;
         }
         was_in == [true; 4]

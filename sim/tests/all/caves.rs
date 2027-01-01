@@ -18,8 +18,8 @@ fn at_cave(time: f64, cave: &Cave) -> Sim {
     sim = common::load(&sim.save(), 4).expect("it was just saved");
     sim.animals.spawning = false;
     loop {
-        sim.player.pos = Point::from(cave.mouth.as_vec3() + Vec3::new(0.5, 3.0, 0.5));
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.player.pos = Point::from(cave.mouth.as_vec3() + Vec3::new(0.5, 3.0, 0.5));
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input::default());
         if sim.world.is_settled() {
             return sim;
@@ -64,7 +64,7 @@ fn bears_hibernate_in_caves() {
         let bed = if walks {
             let mut bear = Animal::at(Kind::Bear, mouth);
             (bear.hibernating, bear.food) = (true, 0.9);
-            sim.animals.all.push(bear);
+            sim.entities.animals.push(bear);
             None
         } else {
             let (start, bed) = sim.settle(Kind::Bear, Point::from(mouth + Vec3::X * 20.0)).expect("there's a cave");
@@ -73,29 +73,29 @@ fn bears_hibernate_in_caves() {
         };
         for _ in 0..60 * 90 {
             // Away from it, but near enough for it to be loaded.
-            sim.player.pos = Point::from(mouth + Vec3::Y * 40.0);
-            sim.vitals.warmth = 100.0;
+            sim.entities.me.player.pos = Point::from(mouth + Vec3::Y * 40.0);
+            sim.entities.me.vitals.warmth = 100.0;
             sim.tick(&Input::default());
-            if bed.is_some() || sim.animals.all[0].asleep {
+            if bed.is_some() || sim.entities.animals[0].asleep {
                 break;
             }
         }
-        let at = bed.unwrap_or_else(|| sim.animals.all[0].pos);
+        let at = bed.unwrap_or_else(|| sim.entities.animals[0].pos);
         let p = near((at + Vec3::Y * 0.1).floor().as_ivec3(), cave.mouth);
         let hollow = cave.hollows.get(&(p.x, p.z)).expect("it's in the cave");
         assert!(!hollow.open && p.y == hollow.floor, "{p} {hollow:?}");
-        assert!(!walks || sim.animals.all[0].asleep);
+        assert!(!walks || sim.entities.animals[0].asleep);
         assert!(sim.world.find(Block::is_dug_out).is_empty(), "nothing is dug");
         if walks {
             // And out again.
-            sim.animals.all[0].hibernating = false;
+            sim.entities.animals[0].hibernating = false;
             sim.time = SPRING + 0.5 * DAY;
             for _ in 0..60 * 60 {
-                sim.player.pos = Point::from(mouth + Vec3::Y * 40.0);
-                sim.vitals.warmth = 100.0;
+                sim.entities.me.player.pos = Point::from(mouth + Vec3::Y * 40.0);
+                sim.entities.me.vitals.warmth = 100.0;
                 sim.tick(&Input::default());
             }
-            let p = near(sim.animals.all[0].pos.floor().as_ivec3(), cave.mouth);
+            let p = near(sim.entities.animals[0].pos.floor().as_ivec3(), cave.mouth);
             assert!(cave.hollows.get(&(p.x, p.z)).is_none_or(|h| h.open) || p.distance_squared(cave.mouth) < 100);
         }
     }

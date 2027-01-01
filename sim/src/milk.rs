@@ -49,19 +49,19 @@ pub(crate) fn make(all: &mut [&mut Animal], days: f32) {
 impl Sim {
     /// The animal that's looked at, if it's one to milk, and what's in hand to milk it into.
     pub(crate) fn to_milk(&self) -> Option<(usize, Vessel)> {
-        let vessel = self.inventory.held().and_then(Item::vessel)?;
-        self.animal_in_reach().filter(|&i| self.animals.all[i].is_milked()).map(|i| (i, vessel))
+        let vessel = self.entities.me.inventory.held().and_then(Item::vessel)?;
+        self.animal_in_reach().filter(|&i| self.entities.animals[i].is_milked()).map(|i| (i, vessel))
     }
 
     /// Milk one into what's in hand, if it has enough to fill that.
     pub(crate) fn milk(&mut self, i: usize, vessel: Vessel) {
-        let has_enough = self.animals.all[i].life.milk + ROUNDING >= vessel.takes();
-        if has_enough && self.inventory.take(vessel.empty(), 1) {
-            let animal = &mut self.animals.all[i];
+        let has_enough = self.entities.animals[i].life.milk + ROUNDING >= vessel.takes();
+        if has_enough && self.entities.me.inventory.take(vessel.empty(), 1) {
+            let animal = &mut self.entities.animals[i];
             animal.life.milk = (animal.life.milk - vessel.takes()).max(0.0);
             let at = animal.middle();
-            self.inventory.add(Item::Milk(vessel), 1);
-            self.hands.swing = Some(0.0);
+            self.entities.me.inventory.add(Item::Milk(vessel), 1);
+            self.entities.me.hands.swing = Some(0.0);
             self.make_noise(Sound::Place(Material::Water), at);
         }
     }
@@ -71,7 +71,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::young::Life;
-    use crate::{DAY, Inventory};
+    use crate::{DAY, Inventory, Keeps};
     use glam::Vec3;
 
     #[test]
@@ -95,7 +95,7 @@ mod tests {
         inventory.add(full, 2);
         inventory.spoil(15.0, 1.1 * DAY as f32);
         assert_eq!([full, Item::Rotten, empty].map(|item| inventory.count(item)), [0, 0, 2]);
-        assert!(Item::Cheese.keeps() > Some(10.0 * DAY as f32), "longer than a winter");
+        assert!(Item::Cheese.keeps() > Some(Keeps::Days(10.0)), "longer than a winter");
     }
 
     /// How much milk a deer has after a day, and how much less food.

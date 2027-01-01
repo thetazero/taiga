@@ -35,6 +35,6 @@ mod tests {
         sim.drop_broken();
         assert_eq!([front, top].map(|p| sim.world.at(p)), [Some(Block::Air); 2]);
         let tooth = Item::Block(Block::DragonTooth);
-        assert_eq!(sim.drops.iter().filter(|d| d.item == tooth).map(|d| d.batch.count).sum::<u32>(), 2);
+        assert_eq!(sim.entities.drops.iter().filter(|d| d.item == tooth).map(|d| d.batch.count).sum::<u32>(), 2);
     }
 }

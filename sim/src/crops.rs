@@ -11,11 +11,9 @@ use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::climate::Weather;
 use crate::hash::HashSet;
 use crate::jobs::Job;
-use crate::paths::center;
 use crate::places::PlaceSet;
 use crate::plants::{self, Growth, Needs};
-use crate::torus::near;
-use crate::{Block, ChunkPos, DAY, Point, Sim, TICK_RATE, World};
+use crate::{Block, ChunkPos, DAY, Setting, Sim, TICK_RATE, World};
 use glam::IVec3;
 pub use taiga_matter::crops::*;
 
@@ -184,9 +182,9 @@ impl Sim {
     pub(crate) fn tick_crops(&mut self, dt: f32) {
         self.freeze_soil();
         let weather = self.weather();
-        let world = &mut self.world;
-        let turn = self.ticks / Job::Crops.ticks();
-        self.crops.retain(|&p, crop| {
+        let world = &mut self.around.world;
+        let turn = self.around.ticks / Job::Crops.ticks();
+        self.around.crops.retain(|&p, crop| {
             // Dug up, eaten, built over or washed away.
             if world.at(p).is_some_and(|b| !crop.sown.is(b)) {
                 return false;
@@ -205,7 +203,7 @@ impl Sim {
     pub(crate) fn keep_loaded(&mut self) {
         let alive = self.crops.iter().filter(|(_, c)| c.indoors && !c.is_dead()).map(|(p, _)| *p);
         let tame =
-            self.animals.all.iter().filter(|a| a.life.is_kept() && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
+            self.entities.animals.iter().filter(|a| a.life.is_kept() && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
         let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
         self.world.chunks.keep(kept);
@@ -227,7 +225,7 @@ impl Sim {
     pub(crate) fn till(&mut self, ground: IVec3) {
         let p = ground + IVec3::Y;
         if let Some(above) = self.world.at(p).filter(|b| b.is_tall_grass()) {
-            self.break_block(p, above);
+            self.turn().break_block(p, above);
         }
         if let Some(tilled) = self.world.at(ground).and_then(Block::tilled) {
             self.world.set(ground, tilled);
@@ -258,7 +256,9 @@ impl Sim {
         self.world.set(ground, soil.fertilized(true));
         true
     }
+}
 
+impl Setting {
     /// A ripe crop was harvested here, which uses up the bone in the soil.
     pub(crate) fn use_up_bone(&mut self, crop: IVec3) {
         let ground = crop - IVec3::Y;
@@ -266,7 +266,9 @@ impl Sim {
             self.world.set(ground, soil.fertilized(false));
         }
     }
+}
 
+impl Sim {
     /// A crop begins to grow here.
     fn grow_crop(&mut self, p: IVec3, sown: Sown) {
         self.world.set(p, sown.stage(0));

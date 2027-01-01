@@ -35,6 +35,6 @@ mod tests {
         sim.world.set(wall, Block::Air);
         sim.tick_ladders();
         assert_eq!(sim.world.at(front), Some(Block::Air));
-        assert!(sim.drops.iter().any(|d| d.item == crate::Item::Block(Block::Antlers)));
+        assert!(sim.entities.drops.iter().any(|d| d.item == crate::Item::Block(Block::Antlers)));
     }
 }

@@ -9,13 +9,13 @@
 use crate::animals::Biter;
 use crate::animals::{Animal, Kind, bites_through};
 use crate::chunk::{Chunk, ChunkPos};
-use crate::damage::{Harm, Victim};
+use crate::damage::Harm;
 use crate::dragons::{Attack, Strike};
 use crate::hands::march;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::senses::{Creature, Foe};
-use crate::{Block, Material, Point, Sim, Sound, TICK, World};
+use crate::senses::{Creature, Foe, Who};
+use crate::{Block, Material, Point, Setting, Sim, Sound, TICK, Turn, World};
 use glam::{IVec3, Vec3};
 
 pub(crate) const KILLED_BY_SKELETON: &str = "A skeleton miner killed you.";
@@ -149,8 +149,8 @@ impl Sim {
         if self.world.bones.is_empty() {
             return;
         }
-        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| a.is_hunted_by_undead());
-        let living: Vec<_> = players.iter().copied().chain(animals.map(|(i, a)| Creature::animal(i, a))).collect();
+        let animals = self.entities.animals.iter().filter(|a| a.is_hunted_by_undead());
+        let living: Vec<_> = players.iter().copied().chain(animals.map(Creature::animal)).collect();
         let hears = |p: &IVec3| {
             let at = Point::from(p.as_vec3() + 0.5);
             let stands = at + Vec3::NEG_Y * 0.5;
@@ -172,17 +172,19 @@ impl Sim {
     pub(crate) fn rise_from(&mut self, p: IVec3) {
         let skeleton = Animal::from_bones(p);
         self.make_noise(Sound::Creak(Material::Stone), skeleton.middle());
-        self.animals.all.push(skeleton);
+        self.entities.animals.push(skeleton);
     }
+}
 
-    /// What it does in a tick. Returns which animals it strikes: players are struck already. `others` are where all of them are.
+impl Turn<'_> {
+    /// What it does in a tick. `others` are where all of them are.
     pub(crate) fn tick_skeleton(
         &mut self,
         skeleton: &mut Animal,
         players: &[Creature],
         living: &[Creature],
         others: &[(u32, Point)],
-    ) -> Vec<(Victim, Harm)> {
+    ) {
         skeleton.calms_down();
         let stands = skeleton.pos;
         let gets_at = |c: &Creature| !is_overhead(stands, c);
@@ -193,7 +195,7 @@ impl Sim {
         let was = skeleton.stands;
         skeleton.stands = (was + rises).clamp(0.0, TALL);
         if skeleton.stands > was
-            && let Some(over) = skeleton.body().touched(&self.world).into_iter().max_by_key(|p| p.y)
+            && let Some(over) = skeleton.body().touched(&self.world.chunks).into_iter().max_by_key(|p| p.y)
         {
             skeleton.stands = was;
             self.dig_through(skeleton, over);
@@ -207,15 +209,16 @@ impl Sim {
         }
         if skeleton.stands < TALL || reels(skeleton.until_attack) {
             skeleton.step(&self.world, Vec3::ZERO, false);
-            return Vec::new();
+            return;
         }
         if let Some(attack) = skeleton.attack {
-            return self.swing(skeleton, attack, foe, players.iter().chain(living));
+            self.swing(skeleton, attack, foe, players.iter().chain(living));
+            return;
         }
         let Some(foe) = foe else {
             skeleton.step(&self.world, Vec3::ZERO, false);
             skeleton.until_turn -= TICK;
-            return Vec::new();
+            return;
         };
         skeleton.until_turn = WAITS;
         let off = self.within_blow(skeleton.middle(), &foe, STRIKES_FROM).filter(|off| can_land(*off));
@@ -226,21 +229,20 @@ impl Sim {
         } else {
             self.go_at(skeleton, &foe, others);
         }
-        Vec::new()
     }
 
     /// Whether nothing keeps it from getting close enough for a blow to someone who's off by this. Or it would strike at them
     /// through a hole in a wall forever, rather than dig.
     fn can_step_in(&self, skeleton: &Animal, off: Vec3) -> bool {
         let by = off.with_y(0.0).normalize_or_zero() * (STRIKES_FROM - REACH + 0.05);
-        [0, 2].into_iter().all(|axis| skeleton.body().free_distance(&self.world, axis, by[axis]) == by[axis])
+        [0, 2].into_iter().all(|axis| skeleton.body().free_distance(&self.world.chunks, axis, by[axis]) == by[axis])
     }
 
     /// How far off someone is from the middle of a skeleton, if that's within reach, with nothing in between.
     fn within_blow(&self, from: Point, who: &Creature, reach: f32) -> Option<Vec3> {
-        let at = match Victim::of(who) {
-            Victim::Player(id) => self.someone(id).map(|p| p.nearest(from)),
-            Victim::Animal(_) => Some(who.seen_at),
+        let at = match who.who {
+            Who::Player(id) => self.entities.me.someone(id).map(|p| p.nearest(from)),
+            Who::Animal(_) => Some(who.seen_at),
         };
         let at = at.filter(|&at| from.distance(at) < reach && bites_through(&self.world, from, at))?;
         Some(at - from)
@@ -254,7 +256,7 @@ impl Sim {
         attack: Attack,
         foe: Option<Creature>,
         all: impl Iterator<Item = &'a Creature>,
-    ) -> Vec<(Victim, Harm)> {
+    ) {
         let (lasts, lands, _) = attack.strike.times();
         let mut now = Attack { time: attack.time + TICK, ..attack };
         let mut on = Vec3::ZERO;
@@ -267,7 +269,7 @@ impl Sim {
         skeleton.step(&self.world, on, false);
         skeleton.attack = Some(now).filter(|a| a.time < lasts);
         if !(attack.time < lands && now.time >= lands) {
-            return Vec::new();
+            return;
         }
         let from = skeleton.middle();
         self.make_noise(Sound::Throw, from);
@@ -276,12 +278,10 @@ impl Sim {
                 is_ahead(now.way, c.pos - skeleton.pos)
                     && self.within_blow(from, c, skeleton.kind.bite_reach()).is_some()
             })
-            .map(Victim::of)
+            .map(|c| c.who)
             .collect();
         let harm = blow(skeleton, now.way);
-        let (struck, animals): (Vec<_>, Vec<_>) = hit.into_iter().partition(|who| matches!(who, Victim::Player(_)));
-        struck.into_iter().for_each(|who| self.harm(who, harm.clone()));
-        animals.into_iter().map(|who| (who, harm.clone())).collect()
+        hit.into_iter().for_each(|who| self.strike(skeleton, who, harm.clone()));
     }
 
     /// Walk straight up to someone, through whatever is in the way: it has a pickaxe.
@@ -311,7 +311,9 @@ impl Sim {
             self.dig_through(skeleton, p);
         }
     }
+}
 
+impl Setting {
     /// Where its bones would lie, if there's room for them. If not, it stays up.
     fn room_for_bones(&self, skeleton: &Animal) -> Option<IVec3> {
         let p = (skeleton.pos + Vec3::Y * 0.1).floor().as_ivec3();
@@ -348,9 +350,10 @@ mod tests {
     fn one_that_was_saved_while_it_rose_goes_on_from_its_bones() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        sim.rise_from(sim.player.pos.floor().as_ivec3() + IVec3::X * 3);
+        sim.rise_from(sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 3);
         let again = Sim::load(&sim.save(), 1).unwrap();
-        let stands: Vec<_> = again.animals.all.iter().filter(|a| a.kind == Kind::Skeleton).map(|a| a.stands).collect();
+        let stands: Vec<_> =
+            again.entities.animals.iter().filter(|a| a.kind == Kind::Skeleton).map(|a| a.stands).collect();
         assert_eq!(stands, [0.0], "or it would stand up through what's over it");
     }
 
@@ -400,38 +403,38 @@ mod tests {
         sim.animals.spawning = false;
         (sim.collapses, sim.flows) = (false, false);
         made::settle(&mut sim);
-        let middle = sim.player.pos.floor().as_ivec3().with_y(20);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3().with_y(20);
         for p in cells_between(middle - 8, middle + 8) {
             let off = p - middle;
             let is_open = off.x.abs() <= 6 && off.z.abs() <= 6 && (0..4).contains(&off.y);
             sim.world.set(p, if is_open { Block::Air } else { Block::Stone });
         }
         sim.world.set(middle, Block::BoneHeap);
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 60.0);
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 60.0);
         (sim, middle)
     }
 
     fn wait(sim: &mut Sim, seconds: f32, until: impl Fn(&Sim) -> bool) -> bool {
         (0..(seconds / TICK) as u32).any(|_| {
-            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
-            sim.player.velocity = Vec3::ZERO;
+            (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
+            sim.entities.me.player.velocity = Vec3::ZERO;
             sim.tick(&Input::default());
             until(sim)
         })
     }
 
     fn skeletons(sim: &Sim) -> usize {
-        sim.animals.living().filter(|a| a.kind == Kind::Skeleton).count()
+        sim.entities.living().filter(|a| a.kind == Kind::Skeleton).count()
     }
 
     #[test]
     fn one_rises_kills_what_lives_and_lies_down_again() {
         let (mut sim, middle) = crypt();
         let hare = Animal::at(Kind::Hare, middle.as_vec3() + Vec3::new(3.5, 0.0, 0.5));
-        sim.animals.all = vec![hare];
+        sim.entities.animals = [hare].into();
         assert!(wait(&mut sim, 2.0, |sim| skeletons(sim) == 1), "it hears the hare");
         assert_eq!(sim.world.at(middle), Some(Block::Air));
-        assert!(wait(&mut sim, 20.0, |sim| !sim.animals.living().any(|a| a.kind == Kind::Hare)), "it kills it");
+        assert!(wait(&mut sim, 20.0, |sim| !sim.entities.living().any(|a| a.kind == Kind::Hare)), "it kills it");
         assert!(wait(&mut sim, 2.0 * WAITS, |sim| skeletons(sim) == 0 && sim.world.bones.len() == 1));
     }
 
@@ -441,12 +444,12 @@ mod tests {
             let (mut sim, middle) = crypt();
             sim.world.bury(middle, snow);
             let block = sim.world.at(middle + dug).unwrap();
-            let given = sim.gather(middle + dug, block);
+            let given = sim.turn().gather(middle + dug, block);
             assert!(given.iter().all(|(item, _)| *item != Item::Bone), "{given:?}");
             sim.drop_broken();
             assert_eq!((skeletons(&sim), sim.world.bones.len()), (1, 0), "{dug}");
             assert_eq!(sim.world.at(middle), Some(Block::of_snow(snow)));
-            assert!(sim.drops.iter().all(|i| i.item != Item::Bone));
+            assert!(sim.entities.drops.iter().all(|i| i.item != Item::Bone));
         }
     }
 
@@ -454,12 +457,12 @@ mod tests {
     fn it_lies_down_in_thin_snow_and_stays_up_where_there_is_no_room() {
         let (mut sim, middle) = crypt();
         for (block, lies) in [(Block::of_snow(2), true), (Block::Rails, false)] {
-            sim.animals.all.clear();
+            sim.entities.animals.clear();
             sim.world.set(middle, block);
             sim.rise_from(middle);
-            (sim.animals.all[0].stands, sim.animals.all[0].until_turn) = (TALL, 0.0);
+            (sim.entities.animals[0].stands, sim.entities.animals[0].until_turn) = (TALL, 0.0);
             assert_eq!(wait(&mut sim, 1.5 * RISES, |sim| skeletons(sim) == 0), lies, "{block:?}");
-            assert!(lies || sim.animals.all[0].stands == TALL);
+            assert!(lies || sim.entities.animals[0].stands == TALL);
             assert_eq!(sim.world.bones.len(), usize::from(lies));
         }
     }
@@ -476,16 +479,16 @@ mod tests {
         for p in cells_between(middle + IVec3::new(1, 1, -6), middle + IVec3::new(1, 3, 6)) {
             sim.world.set(p, Block::Stone);
         }
-        assert!(wait(&mut sim, 20.0, |sim| sim.vitals.health < 95.0));
+        assert!(wait(&mut sim, 20.0, |sim| sim.entities.me.player.health < 95.0));
     }
 
     #[test]
     fn once_killed_it_stays_dead() {
         let (mut sim, middle) = crypt();
         sim.raise(middle);
-        sim.animals.all[0].health = 0.0;
+        sim.entities.animals[0].health = 0.0;
         assert!(!wait(&mut sim, 12.0, |sim| skeletons(sim) > 0) && sim.world.bones.is_empty());
-        let bones = sim.animals.all.first().map(|a| a.gives().into_iter().any(|g| g.0 == Item::Bone && g.1 > 0));
+        let bones = sim.entities.animals.first().map(|a| a.gives().into_iter().any(|g| g.0 == Item::Bone && g.1 > 0));
         assert_ne!(bones, Some(false));
     }
 
@@ -493,17 +496,20 @@ mod tests {
     fn hunted(x: f32) -> (Sim, IVec3) {
         let (mut sim, middle) = crypt();
         sim.raise(middle);
-        sim.animals.all[0].stands = TALL;
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(x, 0.01, 0.5));
+        sim.entities.animals[0].stands = TALL;
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(x, 0.01, 0.5));
         (sim, middle)
     }
 
     #[test]
     fn it_never_backs_off_when_hit() {
         let (mut sim, _) = hunted(5.5);
-        let far = |sim: &Sim| sim.animals.all[0].pos.distance(sim.player.pos);
+        let far = |sim: &Sim| sim.entities.animals[0].pos.distance(sim.entities.me.player.pos);
         wait(&mut sim, 0.3, |_| false);
-        sim.harm(Victim::Animal(0), Harm::weapon(1.0, sim.id, sim.player.pos, Vec3::NEG_X));
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::NEG_X),
+        );
         wait(&mut sim, 1.0, |_| false);
         let mut last = far(&sim);
         for _ in 0..20 {
@@ -517,8 +523,7 @@ mod tests {
     #[test]
     fn it_goes_for_whoever_shoots_it_though_it_does_not_hear_them() {
         let mut miner = Animal::from_bones(IVec3::ZERO);
-        let archer =
-            Creature { noise: 0.0, ..Creature::animal(0, &Animal::at(Kind::Hare, Point::from(Vec3::X * 20.0))) };
+        let archer = Creature { noise: 0.0, ..Creature::animal(&Animal::at(Kind::Hare, Point::from(Vec3::X * 20.0))) };
         assert!(miner.who_hit_it([archer].iter()).is_none());
         miner.blame(Some(archer.who), archer.pos);
         assert!(miner.who_hit_it([archer].iter()).is_some_and(|c| c.who == archer.who));
@@ -529,8 +534,11 @@ mod tests {
     #[test]
     fn it_gets_over_a_hit_while_it_fights_too() {
         let (mut sim, _) = hunted(5.5);
-        sim.harm(Victim::Animal(0), Harm::weapon(1.0, sim.id, sim.player.pos, Vec3::NEG_X));
-        let left = |sim: &Sim| sim.animals.all[0].foe.unwrap().left;
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(1.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::NEG_X),
+        );
+        let left = |sim: &Sim| sim.entities.animals[0].foe.unwrap().left;
         let before = left(&sim);
         wait(&mut sim, 0.5, |_| false);
         assert!(left(&sim) < before - 0.4, "{} after {before}", left(&sim));
@@ -544,7 +552,7 @@ mod tests {
 
     #[test]
     fn what_hangs_over_it_does_not_distract_it() {
-        let up = |y: f32| Creature::animal(0, &Animal::at(Kind::CaveSpider, Point::from(Vec3::Y * y)));
+        let up = |y: f32| Creature::animal(&Animal::at(Kind::CaveSpider, Point::from(Vec3::Y * y)));
         let player = Creature { kind: None, ..up(5.0) };
         let stands = Point::from(Vec3::ZERO);
         assert!(is_overhead(stands, &up(4.0)) && !is_overhead(stands, &up(0.0)) && !is_overhead(stands, &player));
@@ -556,9 +564,9 @@ mod tests {
         sim.world.set(middle + IVec3::Y, Block::Stone);
         sim.raise(middle);
         wait(&mut sim, 1.0, |_| false);
-        let it = &sim.animals.all[0];
+        let it = &sim.entities.animals[0];
         assert!(it.pos.y < middle.y as f32 + 0.1 && it.stands < 1.1, "{} {}", it.pos.y, it.stands);
-        assert!(wait(&mut sim, 30.0, |sim| sim.animals.all[0].stands == TALL));
+        assert!(wait(&mut sim, 30.0, |sim| sim.entities.animals[0].stands == TALL));
         assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air));
     }
 
@@ -568,29 +576,34 @@ mod tests {
         for p in cells_between(middle + IVec3::new(3, 0, -6), middle + IVec3::new(3, 3, 6)) {
             sim.world.set(p, Block::Stone);
         }
-        assert!(wait(&mut sim, 30.0, |sim| sim.vitals.health < 95.0));
+        assert!(wait(&mut sim, 30.0, |sim| sim.entities.me.player.health < 95.0));
     }
 
     #[test]
     fn it_strikes_players_too() {
         let (mut sim, middle) = crypt();
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(3.5, 0.01, 0.5));
-        assert!(wait(&mut sim, 10.0, |sim| sim.vitals.health < 95.0));
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(3.5, 0.01, 0.5));
+        assert!(wait(&mut sim, 10.0, |sim| sim.entities.me.player.health < 95.0));
     }
 
     /// Swinging whenever they can is not enough: they have to step back too.
     #[test]
     fn standing_and_swinging_gets_one_hurt() {
         let (mut sim, _) = hunted(5.5);
-        sim.inventory.add(Item::Tool(Tool::Sword, Metal::Iron), 1);
+        sim.entities.me.inventory.add(Item::Tool(Tool::Sword, Metal::Iron), 1);
         for _ in 0..(12.0 / TICK) as u32 {
-            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
-            let Some(it) = sim.animals.all.first().filter(|a| !a.is_dead()) else { break };
-            let to = it.middle() - (sim.player.pos + Vec3::Y * 1.6);
-            (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), (to.y / to.length()).asin());
+            (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
+            let Some(it) = sim.entities.animals.first().filter(|a| !a.is_dead()) else { break };
+            let to = it.middle() - (sim.entities.me.player.pos + Vec3::Y * 1.6);
+            (sim.entities.me.player.yaw, sim.entities.me.player.pitch) =
+                (to.x.atan2(-to.z), (to.y / to.length()).asin());
             sim.tick(&Input { dig: true, ..Input::default() });
         }
-        println!("left {} of theirs, {} of its", sim.vitals.health, sim.animals.all.first().map_or(0.0, |a| a.health));
-        assert!((1.0..80.0).contains(&sim.vitals.health), "{}", sim.vitals.health);
+        println!(
+            "left {} of theirs, {} of its",
+            sim.entities.me.player.health,
+            sim.entities.animals.first().map_or(0.0, |a| a.health)
+        );
+        assert!((1.0..80.0).contains(&sim.entities.me.player.health), "{}", sim.entities.me.player.health);
     }
 }

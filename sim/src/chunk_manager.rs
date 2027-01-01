@@ -7,7 +7,7 @@ use crate::Sim;
 impl Sim {
     /// Load and evict chunks around the players, and tell of it.
     pub(crate) fn stream(&mut self) {
-        self.world.stream(&self.centers());
+        self.around.world.stream(&self.centers());
         self.tell_of_chunks();
     }
 
@@ -126,7 +126,7 @@ mod tests {
         let other = Arc::new(Land::new(1));
         assert_ne!(other.top(8, 8), sim.world.land.top(8, 8));
         let save = sim.save().reread().unwrap();
-        let mut world = Sim::load_on(&save, 1, Some(other)).unwrap().world;
+        let mut world = Sim::load_on(&save, 1, Some(other)).unwrap().around.world;
         for to in [HERE, AWAY, HERE] {
             go(&mut world, to);
             for (pos, chunk) in &before {

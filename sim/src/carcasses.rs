@@ -74,12 +74,12 @@ impl Animal {
 }
 
 impl Sim {
-    /// The carcass that the player looks at, if they can reach it: where it is in `animals.all`. Not a miner, which falls apart
-    /// before it could be cut up.
+    /// The carcass that the player looks at, if they can reach it: where it is in `entities.animals`. Not a miner, which falls
+    /// apart before it could be cut up.
     pub fn carcass_in_reach(&self) -> Option<usize> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let dead =
-            self.animals.all.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten && a.kind != Kind::Skeleton);
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
+        let is_there = |a: &Animal| a.is_dead() && !a.eaten && a.kind != Kind::Skeleton;
+        let dead = self.entities.animals.iter().enumerate().filter(|(_, a)| is_there(a));
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (distance <= REACH && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
@@ -87,10 +87,10 @@ impl Sim {
 
     /// Go on cutting up a carcass for a tick. `slices` is whether a stroke begins, which is heard, and wears a knife.
     pub(crate) fn cut_up(&mut self, i: usize, slices: bool) {
-        let held = self.inventory.held();
-        let animal = &mut self.animals.all[i];
+        let held = self.entities.me.inventory.held();
+        let animal = &mut self.entities.animals[i];
         animal.cut += TICK / cut_time(animal.life.health(animal.kind), held);
-        let (is_done, at) = (animal.cut >= 1.0, animal.pos.with_y(animal.lying(&self.world).pos.y));
+        let (is_done, at) = (animal.cut >= 1.0, animal.pos.with_y(animal.lying(&self.around.world).pos.y));
         if slices {
             self.make_noise(Sound::Cut, at);
             if let Some(knife) = held.filter(|item| item.tool() == Some(Tool::Knife)) {
@@ -100,7 +100,7 @@ impl Sim {
         if !is_done {
             return;
         }
-        let animal = self.animals.all.remove(i);
+        let animal = self.entities.animals.remove(i);
         self.leave(&animal);
     }
 
@@ -112,7 +112,7 @@ impl Sim {
             // It has been going bad since it died.
             let mut batch = Batch { rot: 0.0, count };
             batch.spoil(item, temperature, animal.dead_for);
-            self.drop_item(item, batch, at + Vec3::Y * 0.2);
+            self.turn().drop_item(item, batch, at + Vec3::Y * 0.2);
         }
     }
 }
@@ -150,23 +150,23 @@ mod tests {
     fn a_dead_miner_falls_apart_and_leaves_its_bones() {
         let mut sim = crate::made::sim(1, 1);
         sim.animals.spawning = false;
-        let mut miner = Animal::at(Kind::Skeleton, sim.player.pos + Vec3::X * 20.0);
+        let mut miner = Animal::at(Kind::Skeleton, sim.entities.me.player.pos + Vec3::X * 20.0);
         miner.health = 0.0;
-        sim.animals.all = vec![miner];
+        sim.entities.animals = [miner].into();
         (0..(2.0 * CRUMBLES / TICK) as u32).for_each(|_| sim.tick(&crate::Input::default()));
-        assert!(sim.animals.all.is_empty());
-        let bones = sim.drops.iter().filter(|d| d.item == Item::Bone).count();
+        assert!(sim.entities.animals.is_empty());
+        let bones = sim.entities.drops.iter().filter(|d| d.item == Item::Bone).count();
         assert!(bones > 0);
     }
 
     #[test]
     fn a_dead_miner_is_not_there_to_cut_up() {
         let mut sim = crate::made::sim(1, 1);
-        sim.player.pitch = -1.5;
+        sim.entities.me.player.pitch = -1.5;
         for (kind, is_there) in [(Kind::Hare, true), (Kind::Skeleton, false)] {
-            let mut dead = Animal::at(kind, sim.player.pos);
+            let mut dead = Animal::at(kind, sim.entities.me.player.pos);
             dead.health = 0.0;
-            sim.animals.all = vec![dead];
+            sim.entities.animals = [dead].into();
             assert_eq!(sim.carcass_in_reach().is_some(), is_there, "{kind:?}");
         }
     }

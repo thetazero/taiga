@@ -41,7 +41,7 @@ const BUSH_SHARE: f32 = 0.06;
 const LONE_BUSH_SHARE: f32 = 0.0002;
 /// The same for clover, where grass grows. On tilled soil nothing else comes up, so there it takes every spot near another.
 const CLOVER_SHARE: f32 = 0.01;
-const LONE_CLOVER_SHARE: f32 = 0.0001;
+const LONE_CLOVER_SHARE: f32 = 0.0002;
 /// How likely grown clover in grass dies in a hard frost, rather than being small again. That's what keeps it as sparse as
 /// bushes, however long a world is played: see `report_bushes`.
 const CLOVER_DIES: f32 = 0.3;
@@ -892,7 +892,7 @@ mod tests {
     fn report_bushes() {
         let years = std::env::var("YEARS").map_or(40, |years| years.parse().expect("a number"));
         let report = |seed: u32| {
-            let mut world = Sim::new(seed, 7).world;
+            let mut world = Sim::new(seed, 7).around.world;
             let middle = ChunkPos::containing(world.prepare(0, 0));
             while !world.is_settled() {
                 world.stream(&[middle]);

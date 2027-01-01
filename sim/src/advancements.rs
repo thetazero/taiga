@@ -293,7 +293,7 @@ impl Sim {
         if !self.rules.advancements {
             return Feats { stats, ..Feats::default() };
         }
-        Feats { stats, lines: self.advancements.lines().to_vec(), earned: self.earned.clone() }
+        Feats { stats, lines: self.advancements.lines().to_vec(), earned: self.entities.me.earned.clone() }
     }
 
     /// Give the player what they've earned by now, in a world with advancements.
@@ -303,13 +303,13 @@ impl Sim {
         }
         let all = self.advancements.clone();
         for new in all.all() {
-            if self.earned.contains(&new.name) || !new.is_reached(|stat, of| self.total(stat, of)) {
+            if self.entities.me.earned.contains(&new.name) || !new.is_reached(|stat, of| self.total(stat, of)) {
                 continue;
             }
-            self.earned.insert(new.name.clone());
-            new.gives.iter().for_each(|&(item, count)| self.inventory.add(item, count));
+            self.entities.me.earned.insert(new.name.clone());
+            new.gives.iter().for_each(|&(item, count)| self.entities.me.inventory.add(item, count));
             if new.announce {
-                self.to_say.push(told(&self.character.name, self.is_alone(), &new.name));
+                self.around.to_say.push(told(&self.entities.me.character.name, self.is_alone(), &new.name));
             }
         }
     }
@@ -396,13 +396,13 @@ mod tests {
                {"name": "Quiet", "when": [{"stat": "killed", "reaches": 2}], "announce": false}"#,
         )
         .unwrap();
-        let sticks = |sim: &Sim| sim.inventory.count(Item::Stick);
+        let sticks = |sim: &Sim| sim.entities.me.inventory.count(Item::Stick);
         let before = sticks(&sim);
-        sim.stats.add_of(Stat::Killed, "deer", 1.0);
+        sim.entities.me.stats.add_of(Stat::Killed, "deer", 1.0);
         sim.earn();
-        assert!(sim.earned.is_empty());
-        sim.times_died = 2;
-        sim.stats.add_of(Stat::Killed, "wolf", 1.0);
+        assert!(sim.entities.me.earned.is_empty());
+        sim.entities.me.times_died = 2;
+        sim.entities.me.stats.add_of(Stat::Killed, "wolf", 1.0);
         // It's looked at every second.
         (0..61).for_each(|_| sim.tick(&Input::default()));
         sim.earn();
@@ -415,10 +415,10 @@ mod tests {
     fn a_world_without_them_only_counts() {
         let mut sim = made::sim(1, 1);
         assert!(!sim.rules.advancements);
-        sim.earned.insert("Ahoy".into());
-        sim.stats.add_of(Stat::Smelted, "copper ingot", 1.0);
+        sim.entities.me.earned.insert("Ahoy".into());
+        sim.entities.me.stats.add_of(Stat::Smelted, "copper ingot", 1.0);
         sim.earn();
-        assert!(sim.earned.len() == 1 && sim.to_say.is_empty());
+        assert!(sim.entities.me.earned.len() == 1 && sim.to_say.is_empty());
         let Feats { stats, lines, earned } = sim.feats();
         assert!(lines.is_empty() && earned.is_empty() && stats.total(Stat::Smelted, None) == 1.0);
     }

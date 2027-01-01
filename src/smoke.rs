@@ -138,20 +138,21 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
     }
     let others = friends::torch_tips(sim, view.shows_player, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
     let own = if view.is_first() { hand::torch_tips(sim, t) } else { Vec::new() };
-    let own =
-        own.into_iter().map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.inventory.flame(kind)));
+    let own = own
+        .into_iter()
+        .map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.entities.me.inventory.flame(kind)));
     for (tip, _, high) in others.chain(own).filter(|(_, kind, _)| kind.smoke() > 0.0) {
         if eye.distance(tip) < CANDLE_SEEN {
             rise(&HELD_CANDLE, &above(sim, tip), IVec3::ZERO, time, high, &mut puffs);
         }
     }
-    for sled in &sim.sleds {
+    for sled in &sim.entities.sleds {
         let Some(motor) = sled.motor.filter(|motor| motor.burns()) else { continue };
         let from = sled.chimney(t);
         let cell = from.floor().as_ivec3();
         if eye.distance(from) < SEEN {
             // It's left behind as the train goes on.
-            let velocity = (sled.pos - sled.previous_pos) / TICK;
+            let velocity = sled.moved() / TICK;
             let from = from.near(eye.raw());
             let mut path = path(sim, cell);
             let off = from - path[0];
@@ -230,7 +231,7 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let in_flue = |p: &IVec3| FLAT_SIDES.iter().any(|&side| !is_free(p + side));
     let above = way.iter().rposition(in_flue).map_or(0, |i| i + 1);
     let calm = (way.len() - 1 - rises.saturating_sub(2)).max(above);
-    let wind = wind_at(sim, sim.player.pos);
+    let wind = wind_at(sim, sim.entities.me.player.pos);
     way.iter().enumerate().map(|(i, &p)| middle(p) + wind * i.saturating_sub(calm) as f32).collect()
 }
 
