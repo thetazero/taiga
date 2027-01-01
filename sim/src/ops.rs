@@ -90,11 +90,15 @@ fn plain(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+/// Whether someone is meant by this name or ID.
+pub fn is_called(who: &str, id: PlayerId, name: &str) -> bool {
+    who.trim().parse() == Ok(id) || plain(name) == plain(who)
+}
+
 /// Those with this name or ID, each once.
 fn found<'a>(who: &str, all: &'a [Known]) -> Vec<&'a Known> {
-    let (id, name) = (who.trim().parse().ok(), plain(who));
     let mut found: Vec<&Known> = Vec::new();
-    for known in all.iter().filter(|known| Some(known.id) == id || plain(&known.name) == name) {
+    for known in all.iter().filter(|known| is_called(who, known.id, &known.name)) {
         if !found.iter().any(|other| other.id == known.id) {
             found.push(known);
         }
