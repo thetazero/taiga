@@ -961,7 +961,7 @@ impl Renderer {
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
-            let mut out = debug::paint(debug, &card, sim, screen, size, view, camera.eye, &camera.hitboxes);
+            let mut out = debug::paint(debug, &card, sim, screen, size, view, camera.from.raw_eye, &camera.hitboxes);
             out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
             if lists_players {
                 let mut ui = hud::Painter::new(size);
