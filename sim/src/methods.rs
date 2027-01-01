@@ -2,6 +2,7 @@
 //! that follows from the rules by which it happens. Only `Way::how`, which tells players what to do, has to be kept up to
 //! date with them.
 
+use crate::animals::Kind;
 use crate::charcoal::CHARS_AT;
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::item::{BURNT, Kinds};
@@ -95,6 +96,15 @@ impl Way {
             ),
             Way::Deer => "Right-click a tame deer with it. She gives milk while she's fed and has young.".into(),
             Way::Sheep => "Right-click a tame, grown sheep with shears. Its wool grows back while it's fed.".into(),
+        }
+    }
+
+    /// Which animal it's done to, if any. What it takes is the tool for that.
+    pub fn animal(self) -> Option<Kind> {
+        match self {
+            Way::Deer => Some(Kind::Deer),
+            Way::Sheep => Some(Kind::Sheep),
+            _ => None,
         }
     }
 

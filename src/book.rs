@@ -556,6 +556,10 @@ impl Book {
         for (_, at, size) in &picture.links {
             ui.boxed(*at, *size, None, if is_in(p, *at, *size) { POINTED_AT } else { CELL });
         }
+        // These aren't things, so they only have a line under their names until they're pointed at.
+        for (_, at, size) in picture.ways.iter().filter(|(_, at, size)| is_in(p, *at, *size)) {
+            ui.boxed(*at, *size, None, POINTED_AT);
+        }
         let mut title = at + INSET;
         if picture.has_back {
             ui.text(title.x, title.y, BACK, WHITE);
@@ -575,8 +579,13 @@ impl Book {
                 ui.text(at.x, at.y, line, WHITE);
             }
         }
-        let linked = if let Some(Link::To(topic)) = picture.link_at(p) { Some(topic.name()) } else { None };
-        if let Some(name) = linked.or_else(|| picture.name_at(p)) {
+        let name = match picture.link_at(p) {
+            // It's there already.
+            Some(Link::To(Topic::Way(_))) => None,
+            Some(Link::To(topic)) => Some(topic.name()),
+            _ => picture.name_at(p),
+        };
+        if let Some(name) = name {
             let at = hud::tip(ui, layout, cursor, Vec2::new(name.len() as f32 * LETTER + 12.0, 19.0));
             ui.text(at.x + 6.0, at.y + 6.0, name, WHITE);
         }
@@ -601,6 +610,8 @@ struct Picture<'a> {
     sections: Vec<Section>,
     /// What can be clicked, besides the blocks in the scenes.
     links: Vec<(Link, Vec2, Vec2)>,
+    /// The same for what's done.
+    ways: Vec<(Link, Vec2, Vec2)>,
 }
 
 /// Part of it, from the top, and where that is: one way to get something, or how something is done.
@@ -671,8 +682,9 @@ impl<'a> Picture<'a> {
             section.steps_at = Vec2::new(at.x + ((size.x - section.steps_size.x) / 2.0).round(), top);
             top += section.height() + INSET;
         }
-        let mut picture = Self { topic, inventory, at, size, has_back, sections, links: Vec::new() };
+        let mut picture = Self { topic, inventory, at, size, has_back, sections, links: Vec::new(), ways: Vec::new() };
         picture.links = picture.find_links();
+        picture.ways = picture.find_ways();
         picture
     }
 
@@ -688,11 +700,19 @@ impl<'a> Picture<'a> {
         self.has_back.then_some(back).into_iter().chain(links).collect()
     }
 
+    fn find_ways(&self) -> Vec<(Link, Vec2, Vec2)> {
+        let steps = self.sections.iter().flat_map(|s| placed(&s.steps, s.steps_at, IN_PICTURE));
+        let ways = steps.filter_map(|(step, at, size)| match step {
+            Step::Way(way, ..) => Some((Link::To(Topic::Way(*way)), at, size)),
+            _ => None,
+        });
+        ways.collect()
+    }
+
     fn links_of(&self, section: &Section) -> Vec<(Link, Vec2, Vec2)> {
         let steps = || placed(&section.steps, section.steps_at, IN_PICTURE);
         let items = steps().filter_map(|(step, at, size)| match step {
             Step::Item(item, _) => Some((self.link_to(*item)?, at, size - 2.0)),
-            Step::Way(way, _) => Some((Link::To(Topic::Way(*way)), at, size - 2.0)),
             _ => None,
         });
         let rows = || section.rows.iter().enumerate().map(|(i, row)| (row, section.row_at(i) - Vec2::new(3.0, 1.0)));
@@ -732,7 +752,12 @@ impl<'a> Picture<'a> {
             (Step::Scene(scene), p) => self.link_to(Item::Block(scene.block_at(p, LARGE)?.as_carried())),
             _ => None,
         };
-        self.links.iter().find(|(_, at, size)| is_in(p, *at, *size)).map(|link| link.0).or_else(in_scene)
+        self.links
+            .iter()
+            .chain(&self.ways)
+            .find(|(_, at, size)| is_in(p, *at, *size))
+            .map(|link| link.0)
+            .or_else(in_scene)
     }
 
     /// What something is called, or what's done with it.
@@ -745,7 +770,7 @@ impl<'a> Picture<'a> {
                 (0..icons.len()).find(is_at).map(|i| icons[i].name())
             }
             (Step::Arrow, _) => Some("craft"),
-            (Step::Way(way, _), _) => Some(way.name()),
+            (Step::Way(way, ..), _) => Some(way.name()),
             (Step::Deed(deed), _) => Some(deed.name()),
             (Step::Scene(_), _) => None,
         }
@@ -808,8 +833,8 @@ enum Step {
     Item(Item, u32),
     /// What's before it is used up, by hand.
     Arrow,
-    /// The same, but somewhere in the world, and how hot it has to get there.
-    Way(Way, Option<f32>),
+    /// The same, but somewhere in the world, and what it's called. Or if there's a tool, that's used on what's before it.
+    Way(Way, Option<Item>, String),
     /// What's done where nothing is used up.
     Deed(Deed),
     Scene(&'static Scene),
@@ -848,9 +873,9 @@ fn paint_in_slot(ui: &mut Painter, scene: &Scene, at: Vec2, slot: f32) {
     scene.paint(ui, at + ((slot - scene.size(frame)) / 2.0).round(), frame);
 }
 
-/// What's below the picture of what's done, if that says too little.
-fn label(way: Way, temperature: Option<f32>) -> Option<String> {
-    Some(format!("{} {}°C", way.name(), temperature?))
+/// Where that's done, as an icon. A forge would be too much to see in one.
+fn icon_of(way: Way) -> &'static Scene {
+    Scene::of(Of::Way(if matches!(way, Way::Retort | Way::Cast) { Way::Fire } else { way }))
 }
 
 /// Which column and row one of so many is in.
@@ -878,14 +903,30 @@ struct Sizes {
     arrow: f32,
 }
 
+impl Sizes {
+    /// How big the picture of what's done is.
+    fn sign(self) -> f32 {
+        (self.slot * DEED).round()
+    }
+}
+
 const NEXT_TO_CURSOR: Sizes = Sizes { slot: SLOT, arrow: 1.0 };
 const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0 };
 
 /// What goes in, where, and what comes out.
 fn steps(method: &Method) -> Vec<Step> {
-    let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
+    let name = method.way.name();
+    let name = method.temperature().map_or(name.into(), |hot| format!("{name} {hot}°C"));
     let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
-    goes_in.chain([Step::Way(method.way, method.temperature())]).chain(comes_out).collect()
+    if let Some(animal) = method.way.animal() {
+        let tool = method.needs[0].0.items()[0];
+        // It's still there, which goes without saying.
+        let comes_out = comes_out.filter(|step| !matches!(step, Step::Item(item, _) if *item == tool));
+        let done = [Step::Any(vec![Icon::Animal(animal)]), Step::Way(method.way, Some(tool), name)];
+        return done.into_iter().chain(comes_out).collect();
+    }
+    let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
+    goes_in.chain([Step::Way(method.way, None, name)]).chain(comes_out).collect()
 }
 
 /// The same for one of `RECIPES`, which takes no place.
@@ -961,13 +1002,13 @@ impl Step {
         match self {
             Step::Item(..) => Vec2::splat(sizes.slot),
             Step::Arrow => ARROW * sizes.arrow,
-            Step::Way(way, temperature) => match label(*way, *temperature) {
-                // As much above it as the text takes below, so that it's in line with the rest.
-                Some(text) => {
-                    Vec2::new(sizes.slot.max((text.chars().count() + 1) as f32 * LETTER), sizes.slot + 2.0 * LINE)
-                }
-                None => Vec2::splat(sizes.slot),
-            },
+            // The arrow is in the middle, in line with the rest, with as much room above it as below.
+            Step::Way(_, tool, name) => {
+                let half =
+                    if tool.is_some() { sizes.sign() / 2.0 + LINE } else { sizes.sign() + sizes.arrow * ARROW.y / 2.0 };
+                let wide = (name.chars().count() + 2) as f32 * LETTER;
+                Vec2::new(wide.max(ARROW.x * sizes.arrow), 2.0 * half.round())
+            }
             Step::Deed(_) => Vec2::splat(sizes.slot),
             Step::Scene(scene) => scene.size(LARGE),
             Step::Any(icons) => {
@@ -992,20 +1033,30 @@ impl Step {
                 }
             }
             Step::Deed(deed) => {
-                let size = (sizes.slot * DEED).round();
+                let size = sizes.sign();
                 let at = at + ((sizes.slot - size) / 2.0).round();
                 match deed.tool() {
                     Some(tool) => ui.item(at, size, tool, [255; 3]),
                     None => paint_hand(ui, at, size),
                 }
             }
-            Step::Way(way, temperature) => {
-                let size = self.size(sizes);
-                paint_in_slot(ui, Scene::of(Of::Way(way)), at + ((size - sizes.slot) / 2.0).round(), sizes.slot);
-                if let Some(text) = label(way, temperature) {
-                    let left = (size.x - text.chars().count() as f32 * LETTER) / 2.0;
-                    ui.text((at.x + left).round(), at.y + size.y - LETTER - 1.0, &text, WHITE);
-                }
+            Step::Way(way, tool, ref name) => {
+                let (size, sign) = (self.size(sizes), sizes.sign());
+                let middle = at + size / 2.0;
+                let left = (middle.x - sign / 2.0).round();
+                let below = if let Some(tool) = tool {
+                    ui.item(Vec2::new(left, (middle.y - sign / 2.0).round()), sign, tool, [255; 3]);
+                    middle.y + sign / 2.0
+                } else {
+                    let arrow = ARROW * sizes.arrow;
+                    Step::Arrow.paint(ui, (middle - arrow / 2.0).round(), sizes);
+                    paint_in_slot(ui, icon_of(way), Vec2::new(left, at.y), sign);
+                    middle.y + arrow.y / 2.0
+                };
+                let wide = name.chars().count() as f32 * LETTER;
+                let text = Vec2::new(middle.x - wide / 2.0, below + 2.0).round();
+                ui.text(text.x, text.y, name, WHITE);
+                ui.rect(text.x, text.y + LETTER + 1.0, wide - 1.0, 1.0, GRAY);
             }
             Step::Arrow => {
                 let mut rect = |x: f32, y: f32, wide: f32, high: f32| {
@@ -1250,6 +1301,18 @@ mod tests {
     }
 
     #[test]
+    fn what_is_done_to_an_animal_starts_with_it_and_the_tool_is_not_shown_again() {
+        let of = |item| steps(METHODS.iter().find(|method| method.makes().0 == item).unwrap());
+        let wool = of(Item::Wool);
+        assert!(matches!(
+            wool[..],
+            [Step::Any(_), Step::Way(Way::Sheep, Some(Item::Shears), _), Step::Item(Item::Wool, _)]
+        ));
+        let steel = of(Item::Ingot(Metal::Steel));
+        assert!(steel.iter().any(|step| matches!(step, Step::Way(Way::Cast, None, name) if name == "smelt 1600°C")));
+    }
+
+    #[test]
     fn all_that_something_is_made_of_can_be_clicked_in_its_picture() {
         let inventory = Inventory::default();
         for entry in Entry::all() {
@@ -1273,7 +1336,7 @@ mod tests {
         let click = |book: &mut Book, to: Topic| {
             let picture = book.big_picture(layout.size, &inventory).unwrap();
             let leads = |link| link == Link::To(to);
-            let at = picture.links.iter().find(|link| leads(link.0)).expect("it can be clicked").1;
+            let at = picture.links.iter().chain(&picture.ways).find(|link| leads(link.0)).expect("it can be clicked").1;
             book.click_picture(&layout, pixel(&layout, at), &inventory);
             assert_eq!(shown(book), Some(to));
         };
