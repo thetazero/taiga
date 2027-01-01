@@ -8,7 +8,20 @@ use crate::regions::real;
 use crate::young::Life;
 pub use taiga_matter::feeding::*;
 
+/// How many bites an animal eats in a day, whatever its size, where there's enough for whole ones.
+const BITES: f32 = 20.0;
+
 impl Kind {
+    /// How many kcal it eats at most in one bite of what grows: the more it needs in a day, the more.
+    pub(crate) fn bite_of_plants(self) -> f32 {
+        self.must_eat() / BITES
+    }
+
+    /// The same of fodder, all of which it eats: see `filled_by_piece`.
+    pub(crate) fn bite_of_fodder(self) -> f32 {
+        1.0 / (BITES * self.species().endures * self.filled_by_piece(1.0))
+    }
+
     /// How many kcal of food it has to eat in a day, if it catches nothing.
     pub(crate) fn must_eat(self) -> f32 {
         real::needs(self) / (self.species().efficiency * real::gets(self))
@@ -114,6 +127,17 @@ mod tests {
     fn small_animals_use_up_fewer_plants_than_big_ones() {
         let uses = [Kind::Beetle, Kind::Rat, Kind::Hare, Kind::Deer, Kind::Bear].map(Kind::uses_up);
         assert!(0.0 < uses[0] && uses.is_sorted() && uses[2] < 0.5 && uses[3] == 1.0, "{uses:?}");
+    }
+
+    #[test]
+    fn as_many_bites_last_any_animal_for_a_day() {
+        for kind in Kind::ALL.into_iter().filter(|k| k.forages()) {
+            let day = 1.0 / kind.species().endures;
+            let bites = [kind.filled_by(kind.bite_of_plants()), kind.filled_by_piece(kind.bite_of_fodder())];
+            assert!(bites.iter().all(|fills| (fills * BITES / day - 1.0).abs() < 1e-3), "{kind:?}: {bites:?}");
+        }
+        let bites = [Kind::Rat, Kind::Hare, Kind::Deer, Kind::Moose].map(Kind::bite_of_plants);
+        assert!(bites.is_sorted() && (bites[3] / bites[2] - 4.0).abs() < 0.1, "{bites:?}");
     }
 
     #[test]

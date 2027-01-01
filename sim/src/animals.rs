@@ -14,9 +14,10 @@ use crate::damage::{Harm, Victim};
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::eating::{Larder, Mouthful, eat_prey, eat_unseen};
 use crate::ecology::{Around, Ecology, HUNGRY, HUNTS_FROM, Newborn, appetite, feast};
+use crate::feeding::TREE;
 use crate::fires::Fire;
 use crate::food::Holder;
-use crate::forage::Plant;
+use crate::forage::{Plant, eaten_at_once};
 use crate::geese::{Flock, Plan, Raft};
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
@@ -1817,6 +1818,11 @@ impl Biter {
     }
 }
 
+/// How much of a plant with so many kcal one eats that has room for so many, 0 to 1.
+fn part_of(room: f32, worth: f32) -> f32 {
+    if worth > 0.0 { (room / worth).min(1.0) } else { 0.0 }
+}
+
 /// What the bite of an animal does to another one.
 fn caught(animal: &Animal, i: usize) -> (Victim, Harm) {
     (Victim::Animal(i), Harm::bite(Biter::of(animal, animal.kind.bite()), Vec3::ZERO))
@@ -2513,28 +2519,60 @@ impl Sim {
         if self.animals.random.next() < animal.since_it_did() / time {
             let eaten = self.eat_meal(animal, (p, meal));
             animal.eats(eaten);
-            // It takes the next comb right away, if there's one.
-            if meal != Meal::Nest || self.world.at(p).and_then(Block::combs).is_none_or(|n| n == 0) {
+            // It takes the next comb right away, if there's one, and goes on with a tree until it's bare.
+            let goes_on = match meal {
+                Meal::Nest => true,
+                Meal::Tree => animal.kind.wants_bark(animal.food),
+                Meal::Plant | Meal::Cones => false,
+            };
+            if !goes_on || !self.has_meal_left(animal, (p, meal)) {
                 animal.finish_meal(self.ticks + SWALLOWS);
             }
         }
         Vec3::ZERO
     }
 
-    /// An animal eats its meal, if others weren't there first.
+    /// An animal takes a bite of its meal, if others weren't there first. If a plant isn't enough for that, it also eats of those
+    /// right around it that it gets at without reaching past anything else.
     fn eat_meal(&mut self, animal: &mut Animal, (p, meal): (IVec3, Meal)) -> Mouthful {
         if meal == Meal::Nest {
             self.make_noise(Sound::Eat, animal.middle());
             return self.eat_comb(p);
         }
-        let used_up = self.animals.random.next() < animal.kind.uses_up();
+        let kind = animal.kind;
+        let bite = kind.bite_of_plants();
         if meal == Meal::Tree {
-            return self.world.eat_bark(p, used_up);
+            let used_up = self.animals.random.next() < kind.uses_up() * part_of(bite, TREE);
+            return self.world.eat_bark(p, used_up).up_to(bite);
         }
-        let plant = self.world.plant_at(p);
-        let eaten = self.world.eat_plant(p, used_up);
-        if !animal.kind.fattens_on(plant) {
-            animal.grazed += eaten.kcal();
+        let deepest = f32::from(self.world.snow_hiding(p)) + 1.0;
+        let mut eaten = Mouthful::NOTHING;
+        let mut at = vec![p];
+        let mut next = 0;
+        while let Some(&q) = at.get(next)
+            && eaten.kcal() < bite
+        {
+            next += 1;
+            let plant = self.world.plant_at(q);
+            let left = bite - eaten.kcal();
+            let worth = eaten_at_once(self.world.at(q).unwrap_or_default());
+            let used_up = self.animals.random.next() < kind.uses_up() * part_of(left, worth);
+            let some = self.world.eat_plant(q, used_up).up_to(left);
+            if !kind.fattens_on(plant) {
+                animal.grazed += some.kcal();
+            }
+            eaten = eaten.and(some);
+            if meal == Meal::Cones {
+                break;
+            }
+            let beside = FLAT_SIDES.map(|side| q + side).into_iter();
+            let beside = beside.filter(|n| (n.xz() - p.xz()).abs().max_element() <= 1);
+            for n in beside.flat_map(|n| [0, 1, -1].map(|y| n + IVec3::Y * y)) {
+                let suits = || kind.wants_plant(self.world.plant_at(n), animal.grazed);
+                if !at.contains(&n) && self.world.has_plant(n, deepest) && suits() {
+                    at.push(n);
+                }
+            }
         }
         eaten
     }
@@ -4363,6 +4401,30 @@ mod tests {
         for plant in [Block::Barley1, Block::TallGrass3] {
             assert!((goes(Kind::Hare, plant) - Kind::Hare.uses_up()).abs() < 0.1, "{plant:?}");
             assert_eq!(goes(Kind::Deer, plant), 1.0, "{plant:?}");
+        }
+    }
+
+    #[test]
+    fn a_bigger_animal_eats_more_in_a_bite_but_nothing_past_a_wall() {
+        let (mut sim, top) = at_noon();
+        let around = || (-2..=2).flat_map(|x| (-2..=2).map(move |z| top + IVec3::new(x, 0, z)));
+        let mut eats = |kind: Kind, walled: bool| {
+            clear_around(&mut sim, top);
+            around().for_each(|p| sim.world.set(p, Block::TallGrass3));
+            if walled {
+                FLAT_SIDES.into_iter().for_each(|side| sim.world.set(top + side, Block::Stone));
+            }
+            let chunks: Vec<_> = ChunkPos::of_block(top.x, top.z).around(1).collect();
+            chunks.into_iter().for_each(|pos| sim.world.find_plants(pos));
+            let in_reach = |p: &IVec3| (*p - top).abs().max_element() <= 1 && sim.world.has_plant(*p, 1.0);
+            let there = if walled { 1 } else { around().filter(in_reach).count() };
+            let mut animal = Animal::at(kind, paths::center(top));
+            (sim.eat_meal(&mut animal, (top, Meal::Plant)).kcal(), there as f32 * Block::TallGrass3.worth())
+        };
+        for (kind, walled) in [Kind::Rat, Kind::Deer, Kind::Moose].into_iter().flat_map(|k| [(k, false), (k, true)]) {
+            let (eaten, there) = eats(kind, walled);
+            let expected = kind.bite_of_plants().min(there);
+            assert!((eaten - expected).abs() < 0.01, "{kind:?}, {walled}: {eaten}, not {expected}");
         }
     }
 
