@@ -3,7 +3,7 @@
 use crate::blows::{Blow, What};
 use crate::body::GAP;
 use crate::bow::arrow_damage;
-use crate::damage::Harm;
+use crate::damage::{Actor, Harm};
 use crate::food::Batch;
 use crate::item::Item;
 use crate::senses::Who;
@@ -87,7 +87,7 @@ impl Sim {
         // Whoever let it go may have left by now.
         let by = drop.thrown_by.unwrap_or(self.entities.me.id);
         let at = self.someone(by).map_or(drop.pos, |p| p.player.pos);
-        self.harm(victim, Harm::weapon(damage, by, at, direction).flying(direction));
+        self.turn().hurt(Actor::Player(by), victim, Harm::weapon(damage, at, direction).flying(direction));
         drop.bounce_off(direction);
         // Arrows don't wear.
         let Some(most) = drop.item.durability() else { return true };

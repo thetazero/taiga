@@ -21,6 +21,7 @@ use crate::chunk::chunks_from;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate;
 use crate::cover::{CoverTold, RowNews};
+use crate::death::Death;
 use crate::dragons::Bolt;
 use crate::engines::Engine;
 use crate::geese::Flock;
@@ -429,7 +430,7 @@ pub struct News {
     /// How many ticks a second the server runs, if that's news.
     pub(crate) ticks_per_second: Option<u32>,
     same: Same,
-    death: New<Option<&'static str>>,
+    death: New<Option<Death>>,
     /// What's in the open chest, if there's anything.
     chest: New<Option<(IVec3, Chest)>>,
     rooms: New<Rooms>,
@@ -464,7 +465,7 @@ pub struct News {
 #[derive(Default)]
 pub struct Teller {
     same: SameTold,
-    death: Told<Option<&'static str>>,
+    death: Told<Option<Death>>,
     chest: Told<Option<(IVec3, Chest)>>,
     rooms: Told<Rooms>,
     here: Told<Here>,

@@ -55,5 +55,5 @@ fn loading_does_not_break_a_fall() {
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
-    assert_eq!(sim.entities.me.death, Some("You fell to your death."));
+    assert_eq!(sim.died_of().as_deref(), Some("You fell to your death."));
 }

@@ -64,8 +64,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::Damage;
-    use crate::{Input, made, vitals};
+    use crate::death::{Death, Hazard};
+    use crate::{Input, made};
 
     #[test]
     fn the_dead_are_out_for_ten_minutes() {
@@ -79,7 +79,7 @@ mod tests {
     fn dead(hardcore: bool) -> Sim {
         let mut sim = made::sim(1, 1);
         sim.rules.hardcore = hardcore;
-        sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
+        sim.turn().hurt_me(Hazard::Fall, 1000.0);
         sim.tick(&Input::default());
         assert!(sim.entities.me.death.is_some());
         sim
@@ -97,6 +97,32 @@ mod tests {
         *sim.entities.me.died_at.as_mut().unwrap() -= OUT;
         sim.act(&Action::Respawn);
         assert!(sim.entities.me.death.is_none() && sim.entities.me.died_at.is_none());
+    }
+
+    #[test]
+    fn who_died_in_an_older_world_stays_dead_and_does_not_die_again() {
+        let sim = dead(true);
+        let mut save = sim.save();
+        // It said so in another way.
+        save.state.died_of = None;
+        let mut loaded = made::load(&save, 1).unwrap();
+        let known = |sim: &Sim| (sim.entities.me.died_at, sim.entities.me.times_died, sim.entities.me.deaths.clone());
+        for _ in 0..2 {
+            assert_eq!(loaded.entities.me.death, Some(Death::Unknown));
+            assert_eq!(known(&loaded), known(&sim));
+            loaded.tick(&Input::default());
+        }
+    }
+
+    #[test]
+    fn who_was_killed_right_before_the_world_was_saved_still_dies() {
+        let mut sim = made::sim(1, 1);
+        sim.turn().hurt_me(Hazard::Fall, 1000.0);
+        let mut loaded = made::load(&sim.save(), 1).unwrap();
+        assert_eq!((loaded.entities.me.death, loaded.entities.me.times_died), (None, 0));
+        loaded.tick(&Input::default());
+        assert!(loaded.entities.me.death.is_some() && loaded.entities.me.died_at.is_some());
+        assert_eq!(loaded.entities.me.times_died, 1);
     }
 
     #[test]

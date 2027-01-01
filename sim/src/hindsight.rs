@@ -135,7 +135,7 @@ mod tests {
     fn who_starts_again_is_not_hit_where_they_lay() {
         let mut sim = made::sim(1, 1);
         let lay = sim.entities.me.player.pos;
-        sim.entities.me.death = Some(crate::vitals::FROZE);
+        sim.entities.me.death = Some(crate::death::Hazard::Cold.into());
         (0..20).for_each(|_| sim.remember());
         sim.entities.me.death = None;
         sim.entities.me.player.pos = lay + Vec3::X * 30.0;

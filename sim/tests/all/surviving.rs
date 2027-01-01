@@ -126,7 +126,7 @@ fn rain_ruins_food_that_hangs_in_the_open_but_does_not_put_out_fires() {
 fn a_night_outdoors_kills() {
     let mut sim = at_hour(EVENING);
     wait(&mut sim, 16.0);
-    assert_eq!(sim.entities.me.death, Some("You froze to death."));
+    assert_eq!(sim.died_of().as_deref(), Some("You froze to death."));
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn a_fire_in_a_closed_room_chokes() {
     let feet = build(&mut sim, IVec3::new(6, 3, 6), Block::Planks, Block::Dirt);
     light_fire(&mut sim, feet + IVec3::X);
     wait(&mut sim, 6.0);
-    assert_eq!(sim.entities.me.death, Some("You choked on smoke."));
+    assert_eq!(sim.died_of().as_deref(), Some("You choked on smoke."));
     assert_eq!(sim.entities.me.since_hurt, 0.0, "it's seen to hurt");
 }
 

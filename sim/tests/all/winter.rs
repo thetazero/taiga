@@ -474,7 +474,7 @@ fn dying_changes_only_the_player() {
         let state = &mut save.state;
         (state.pos, state.yaw, state.pitch, state.falling) = (DVec3::ZERO, 0.0, 0.0, 0.0);
         (state.health, state.warmth, state.food) = (0.0, 0.0, 0.0);
-        (state.death, state.died_at) = (None, None);
+        (state.died_of, state.died_at) = (None, None);
         save.lines()
     };
     let before = saved(&sim);

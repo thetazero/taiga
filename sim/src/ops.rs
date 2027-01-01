@@ -1,9 +1,9 @@
 //! What's typed after a slash to move, kill, kick or ban players, or to make them ops. Whoever has cheats can do the first two,
 //! and only ops the rest. Ops and bans are in files: see `lists`.
 
-use crate::damage::Damage;
+use crate::death::Hazard;
 use crate::players::Person;
-use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts, vitals};
+use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts};
 use serde::{Deserialize, Serialize};
 
 /// How long what's after a command can be, in bytes. Two IDs fit, and all that can be typed.
@@ -207,7 +207,7 @@ impl Sim {
         }
         // Nothing happens to whoever still looks at the end of the winter.
         self.carry_on();
-        self.turn().damage_player(Damage::Pure, f32::MAX, vitals::STRUCK_DOWN);
+        self.turn().hurt_me(Hazard::Command, f32::MAX);
     }
 }
 
@@ -317,7 +317,6 @@ mod tests {
         sim.entities.me.won = true;
         sim.strike_down();
         sim.tick(&Input::default());
-        assert_eq!(sim.entities.me.death, Some(vitals::STRUCK_DOWN));
-        assert_eq!(vitals::death_named(vitals::STRUCK_DOWN), vitals::STRUCK_DOWN);
+        assert_eq!(sim.entities.me.death, Some(Hazard::Command.into()));
     }
 }

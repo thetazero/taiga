@@ -18,7 +18,6 @@ use crate::{Block, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
-pub(crate) const KILLED_BY_BEETLE: &str = "A giant beetle killed you.";
 /// How much health the bite of a beetle takes.
 pub(crate) const BEETLE_BITE: f32 = 9.0;
 
@@ -360,7 +359,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::body::cells_between;
-    use crate::damage::Harm;
+    use crate::damage::{Actor, Harm};
     use crate::senses::Who;
     use crate::{DAY, Input, made};
 
@@ -534,10 +533,9 @@ mod tests {
         assert!(
             !until(&mut sim, 5.0, |sim| sim.entities.me.player.health < 100.0 || sim.entities.animals[0].foe.is_some())
         );
-        sim.harm(
-            Who::Animal(sim.entities.animals[0].id),
-            Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
-        );
+        let (by, harm) = (sim.entities.me.id, Harm::weapon(5.0, sim.entities.me.player.pos, Vec3::X));
+        let beetle = Who::Animal(sim.entities.animals[0].id);
+        sim.turn().hurt(Actor::Player(by), beetle, harm);
         assert!(until(&mut sim, 10.0, |sim| sim.entities.me.player.health < 100.0));
     }
 

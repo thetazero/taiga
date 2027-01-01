@@ -57,7 +57,7 @@ fn it_defends_its_lair_with_ice_and_claws() {
         ice = ice || has_ice(sim, feet);
         sim.entities.me.death.is_some()
     });
-    assert_eq!(sim.entities.me.death, Some("An ice dragon killed you."));
+    assert_eq!(sim.died_of().as_deref(), Some("An ice dragon killed you."));
     assert!(ice, "there's none where it landed");
     assert!(sim.entities.animals[0].kill.is_none(), "it carries the player home");
 }

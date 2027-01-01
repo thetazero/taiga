@@ -2685,7 +2685,7 @@ mod tests {
             );
             assert!(client.entities.me.death.is_none());
             party.play(9.0);
-            assert_eq!(party.all[who].client.entities.me.death, Some(crate::vitals::SUFFOCATED), "{delay:?}");
+            assert_eq!(party.all[who].client.entities.me.death, Some(crate::death::Hazard::Buried.into()), "{delay:?}");
         }
     }
 
@@ -2910,7 +2910,7 @@ mod tests {
         party.all[1].client.say(" ".into());
         party.play(0.5);
         party.server.sim.as_player(PlayerId(1), |sim| {
-            (sim.entities.me.player.health, sim.entities.me.hurt_by) = (0.0, crate::vitals::FELL)
+            (sim.entities.me.player.health, sim.entities.me.hurt_by) = (0.0, crate::death::Hazard::Fall.into())
         });
         party.play(0.5);
         let all = [Said::Message { name: "Zoë".into(), text: "Hello".into() }, event("Zoë fell to their death.")];
@@ -3181,7 +3181,7 @@ mod tests {
             sim.rules.hardcore = true;
             sim.join(me.id());
             sim.as_player(me.id(), |sim| {
-                (sim.entities.me.player.health, sim.entities.me.death) = (0.0, Some(crate::vitals::FELL))
+                (sim.entities.me.player.health, sim.entities.me.death) = (0.0, Some(crate::death::Hazard::Fall.into()))
             });
             let file = crate::worlds::unused(&folder);
             sim.rules.write(&file).unwrap();

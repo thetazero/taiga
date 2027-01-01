@@ -1,9 +1,4 @@
-use crate::animals::{KILLED_BY_BEAR, KILLED_BY_MOOSE, KILLED_BY_WOLVES};
-use crate::bees::STUNG;
-use crate::cave_life::KILLED_BY_BEETLE;
-use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
-use crate::dragons::KILLED_BY_DRAGON;
-use crate::spiders::KILLED_BY_SPIDER;
+use crate::death::Hazard;
 use crate::{DAY, Item, TICK};
 use serde::{Deserialize, Serialize};
 use taiga_matter::bodies::SAFE_FALL;
@@ -21,37 +16,6 @@ const BODY_HEAT: f32 = HEAT_LOSS * (BODY - COMFORTABLE);
 /// How many times as fast as air water takes a body's heat, or gives it some. Far less than the 25 times as well that it
 /// conducts it, as flesh is in the way of either.
 const WATER_TAKES: f32 = 5.0;
-
-pub(crate) const FROZE: &str = "You froze to death.";
-pub(crate) const BURNED: &str = "You burned to death.";
-pub(crate) const CHOKED: &str = "You choked on smoke.";
-pub(crate) const SUFFOCATED: &str = "You suffocated.";
-pub(crate) const FELL: &str = "You fell to your death.";
-pub(crate) const CRASHED: &str = "You skied into something.";
-pub(crate) const CRUSHED: &str = "You were crushed.";
-pub(crate) const STARVED: &str = "You starved.";
-/// By a command.
-pub(crate) const STRUCK_DOWN: &str = "You were struck down.";
-/// Only animals do.
-pub(crate) const AGED: &str = "You died of old age.";
-
-/// What the player died of, from a save or a server. If it's no longer in the game, they froze.
-pub(crate) fn death_named(death: &str) -> &'static str {
-    let attacked = [
-        KILLED_BY_WOLVES,
-        KILLED_BY_BEAR,
-        KILLED_BY_MOOSE,
-        KILLED_BY_DRAGON,
-        KILLED_BY_SPIDER,
-        KILLED_BY_BEETLE,
-        KILLED_BY_PLAYER,
-        KILLED_BY_OWN,
-        STUNG,
-    ];
-    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRASHED, CRUSHED, STRUCK_DOWN];
-    let deaths = deaths.into_iter().chain(attacked);
-    deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
-}
 
 /// How much health standing in a fire takes, per second.
 const BURNING_HURTS: f32 = 10.0;
@@ -75,11 +39,14 @@ pub(crate) fn crash_damage(crashed: f32) -> f32 {
 }
 
 /// What hurts anyone who's in a fire, has their head in a block, or breathes smoke: how much health each takes, per second,
-/// and what players die of then.
-pub(crate) fn dangers(burning: bool, smothered: bool, smoke: bool) -> impl Iterator<Item = (f32, &'static str)> {
-    let all =
-        [(burning, BURNING_HURTS, BURNED), (smothered, SUFFOCATING_HURTS, SUFFOCATED), (smoke, SMOKE_HURTS, CHOKED)];
-    all.into_iter().filter(|d| d.0).map(|(_, rate, death)| (rate, death))
+/// and what it is.
+pub(crate) fn dangers(burning: bool, smothered: bool, smoke: bool) -> impl Iterator<Item = (f32, Hazard)> {
+    let all = [
+        (burning, BURNING_HURTS, Hazard::Fire),
+        (smothered, SUFFOCATING_HURTS, Hazard::Buried),
+        (smoke, SMOKE_HURTS, Hazard::Smoke),
+    ];
+    all.into_iter().filter(|d| d.0).map(|(_, rate, hazard)| (rate, hazard))
 }
 
 /// How many kcal a player who's full has, and how many just living takes, per second: that's 2,000 in a day.
@@ -152,16 +119,16 @@ impl Vitals {
         smoke: bool,
         smothered: bool,
         exertion: f32,
-    ) -> Vec<(f32, &'static str)> {
+    ) -> Vec<(f32, Hazard)> {
         self.warmth = (self.warmth + warming * TICK).clamp(0.0, MOST);
         // Moving and being cold take energy.
         let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
         self.food = (self.food - Self::filled_by(LIVING) * effort * TICK).max(0.0);
 
-        let harms = [(self.warmth <= 0.0, 1.5, FROZE), (self.food <= 0.0, 0.4, STARVED)];
-        let harms = harms.into_iter().filter(|h| h.0).map(|(_, rate, death)| (rate, death));
+        let harms = [(self.warmth <= 0.0, 1.5, Hazard::Cold), (self.food <= 0.0, 0.4, Hazard::Hunger)];
+        let harms = harms.into_iter().filter(|h| h.0).map(|(_, rate, hazard)| (rate, hazard));
         let harms = dangers(burning, smothered, smoke).chain(harms);
-        let harms: Vec<_> = harms.map(|(rate, death)| (rate * TICK, death)).collect();
+        let harms: Vec<_> = harms.map(|(rate, hazard)| (rate * TICK, hazard)).collect();
         if harms.is_empty() && self.warmth > 40.0 && self.food > 25.0 {
             *health = (*health + 0.5 * TICK).min(MOST);
         }
@@ -194,7 +161,6 @@ mod tests {
         assert!(hurt[0] > 0.0 && hurt.is_sorted_by(|a, b| a < b), "{hurt:?}");
         let health = MOST;
         assert!(hurt[3] < health && hurt[4] >= health, "{hurt:?}");
-        assert_eq!(death_named(FELL), FELL, "it's saved by its name");
     }
 
     #[test]
@@ -205,7 +171,7 @@ mod tests {
                 vitals.tick(&mut health, 0.0, false, false, false, 0.0).into_iter().map(|h| h.1).collect();
             (hurt_by, health > 50.0)
         };
-        assert_eq!((lives(0.0), lives(100.0)), ((vec![STARVED], false), (vec![], true)));
+        assert_eq!((lives(0.0), lives(100.0)), ((vec![Hazard::Hunger], false), (vec![], true)));
     }
 
     #[test]

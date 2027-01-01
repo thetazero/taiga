@@ -36,6 +36,7 @@ pub mod crops;
 mod currents;
 mod damage;
 mod dark;
+pub mod death;
 mod digging;
 mod doze;
 pub mod dragons;
@@ -234,7 +235,7 @@ pub use taiga_matter::{
     hash, heading, item, latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
 };
 
-use crate::damage::Damage;
+use crate::death::Hazard;
 use crate::hash::HashSet;
 use crate::jobs::Job;
 use crate::places::{PlaceSet, Places};
@@ -643,7 +644,7 @@ impl Sim {
             let warming = self.warming();
             let Person { player, vitals, .. } = &mut *self.entities.me;
             for (hurts, by) in vitals.tick(&mut player.health, warming, burning, smoke, smothered, exertion) {
-                self.turn().damage_player(Damage::Pure, hurts, by);
+                self.turn().hurt_me(by, hurts);
             }
         }
         self.entities.me.death = self.entities.me.player.is_dead().then_some(self.entities.me.hurt_by);
@@ -775,11 +776,11 @@ impl Sim {
     fn land(&mut self) {
         let damage = vitals::fall_damage(self.entities.me.player.fell);
         if damage > 0.0 {
-            self.turn().damage_player(Damage::Pure, damage, vitals::FELL);
+            self.turn().hurt_me(Hazard::Fall, damage);
         }
         let damage = vitals::crash_damage(self.entities.me.player.crashed);
         if damage > 0.0 {
-            self.turn().damage_player(Damage::Physical, damage, vitals::CRASHED);
+            self.turn().hurt_me(Hazard::Crash, damage);
         }
     }
 

@@ -9,6 +9,7 @@ use crate::animals::{Animals, is_clear};
 use crate::body::{Body, GAP};
 use crate::chat::called;
 use crate::chunk::HEIGHT;
+use crate::death::{Death, Hazard};
 use crate::hands::{Did, march};
 use crate::heat::Here;
 use crate::key::Me;
@@ -20,7 +21,7 @@ use crate::sleds::Puller;
 use crate::stats::{Stats, Trek};
 use crate::{
     Action, Character, ChunkPos, Entity, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, TICK,
-    Vitals, Waypoint, vitals,
+    Vitals, Waypoint,
 };
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -160,7 +161,7 @@ pub struct Person {
     /// Seconds since they were last hurt by anything but cold and hunger.
     pub since_hurt: f32,
     /// What they die of if that was too much.
-    pub(crate) hurt_by: &'static str,
+    pub(crate) hurt_by: Death,
     /// What the other player is called who hurt them then, if one did.
     pub(crate) killer: Option<String>,
     pub inventory: Inventory,
@@ -174,7 +175,7 @@ pub struct Person {
     /// Whether they only just did. They do nothing until they `carry_on`, and if they're alone, time stands still.
     pub won: bool,
     /// What they died of, if they're dead.
-    pub death: Option<&'static str>,
+    pub death: Option<Death>,
     /// When that was, in real seconds since 1970.
     pub(crate) died_at: Option<f64>,
     /// How many more real seconds they can't start again for, as of when that was last looked at.
@@ -224,7 +225,7 @@ impl Person {
             vitals: Vitals::default(),
             here: Here::default(),
             since_hurt: f32::MAX,
-            hurt_by: vitals::FROZE,
+            hurt_by: Hazard::Cold.into(),
             killer: None,
             inventory: Inventory::default(),
             hands: Hands::default(),
@@ -505,7 +506,7 @@ impl Look {
     pub fn person(self) -> Person {
         let Self { id, character, player, hands, inventory, line, sleep, is_dead, times_died, won } = self;
         // It isn't told of what.
-        let death = is_dead.then_some(vitals::FROZE);
+        let death = is_dead.then_some(Death::Unknown);
         Person {
             character,
             player,
@@ -953,7 +954,6 @@ impl Crowd {
 mod tests {
     use super::*;
     use crate::animals::{Animal, Kind};
-    use crate::damage::Damage;
     use crate::{Block, DAY, Item, made};
 
     const FRIEND: PlayerId = PlayerId(5);
@@ -1179,7 +1179,7 @@ mod tests {
         assert_eq!(sim.entities.me.player.health, 100.0);
         ticks(&mut sim, 60 * 8);
         assert!(sim.entities.me.player.health < 100.0);
-        assert_eq!(sim.entities.me.hurt_by, crate::damage::KILLED_BY_OWN);
+        assert_eq!(sim.entities.me.hurt_by, Death::OwnWeapon);
     }
 
     #[test]
@@ -1209,9 +1209,9 @@ mod tests {
     #[test]
     fn one_dies_and_the_others_go_on() {
         let mut sim = two(3.0);
-        friend(&mut sim, |sim| sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL));
+        friend(&mut sim, |sim| sim.turn().hurt_me(Hazard::Fall, 1000.0));
         ticks(&mut sim, 30);
-        assert_eq!(friend(&mut sim, |sim| sim.entities.me.death), Some(vitals::FELL));
+        assert_eq!(friend(&mut sim, |sim| sim.entities.me.death), Some(Hazard::Fall.into()));
         assert!(sim.entities.me.death.is_none() && sim.those_up().count() == 1);
         let time = sim.time;
         ticks(&mut sim, 30);
@@ -1226,7 +1226,7 @@ mod tests {
         let mut sim = two(6.0);
         let at = friend(&mut sim, |sim| {
             sim.entities.me.inventory.add(Item::Stick, 3);
-            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
             sim.live(false);
             assert!(sim.entities.me.death.is_some() && sim.entities.me.inventory.count(Item::Stick) == 0);
             sim.entities.me.player.pos
@@ -1275,7 +1275,7 @@ mod tests {
         ticks(&mut sim, 10);
         assert!(sim.all_sleep(), "they sleep on");
         // Whoever is dead isn't waited for.
-        friend(&mut sim, |sim| (sim.entities.me.sleep, sim.entities.me.death) = (None, Some(vitals::FROZE)));
+        friend(&mut sim, |sim| (sim.entities.me.sleep, sim.entities.me.death) = (None, Some(Hazard::Cold.into())));
         assert_eq!(sim.in_bed(), (1, 1));
         assert!(sim.all_sleep());
     }
@@ -1314,7 +1314,7 @@ mod tests {
         }
         assert!(sim.entities.me.player.health > 99.0);
         // Once they're dead, it's the other's turn.
-        friend(&mut sim, |sim| sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FROZE));
+        friend(&mut sim, |sim| sim.turn().hurt_me(Hazard::Cold, 1000.0));
         ticks(&mut sim, 1200);
         assert!(sim.entities.me.player.health < 99.0);
     }
@@ -1464,7 +1464,7 @@ mod tests {
             let mut sim = two(3.0);
             sim.part(FRIEND);
             sim.goes_on = goes_on;
-            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
             ticks(&mut sim, 5);
             let time = sim.time;
             ticks(&mut sim, 5);
@@ -1520,7 +1520,7 @@ mod tests {
         assert!(!sim.is_occupied(eye, Block::Planks) && sim.is_occupied(body, Block::Planks));
         friend(&mut sim, |sim| {
             sim.entities.me.player.spectate();
-            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
         });
         ticks(&mut sim, 1);
         assert!(!sim.entities.me.someone_overlaps(body));
@@ -1535,7 +1535,7 @@ mod tests {
         (sim.entities.sleds[0].rider, sim.entities.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
         friend(&mut sim, |sim| {
             (sim.entities.me.player.seated, sim.entities.me.player.aboard) = (true, true);
-            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().hurt_me(Hazard::Fall, 1000.0);
             sim.live(false);
             assert!(
                 sim.entities.me.death.is_some() && !sim.entities.me.player.seated && !sim.entities.me.player.aboard

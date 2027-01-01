@@ -127,7 +127,7 @@ impl Tally {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::KILLED_BY_PLAYER;
+    use crate::death::Death;
     use crate::young::Life;
     use glam::Vec3;
 
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(died(0.5, false, old), Why::Aged);
         let mut shot = dead(0.0, false, old);
         assert_eq!(Why::died(&shot, false), Some(Why::Froze));
-        shot.died_of = Some((KILLED_BY_PLAYER, None));
+        shot.died_of = Some((Death::Player, None));
         assert_eq!(Why::died(&shot, true), Some(Why::Killed), "however old and hungry it was");
         shot.dead_for = 1.0;
         assert_eq!(Why::died(&shot, true), None, "it's not news anymore");
