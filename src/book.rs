@@ -1,8 +1,7 @@
 //! The recipe book: what can be made, as icons in groups, above the inventory. That's by hand, or somewhere in the
-//! world, which has a small picture of where. Everywhere in it, a left click only ever makes something, and a right click only
-//! ever shows how it's made, in a big picture.
+//! world, which has a small picture of where. A click on something in it makes that. A key shows how to get what's pointed at, in
+//! a big picture, in which a click on anything shows how to get that, and nothing is made.
 
-use crate::clicks::Button;
 use crate::hud::{
     self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
 };
@@ -44,12 +43,6 @@ pub enum Entry {
 }
 
 impl Entry {
-    /// How to get an item: the first way that there's enough for, or else the first.
-    fn of(item: Item, inventory: &Inventory) -> Option<Self> {
-        let ways = Self::ways(item);
-        ways.iter().find(|entry| entry.is_makeable(inventory)).or(ways.first()).copied()
-    }
-
     /// All ways to get an item: first where it comes from, and then how it's made.
     fn ways(item: Item) -> Vec<Self> {
         let sources = (0..SOURCES.len()).map(Entry::Source);
@@ -132,7 +125,7 @@ impl Entry {
         if let Entry::Recipe(i) = self { Some(i) } else { None }
     }
 
-    /// What clicks on it do.
+    /// What can be done with it.
     fn hints(self) -> &'static [&'static str] {
         match self {
             Entry::Recipe(_) => &["click to make", SHOWS],
@@ -141,7 +134,7 @@ impl Entry {
     }
 }
 
-const SHOWS: &str = "right click to see how";
+const SHOWS: &str = "R: how to get it";
 
 /// Something to point at.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -310,16 +303,14 @@ impl Book {
         }
     }
 
+    /// What's made by what's at a pixel.
+    pub fn item_at(&self, layout: &Layout, pixel: Vec2) -> Option<Item> {
+        if let Some(Spot::Entry(entry)) = self.at(layout, pixel) { Some(entry.makes().0) } else { None }
+    }
+
     /// Returns which of `RECIPES` to make, if one was clicked.
-    pub fn click(&mut self, layout: &Layout, pixel: Vec2, button: Button) -> Option<usize> {
+    pub fn click(&mut self, layout: &Layout, pixel: Vec2) -> Option<usize> {
         let spot = self.at(layout, pixel);
-        if button == Button::Right {
-            if let Some(Spot::Entry(entry)) = spot {
-                self.typing = false;
-                self.pictured = vec![entry.makes().0];
-            }
-            return None;
-        }
         self.typing = spot == Some(Spot::Search);
         match spot? {
             Spot::Group(group) => {
@@ -346,35 +337,34 @@ impl Book {
         !std::mem::take(&mut self.pictured).is_empty()
     }
 
-    /// Show how to get an item, one step deeper than what's shown.
+    /// Show how to get an item, if that's known, one step deeper than what's shown.
     pub fn picture(&mut self, item: Item) -> Option<()> {
-        Entry::of(item, &Inventory::default())?;
+        Entry::ways(item).first()?;
+        self.typing = false;
         self.pictured.push(item);
         Some(())
     }
 
-    /// With the big picture open. Returns which of `RECIPES` to make, if one was clicked. A click outside closes it.
-    pub fn click_picture(
-        &mut self,
-        layout: &Layout,
-        pixel: Vec2,
-        button: Button,
-        inventory: &Inventory,
-    ) -> Option<usize> {
-        let picture = self.big_picture(layout.size, inventory)?;
+    /// Show how to get what's at a pixel of the big picture.
+    pub fn follow(&mut self, layout: &Layout, pixel: Vec2, inventory: &Inventory) {
+        let link = self.big_picture(layout.size, inventory).and_then(|picture| picture.link_at(pixel / layout.scale));
+        if let Some(Link::To(item)) = link {
+            self.pictured.push(item);
+        }
+    }
+
+    /// With the big picture open. A click outside closes it.
+    pub fn click_picture(&mut self, layout: &Layout, pixel: Vec2, inventory: &Inventory) {
+        let Some(picture) = self.big_picture(layout.size, inventory) else { return };
         let p = pixel / layout.scale;
-        let shown = picture.item;
         match picture.link_at(p) {
             Some(Link::Back) => {
                 self.pictured.pop();
             }
-            Some(Link::To(entry)) if button == Button::Left => return entry.by_hand(),
-            Some(Link::To(entry)) if entry.makes().0 != shown => self.pictured.push(entry.makes().0),
-            Some(Link::To(_)) => {}
+            Some(Link::To(item)) => self.pictured.push(item),
             None if is_in(p, picture.at, picture.size) => {}
             None => self.pictured.clear(),
         }
-        None
     }
 
     fn big_picture<'a>(&self, window: Vec2, inventory: &'a Inventory) -> Option<Picture<'a>> {
@@ -539,16 +529,8 @@ impl Book {
                 ui.text(at.x, at.y, line, WHITE);
             }
         }
-        if let Some(Link::To(entry)) = picture.link_at(p) {
-            let name = entry.makes().0.name();
-            // How what's shown is made is there already.
-            let hints = if entry.makes().0 == picture.item { &entry.hints()[..1] } else { entry.hints() };
-            let letters = hints.iter().map(|hint| hint.len()).fold(name.len(), usize::max);
-            let size = Vec2::new(letters as f32 * LETTER + 12.0, 19.0 + hints.len() as f32 * LINE);
-            let at = hud::tip(ui, layout, cursor, size);
-            ui.text(at.x + 6.0, at.y + 6.0, name, WHITE);
-            paint_hints(ui, hints, at + Vec2::new(6.0, 18.0));
-        } else if let Some(name) = picture.name_at(p) {
+        let linked = if let Some(Link::To(item)) = picture.link_at(p) { Some(item.name()) } else { None };
+        if let Some(name) = linked.or_else(|| picture.name_at(p)) {
             let at = hud::tip(ui, layout, cursor, Vec2::new(name.len() as f32 * LETTER + 12.0, 19.0));
             ui.text(at.x + 6.0, at.y + 6.0, name, WHITE);
         }
@@ -565,7 +547,8 @@ fn paint_hints(ui: &mut Painter, hints: &[&str], at: Vec2) {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Link {
     Back,
-    To(Entry),
+    /// How to get this.
+    To(Item),
 }
 
 /// The big picture of an item: all ways to get it, below each other.
@@ -653,7 +636,7 @@ impl<'a> Picture<'a> {
 
     /// How to get an item, unless that's what is shown.
     fn link_to(&self, item: Item) -> Option<Link> {
-        Entry::of(item, self.inventory).filter(|_| item != self.item).map(Link::To)
+        (item != self.item && !Entry::ways(item).is_empty()).then_some(Link::To(item))
     }
 
     fn find_links(&self) -> Vec<(Link, Vec2, Vec2)> {
@@ -668,9 +651,6 @@ impl<'a> Picture<'a> {
             Step::Item(item, _) => Some((self.link_to(*item)?, at, size - 2.0)),
             _ => None,
         });
-        // What's shown can be made here too, if that's by hand.
-        let made = steps().last().filter(|_| section.entry.by_hand().is_some());
-        let made = made.map(|(_, at, size)| (Link::To(section.entry), at, size - 2.0));
         let rows = || section.rows.iter().enumerate().map(|(i, row)| (row, section.row_at(i) - Vec2::new(3.0, 1.0)));
         // Each of all that will do.
         let icons = rows().filter(|(row, _)| row.icons.len() > 1).flat_map(|(row, at)| {
@@ -682,12 +662,13 @@ impl<'a> Picture<'a> {
         // Next to them, the first that there's enough to make, or else the first that leads anywhere.
         let texts = rows().filter_map(|(row, at)| {
             let links = || row.icons.iter().filter_map(|&item| self.link_to(item));
-            let is_makeable = |link: &Link| matches!(link, Link::To(entry) if entry.is_makeable(self.inventory));
+            let can = |item| Entry::ways(item).iter().any(|entry| entry.is_makeable(self.inventory));
+            let is_makeable = |link: &Link| matches!(link, Link::To(item) if can(*item));
             let link = links().find(is_makeable).or_else(|| links().next())?;
             let left = if row.icons.len() > 1 { row.icons_width() } else { 0.0 };
             Some((link, at + Vec2::new(left, 0.0), Vec2::new(row.width() + 6.0 - left, ROW - 1.0)))
         });
-        items.chain(made).chain(icons).chain(texts).collect()
+        items.chain(icons).chain(texts).collect()
     }
 
     fn step_at(&self, p: Vec2) -> Option<(&Step, Vec2)> {
@@ -710,7 +691,7 @@ impl<'a> Picture<'a> {
         self.links.iter().find(|(_, at, size)| is_in(p, *at, *size)).map(|link| link.0).or_else(in_scene)
     }
 
-    /// What something is called that leads nowhere.
+    /// What something is called, or what's done with it.
     fn name_at(&self, p: Vec2) -> Option<&'static str> {
         match self.step_at(p)? {
             (Step::Item(item, _), _) => Some(item.name()),
@@ -1068,10 +1049,10 @@ mod tests {
         inventory.add(Item::Stick, 3);
         inventory.add(Item::Rock, 1);
         let mut book = Book::default();
-        assert!(book.click(&layout, pixel(&layout, place.toggle()), Button::Left).is_none());
+        assert!(book.click(&layout, pixel(&layout, place.toggle())).is_none());
         book.update(&inventory, &layout, Vec2::ZERO);
         let on_spear = pixel(&layout, place.cell(0));
-        let spear = &RECIPES[book.click(&layout, on_spear, Button::Left).expect("it can be made")];
+        let spear = &RECIPES[book.click(&layout, on_spear).expect("it can be made")];
         assert!(spear.makes.0 == Item::Spear && book.listed().len() == 1);
         assert!(inventory.craft(spear));
         book.update(&inventory, &layout, on_spear);
@@ -1131,32 +1112,36 @@ mod tests {
             Block::Retort,
         ];
         for block in built {
-            assert!(Entry::of(Item::Block(block.as_carried()), &Inventory::default()).is_some(), "{block:?}");
+            assert!(!Entry::ways(Item::Block(block.as_carried())).is_empty(), "{block:?}");
         }
     }
 
     #[test]
-    fn a_left_click_only_makes_and_a_right_click_only_shows() {
+    fn a_click_makes_something_in_the_book_and_shows_how_to_get_it_in_the_big_picture() {
         let layout = Layout::new((1280, 720));
         let place = Place::new(&layout);
         let inventory = Inventory::default();
         for group in Group::ALL {
             let mut book = Book { group, ..Book::default() };
             for (entry, at) in book.shown(&place) {
-                let at = pixel(&layout, at);
-                assert_eq!(book.click(&layout, at, Button::Left), entry.by_hand());
+                let (item, at) = (entry.makes().0, pixel(&layout, at));
+                assert_eq!(book.click(&layout, at), entry.by_hand());
                 assert!(!book.has_picture());
-                assert_eq!(book.click(&layout, at, Button::Right), None);
-                assert_eq!(book.pictured, [entry.makes().0]);
-                // The same in the picture, also for what it shows.
+                assert_eq!(book.item_at(&layout, at), Some(item));
+                book.picture(item).unwrap();
                 for (link, at, _) in book.big_picture(layout.size, &inventory).unwrap().links {
                     let Link::To(to) = link else { continue };
-                    let at = pixel(&layout, at);
-                    assert_eq!(book.click_picture(&layout, at, Button::Left, &inventory), to.by_hand());
-                    assert_eq!(book.pictured, [entry.makes().0]);
-                    assert_eq!(book.click_picture(&layout, at, Button::Right, &inventory), None);
-                    assert_eq!(book.pictured.last(), Some(&to.makes().0));
-                    book.pictured.truncate(1);
+                    assert_ne!(to, item);
+                    // The key does the same.
+                    for by_key in [false, true] {
+                        if by_key {
+                            book.follow(&layout, pixel(&layout, at), &inventory);
+                        } else {
+                            book.click_picture(&layout, pixel(&layout, at), &inventory);
+                        }
+                        assert_eq!(book.pictured, [item, to]);
+                        book.pictured.truncate(1);
+                    }
                 }
                 book.close_picture();
             }
@@ -1165,27 +1150,22 @@ mod tests {
 
     #[test]
     fn whatever_something_is_made_of_shows_how_to_get_it() {
-        let inventory = Inventory::default();
         let needs = Entry::all().flat_map(Entry::needs).flatten();
         for item in needs.flat_map(|(need, _)| need.items()) {
             // Nobody knows yet where metals like these come from, and birches never get thick.
             let is_nowhere =
                 matches!(item, Item::Ingot(Metal::Titanium | Metal::Mystery) | Item::Block(Block::BirchLog));
-            assert_eq!(Entry::of(*item, &inventory).is_none(), is_nowhere, "{item:?}");
+            assert_eq!(Entry::ways(*item).is_empty(), is_nowhere, "{item:?}");
         }
     }
 
     #[test]
-    fn a_picture_has_all_ways_to_get_something_and_a_click_makes_it_if_it_can_be_made() {
-        let mut inventory = Inventory::default();
+    fn a_picture_has_all_ways_to_get_something_and_says_what_is_done() {
+        let inventory = Inventory::default();
         let [dropped, made] = Entry::ways(Item::Hide)[..] else { panic!("animals, and fur") };
         assert!(matches!(dropped, Entry::Source(_)) && made.by_hand().is_some());
-        assert_eq!(Entry::of(Item::Hide, &inventory), Some(dropped));
-        inventory.add(Item::Fur, 1);
-        assert_eq!(Entry::of(Item::Hide, &inventory), Some(made));
         let window = Layout::new((1280, 720)).size;
         let picture = Picture::new(Item::Hide, false, window, &inventory);
-        assert!(picture.links.iter().any(|link| link.0 == Link::To(made)));
         // Animals lead nowhere, but have names.
         let animals = picture.sections[0].steps_at + 5.0;
         assert_eq!((picture.link_at(animals), picture.name_at(animals)), (None, Some("hare")));
@@ -1215,15 +1195,15 @@ mod tests {
     }
 
     #[test]
-    fn a_right_click_in_the_big_picture_goes_a_step_deeper_and_back_goes_up() {
+    fn a_click_in_the_big_picture_goes_a_step_deeper_and_back_goes_up() {
         let layout = Layout::new((1280, 720));
         let inventory = Inventory::default();
         let shown = |book: &Book| book.pictured.last().copied();
         let click = |book: &mut Book, to: Item| {
             let picture = book.big_picture(layout.size, &inventory).unwrap();
-            let leads = |link| matches!(link, Link::To(entry) if entry.makes().0 == to);
+            let leads = |link| link == Link::To(to);
             let at = picture.links.iter().find(|link| leads(link.0)).expect("it can be clicked").1;
-            book.click_picture(&layout, pixel(&layout, at), Button::Right, &inventory);
+            book.click_picture(&layout, pixel(&layout, at), &inventory);
             assert_eq!(shown(book), Some(to));
         };
         let mut book = Book::default();
@@ -1231,22 +1211,22 @@ mod tests {
         click(&mut book, Item::Charcoal);
         // The retort, in the scene. It's made by hand.
         let picture = book.big_picture(layout.size, &inventory).unwrap();
-        let retort = Link::To(Entry::of(Item::Block(Block::Retort), &inventory).unwrap());
+        let retort = Link::To(Item::Block(Block::Retort));
         let points = (0..layout.size.x as i32)
             .map(|x| Vec2::new(x as f32, picture.sections[0].steps_at.y + picture.sections[0].steps_size.y / 2.0));
         let on_retort = points.into_iter().find(|&p| picture.link_at(p) == Some(retort)).expect("it's in the scene");
-        book.click_picture(&layout, on_retort * layout.scale, Button::Right, &inventory);
+        book.click_picture(&layout, on_retort * layout.scale, &inventory);
         assert_eq!(shown(&book), Some(Item::Block(Block::Retort)));
         for before in [Item::Charcoal, Item::Ingot(Metal::Iron)] {
             let back = book.big_picture(layout.size, &inventory).unwrap().at + INSET;
-            book.click_picture(&layout, pixel(&layout, back), Button::Left, &inventory);
+            book.click_picture(&layout, pixel(&layout, back), &inventory);
             assert_eq!(shown(&book), Some(before));
         }
         // There's nothing before the first. Next to what can be clicked, nothing happens, and outside closes it.
         let corner = book.big_picture(layout.size, &inventory).unwrap().at;
-        book.click_picture(&layout, (corner + INSET) * layout.scale, Button::Left, &inventory);
+        book.click_picture(&layout, (corner + INSET) * layout.scale, &inventory);
         assert_eq!(shown(&book), Some(Item::Ingot(Metal::Iron)));
-        book.click_picture(&layout, Vec2::ZERO, Button::Left, &inventory);
+        book.click_picture(&layout, Vec2::ZERO, &inventory);
         assert!(!book.has_picture());
     }
 
@@ -1258,9 +1238,10 @@ mod tests {
         let leather =
             book.listed().into_iter().find(|e| e.makes().0 == Item::Leather).expect("it's there from the start");
         let (_, at) = book.shown(&Place::new(&layout)).into_iter().find(|s| s.0 == leather).expect("it's in view");
-        assert_eq!(book.click(&layout, pixel(&layout, at), Button::Left), None);
+        assert_eq!(book.click(&layout, pixel(&layout, at)), None);
         assert!(!book.has_picture());
-        book.click(&layout, pixel(&layout, at), Button::Right);
+        book.picture(book.item_at(&layout, pixel(&layout, at)).unwrap());
+        assert!(!book.is_typing());
         // It shows how, until that's closed.
         assert!(book.has_picture() && book.close_picture() && !book.close_picture());
     }

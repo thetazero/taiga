@@ -194,7 +194,7 @@ const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
-const CONTROLS: [(&str, &str); 26] = [
+const CONTROLS: [(&str, &str); 27] = [
     ("Mouse", "Look around"),
     ("W A S D", "Walk"),
     ("Left Shift", "Run"),
@@ -204,6 +204,7 @@ const CONTROLS: [(&str, &str); 26] = [
     ("Right button", "Use, place, eat, or name"),
     ("Scroll, 1 to 0", "Choose what's in hand"),
     ("E", "Inventory and crafting"),
+    ("R", "See how to get an item"),
     ("F", "Swap hands"),
     ("Q", "Throw what's in hand"),
     ("M", "Map"),
@@ -211,7 +212,7 @@ const CONTROLS: [(&str, &str); 26] = [
     ("Enter", "Say something"),
     ("Tab", "See who's on the server"),
     ("T", "See heat"),
-    ("R", "See currents"),
+    ("C", "See currents"),
     ("G", "See what carries weight"),
     ("V", "Fly, with cheats on"),
     ("/", "Commands, with cheats"),
@@ -225,7 +226,7 @@ const CONTROLS: [(&str, &str); 26] = [
 const CONTROLS_WIDTH: f32 = 340.0;
 /// How far from the left what a key does is.
 const CONTROLS_INDENT: f32 = 140.0;
-const CONTROLS_ROW: f32 = 12.0;
+const CONTROLS_ROW: f32 = 11.0;
 /// With the gap below them.
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many rows of the list are shown at once, with its headings.

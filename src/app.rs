@@ -1227,7 +1227,12 @@ impl App {
             hud::Screen::Inventory(open) => {
                 open.cursor = to;
                 if let Some(layout) = layout {
-                    open.clicks.drag_to(&self.client.inventory_and_chest(), layout.slot_at(to));
+                    let seen = self.client.inventory_and_chest();
+                    open.clicks.drag_to(&seen, layout.slot_at(to));
+                    // So that keys are for that item again, as after searching for it.
+                    if open.points_at(&seen, &layout).is_some() {
+                        open.book.stop_typing();
+                    }
                 }
             }
             hud::Screen::Map(map) => {
@@ -1246,15 +1251,25 @@ impl App {
         open.book.close_picture()
     }
 
+    /// How to get the item under the cursor.
+    fn show_how(&mut self) {
+        let layout = self.layout();
+        let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
+        if open.book.has_picture() {
+            open.book.follow(&layout, open.cursor, &self.client.entities.me.inventory);
+        } else if let Some(item) = open.points_at(&self.client.inventory_and_chest(), &layout) {
+            open.book.picture(item);
+        }
+    }
+
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
         let layout = self.layout();
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
         if pressed && open.book.has_picture() {
-            let inventory = &self.client.entities.me.inventory;
-            if let Some(recipe) = open.book.click_picture(&layout, open.cursor, button, inventory) {
-                self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
+            if button == Button::Left {
+                open.book.click_picture(&layout, open.cursor, &self.client.entities.me.inventory);
             }
             return;
         }
@@ -1272,8 +1287,9 @@ impl App {
         let step = open.clicks.press(&self.client.inventory_and_chest(), button, slot, shift, Instant::now());
         step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
         if was_empty
+            && button == Button::Left
             && !layout.chest
-            && let Some(recipe) = open.book.click(&layout, open.cursor, button)
+            && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
             self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
         }
@@ -1640,6 +1656,7 @@ impl App {
             // The body is elsewhere.
             Once::OpenInventory | Once::SwapHands | Once::Throw | Once::Digit(_) if spectates => {}
             Once::OpenInventory if can_open => self.open_inventory(),
+            Once::ShowHow => self.show_how(),
             Once::SwapHands => self.swap_hands(),
             Once::Throw => self.throw(),
             Once::Digit(i) => self.digit(i),

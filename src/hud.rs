@@ -110,6 +110,17 @@ pub struct Open {
     pub chest: bool,
 }
 
+impl Open {
+    /// The item under the cursor, in a slot or in the recipe book, unless the cursor holds something.
+    pub fn points_at(&self, seen: &Inventory, layout: &Layout) -> Option<Item> {
+        if seen.on_cursor().is_some() || self.book.has_picture() {
+            return None;
+        }
+        let in_slot = || Some(seen.at(layout.slot_at(self.cursor)?)?.0);
+        if layout.chest { in_slot() } else { self.book.item_at(layout, self.cursor).or_else(in_slot) }
+    }
+}
+
 pub type Color = [u8; 4];
 pub const WHITE: Color = [240, 240, 235, 255];
 pub const GRAY: Color = [150, 150, 150, 255];
