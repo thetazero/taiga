@@ -1818,7 +1818,7 @@ impl Biter {
     }
 }
 
-/// How much of a plant with so many kcal one eats that has room for so many, 0 to 1.
+/// How much of a plant or a piece of food with so many kcal one eats that has room for so many, 0 to 1.
 fn part_of(room: f32, worth: f32) -> f32 {
     if worth > 0.0 { (room / worth).min(1.0) } else { 0.0 }
 }
@@ -2927,15 +2927,16 @@ impl Sim {
         Some(self.dig_on(rat, next))
     }
 
-    /// A rat eats from a piece of food, which takes a while. Returns whether the piece is gone now. One that's too big is as
+    /// A rat takes a bite of a piece of food, which takes a while. Returns whether the piece is gone now. One that's too big is as
     /// likely gone as much of it was eaten.
     fn nibble(&mut self, rat: &mut Animal, larder: Larder) -> bool {
         if !self.finishes(rat, EATS_FOOD) {
             return false;
         }
         let Some(item) = self.piece_in(larder) else { return false };
-        let gone = self.animals.random.next() < rat.kind.eats_of(item.feeds(), rat.food);
-        rat.eats(self.eat_piece(larder, gone));
+        let bite = rat.kind.bite_of_plants();
+        let gone = self.animals.random.next() < part_of(bite, item.feeds());
+        rat.eats(self.eat_piece(larder, gone).up_to(bite));
         // It looks for what's nearest again.
         rat.route = None;
         gone

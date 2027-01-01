@@ -39,11 +39,6 @@ impl Kind {
         if self.species().hunts.is_some() { self.filled_by_catch(kcal) } else { self.filled_by(kcal) / self.uses_up() }
     }
 
-    /// How much of food with so many kcal one that's this full eats, 0 to 1: a rat leaves most of a big piece.
-    pub(crate) fn eats_of(self, kcal: f32, full: f32) -> f32 {
-        ((1.0 - full) / self.filled_by(kcal)).clamp(0.0, 1.0)
-    }
-
     /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
     pub(crate) fn uses_up(self) -> f32 {
         self.species().efficiency.min(1.0)
@@ -95,14 +90,6 @@ mod tests {
     use crate::animals::Animal;
 
     use crate::eating::Mouthful;
-
-    #[test]
-    fn small_animals_eat_only_some_of_a_big_piece() {
-        let rat = 1.0 / Kind::Rat.filled_by(1.0);
-        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 2000.0);
-        assert!((Kind::Rat.eats_of(rat, 0.5) - 0.5).abs() < 1e-5);
-        assert_eq!([(10.0, 0.0), (rat, 1.0)].map(|(kcal, full)| Kind::Rat.eats_of(kcal, full)), [1.0, 0.0]);
-    }
 
     #[test]
     fn food_has_as_many_kcal_for_players_as_for_animals() {
