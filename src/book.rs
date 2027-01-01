@@ -7,6 +7,7 @@ use crate::hud::{
 };
 use crate::scenes::{self, AMONG_OTHERS, Frame, LARGE, Of, SMALL, Scene};
 use glam::Vec2;
+use std::time::{Duration, Instant};
 use taiga_sim::animals::Kind;
 use taiga_sim::methods::{METHODS, Method};
 use taiga_sim::sources::{Deed, SOURCES, Source};
@@ -20,6 +21,8 @@ pub struct Book {
     pub search: String,
     /// Whether keys go to the search bar.
     typing: bool,
+    /// When it last changed.
+    typed_at: Option<Instant>,
     pub only_makeable: bool,
     /// What to show if it's only what can be made.
     makeable: Vec<Entry>,
@@ -138,6 +141,9 @@ pub enum Spot {
     Toggle,
     Entry(Entry),
 }
+
+/// How soon after a letter another may still come.
+const TYPES: Duration = Duration::from_millis(700);
 
 const COLUMNS: usize = HOTBAR;
 /// The most rows there are, in a window with room for them.
@@ -315,7 +321,7 @@ impl Book {
                 self.only_makeable = !self.only_makeable;
                 self.scrolled = 0;
             }
-            Spot::Search => {}
+            Spot::Search => self.typed_at = None,
             Spot::Entry(entry) => return entry.by_hand(),
         }
         None
@@ -372,6 +378,14 @@ impl Book {
         self.typing = false;
     }
 
+    /// The mouse moved onto an item. If something was searched for, keys are for that item again, and not for the search bar.
+    /// But not if they may still be typing, and the mouse was only nudged.
+    pub fn leave_search(&mut self, now: Instant) {
+        if self.typed_at.is_some_and(|at| now.saturating_duration_since(at) >= TYPES) && !self.search.is_empty() {
+            self.typing = false;
+        }
+    }
+
     /// Returns whether it's something that can be typed, rather than Escape, say.
     pub fn type_in(&mut self, text: &str) -> bool {
         if text.is_empty() || text.contains(char::is_control) {
@@ -379,12 +393,14 @@ impl Book {
         }
         let room = MAX_SEARCH.saturating_sub(self.search.chars().count());
         self.search.extend(text.chars().take(room));
+        self.typed_at = Some(Instant::now());
         self.scrolled = 0;
         true
     }
 
     pub fn erase(&mut self) {
         self.search.pop();
+        self.typed_at = Some(Instant::now());
         self.scrolled = 0;
     }
 
@@ -1213,6 +1229,19 @@ mod tests {
         assert_eq!(shown(&book), Some(Item::Ingot(Metal::Iron)));
         book.click_picture(&layout, Vec2::ZERO, &inventory);
         assert!(!book.has_picture());
+    }
+
+    #[test]
+    fn the_mouse_only_ends_a_search_once_it_was_typed() {
+        let mut book = Book { typing: true, ..Book::default() };
+        let later = || Instant::now() + 2 * TYPES;
+        book.leave_search(later());
+        assert!(book.is_typing(), "nothing was typed yet");
+        assert!(book.type_in("leat"));
+        book.leave_search(Instant::now());
+        assert!(book.is_typing(), "there may be more");
+        book.leave_search(later());
+        assert!(!book.is_typing());
     }
 
     #[test]

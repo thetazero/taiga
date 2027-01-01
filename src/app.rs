@@ -1229,9 +1229,8 @@ impl App {
                 if let Some(layout) = layout {
                     let seen = self.client.inventory_and_chest();
                     open.clicks.drag_to(&seen, layout.slot_at(to));
-                    // So that keys are for that item again, as after searching for it.
                     if open.points_at(&seen, &layout).is_some() {
-                        open.book.stop_typing();
+                        open.book.leave_search(Instant::now());
                     }
                 }
             }
