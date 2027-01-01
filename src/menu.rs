@@ -214,7 +214,7 @@ const CONTROLS: [(&str, &str); 26] = [
     ("R", "See currents"),
     ("G", "See what carries weight"),
     ("V", "Fly, with cheats on"),
-    ("/", "Set weather, with cheats"),
+    ("/", "Commands, with cheats"),
     ("Esc", "Pause"),
     ("F3", "See where you are"),
     ("F3 + B", "See hitboxes"),

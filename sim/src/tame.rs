@@ -236,21 +236,32 @@ impl Sim {
     }
 
     /// Feed what's in hand to an animal that likes it, which makes it tame in time: see `taming`. A wild one takes it only if it's
-    /// hungry. It gets more as long as the button is held.
+    /// hungry. It gets a bite at a time, but at least a piece, and more as long as the button is held.
     fn feed(&mut self, i: usize, item: Item, pressed: bool) {
         let animal = &self.entities.animals[i];
         let fills = animal.kind.filled_by_piece(item.feeds());
-        let is_full = if animal.life.tame { animal.food + fills > 1.0 } else { !animal.takes_food() };
+        let is_full = |animal: &Animal| {
+            if animal.life.tame { animal.food + fills > 1.0 } else { !animal.takes_food() }
+        };
+        let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
         self.entities.me.hands.feeding |= pressed;
-        if !self.entities.me.hands.feeding || is_full {
+        if !self.entities.me.hands.feeding {
             return;
         }
-        let eaten = eat_from_hand(&mut self.entities.me.inventory, item);
-        if eaten != Mouthful::NOTHING {
-            let animal = &mut self.entities.animals[i];
+        let animal = &mut self.entities.animals[i];
+        let pieces = (animal.kind.bite_of_fodder() / item.feeds()).max(1.0) as u32;
+        let mut has_eaten = false;
+        for _ in 0..pieces {
+            let eaten =
+                if is_full(animal) { Mouthful::NOTHING } else { eat_from_hand(&mut self.entities.me.inventory, item) };
+            if eaten == Mouthful::NOTHING {
+                break;
+            }
             animal.eats_piece(eaten);
-            let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
             animal.trust(fills);
+            has_eaten = true;
+        }
+        if has_eaten {
             animal.leave_herd_if_tame();
             // One that fights is only backing off for its next bite.
             animal.fear = if animal.fights() { animal.fear } else { 0.0 };
@@ -398,12 +409,20 @@ impl Sim {
         Some(true)
     }
 
-    /// It eats a piece of fodder, which takes a while.
+    /// It takes a bite of fodder, which takes a while: several pieces if it's big, and a small one may leave the piece.
     fn eat_from(&mut self, animal: &mut Animal, larder: Larder) {
         if self.finishes(animal, EATS_PLANT) {
             self.make_noise(Sound::Eat, animal.middle());
-            let eaten = self.eat_piece(larder, true);
-            animal.eats_piece(eaten);
+            let mut left = animal.kind.bite_of_fodder();
+            // Once those that lie there are gone, others may have their number.
+            let pieces = if let Larder::Lying(i) = larder { self.entities.drops[i].batch.count } else { u32::MAX };
+            for _ in 0..pieces {
+                let Some(item) = self.piece_in(larder).filter(|_| left > 0.0) else { break };
+                let gone = self.animals.random.next() < left / item.feeds();
+                let eaten = self.eat_piece(larder, gone).up_to(left);
+                left -= eaten.kcal();
+                animal.eats_piece(eaten);
+            }
             // It looks for what's nearest again.
             animal.route = None;
         }
@@ -634,7 +653,7 @@ mod tests {
             sim.time = 2.0 * crate::DAY;
             (animal.asleep, animal.on_ground) = (true, true);
             sim.entities.animals = vec![animal];
-            sim.entities.me.inventory.add(Item::Fiber, 60);
+            sim.entities.me.inventory.add(Item::Fiber, 180);
             for tick in 0..TICK_RATE as u32 {
                 let food = sim.entities.animals[0].food;
                 if tick % 10 == 5 {
@@ -884,6 +903,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bite_out_of_a_crate_lasts_big_and_small_animals_as_long() {
+        for kind in [Kind::Hare, Kind::Goose, Kind::Deer, Kind::Moose] {
+            let (mut sim, mut animal) = with(kind, 0.1);
+            let p = animal.pos.floor().as_ivec3() + IVec3::X;
+            let mut stored = Stored::new(Item::Fiber);
+            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            sim.crates.insert(p, stored);
+            while animal.food <= 0.1 {
+                sim.eat_from(&mut animal, Larder::Stored(Holder::Block(p)));
+            }
+            let lasts = (animal.food - 0.1) * kind.species().endures;
+            assert!((lasts - 0.05).abs() < 0.001, "{kind:?}: {lasts} days");
+            let taken = (60 - sim.crates[&p].pile.count()) as f32;
+            assert!((taken - kind.bite_of_fodder() / Item::Fiber.feeds()).abs() < 1.0, "{kind:?} took {taken}");
+        }
+    }
+
+    #[test]
     fn a_goose_that_left_its_nest_makes_another() {
         let (mut sim, mut goose) = with(Kind::Goose, 0.6);
         sim.animals.ecology.nests.clear();
@@ -910,14 +947,14 @@ mod tests {
             let mut stored = Stored::new(item);
             stored.pile.add(Batch { rot: 0.0, count: 60 });
             sim.crates.insert(p, stored);
-            // It takes a while to eat a piece.
+            // It takes a while to take a bite.
             for _ in 0..10_000 {
                 if sim.crates[&p].pile.count() < 60 {
                     break;
                 }
                 sim.eat_fodder(&mut deer);
             }
-            assert_eq!(sim.crates[&p].pile.count() == 59, eats, "{item:?}, {food}");
+            assert_eq!(sim.crates[&p].pile.count() < 60, eats, "{item:?}, {food}");
             assert_eq!(deer.food > food, eats);
         }
     }

@@ -27,6 +27,7 @@ use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
+use crate::ops::Names;
 use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId};
 use crate::skies::SkiesTold;
@@ -128,6 +129,7 @@ same! {
     time: f64 = time,
     id: PlayerId = entities.me.id,
     character: Character = entities.me.character,
+    is_op: bool = entities.me.is_op,
     moves: u64 = entities.me.moves,
     player: Player = entities.me.player,
     vitals: Vitals = entities.me.vitals,
@@ -228,6 +230,7 @@ const _: fn(Person) = |person| {
         // As they are.
         id: _,
         character: _,
+        is_op: _,
         moves: _,
         player: _,
         vitals: _,
@@ -414,6 +417,10 @@ pub struct News {
     pub(crate) finished: Option<Result<(), String>>,
     /// Where friends can join now, or why they can't.
     pub(crate) opened: Option<Result<String, String>>,
+    /// Whom commands can be about, if the client asked.
+    pub(crate) names: Option<Names>,
+    /// Why they have to go, if this is the last that they're told.
+    pub(crate) sent_away: Option<String>,
     /// What was said since the last time.
     pub(crate) said: Vec<Said>,
     /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
@@ -528,6 +535,8 @@ impl Teller {
             not_saved: None,
             finished: None,
             opened: None,
+            names: None,
+            sent_away: None,
             said: Vec::new(),
             loading: None,
             ticks_per_second: None,

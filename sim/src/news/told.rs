@@ -257,6 +257,8 @@ impl Message for News {
             not_saved,
             finished,
             opened,
+            names,
+            sent_away,
             said,
             loading,
             ticks_per_second,
@@ -287,7 +289,7 @@ impl Message for News {
         parts.clear();
         out.int(heard.wrapping_sub(known.heard) as i64);
         known.heard = *heard;
-        out.put(&(not_saved, finished, opened, said, loading, ticks_per_second));
+        out.put(&(not_saved, finished, opened, names, sent_away, said, loading, ticks_per_second));
         out.news(current, &mut known.current);
         out.news(aurora, &mut known.aurora);
         out.news(centers, &mut known.centers);
@@ -359,7 +361,7 @@ impl Message for News {
         let from = &mut In(bytes);
         known.heard = known.heard.wrapping_add(from.int()? as u64);
         let heard = known.heard;
-        let (not_saved, finished, opened, said, loading, ticks_per_second) = from.get()?;
+        let (not_saved, finished, opened, names, sent_away, said, loading, ticks_per_second) = from.get()?;
         let (current, aurora) = (from.news(&mut known.current)?, from.news(&mut known.aurora)?);
         let centers = from.news(&mut known.centers)?;
         let death = read_new::<Option<String>>(from, &mut known.death)?;
@@ -411,6 +413,8 @@ impl Message for News {
             not_saved,
             finished,
             opened,
+            names,
+            sent_away,
             said,
             loading,
             ticks_per_second,

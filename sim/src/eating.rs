@@ -2,7 +2,8 @@
 //! it. Where there's nothing, there's `Mouthful::NOTHING`. No other module can make any other `Mouthful`, so nothing is fed by
 //! what isn't there.
 //!
-//! What a small animal eats is often left as it was, as it eats so little of it: see `Kind::uses_up`.
+//! What an animal eats only some of is as likely gone as much of it was eaten, or else left as it was. Small ones waste less of
+//! a plant: see `Kind::uses_up`.
 
 use crate::animals::{Animal, Kind};
 use crate::ecology::finds;
@@ -31,6 +32,11 @@ impl Mouthful {
 
     pub fn and(self, more: Self) -> Self {
         Self(self.0 + more.0)
+    }
+
+    /// At most so many kcal of it, where the rest is left.
+    pub fn up_to(self, kcal: f32) -> Self {
+        Self(self.0.min(kcal))
     }
 
     /// Out of nowhere.

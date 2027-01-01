@@ -188,7 +188,7 @@ pub struct Camera {
     /// Other players, animals, and what those throw.
     pub creatures: Vec<Vertex>,
     /// What other players are called, over their heads.
-    pub names: Vec<(Vec3, String)>,
+    pub names: Vec<(Vec3, hud::Tag)>,
     /// Where things can be hit, if that's shown.
     pub hitboxes: Vec<Hitbox>,
     /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
@@ -217,7 +217,8 @@ impl Camera {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let view = Viewpoint::new(sim, perspective, wider, t);
         let seen_from = view.eye;
-        let screen = needs::Screen::new(&view, field_of_view, window);
+        let looked_at = sim.tame_looked_at().filter(|_| playing && view.is_aimed() && sim.is_up());
+        let screen = needs::Screen::new(&view, field_of_view, window, looked_at);
         let eye = going_on(from, seen_from);
         let mut cold = Cold::of_player(sim, t);
         if !view.is_first() {
@@ -263,8 +264,9 @@ impl Camera {
             creatures: [friends::paint(sim, lights, &view, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
                 .into_iter()
-                .chain(if playing { needs::names(sim, &screen, t) } else { Vec::new() })
-                .map(|(from_eye, name)| (eye + from_eye, name))
+                .map(|(from_eye, name)| (from_eye, hud::Tag::Name(name)))
+                .chain(if playing { needs::tags(sim, &screen, t) } else { Vec::new() })
+                .map(|(from_eye, tag)| (eye + from_eye, tag))
                 .collect(),
             hitboxes: Vec::new(),
             items: [

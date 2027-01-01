@@ -565,7 +565,8 @@ mod tests {
         let mut beetle = Animal::at(Kind::Beetle, center(at));
         beetle.food = 0.3;
         sim.entities.animals.push(beetle);
-        assert!(until(&mut sim, 60.0, |sim| sim.entities.animals[0].food > 0.35));
+        // A few bites, of which each lasts it for a twentieth of a day.
+        assert!(until(&mut sim, 60.0, |sim| sim.entities.animals[0].food > 0.304));
         sim.entities.animals.clear();
         // It's so small that it leaves most of one.
         sim.world.lose_growth(at, false);

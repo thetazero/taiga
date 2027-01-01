@@ -168,7 +168,7 @@ impl Sim {
                 }
             }
             Action::CarryOn => self.carry_on(),
-            Action::Conjure(ref name) if self.rules.cheats => self.conjure(name),
+            Action::Conjure(ref name) if self.has_cheats() => self.conjure(name),
             Action::Spectate => {
                 let body = self.entities.me.player.body;
                 self.foresee(action);
@@ -203,7 +203,7 @@ impl Sim {
             Action::Step { ref input, .. } if self.walks() => self.walk(input),
             Action::Look { right, up } => self.entities.me.player.look(right, up),
             Action::LowerHands => self.entities.me.hands.lower(),
-            Action::Spectate if self.rules.cheats && self.walks() => self.entities.me.player.spectate(),
+            Action::Spectate if self.has_cheats() && self.walks() => self.entities.me.player.spectate(),
             Action::Move(ref step) if step.is_possible(self.entities.me.open_chest.is_some()) => {
                 self.with_chest(|sim| {
                     if let Some((item, count)) = step.make(&mut sim.entities.me.inventory) {
