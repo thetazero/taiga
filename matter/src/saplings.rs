@@ -8,6 +8,17 @@ impl Block {
         matches!(self, SpruceSapling | BirchSapling | PineSapling | LarchSapling)
     }
 
+    /// What soil a sapling grows well on, in words. How well each really does is in `worldgen/src/soil.rs`, which tests this.
+    pub fn likes(self) -> Option<&'static str> {
+        Some(match self {
+            Block::SpruceSapling => "likes deep dirt or dark earth",
+            Block::BirchSapling => "likes dark earth",
+            Block::PineSapling => "likes dry sand or dirt",
+            Block::LarchSapling => "likes damp soil, even peat",
+            _ => return None,
+        })
+    }
+
     /// Whether it can only be planted where there's enough soil for its roots.
     pub fn has_to_root(self) -> bool {
         self.is_sapling() || self.regrows()

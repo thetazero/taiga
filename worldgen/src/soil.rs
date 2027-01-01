@@ -100,6 +100,28 @@ mod tests {
     }
 
     #[test]
+    fn saplings_say_what_soil_they_like() {
+        let grounds =
+            [(Block::Sand, "sand"), (Block::Dirt, "dirt"), (Block::DarkEarth, "dark earth"), (Block::Peat, "peat")];
+        for species in [Species::Spruce, Species::Birch, Species::Pine, Species::Larch] {
+            let says = species.sapling().and_then(Block::likes).unwrap();
+            let fit = |block| species.fit(of(block, 6.0));
+            for (block, name) in grounds {
+                // It does well on all that's named.
+                assert!(!says.contains(name) || fit(block) > 0.6, "{species:?} on {name}");
+            }
+            // What it does best on is named, or is damp.
+            let best = grounds.map(|(block, _)| fit(block)).into_iter().fold(0.0, f32::max);
+            let damp = says.contains("damp") && fit(Block::Dirt) == best;
+            assert!(damp || grounds.iter().any(|(b, name)| says.contains(name) && fit(*b) == best), "{species:?}");
+        }
+        // What's said of how deep and how wet it is.
+        let by_lake = Soil { water: 0.5 + by_water(0.0), ..of(Block::Dirt, 6.0) };
+        assert!(Species::Spruce.fit(of(Block::Dirt, 2.0)) < Species::Pine.fit(of(Block::Dirt, 2.0)));
+        assert!(Species::Pine.fit(by_lake) < BARELY && Species::Larch.fit(by_lake) == 1.0);
+    }
+
+    #[test]
     fn no_roots_reach_farther_than_is_searched() {
         use Species::*;
         let all = [
