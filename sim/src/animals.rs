@@ -3713,7 +3713,7 @@ mod tests {
         for kind in Kind::ALL.into_iter().filter(|&kind| !matches!(kind, Kind::IceDragon | Kind::FrostWalker)) {
             let kcal = |age| {
                 let (item, count) = kind.meat(&Life { age, ..Life::default() });
-                item.food().expect("it's food") * count as f32
+                item.kcal().expect("it's food") * count as f32
             };
             let grown = Life::default().age;
             let ages = [0.0, 0.3, 0.6, 1.0].map(|share| kcal(share * grown));

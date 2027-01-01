@@ -229,7 +229,7 @@ impl Hands {
             vitals.health = (vitals.health + heals).min(100.0);
             // More, by the same rule as food.
             self.eating = (vitals.health + heals <= 100.0).then_some((item, 0.0));
-        } else if let Some(kcal) = item.food() {
+        } else if let Some(kcal) = item.kcal() {
             let count = vitals.bite(kcal).min(inventory.count(item));
             if count == 0 || !inventory.take(item, count) {
                 return None;
@@ -1763,7 +1763,7 @@ mod tests {
             assert_eq!(inventory.count(from), 0, "{from:?}");
             assert!(makes.iter().all(|&(item, count)| inventory.count(item) == count), "{from:?}");
         }
-        assert!(Item::RoastTurnip.food() > Item::Turnip.food());
+        assert!(Item::RoastTurnip.kcal() > Item::Turnip.kcal());
         let dried = Item::Meat(Meat::Game(Piece::Small), Cure::Dried);
         assert_eq!(Block::LitCampfire.tended_with(dried), None, "drying is final");
     }

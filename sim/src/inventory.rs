@@ -129,7 +129,7 @@ impl Inventory {
     /// The same, for food that may not be fresh.
     pub(crate) fn add_food(&mut self, mut item: Item, batch: Batch) {
         let count = batch.count;
-        if item.keeps().is_some() && batch.rot >= 1.0 {
+        if item.is_food() && batch.rot >= 1.0 {
             item = item.gone_bad();
         }
         if count == 0 {
@@ -144,7 +144,7 @@ impl Inventory {
             }
         } else if let Some(i) = self.find(item).or_else(|| self.empty()) {
             self.slots[i].get_or_insert((item, 0)).1 += count;
-            if item.keeps().is_some() {
+            if item.is_food() {
                 self.food.entry(item).or_default().add(batch);
             }
         } else {
@@ -190,7 +190,7 @@ impl Inventory {
         let possible = count > 0 && fits && self.slots.get(slot) == Some(&None);
         if possible {
             self.slots[slot] = Some((item, count));
-            if item.keeps().is_some() {
+            if item.is_food() {
                 self.food.entry(item).or_default().add(Batch { rot: 0.0, count });
             }
         }
@@ -355,7 +355,7 @@ impl Inventory {
         }
         for batch in batches {
             self.slots[slot].get_or_insert((item, 0)).1 += batch.count;
-            if item.keeps().is_some() {
+            if item.is_food() {
                 self.food.entry(item).or_default().add(batch);
             }
         }

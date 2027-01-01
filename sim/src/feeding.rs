@@ -94,8 +94,8 @@ mod tests {
     #[test]
     fn food_has_as_many_kcal_for_players_as_for_animals() {
         for item in Item::all() {
-            assert!(item.food().is_none_or(|food| food == item.feeds()), "{item:?}");
-            let is_eaten = item.keeps().is_some() || Kind::Deer.likes(item) || item.is_bait();
+            assert!(item.kcal().is_none_or(|food| food == item.feeds()), "{item:?}");
+            let is_eaten = item.is_food() || Kind::Deer.likes(item) || item.is_bait();
             assert!(!is_eaten || item.feeds() > 0.0, "{item:?}");
         }
     }
