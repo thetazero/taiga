@@ -272,7 +272,12 @@ impl Animal {
         let young = &self.kind.species().young;
         // Only food limits how many eggs tame geese lay.
         let has_rested = self.life.rested >= young.every || (self.life.tame && self.kind == Kind::Goose);
-        self.food >= young.fat && has_rested && self.life.may_breed(self.kind) && !self.hibernating && !self.is_dead()
+        self.food >= young.fat
+            && has_rested
+            && self.life.may_breed(self.kind)
+            && !self.hibernating
+            && !self.is_dead()
+            && !self.life.is_over(self.kind)
     }
 
     /// It just had one.

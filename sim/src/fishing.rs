@@ -2,6 +2,7 @@
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
+use crate::death::Hazard;
 use crate::food::Batch;
 use crate::heading;
 use crate::players::{Person, PlayerId};
@@ -333,9 +334,10 @@ impl Sim {
             && let Some(i) = self.entities.animals.iter().position(|a| a.bites == Some(*id) && !a.is_dead())
         {
             // It took the bait, and hangs there instead.
-            self.entities.animals[i].health = 0.0;
             stats.add_of(Stat::Caught, self.entities.animals[i].kind.name(), 1.0);
             (line.on, line.caught) = (None, true);
+            let (fish, mut turn) = self.turn_of(i);
+            turn.drain(Hazard::Hook, fish, fish.health);
         }
         self.entities.me.hands.swing = Some(0.0);
         if floats {
