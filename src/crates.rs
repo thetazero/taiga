@@ -325,9 +325,10 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, holds: f32, lit: Lit, place:
             for i in 0..shown {
                 let item = kinds[(i % each) as usize];
                 let model = Model::of(item);
-                let height = ((i / each) as f32 + 0.5) * size.z + 0.005;
                 // Two are in opposite corners.
                 let nth = i * 3 % each;
+                // Mushrooms are so wide that they overlap those next to them, which aren't as high, so that they don't flicker.
+                let height = ((i / each) as f32 + 0.5) * size.z + 0.005 + 0.002 * nth as f32;
                 let spot = if shown == 1 { Vec3::ZERO } else { cell(nth, row) };
                 let at = bottom + spot + Vec3::Y * height;
                 // Those in a lone stack lie across each other, so that there's more to see than the one on top.
