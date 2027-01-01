@@ -30,20 +30,24 @@ pub struct Book {
     pictured: Vec<Entry>,
 }
 
-/// Something that can be made.
+/// Something that can be made, or found.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Entry {
     /// One of `RECIPES`.
     Recipe(usize),
     /// One of `METHODS`, for all that are alike: the first of them.
     Method(usize),
+    /// What can't be made. It's not in the book itself, but other things are made of it.
+    Found(Item),
 }
 
 impl Entry {
-    /// How to make an item, if that's possible: if there are several ways, the first that there's enough for, or else the first.
+    /// How to make an item: if there are several ways, the first that there's enough for, or else the first. If it can't be
+    /// made, how to find it.
     fn of(item: Item, inventory: &Inventory) -> Option<Self> {
         let all = || Self::all().filter(|entry| entry.makes().0 == item);
-        all().find(|entry| entry.is_makeable(inventory)).or_else(|| all().next())
+        let made = all().find(|entry| entry.is_makeable(inventory)).or_else(|| all().next());
+        made.or_else(|| item.found().map(|_| Entry::Found(item)))
     }
 
     /// Metal tools, armor and shields come last, as there are many, and it takes long to get there.
@@ -58,10 +62,11 @@ impl Entry {
         recipes(false).chain(methods).chain(recipes(true))
     }
 
-    fn group(self) -> Group {
+    fn group(self) -> Option<Group> {
         match self {
-            Entry::Recipe(i) => RECIPES[i].group,
-            Entry::Method(i) => METHODS[i].group,
+            Entry::Recipe(i) => Some(RECIPES[i].group),
+            Entry::Method(i) => Some(METHODS[i].group),
+            Entry::Found(_) => None,
         }
     }
 
@@ -69,6 +74,17 @@ impl Entry {
         match self {
             Entry::Recipe(i) => RECIPES[i].makes,
             Entry::Method(i) => METHODS[i].makes(),
+            Entry::Found(item) => (item, 1),
+        }
+    }
+
+    /// What to do, in words. Of what's made by hand, that's only how else to get it, if there's a way.
+    fn how(self) -> Option<String> {
+        let found = self.makes().0.found();
+        match self {
+            Entry::Method(i) => Some(METHODS[i].how()),
+            Entry::Recipe(_) => Some(format!("You can also find it. {}", found?)),
+            Entry::Found(_) => found.map(String::from),
         }
     }
 
@@ -83,6 +99,7 @@ impl Entry {
         match self {
             Entry::Recipe(i) => vec![RECIPES[i].needs],
             Entry::Method(i) => METHODS[i].alike().map(|method| &method.needs[..]).collect(),
+            Entry::Found(_) => Vec::new(),
         }
     }
 
@@ -106,7 +123,7 @@ impl Entry {
     fn hints(self) -> &'static [&'static str] {
         match self {
             Entry::Recipe(_) => &["click to make", SHOWS],
-            Entry::Method(_) => &[SHOWS],
+            Entry::Method(_) | Entry::Found(_) => &[SHOWS],
         }
     }
 }
@@ -212,7 +229,7 @@ impl Book {
         let is_listed = |entry: &Entry| {
             let has_wood = || !entry.is_of_other_wood() || self.of_wood.contains(entry);
             let found = match search.as_str() {
-                "" => entry.group() == self.group && has_wood(),
+                "" => entry.group() == Some(self.group) && has_wood(),
                 search => entry.makes().0.name().contains(search),
             };
             found && (!self.only_makeable || self.makeable.contains(entry))
@@ -544,7 +561,7 @@ struct Picture<'a> {
     steps_at: Vec2,
     steps_size: Vec2,
     rows: Vec<Row>,
-    /// What to do, in lines. Nothing if it's made by hand.
+    /// See `Entry::how`, in lines.
     how: Vec<String>,
     /// What can be clicked, besides the blocks in the scene.
     links: Vec<(Link, Vec2, Vec2)>,
@@ -556,6 +573,7 @@ impl<'a> Picture<'a> {
         let steps = match entry.chosen(inventory) {
             Entry::Method(i) => steps(&METHODS[i]),
             Entry::Recipe(i) => by_hand(i),
+            Entry::Found(item) => vec![Step::Item(item, 1)],
         };
         let steps_size = size_of(&steps, IN_PICTURE);
         // There's only room for one of all that will do.
@@ -565,10 +583,7 @@ impl<'a> Picture<'a> {
         let fills = hud::fills(made).map_or(0, |fills| fills.len() + 2);
         let title = back + (made.name().len() + fills) as f32 * LETTER;
         let wide = rows.iter().map(Row::width).fold(steps_size.x.max(WIDE).max(title), f32::max);
-        let how = match entry {
-            Entry::Method(i) => hud::wrapped(&METHODS[i].how(), (wide / LETTER) as usize),
-            Entry::Recipe(_) => Vec::new(),
-        };
+        let how = entry.how().map_or_else(Vec::new, |how| hud::wrapped(&how, (wide / LETTER) as usize));
         let text = if how.is_empty() { 0.0 } else { LINE / 2.0 + how.len() as f32 * LINE };
         let high = ROW + steps_size.y + INSET + rows.len() as f32 * ROW + text;
         let size = Vec2::new(wide, high) + 2.0 * INSET;
@@ -584,7 +599,7 @@ impl<'a> Picture<'a> {
         Vec2::new(self.at.x + INSET, self.steps_at.y + self.steps_size.y + INSET + i as f32 * ROW)
     }
 
-    /// How to make an item, unless that's what is shown, or it's only found.
+    /// How to make or find an item, unless that's what is shown.
     fn link_to(&self, item: Item) -> Option<Link> {
         let entry = Entry::of(item, self.inventory).filter(|_| item != self.entry.makes().0);
         entry.map(Link::To)
@@ -633,7 +648,7 @@ struct Row {
 /// isn't the same.
 fn rows(entry: Entry, inventory: &Inventory) -> Vec<Row> {
     let made: Vec<_> = match entry {
-        Entry::Recipe(_) => vec![entry.makes().1],
+        Entry::Recipe(_) | Entry::Found(_) => vec![entry.makes().1],
         Entry::Method(i) => METHODS[i].alike().map(|method| method.makes().1).collect(),
     };
     let differs = made.iter().any(|count| *count != made[0]);
@@ -821,7 +836,7 @@ mod tests {
         let names = |book: &Book| book.listed().iter().map(|e| e.makes().0.name()).collect::<Vec<_>>();
         for group in Group::ALL {
             book.group = group;
-            assert!(!names(&book).is_empty() && book.listed().iter().all(|e| e.group() == group));
+            assert!(!names(&book).is_empty() && book.listed().iter().all(|e| e.group() == Some(group)));
             book.search.clear();
             assert!(book.type_in("BE") && book.type_in("d"));
             assert_eq!(names(&book), ["bed", "small animal bed", "large animal bed"]);
@@ -904,7 +919,8 @@ mod tests {
     #[test]
     fn every_big_picture_fits_in_the_smallest_window() {
         let window = Vec2::new(hud::SMALLEST.0 as f32, hud::SMALLEST.1 as f32);
-        for entry in Entry::all() {
+        let found = Item::all().filter(|item| item.found().is_some()).map(Entry::Found);
+        for entry in Entry::all().chain(found) {
             let inventory = Inventory::default();
             let size = Picture::new(entry, true, window, &inventory).size;
             assert!(size.cmplt(window).all(), "{entry:?} is {size}");
@@ -954,6 +970,20 @@ mod tests {
                 book.close_picture();
             }
         }
+    }
+
+    #[test]
+    fn whatever_something_is_made_of_shows_how_to_make_or_find_it() {
+        let inventory = Inventory::default();
+        let needs = Entry::all().flat_map(Entry::needs).flatten();
+        for item in needs.flat_map(|(need, _)| need.items()) {
+            // Nobody knows yet where these come from.
+            let is_secret = matches!(item, Item::Ingot(Metal::Titanium | Metal::Mystery));
+            assert_eq!(Entry::of(*item, &inventory).is_none(), is_secret, "{item:?}");
+        }
+        // What's made by hand also says how it's found.
+        let hide = Entry::of(Item::Hide, &inventory).unwrap();
+        assert!(hide.by_hand().is_some() && hide.how().unwrap().ends_with(Item::Hide.found().unwrap()));
     }
 
     #[test]
