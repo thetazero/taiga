@@ -14,6 +14,7 @@ use crate::water::FULL;
 use crate::{Block, Entity, Input, Material, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases, is_entity};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// The most pieces of keel, each a block long, and the most blocks of width.
@@ -194,7 +195,7 @@ pub struct Boat {
     pub stroke: Option<f32>,
     /// How far along the last one was.
     pub(crate) paddled: f32,
-    /// How far over `pos` it still looks, as it gets up onto something: under 0, it's on its way up.
+    /// How far over `pos` it's drawn, on top of snow that it sinks into. Under 0, it's on its way up onto something.
     pub(crate) lift: f32,
     pub(crate) speed: f32,
     pub(crate) spin: f32,
@@ -455,17 +456,37 @@ impl Boat {
         Some((highest, tops.len() * 2 >= self.len()))
     }
 
-    /// Get on top of snow that fell where it is, or of ice that formed there and carries something.
+    /// How far the top of the snow is over its bottom.
+    fn snow_over(&self, world: &World) -> f32 {
+        let top = |b: &Body| {
+            let p = b.pos.floor().as_ivec3();
+            let height = |y: i32| world.layers_at(p.with_y(y)).map_or(0.0, |s| f32::from(s.0) / 8.0);
+            let tops = (p.y..=p.y + 2).map(|y| (y, height(y))).take_while(|t| t.1 > 0.0);
+            tops.last().map_or(0.0, |(y, height)| y as f32 + height - b.pos.y)
+        };
+        self.bodies().iter().map(|(_, b)| top(b)).fold(0.0, f32::max)
+    }
+
+    /// Get on top of snow that fell where it is, or of ice that formed there and carries something, if nothing over it is
+    /// in the way.
     fn rise_out(&mut self, world: &World) {
         if !self.is_stuck(world) {
             return;
         }
         let bodies = self.bodies();
-        let touched = |y| {
-            let raised = bodies.iter().map(|(_, b)| Body { pos: b.pos.with_y(y), ..*b });
-            raised.flat_map(|b| b.touched(&world.chunks)).collect()
+        let at = |y| {
+            let raised = bodies.iter().map(move |(_, b)| Body { pos: b.pos.with_y(y), ..*b });
+            raised.flat_map(|b| b.touched(&world.chunks)).collect::<Vec<_>>()
         };
-        if let Some(y) = risen(&world.chunks, self.pos.y, touched) {
+        let (inside, is_blocked) = (at(self.pos.y), Cell::new(false));
+        let touched = |y| {
+            let cells = at(y);
+            let gives_way =
+                |p: &IVec3| inside.contains(p) || world.layers_at(*p).is_some() || world.ice_in(*p).is_some();
+            is_blocked.set(is_blocked.get() || !cells.iter().all(gives_way));
+            cells
+        };
+        if let Some(y) = risen(&world.chunks, self.pos.y, touched).filter(|_| !is_blocked.get()) {
             self.lift -= y - self.pos.y;
             self.pos.y = y;
         }
@@ -583,7 +604,7 @@ impl Boat {
             return (false, false);
         }
         let ease = eases(6.0);
-        self.lift -= self.lift * ease;
+        self.lift += (self.snow_over(world).min(2.0) - self.lift) * ease;
         self.rise_out(world);
         self.settle(world);
         self.fill(world);
@@ -1710,6 +1731,44 @@ mod tests {
             assert!((boat.pos - before).x > 0.9 * FASTEST, "{block:?}");
             assert_eq!(boat.friction(&sim.world), ON_SNOW, "{block:?}");
         }
+    }
+
+    #[test]
+    fn ice_does_not_lift_it_through_a_dock() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::Y * (crate::made::GROUND + 20);
+        let cells = || (-4..=4).flat_map(|x| (-4..=4).map(move |z| p + IVec3::new(x, 0, z)));
+        for cell in cells() {
+            sim.world.set(cell - IVec3::Y, Block::Stone);
+            sim.world.set(cell, Block::Water);
+        }
+        let mut lies = |over: Block| {
+            cells().for_each(|cell| sim.world.freeze(cell, Block::Water));
+            cells().for_each(|cell| sim.world.set(cell + IVec3::Y, over));
+            let start = p.as_vec3() + Vec3::new(0.5, 0.5, 0.5);
+            let mut boat = Boat { entity: Entity::at(start), ..built(&[1; 3], Hull::Wood) };
+            cells().for_each(|cell| sim.world.freeze(cell, Block::ThickIce));
+            (0..TICK_RATE as u32).for_each(|_| _ = boat.tick(&sim.world, &Input::default()));
+            boat.pos.y - p.y as f32
+        };
+        assert!(lies(Block::Air) >= 1.0);
+        assert!(lies(Block::TopSlab) < 0.6, "there's no room under that");
+    }
+
+    #[test]
+    fn it_is_drawn_on_top_of_loose_snow() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::Y * (crate::made::GROUND + 20);
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
+            sim.world.pile(p + IVec3::new(x, -1, z), 6);
+        }
+        let start = p.as_vec3() + Vec3::new(0.5, 0.1, 0.5);
+        let mut boat = Boat { entity: Entity::at(start), ..built(&[1; 3], Hull::Wood) };
+        (0..2 * TICK_RATE as u32).for_each(|_| _ = boat.tick(&sim.world, &Input::default()));
+        let up = boat.place(Vec3::ZERO).y - p.y as f32;
+        assert!((up - 0.75).abs() < 0.02, "{up}");
+        assert!(boat.lift > 0.1, "it sinks in, but isn't drawn that way");
     }
 
     #[test]
