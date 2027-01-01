@@ -13,7 +13,7 @@ fn pond() -> (Sim, Point) {
     let mut sim = common::new(5);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-38i32..=38).flat_map(|x| (-38i32..=38).map(move |z| (x, z))) {
         let is_wet = x.abs().max(z.abs()) <= 30;
         for y in -5..24 {
@@ -26,7 +26,7 @@ fn pond() -> (Sim, Point) {
         }
     }
     let middle = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-    sim.player = Player::at(middle - Vec3::X * SHORE);
+    sim.entities.me.player = Player::at(middle - Vec3::X * SHORE);
     sim.time = NOON;
     tick(&mut sim, 30);
     (sim, middle.into())
@@ -34,18 +34,18 @@ fn pond() -> (Sim, Point) {
 
 fn add(sim: &mut Sim, at: Flat) {
     let pos = sim.world.place_to_float(at).expect("there's open water");
-    sim.animals.all.push(Animal::at(Kind::Goose, pos));
+    sim.entities.animals.push(Animal::at(Kind::Goose, pos));
 }
 
 fn tick(sim: &mut Sim, ticks: u32) {
     for _ in 0..ticks {
-        (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
 
 fn geese(sim: &Sim) -> impl Iterator<Item = &Animal> {
-    sim.animals.all.iter().filter(|a| a.kind == Kind::Goose)
+    sim.entities.animals.iter().filter(|a| a.kind == Kind::Goose)
 }
 
 fn is_afloat(sim: &Sim, a: &Animal) -> bool {
@@ -66,7 +66,7 @@ fn geese_stay_on_the_water_together() {
     }
     // Of 300, so mostly.
     assert!(afloat > 150, "{afloat}");
-    let first = sim.animals.all[0].pos;
+    let first = sim.entities.animals[0].pos;
     assert!(geese(&sim).all(|a| a.pos.distance(first) < 30.0));
 }
 
@@ -75,16 +75,16 @@ fn geese_fly_from_the_player_to_other_water() {
     let (mut sim, middle) = pond();
     add(&mut sim, middle.xz());
     tick(&mut sim, 1);
-    let start = sim.animals.all[0].pos;
-    sim.player.pos = start + Vec3::X * 2.0;
+    let start = sim.entities.animals[0].pos;
+    sim.entities.me.player.pos = start + Vec3::X * 2.0;
     tick(&mut sim, 1);
-    sim.player = Player::at(middle - Point::from(Vec3::X * SHORE));
+    sim.entities.me.player = Player::at(middle - Point::from(Vec3::X * SHORE));
     let landed = (0..12 * 60).any(|_| {
         tick(&mut sim, 1);
-        let goose = &sim.animals.all[0];
+        let goose = &sim.entities.animals[0];
         goose.pos.distance(start) > 12.0 && is_afloat(&sim, goose)
     });
-    assert!(landed, "{start} {}", sim.animals.all[0].pos);
+    assert!(landed, "{start} {}", sim.entities.animals[0].pos);
 }
 
 #[test]
@@ -94,10 +94,10 @@ fn a_flock_bursts_up_and_lands_together() {
         add(&mut sim, middle.xz() + Vec2::from_angle(i as f32) * 3.0);
     }
     tick(&mut sim, 1);
-    let from = sim.animals.all[0].pos;
-    sim.player.pos = from + Vec3::X * 2.0;
+    let from = sim.entities.animals[0].pos;
+    sim.entities.me.player.pos = from + Vec3::X * 2.0;
     tick(&mut sim, 1);
-    sim.player = Player::at(middle - Point::from(Vec3::X * SHORE));
+    sim.entities.me.player = Player::at(middle - Point::from(Vec3::X * SHORE));
     // They're up from the next tick on.
     tick(&mut sim, 1);
     assert_eq!(geese(&sim).filter(|a| a.airborne > 0.0).count(), 6);
@@ -105,7 +105,7 @@ fn a_flock_bursts_up_and_lands_together() {
         tick(&mut sim, 1);
         geese(&sim).all(|a| a.airborne == 0.0)
     });
-    let first = sim.animals.all[0].pos;
+    let first = sim.entities.animals[0].pos;
     assert!(down && first.distance(from) > 8.0, "{from} {first}");
     let apart = geese(&sim).map(|a| a.pos.distance(first)).fold(0.0, f32::max);
     assert!(apart < 16.0, "{apart}");
@@ -115,11 +115,11 @@ fn a_flock_bursts_up_and_lands_together() {
 fn geese_flee_from_what_jays_warn_of() {
     let (mut sim, middle) = pond();
     add(&mut sim, middle.xz() + Vec2::X * 14.0);
-    let start = sim.animals.all[0].pos;
+    let start = sim.entities.animals[0].pos;
     // Farther than the goose notices it itself.
     let wolf = middle + Vec3::X * 32.0;
-    sim.animals.all.push(Animal::at(Kind::Wolf, wolf));
-    sim.animals.all.push(Animal::at(Kind::Jay, middle + Vec3::X * 33.0 + Vec3::Z * 6.0));
+    sim.entities.animals.push(Animal::at(Kind::Wolf, wolf));
+    sim.entities.animals.push(Animal::at(Kind::Jay, middle + Vec3::X * 33.0 + Vec3::Z * 6.0));
     tick(&mut sim, 180);
     assert!(geese(&sim).next().unwrap().pos.distance(wolf) > start.distance(wolf) + 3.0);
 }
@@ -153,12 +153,12 @@ fn goslings_swim_after_their_mother() {
     let (mut sim, middle) = pond();
     add(&mut sim, middle.xz());
     add(&mut sim, middle.xz() + Vec2::X * 14.0);
-    sim.animals.all[0].life.id = 7;
-    (sim.animals.all[1].life.age, sim.animals.all[1].life.mother) = (1.0, 7);
+    sim.entities.animals[0].life.id = 7;
+    (sim.entities.animals[1].life.age, sim.entities.animals[1].life.mother) = (1.0, 7);
     tick(&mut sim, 15 * 60);
     for _ in 0..20 {
         tick(&mut sim, 60);
-        let apart = sim.animals.all[0].pos.distance(sim.animals.all[1].pos);
+        let apart = sim.entities.animals[0].pos.distance(sim.entities.animals[1].pos);
         assert!(apart < 8.0, "{apart}");
     }
 }

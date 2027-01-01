@@ -12,14 +12,14 @@ impl Sim {
         // From the ground, whichever part of the grass was aimed at.
         let at = if self.under_grass_top(pos).is_some() { pos - IVec3::Y } else { pos };
         let mut pile: Vec<(Item, u32)> = Vec::new();
-        for p in in_stroke(self.player.pos, self.player.yaw, reach, at) {
+        for p in in_stroke(self.entities.me.player.pos, self.entities.me.player.yaw, reach, at) {
             // The top of grass comes off with what's under it, unless snow hides that.
             let Some(block) = self.world.outermost(p).filter(|b| b.is_mown()) else { continue };
             if self.under_grass_top(p).is_some() {
                 continue;
             }
             self.count_dug(block, p);
-            for (item, batch) in self.gather(p, block) {
+            for (item, batch) in self.turn().gather(p, block) {
                 match pile.iter_mut().find(|(other, _)| *other == item) {
                     Some((_, count)) => *count += batch.count,
                     None => pile.push((item, batch.count)),
@@ -27,7 +27,7 @@ impl Sim {
             }
         }
         for (item, count) in pile {
-            self.drop_item(item, Batch { rot: 0.0, count }, at.as_vec3() + 0.5);
+            self.turn().drop_item(item, Batch { rot: 0.0, count }, at.as_vec3() + 0.5);
         }
     }
 }
@@ -40,15 +40,16 @@ mod tests {
     /// With a copper scythe in hand, looking north, and where they stand, with bare ground all around.
     fn mower() -> (Sim, IVec3) {
         let mut sim = made::sim(1, 1);
-        sim.inventory = Default::default();
-        sim.inventory.add(Item::Tool(Tool::Scythe, Metal::Copper), 1);
-        let at = sim.player.pos.floor().as_ivec3();
-        (sim.player.pos, sim.player.yaw) = ((at.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).into(), 0.0);
+        sim.entities.me.inventory = Default::default();
+        sim.entities.me.inventory.add(Item::Tool(Tool::Scythe, Metal::Copper), 1);
+        let at = sim.entities.me.player.pos.floor().as_ivec3();
+        (sim.entities.me.player.pos, sim.entities.me.player.yaw) =
+            ((at.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).into(), 0.0);
         for p in (-4..=4).flat_map(|x| (-4..=4).map(move |z| at + IVec3::new(x, 0, z))) {
             sim.world.set(p - IVec3::Y, Block::Soil);
             (0..3).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
         }
-        sim.drops.clear();
+        sim.entities.drops.clear();
         (sim, at)
     }
 
@@ -71,11 +72,11 @@ mod tests {
         let expected = [air, air, air, Sown::Barley.stage(2), little, little, full, full];
         assert_eq!(left.map(|p| sim.world.at(p).unwrap()), expected);
         // The fiber of grass, straw and clover is one pile.
-        let given: Vec<_> = sim.drops.iter().map(|d| (d.item, d.batch.count)).collect();
+        let given: Vec<_> = sim.entities.drops.iter().map(|d| (d.item, d.batch.count)).collect();
         assert!(given.len() == 2 && given.contains(&(Item::Fiber, 2 + 2 + 18)) && given.contains(&(Item::Grain, 3)));
         let scythe = Item::Tool(Tool::Scythe, Metal::Copper);
         let uses = scythe.durability().unwrap() as f32;
-        assert_eq!(sim.inventory.condition(scythe), Some(1.0 - 1.0 / uses));
+        assert_eq!(sim.entities.me.inventory.condition(scythe), Some(1.0 - 1.0 / uses));
     }
 
     #[test]

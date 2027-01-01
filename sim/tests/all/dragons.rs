@@ -18,7 +18,7 @@ fn field(years: f32, food: f32, off: f32) -> (Sim, IVec3) {
     sim.time = 0.5 * DAY;
     common::settle(&mut sim);
     sim.time = 0.5 * DAY;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-WIDE..=WIDE).flat_map(|x| (-WIDE..=WIDE).map(move |z| (x, z))) {
         for y in -2..24 {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
@@ -27,8 +27,8 @@ fn field(years: f32, food: f32, off: f32) -> (Sim, IVec3) {
     let mut dragon = Animal::at(Kind::IceDragon, feet.as_vec3());
     dragon.life = Life::aged(years);
     (dragon.food, dragon.health) = (food, dragon.life.health(dragon.kind));
-    sim.animals.all.push(dragon);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(off, 0.001, 0.5));
+    sim.entities.animals.push(dragon);
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(off, 0.001, 0.5));
     (sim, feet)
 }
 
@@ -55,21 +55,21 @@ fn it_defends_its_lair_with_ice_and_claws() {
     let mut ice = false;
     until(&mut sim, 60.0, |sim| {
         ice = ice || has_ice(sim, feet);
-        sim.death.is_some()
+        sim.entities.me.death.is_some()
     });
-    assert_eq!(sim.death, Some("An ice dragon killed you."));
+    assert_eq!(sim.entities.me.death, Some("An ice dragon killed you."));
     assert!(ice, "there's none where it landed");
-    assert!(sim.animals.all[0].kill.is_none(), "it carries the player home");
+    assert!(sim.entities.animals[0].kill.is_none(), "it carries the player home");
 }
 
 #[test]
 fn its_breath_takes_warmth() {
     let (mut sim, _) = field(100.0, 1.0, 10.0);
-    let dragon = &mut sim.animals.all[0];
-    let way = (sim.player.pos + Vec3::Y * 1.5 - dragon.mouth()).normalize();
+    let dragon = &mut sim.entities.animals[0];
+    let way = (sim.entities.me.player.pos + Vec3::Y * 1.5 - dragon.mouth()).normalize();
     dragon.attack = Some(Attack { strike: Strike::Cold, time: 0.0, way });
-    until(&mut sim, 5.0, |sim| sim.animals.all[0].attack.is_none());
-    assert!((30.0..90.0).contains(&sim.vitals.warmth), "{}", sim.vitals.warmth);
+    until(&mut sim, 5.0, |sim| sim.entities.animals[0].attack.is_none());
+    assert!((30.0..90.0).contains(&sim.entities.me.vitals.warmth), "{}", sim.entities.me.vitals.warmth);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn a_hungry_one_catches_a_deer() {
     // Or it'd hunt the player.
     sim.rules.cheats = true;
     sim.act(&Action::Spectate);
-    sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::new(12.0, 0.0, 8.0)));
-    until(&mut sim, 60.0, |sim| sim.animals.all[0].has_in_grip(Grip::Held));
-    assert!(sim.animals.all[1].is_dead());
+    sim.entities.animals.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::new(12.0, 0.0, 8.0)));
+    until(&mut sim, 60.0, |sim| sim.entities.animals[0].has_in_grip(Grip::Held));
+    assert!(sim.entities.animals[1].is_dead());
 }

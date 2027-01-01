@@ -3,9 +3,10 @@
 use crate::blows::{Blow, What};
 use crate::body::GAP;
 use crate::bow::arrow_damage;
-use crate::damage::{Harm, Victim};
+use crate::damage::Harm;
 use crate::food::Batch;
 use crate::item::Item;
+use crate::senses::Who;
 use crate::{Drop, Material, Sim, Sound, TICK, hindsight};
 use glam::Vec3;
 
@@ -48,14 +49,14 @@ impl Sim {
 
     /// Take the spear that's about to fly.
     fn take_spear(&mut self, item: Item) -> Option<Drop> {
-        let worn = self.inventory.take_used(item)?;
-        let eye = self.player.eye(1.0);
+        let worn = self.entities.me.inventory.take_used(item)?;
+        let eye = self.entities.me.player.eye(1.0);
         let mut spear = Drop::at(item, Batch { rot: 0.0, count: 1 }, eye);
         spear.worn = worn;
-        spear.velocity = self.player.look_direction() * SPEED;
-        spear.points = Some(self.player.look_direction());
+        spear.velocity = self.entities.me.player.look_direction() * SPEED;
+        spear.points = Some(self.entities.me.player.look_direction());
         spear.flying = true;
-        spear.thrown_by = Some(self.id);
+        spear.thrown_by = Some(self.entities.me.id);
         Some(spear)
     }
 
@@ -69,13 +70,13 @@ impl Sim {
                 return;
             }
         }
-        self.drops.push(drop);
+        self.entities.drops.push(drop);
     }
 
     pub(crate) fn tick_flying(&mut self) {
-        let mut drops = std::mem::take(&mut self.drops);
+        let mut drops = std::mem::take(&mut self.entities.drops);
         drops.retain_mut(|drop| !drop.flying || self.fly(drop, 0));
-        self.drops = drops;
+        self.entities.drops = drops;
     }
 
     /// Move for a tick, past where everyone was so many ticks `ago`. Returns whether it's still whole.
@@ -84,7 +85,7 @@ impl Sim {
         let is_arrow = drop.item == Item::Arrow;
         let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
         // Whoever let it go may have left by now.
-        let by = drop.thrown_by.unwrap_or(self.id);
+        let by = drop.thrown_by.unwrap_or(self.entities.me.id);
         let at = self.someone(by).map_or(drop.pos, |p| p.player.pos);
         self.harm(victim, Harm::weapon(damage, by, at, direction).flying(direction));
         drop.bounce_off(direction);
@@ -99,7 +100,7 @@ impl Sim {
     }
 
     /// The same, but hurt nobody. Returns whom it hits, and which way it flew.
-    pub(crate) fn fly_on(&mut self, drop: &mut Drop, ago: u32) -> Option<(Victim, Vec3)> {
+    pub(crate) fn fly_on(&mut self, drop: &mut Drop, ago: u32) -> Option<(Who, Vec3)> {
         drop.hold_still();
         let cell = drop.cell();
         // Where it isn't loaded yet, it waits.
@@ -124,8 +125,8 @@ impl Sim {
             // It starts out inside of whoever let it go.
             let thrower = drop.thrown_by.filter(|_| drop.age < LEAVES);
             // They're right over what they ride.
-            let mount = thrower.and_then(|id| self.mount_of(id)).map(Victim::Animal);
-            let spared = [thrower.map(Victim::Player), mount];
+            let mount = thrower.and_then(|id| self.mount_of(id)).map(|i| Who::Animal(self.entities.animals[i].id));
+            let spared = [thrower.map(Who::Player), mount];
             if let Some((victim, _)) = self.hit_between(from, to, ago, |_, who| spared.contains(&Some(who))) {
                 return Some((victim, direction));
             }
@@ -158,7 +159,7 @@ impl Sim {
 impl Drop {
     /// How fast a spear moves that sinks, which the current pushes along.
     pub(crate) fn sink(&mut self, current: Vec3) {
-        self.velocity += (current - Vec3::Y * SINKS - self.velocity) * 0.1;
+        self.entity.velocity += (current - Vec3::Y * SINKS - self.entity.velocity) * 0.1;
     }
 
     /// Its heavy head tips down as it sinks.

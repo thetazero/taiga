@@ -15,8 +15,8 @@ pub fn main() {
     // Taiga, the far north, the sea, and somewhere else.
     for (x, z) in [(0, 0), (4000, -9000), (-5000, 9000), (9000, 3000)] {
         let mut sim = Sim::new(seed, 1);
-        sim.player.pos = Point::from(glam::Vec3::new(x as f32, 200.0, z as f32));
-        sim.player.previous_pos = sim.player.pos;
+        sim.entities.me.player.pos = Point::from(glam::Vec3::new(x as f32, 200.0, z as f32));
+        sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
         let (start, before) = (Instant::now(), cpu());
         sim.world.see_far(radius);
         sim.finish_far_view();
@@ -40,9 +40,9 @@ fn fly(seed: u32, speed: f32) {
         let at = Instant::now();
         // High up, so that nothing is in the way.
         let on = tick as f32 * speed / TICK_RATE;
-        sim.player.pos = Point::from(glam::Vec3::new(on, 400.0, 0.0));
-        sim.player.previous_pos = sim.player.pos;
-        sim.player.velocity = glam::Vec3::ZERO;
+        sim.entities.me.player.pos = Point::from(glam::Vec3::new(on, 400.0, 0.0));
+        sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
+        sim.entities.me.player.velocity = glam::Vec3::ZERO;
         sim.tick(&Input::default());
         took.push(at.elapsed());
         std::thread::sleep(Duration::from_secs_f32(1.0 / TICK_RATE).saturating_sub(at.elapsed()));

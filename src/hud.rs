@@ -58,7 +58,7 @@ pub enum Screen {
 /// What a tame animal is about to be called.
 #[derive(Default)]
 pub struct Naming {
-    /// The `tag` of that.
+    /// The `id` of that.
     pub animal: u32,
     pub name: String,
 }
@@ -66,9 +66,9 @@ pub struct Naming {
 impl Naming {
     /// Of the animal that's looked at, if the button would name it. It starts with what that's called now.
     pub fn of(sim: &Sim) -> Option<Self> {
-        let tag = sim.to_name()?;
-        let animal = sim.animals.all.iter().find(|a| a.tag() == tag)?;
-        Some(Self { animal: tag, name: sim.name_of(animal).unwrap_or_default().into() })
+        let id = sim.to_name()?;
+        let animal = sim.entities.animals.iter().find(|a| a.id == id)?;
+        Some(Self { animal: id, name: sim.name_of(animal).unwrap_or_default().into() })
     }
 
     fn paint(&self, ui: &mut Painter) {
@@ -300,7 +300,7 @@ pub fn paint(
     told: Option<String>,
     chat: &Chat,
 ) -> Vec<Vertex> {
-    let layout = Layout { chest: sim.open_chest.is_some(), ..Layout::new(size) };
+    let layout = Layout { chest: sim.entities.me.open_chest.is_some(), ..Layout::new(size) };
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
         && !screen.is_in_world()
@@ -309,12 +309,12 @@ pub fn paint(
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    let is_up = sim.sleep.is_none() && sim.is_up();
+    let is_up = sim.entities.me.sleep.is_none() && sim.is_up();
     let is_aiming = is_up && matches!(screen, Screen::Playing);
-    if sim.sleep.is_none() {
+    if sim.entities.me.sleep.is_none() {
         names(&mut ui, view_proj, named);
     }
-    if let Some(sleep) = &sim.sleep {
+    if let Some(sleep) = &sim.entities.me.sleep {
         // Their eyes fall shut, almost.
         let shut = (sleep.time / SHUT).min(1.0);
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
@@ -329,8 +329,8 @@ pub fn paint(
     if let Screen::Map(map) = screen {
         map::paint(&mut ui, sim, &layout, map);
     }
-    let pain = (1.0 - sim.since_hurt / PAIN).max(0.0);
-    if pain > 0.0 && sim.death.is_none() {
+    let pain = (1.0 - sim.entities.me.since_hurt / PAIN).max(0.0);
+    if pain > 0.0 && sim.entities.me.death.is_none() {
         red_edges(&mut ui, pain);
     }
     // With what's being dragged where it would go.
@@ -338,8 +338,8 @@ pub fn paint(
         let now = sim.inventory_and_chest();
         open.clicks.preview(&now).unwrap_or(now)
     });
-    let seen = moved.as_ref().unwrap_or(&sim.inventory);
-    let has_body = !sim.player.is_spectating();
+    let seen = moved.as_ref().unwrap_or(&sim.entities.me.inventory);
+    let has_body = !sim.entities.me.player.is_spectating();
     // That's about as big as the smallest screen, and needs all of it.
     let is_covered = matches!(screen, Screen::Feats(_));
     if has_body && !is_covered {
@@ -377,11 +377,11 @@ pub fn paint(
     {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
         ui.centered(middle - 20.0, &death, WHITE);
-        match sim.out_for {
+        match sim.entities.me.out_for {
             0 => ui.centered(middle, "Enter: start again", GRAY),
             seconds => ui.centered(middle, &countdown(seconds), WHITE),
         }
-    } else if sim.won && !matches!(screen, Screen::Menu(_)) {
+    } else if sim.entities.me.won && !matches!(screen, Screen::Menu(_)) {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [20, 34, 24, 120]);
         ui.centered(middle - 20.0, "You made it through the winter.", YELLOW);
         ui.centered(middle, "Enter: keep playing", GRAY);
@@ -501,7 +501,7 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
     ui.rect(middle.x, middle.y - 4.0, 1.0, 9.0, WHITE);
-    if let Some(tool) = sim.hands.needs {
+    if let Some(tool) = sim.entities.me.hands.needs {
         // Its picture.
         let at = middle + Vec2::new(-7.0, 10.0);
         ui.boxed(at, Vec2::splat(16.0), Some(textures::icon(tool)), [255, 255, 255, 150]);
@@ -663,7 +663,7 @@ pub const TIME: f32 = 41.0;
 /// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill. Above those,
 /// how much their armor helps: a row of it, which the best armor fills.
 fn pelts_and_armor(ui: &mut Painter, sim: &Sim) {
-    let inventory = &sim.inventory;
+    let inventory = &sim.entities.me.inventory;
     // Always iron's picture, whatever metal is worn.
     pips(ui, ui.size.y - 96.0, Item::Armor(Metal::Iron), inventory.protection());
     pips(ui, ui.size.y - 80.0, Item::Leather, inventory.insulation());
@@ -709,8 +709,8 @@ fn vital(ui: &mut Painter, at: Vec2, row: usize, name: &str, filled: f32, color:
 }
 
 fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
-    let v = sim.vitals;
-    let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
+    let v = sim.entities.me.vitals;
+    let bars = [("Health", sim.entities.me.player.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
     let top = ui.size.y - 59.0;
     ui.rect(6.0, top - 5.0, 136.0, 58.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
@@ -718,7 +718,13 @@ fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
         vital(ui, Vec2::new(11.0, top), i, name, part, color, part < LOW);
     }
     // Health flashes when it's lost.
-    ui.rect(66.0, top, (70.0 * v.health / 100.0).ceil(), 8.0, [255, 255, 255, (pain * 200.0) as u8]);
+    ui.rect(
+        66.0,
+        top,
+        (70.0 * sim.entities.me.player.health / 100.0).ceil(),
+        8.0,
+        [255, 255, 255, (pain * 200.0) as u8],
+    );
     weight(ui, sim, top + bars.len() as f32 * 13.0);
 }
 
@@ -749,7 +755,7 @@ fn weight(ui: &mut Painter, sim: &Sim, y: f32) {
     };
     ui.text(11.0, y, "Weight", if slows >= 0.5 { RED } else { WHITE });
     ui.rect(left, y, width, 8.0, [0, 0, 0, 160]);
-    let filled = notch * sim.inventory.unnoticed() + (width - notch) * slows;
+    let filled = notch * sim.entities.me.inventory.unnoticed() + (width - notch) * slows;
     ui.rect(left, y, filled.ceil().min(width), 8.0, color);
     ui.rect(left + notch, y - 1.0, 1.0, 10.0, WHITE);
 }
@@ -1081,7 +1087,7 @@ fn chest(ui: &mut Painter, block: Block, seen: &Inventory, layout: &Layout, open
 
 /// The recipe book or the open chest, the slots above the hotbar, what the player wears, and what's being moved.
 fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, open: &Open) {
-    let is_free = sim.inventory.on_cursor().is_none();
+    let is_free = sim.entities.me.inventory.on_cursor().is_none();
     let pointed_at = open.book.at(layout, open.cursor).filter(|_| is_free && !layout.chest && !open.book.has_picture());
     if layout.chest {
         chest(ui, sim.open_chest_block().unwrap_or(Block::Chest), seen, layout, open);
@@ -1095,11 +1101,11 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     for i in HOTBAR..SLOTS {
         slot(ui, seen, layout, i, Some(open));
     }
-    clothes(ui, &sim.character, seen, layout, open);
+    clothes(ui, &sim.entities.me.character, seen, layout, open);
     if open.book.has_picture() {
         return open.book.paint_picture(ui, sim);
     }
-    if sim.inventory.on_cursor().is_some() {
+    if sim.entities.me.inventory.on_cursor().is_some() {
         // The cursor is on the middle of its picture.
         let at = (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0);
         stack(ui, seen, at, ON_CURSOR);

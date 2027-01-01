@@ -20,9 +20,9 @@ fn at_hive(time: f64, honey: f32) -> (Sim, IVec3) {
     sim.time = time;
     let mut sim = load(&sim.save(), 2).unwrap();
     (sim.animals.spawning, sim.collapses) = (false, false);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     wait(&mut sim, 3.0);
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     let trunk = feet - IVec3::Z * 3;
     for y in 0..5 {
         sim.world.set(trunk + IVec3::Y * y, Block::PineLog);
@@ -30,7 +30,7 @@ fn at_hive(time: f64, honey: f32) -> (Sim, IVec3) {
     let p = trunk + IVec3::new(0, 2, 1);
     sim.world.set(p, Block::Air);
     sim.hives = vec![Hive::new(p, IVec3::NEG_Z, honey)];
-    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.6, 0.3));
+    sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.6, 0.3));
     wait(&mut sim, 1.1);
     (sim, p)
 }
@@ -42,23 +42,23 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting_unless_there_is_smoke() {
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 300.0);
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0));
+    assert_eq!((sim.entities.me.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0));
     sim.world.set(fire, Block::Air);
     sim.fires.clear();
-    (sim.inventory, sim.hives[0].honey) = (Default::default(), 2.5);
-    sim.inventory.add(Item::Armor(Metal::Copper), 1);
-    sim.inventory.send_across(0);
+    (sim.entities.me.inventory, sim.hives[0].honey) = (Default::default(), 2.5);
+    sim.entities.me.inventory.add(Item::Armor(Metal::Copper), 1);
+    sim.entities.me.inventory.send_across(0);
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (1, Some(Block::Hive1)));
-    let health = sim.vitals.health;
+    assert_eq!((sim.entities.me.inventory.count(Item::Honey), sim.world.at(p)), (1, Some(Block::Hive1)));
+    let health = sim.entities.me.player.health;
     wait(&mut sim, 5.0);
-    assert!(sim.vitals.health < health - 5.0);
-    assert!(sim.inventory.condition_in(ARMOR).unwrap() < 1.0, "armor helps against stings");
+    assert!(sim.entities.me.player.health < health - 5.0);
+    assert!(sim.entities.me.inventory.condition_in(ARMOR).unwrap() < 1.0, "armor helps against stings");
     click(&mut sim);
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (2, Some(Block::Hive)));
+    assert_eq!((sim.entities.me.inventory.count(Item::Honey), sim.world.at(p)), (2, Some(Block::Hive)));
     // Each comb gives wax too.
-    assert_eq!(sim.inventory.count(Item::Wax), 2);
+    assert_eq!(sim.entities.me.inventory.count(Item::Wax), 2);
     // It's food, which keeps.
     assert!(Item::Honey.kcal().is_some() && Item::Honey.keeps() > BERRIES.keeps());
 }
@@ -68,7 +68,7 @@ fn honey_is_made_while_flowers_bloom_and_eaten_in_winter() {
     let (mut sim, _) = at_hive(SUMMER, 1.0);
     // They stay in when it rains.
     sim.forced_weather = taiga_sim::Forced::named("clear");
-    let flower = sim.player.pos.floor().as_ivec3();
+    let flower = sim.entities.me.player.pos.floor().as_ivec3();
     let made = |sim: &mut Sim, flowers: f32| {
         let before = sim.hives[0].honey;
         for _ in 0..20 {
@@ -83,7 +83,7 @@ fn honey_is_made_while_flowers_bloom_and_eaten_in_winter() {
     let (mut sim, _) = at_hive(MIDWINTER, 2.0);
     sim.hives[0].honey = 2.0;
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0), "it's too cold to sting");
+    assert_eq!((sim.entities.me.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0), "it's too cold to sting");
     wait(&mut sim, 5.0);
     assert!(!sim.hives[0].out && sim.hives[0].honey < 1.0 && sim.hives[0].bees);
     sim.hives[0].honey = 0.0001;
@@ -101,7 +101,11 @@ fn nests_are_saved_and_do_not_come_back_once_broken() {
     }
     assert!(!sim.world.at(p).unwrap().is_hive() && sim.hives[0].gone && sim.hives[0].angry > 0.0);
     common::fetch(&mut sim);
-    assert_eq!([Item::Honey, Item::Wax].map(|item| sim.inventory.count(item)), [20; 2], "all that was in it");
+    assert_eq!(
+        [Item::Honey, Item::Wax].map(|item| sim.entities.me.inventory.count(item)),
+        [20; 2],
+        "all that was in it"
+    );
     wait(&mut sim, 3.0);
     let mut loaded = load(&sim.save(), 2).unwrap();
     wait(&mut loaded, 3.0);
@@ -115,7 +119,7 @@ fn a_nest_comes_down_with_its_tree() {
     wait(&mut sim, 1.1);
     assert!(sim.hives[0].gone && sim.world.at(p) == Some(Block::Air));
     assert_eq!(sim.hives[0].honey, 0.0, "or it would be there again if bees come back");
-    let dropped = |item: Item| sim.drops.iter().any(|d| d.item == item && d.batch.count == 2);
+    let dropped = |item: Item| sim.entities.drops.iter().any(|d| d.item == item && d.batch.count == 2);
     assert!(dropped(Item::Honey) && dropped(Item::Wax));
 }
 
@@ -131,7 +135,7 @@ fn flowers_bloom_in_the_warm_seasons() {
             sim.world.let_grow(4.0);
         }
         wait(&mut sim, 5.0);
-        let p = sim.player.pos.floor().as_ivec3();
+        let p = sim.entities.me.player.pos.floor().as_ivec3();
         let near = || -14..14;
         let all = near().flat_map(|x| near().flat_map(move |z| (-4..6).map(move |y| p + IVec3::new(x, y, z))));
         all.filter(|&p| sim.world.at(p).is_some_and(Block::is_flower)).count()
@@ -146,19 +150,22 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     sim.time = time;
     let mut sim = load(&sim.save(), 2).unwrap();
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     // In the middle of a chunk, so that all land in reach of the hive is loaded.
     let middle = |v: i32| v.div_euclid(SIZE) * SIZE + SIZE / 2;
-    let start = sim.player.pos.floor().as_ivec3();
-    sim.player.pos = sim.world.prepare(middle(start.x), middle(start.z));
-    sim.player.previous_pos = sim.player.pos;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let start = sim.entities.me.player.pos.floor().as_ivec3();
+    sim.entities.me.player.pos = sim.world.prepare(middle(start.x), middle(start.z));
+    sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 18, -3..8, Block::Stone);
-    sim.player.pitch = -0.6;
-    sim.inventory.add(Item::Block(Block::Beehive), 1);
+    sim.entities.me.player.pitch = -0.6;
+    sim.entities.me.inventory.add(Item::Block(Block::Beehive), 1);
     click(&mut sim);
     let p = sim.hives.iter().find(|h| h.is_built()).expect("it was built").place;
-    assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(Block::Beehive))), (Some(Block::Beehive), 0));
+    assert_eq!(
+        (sim.world.at(p), sim.entities.me.inventory.count(Item::Block(Block::Beehive))),
+        (Some(Block::Beehive), 0)
+    );
     let near = (-14..=14).flat_map(|x| (-14..=14).map(move |z| feet + IVec3::new(x, 0, z)));
     let blooms = near.filter(|f| f.x != p.x);
     for f in blooms.take(flowers as usize).collect::<Vec<_>>() {
@@ -171,7 +178,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
 fn bright(sim: &mut Sim, seconds: f32, until: impl Fn(&Sim) -> bool) -> bool {
     let mut left = seconds;
     while left > 0.0 && !until(sim) {
-        (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
+        sim.heal();
         wait(sim, 1.0);
         left -= 1.0;
     }
@@ -192,10 +199,11 @@ fn wild_bees_move_into_a_hive_near_enough_flowers_and_make_honey() {
     assert_eq!(sim.world.at(p), Some(Block::Beehive1));
     let mut loaded = load(&sim.save().reread().unwrap(), 2).unwrap();
     assert!(hive(&loaded).is_built() && hive(&loaded).bees && hive(&loaded).honey > 1.0);
-    (loaded.player.pitch, loaded.player.yaw) = (sim.player.pitch, sim.player.yaw);
+    (loaded.entities.me.player.pitch, loaded.entities.me.player.yaw) =
+        (sim.entities.me.player.pitch, sim.entities.me.player.yaw);
     wait(&mut loaded, 1.5);
     click(&mut loaded);
-    assert_eq!((loaded.inventory.count(Item::Honey), loaded.world.at(p)), (1, Some(Block::Beehive)));
+    assert_eq!((loaded.entities.me.inventory.count(Item::Honey), loaded.world.at(p)), (1, Some(Block::Beehive)));
     assert!(hive(&loaded).bees);
 }
 
@@ -208,6 +216,6 @@ fn a_hive_can_be_taken_along() {
     common::fetch(&mut sim);
     wait(&mut sim, 1.5);
     assert_ne!(sim.world.at(p), Some(Block::Beehive));
-    assert_eq!(sim.inventory.count(Item::Block(Block::Beehive)), 1);
+    assert_eq!(sim.entities.me.inventory.count(Item::Block(Block::Beehive)), 1);
     assert!(!sim.hives.iter().any(|h| h.is_built()));
 }

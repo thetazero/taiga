@@ -8,14 +8,14 @@ fn start() -> (Sim, IVec3) {
     let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.tick(&Input::default());
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 4, -1..4, Block::Soil);
     (sim, feet + IVec3::X * 2)
 }
 
 /// What's pointed at, a bit this way from the bottom of the middle of a cell.
 fn aim(sim: &mut Sim, p: IVec3, by: Vec3) -> Option<IVec3> {
-    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) + by);
+    sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) + by);
     sim.target().map(|t| t.pos)
 }
 
@@ -48,6 +48,6 @@ fn what_is_thin_is_only_pointed_at_where_it_is_and_looking_goes_farther_than_rea
     sim.world.set(water, Block::Water);
     assert_eq!(sim.looked_at(48.0), Some(water));
     let bear = Animal::at(Kind::Bear, feet.as_vec3() + Vec3::new(3.5, 0.5, 0.5));
-    sim.animals.all.push(bear);
+    sim.entities.animals.push(bear);
     assert_eq!(sim.looked_at(48.0), None);
 }

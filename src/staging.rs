@@ -115,7 +115,7 @@ impl Moored {
         boat.sections = self.sections.clone();
         boat.rowers =
             self.taken.iter().map(|&seat| (rowers.next().expect("there aren't enough friends to row"), seat)).collect();
-        sim.boats.push(boat);
+        sim.entities.boats.push(boat);
     }
 }
 
@@ -128,10 +128,10 @@ pub fn full_crate(item: Item) -> Loaded {
 /// Cast the rod that a player holds, and wait.
 pub fn cast(sim: &mut Sim, id: PlayerId, seconds: f32) {
     sim.as_player(id, |sim| {
-        sim.inventory.add(Item::named(BAIT).expect("it's an item"), 1);
+        sim.entities.me.inventory.add(Item::named(BAIT).expect("it's an item"), 1);
         sim.tick(&Input { use_held: true, ..Default::default() });
         (0..(seconds / TICK) as u32).for_each(|_| sim.tick(&Input::default()));
-        let line = sim.line.as_ref().expect("they have no rod, or pulled it out");
+        let line = sim.entities.me.line.as_ref().expect("they have no rod, or pulled it out");
         println!("a float is at {}, {}", line.pos, if line.floats { "in water" } else { "not in water" });
     });
 }

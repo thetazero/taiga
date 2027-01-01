@@ -3,13 +3,13 @@
 use crate::body::Body;
 use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT};
-use crate::damage::{Damage, Harm, Victim};
+use crate::damage::{Damage, Harm};
 use crate::food::Batch;
 use crate::item::Item;
-use crate::player::GRAVITY;
+use crate::senses::Who;
 use crate::torus::off;
 use crate::vitals::CRUSHED;
-use crate::{Block, Point, Sim, Sound, TICK, World};
+use crate::{Block, Entity, Point, Sim, Sound, TICK, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 /// Ticks between looking at places where something changed.
@@ -66,21 +66,16 @@ pub struct Creak {
 /// A block that's coming down.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FallingBlock {
+    /// Where its lowest corner is, unlike with others.
+    pub entity: Entity,
     pub block: Block,
-    /// Its lowest corner.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    speed: f32,
     /// What it breaks into.
     pub(crate) gives: Vec<(Item, Batch)>,
 }
 
-impl FallingBlock {
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
-    }
+is_entity!(FallingBlock);
 
+impl FallingBlock {
     pub(crate) fn middle(&self) -> Point {
         self.pos + Vec3::splat(0.5)
     }
@@ -154,7 +149,7 @@ impl Sim {
     fn let_fall(&mut self, p: IVec3) {
         let Some(whole) = self.world.at(p).filter(|b| b.holds()) else { return };
         // Gathering cones leaves the leaves that they were on.
-        let cones = if whole.has_cones() { self.gather(p, whole) } else { Vec::new() };
+        let cones = if whole.has_cones() { self.turn().gather(p, whole) } else { Vec::new() };
         let block = whole.without_cones();
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
@@ -165,14 +160,14 @@ impl Sim {
         }
         let mut snow = p;
         snow.y = self.world.door_at(p).map_or(p.y, |other| p.y.max(other.y));
-        let mut gives = self.gather(p, block);
+        let mut gives = self.turn().gather(p, block);
         gives.extend(cones);
         // The ice that was around it stays, with the snow on that.
         if !self.world.at(snow).is_some_and(Block::is_ice) {
             self.world.drop_snow(snow);
         }
         let pos = p.as_vec3();
-        self.falling_blocks.push(FallingBlock { block, pos: pos.into(), previous_pos: pos.into(), speed: 0.0, gives });
+        self.entities.falling_blocks.push(FallingBlock { entity: Entity::at(pos), block, gives });
     }
 
     #[cfg(test)]
@@ -187,30 +182,30 @@ impl Sim {
         let narrow = |body: Body| Body { width: body.width.min(0.9), ..body };
         let players = self.those_up().map(|p| {
             let bodies: Vec<_> = p.bodies().map(narrow).collect();
-            (Victim::Player(p.id), bodies, p.body().pos - p.was_at())
+            (Who::Player(p.id), bodies, p.body().pos - p.was_at())
         });
         let players: Vec<_> = players.collect();
-        let world = &self.world;
-        for falling in &mut self.falling_blocks {
+        let world = &self.around.world;
+        for falling in &mut self.entities.falling_blocks {
             falling.hold_still();
-            falling.speed = (falling.speed + GRAVITY * TICK).min(MAX_SPEED);
-            falling.pos.y -= falling.speed * TICK;
-            let hurts = hurts(falling.block, falling.speed);
-            let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
-            let animals = animals.filter(|(_, a)| falling.hits(&[a.body()], a.pos - a.previous_pos));
+            falling.fall(TICK, MAX_SPEED);
+            falling.pos.y += falling.velocity.y * TICK;
+            let hurts = hurts(falling.block, -falling.velocity.y);
+            let animals = self.entities.animals.iter().filter(|a| !a.is_dead());
+            let animals = animals.filter(|a| falling.hits(&[a.body()], a.moved()));
             let players = players.iter().filter(|(_, bodies, moved)| falling.hits(bodies, *moved));
-            let those = animals.map(|(i, _)| Victim::Animal(i)).chain(players.map(|(who, ..)| *who));
+            let those = animals.map(|a| Who::Animal(a.id)).chain(players.map(|(who, ..)| *who));
             hit.extend(those.map(|who| (who, hurts, falling.middle())));
         }
         let holds = |f: &mut FallingBlock| {
             let cell = f.pos.floor().as_ivec3();
             cell.y < 0 || world.at(cell).is_none() || world.stops_falling(cell)
         };
-        let landed: Vec<_> = self.falling_blocks.extract_if(.., holds).collect();
+        let landed: Vec<_> = self.entities.falling_blocks.extract_if(.., holds).collect();
         for (who, hurts, at) in hit {
             let through = match who {
-                Victim::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
-                Victim::Animal(_) => 1.0,
+                Who::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
+                Who::Animal(_) => 1.0,
             };
             self.harm(who, Harm::accident(Damage::Physical, hurts * through, CRUSHED, Some(at)));
         }
@@ -227,7 +222,7 @@ impl Sim {
         }
         self.crash(falling.block, p);
         for (item, batch) in falling.gives {
-            self.drop_item(item, batch, p.as_vec3() + 0.5);
+            self.turn().drop_item(item, batch, p.as_vec3() + 0.5);
         }
     }
 }
@@ -258,7 +253,7 @@ mod tests {
         sim.world.set(p, Block::PineCones);
         sim.let_fall(p);
         assert_eq!(sim.world.at(p), Some(Block::Air));
-        let falling = &sim.falling_blocks[0];
+        let falling = &sim.entities.falling_blocks[0];
         assert_eq!(falling.block, Block::PineLeaves);
         assert!(falling.gives.iter().any(|(item, batch)| *item == crate::Item::Cone && batch.count == 1));
     }

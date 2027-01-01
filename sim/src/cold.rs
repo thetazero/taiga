@@ -10,7 +10,7 @@ use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::HEALS;
 use crate::paths;
 use crate::vitals::COMFORTABLE;
-use crate::{DAY, Point, Sim, TICK, TICK_RATE};
+use crate::{DAY, Point, Setting, Sim, TICK, TICK_RATE};
 
 /// By how many degrees it has to be too cold to kill a healthy animal in a day.
 const FREEZES: f32 = 15.0;
@@ -108,10 +108,10 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// An animal near players gets weaker where it's too cold for it.
     pub(crate) fn chill_animal(&self, animal: &mut Animal) {
-        let is_due = self.ticks.wrapping_add(animal.tag).is_multiple_of(TICK_RATE as u32);
+        let is_due = self.ticks.wrapping_add(animal.id).is_multiple_of(TICK_RATE as u32);
         // What isn't loaded yet may be a warm room.
         if !is_due || animal.is_dead() || !self.is_home_loaded(animal) {
             return;
@@ -145,7 +145,9 @@ impl Sim {
             (animal.asleep, animal.is_idle) = (false, false);
         }
     }
+}
 
+impl Sim {
     /// Whether an animal stays in its shelter because of the weather.
     pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Point) -> bool {
         kind.keeps_in_at(self.weather().outdoors(pos))
@@ -184,7 +186,7 @@ mod tests {
     #[test]
     fn a_hare_only_shuns_a_bed_that_it_can_tell_is_cold() {
         let mut sim = crate::made::sim(1, 1);
-        let here = sim.player.pos.floor().as_ivec3();
+        let here = sim.entities.me.player.pos.floor().as_ivec3();
         let is_cold = |sim: &Sim| sim.feels(paths::center(here)) < Kind::Hare.species().stands - 1.0;
         while !is_cold(&sim) {
             sim.time += DAY / 8.0;
@@ -193,7 +195,7 @@ mod tests {
         let far = here + glam::IVec3::X * 200;
         assert!(sim.world.at(far).is_none());
         for (bed, shuns) in [(here, true), (far, false)] {
-            let mut hare = Animal::at(Kind::Hare, sim.player.pos);
+            let mut hare = Animal::at(Kind::Hare, sim.entities.me.player.pos);
             (hare.life.tame, hare.bed, hare.home) = (true, Some(bed), Some(here));
             sim.mind_cold_bed(&mut hare);
             assert_eq!(hare.shuns_bed, shuns);
@@ -205,7 +207,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 4);
         // It's left alone until all land around it is there.
         crate::made::settle(&mut sim);
-        let mut deer = Animal::at(Kind::Deer, sim.player.pos);
+        let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         let is_cold = |sim: &Sim| sim.feels(deer.middle()) < Kind::Deer.species().stands - 1.0;
         while !is_cold(&sim) {
             sim.time += DAY / 8.0;

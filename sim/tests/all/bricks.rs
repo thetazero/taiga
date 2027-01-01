@@ -11,8 +11,8 @@ fn room(wall: Block) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = WINTER;
-    let feet = sim.player.pos.floor().as_ivec3();
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     for (x, y, z) in (-4..=8).flat_map(|x| (-1..=14).flat_map(move |y| (-4..=8).map(move |z| (x, y, z)))) {
         let is_inside = |p: i32| (0..5).contains(&p);
         let is_room = (-1..=5).contains(&x) && (-1..=5).contains(&z) && y <= 3;
@@ -33,12 +33,12 @@ fn light(sim: &mut Sim, fire: IVec3, fuel: f32) {
 }
 
 fn look_at(sim: &mut Sim, p: IVec3) {
-    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
+    sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
 }
 
 fn pass(sim: &mut Sim, seconds: f32, input: &Input) {
     for _ in 0..(seconds * 60.0) as u32 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(input);
     }
 }
@@ -55,14 +55,14 @@ fn they_are_made_in_a_fire_with_the_button_held() {
         let fire = feet + IVec3::new(2, 0, 0);
         sim.world.set(fire, Block::Campfire);
         look_at(&mut sim, fire);
-        sim.inventory.add(Item::Block(from), 4);
+        sim.entities.me.inventory.add(Item::Block(from), 4);
         let held = Input { use_held: true, ..Default::default() };
-        let counts = |sim: &Sim| [from, to].map(|b| sim.inventory.count(Item::Block(b)));
+        let counts = |sim: &Sim| [from, to].map(|b| sim.entities.me.inventory.count(Item::Block(b)));
         light(&mut sim, fire, 900.0);
         pass(&mut sim, 2.0, &held);
         assert_eq!(counts(&sim), [0, 4], "{from:?}");
         // And can be built with.
-        assert!(sim.inventory.take_in_hand(Item::Block(to)));
+        assert!(sim.entities.me.inventory.take_in_hand(Item::Block(to)));
         pass(&mut sim, 0.1, &Input::default());
         look_at(&mut sim, feet + IVec3::new(0, 0, 2) - IVec3::Y);
         pass(&mut sim, 0.1, &held);
@@ -78,7 +78,7 @@ fn barley_grows_under_glass() {
         light(&mut sim, feet + IVec3::new(2, 0, 2), 900.0);
         let soil = feet + IVec3::new(0, -1, 2);
         sim.world.set(soil, Block::Soil);
-        sim.inventory.add(Item::Grain, 1);
+        sim.entities.me.inventory.add(Item::Grain, 1);
         look_at(&mut sim, soil + IVec3::Y);
         pass(&mut sim, 0.1, &Input { use_held: true, ..Default::default() });
         pass(&mut sim, 5.0, &Input::default());

@@ -42,7 +42,7 @@ fn every_block_is_near_the_start() {
         Peat,
         CoalSeam,
     ];
-    let start = ChunkPos::containing(Sim::new(1, 4).player.pos);
+    let start = ChunkPos::containing(Sim::new(1, 4).entities.me.player.pos);
     for pos in start.within(28) {
         if missing.is_empty() {
             break;
@@ -64,7 +64,7 @@ fn there_is_something_to_forage() {
     for seed in 0..1 {
         let sim = Sim::new(seed, 1);
         let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
-        for pos in ChunkPos::containing(sim.player.pos).within(8) {
+        for pos in ChunkPos::containing(sim.entities.me.player.pos).within(8) {
             let chunk = generate_new(seed, pos);
             for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
                 for y in 48..160 {

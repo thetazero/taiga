@@ -11,7 +11,7 @@ fn what_happens_does_not_depend_on_how_fast_the_computer_is() {
         for i in 0..150 {
             if i == 30 {
                 let at = sim.world.prepare(taiga_sim::made::river_x(-52) + 6, -52);
-                sim.player.pos = at;
+                sim.entities.me.player.pos = at;
                 for (from, to) in common::canal() {
                     for (x, z) in (from.x.min(to.x)..=from.x.max(to.x))
                         .flat_map(|x| (from.z.min(to.z)..=from.z.max(to.z)).map(move |z| (x, z)))
