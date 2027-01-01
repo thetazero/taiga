@@ -1097,7 +1097,7 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     }
     clothes(ui, &sim.character, seen, layout, open);
     if open.book.has_picture() {
-        return open.book.paint_picture(ui, sim);
+        return open.book.paint_picture(ui, sim, layout, open.cursor);
     }
     if sim.inventory.on_cursor().is_some() {
         // The cursor is on the middle of its picture.

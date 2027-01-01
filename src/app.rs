@@ -1242,12 +1242,12 @@ impl App {
 
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
-        if pressed && self.close_picture() {
-            return;
-        }
         let layout = self.layout();
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
+        if pressed && open.book.has_picture() {
+            return open.book.click_picture(&layout, open.cursor, &self.client.inventory);
+        }
         let slot = layout.slot_at(open.cursor);
         if !pressed {
             // Clicking outside throws what the cursor holds: all of it, or with the right button, one.
