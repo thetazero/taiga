@@ -1,6 +1,7 @@
 //! Cave spiders: they live deep down, most of them in nests (see `depths`), and are blind. One is either chilling or locked
 //! on to someone: see `State`. They feel the rock shake when someone mines, fights or shoots nearby, and lock on to whoever that is:
-//! a player, or an animal. From then on they know where that one is, and come for them, until they get away. Nobody who only
+//! a player, or an animal. From then on they know where that one is, and come for them, until they get away, or the sun shines on
+//! the spider. Nobody who only
 //! walks by disturbs them. Hungry ones also lock on to beetles and salamanders that come close, and to bats that flew into a
 //! web: see `species`.
 //!
@@ -50,8 +51,8 @@ const RESTS: (f32, f32) = (4.0, 16.0);
 const LOOKS: (f32, f32) = (0.6, 1.1);
 /// The same if there was no way all the way there, as they won't find one soon.
 const LOOKS_IN_VAIN: (f32, f32) = (2.0, 4.0);
-/// For how many ticks they leave food alone once they found no way to any.
-const LEAVES_FOOD: u32 = 3 * TICK_RATE as u32;
+/// For how many ticks they leave animals alone once they found no way to any.
+const LEAVES_ALONE: u32 = 3 * TICK_RATE as u32;
 /// How much worse than an empty cell one with another spider in it is, in steps.
 const CROWDED: u32 = 4;
 /// How fast someone gets on in webs, of how fast they would, and how fast they sink in them, in blocks per second.
@@ -67,7 +68,8 @@ pub(crate) enum State {
     /// It crawls about near its home.
     #[default]
     Chilling,
-    /// It comes for this one, until either is dead, or that one is out of reach of what it feels.
+    /// It comes for this one, until either is dead, that one is out of reach of what it feels, or it gets into the sun. It
+    /// also gives up on animals that it can't get to, but never on players.
     LockedOn(Who),
 }
 
@@ -118,11 +120,6 @@ fn feels(distance: f32, moves: bool) -> bool {
 /// The same if that may be in a web.
 fn feels_prey(distance: f32, moves: bool, webbed: bool) -> bool {
     feels(distance, moves) || webbed && distance < FEELS_WEBS
-}
-
-/// Whether it's something that they eat.
-fn is_food(someone: &Creature) -> bool {
-    someone.kind.is_some_and(|kind| kind.is_hunted_by(Kind::CaveSpider))
 }
 
 /// How many steps it is from one cell to another, if nothing is in the way.
@@ -339,12 +336,14 @@ impl Turn<'_> {
         }
         // The young stay at home, and are fed there.
         let target = if spider.is_young() { None } else { self.track(spider, players, prey, crowd) };
+        // The sun would kill it, so it gets into the dark.
+        let target = target.filter(|_| self.scorch(spider) <= 0.0);
         self.change(spider, target.map_or(State::Chilling, |target| State::LockedOn(target.who)));
         let Some(target) = target else { return self.laze(spider, home) };
         if self.attack_from(spider, &target) {
             spider.stop_at(target.seen_at);
-        } else if !self.come_for(spider, &target, crowd) && is_food(&target) {
-            spider.looked[Aim::Prey as usize] = self.ticks + LEAVES_FOOD;
+        } else if !self.come_for(spider, &target, crowd) && target.as_player().is_none() {
+            spider.looked[Aim::Prey as usize] = self.ticks + LEAVES_ALONE;
             self.change(spider, State::Chilling);
         }
     }
@@ -375,25 +374,25 @@ impl Turn<'_> {
             return known;
         }
         let loud = self.loudest(spider, players);
-        if loud.is_some_and(|who| !is_food(&who)) {
+        if loud.is_some_and(|who| who.as_player().is_some()) {
             return loud;
         }
-        // It doesn't wait for food that it can't get at.
-        let food: Vec<_> = self.felt_food(spider, prey).chain(&loud).collect();
-        self.first_in_reach(spider, &food, |c| c.seen_at, |spider, goals| self.crawls_to(spider, &goals, crowd))
+        // It doesn't wait for animals that it can't get at.
+        let near: Vec<_> = self.felt_food(spider, prey).chain(&loud).collect();
+        self.first_in_reach(spider, &near, |c| c.pos, |spider, goals| self.crawls_to(spider, &goals, crowd))
     }
 
-    /// Where it gets to the first of some food that it can get at, if it can.
-    fn crawls_to(&self, spider: &mut Animal, food: &[Point], crowd: &PlaceSet<IVec3>) -> Option<IVec3> {
-        if food.is_empty() {
+    /// Where it gets to the first of some animals that it can get at, if it can.
+    fn crawls_to(&self, spider: &mut Animal, animals: &[Point], crowd: &PlaceSet<IVec3>) -> Option<IVec3> {
+        if animals.is_empty() {
             return None;
         }
         let here = spider.cell();
-        let to: Vec<_> = food.iter().map(|at| near(at.floor().as_ivec3(), here)).collect();
+        let to: Vec<_> = animals.iter().map(|at| near(at.floor().as_ivec3(), here)).collect();
         let end = self.finds_crawlway(here, &to, true, crowd)?.last().copied().unwrap_or(here);
         let gets_there = to.iter().any(|&to| steps(end, to) <= 1);
         if !gets_there {
-            spider.looked[Aim::Prey as usize] = self.ticks + LEAVES_FOOD;
+            spider.looked[Aim::Prey as usize] = self.ticks + LEAVES_ALONE;
         }
         gets_there.then_some(end)
     }
@@ -483,18 +482,14 @@ impl Turn<'_> {
         }
         let tries = if looks { self.crawls_in_or_out(spider) } else { Vec::new() };
         let here = spider.cell();
-        let mut ways = tries.into_iter().filter_map(|to| {
-            let to = near(to, here);
-            Some((self.finds_crawlway(here, &[to], false, &PlaceSet::default())?, to))
-        });
-        let gets_there = |(way, to): &(Vec<IVec3>, IVec3)| steps(way.last().copied().unwrap_or(here), *to) <= 1;
-        // If it gets to none, it goes towards the nearest.
-        let first = ways.next();
-        let found = if first.as_ref().is_some_and(gets_there) { None } else { ways.find(gets_there) };
-        if let Some((way, to)) = found.or(first) {
+        let tries: Vec<_> = tries.into_iter().map(|to| near(to, here)).collect();
+        let way = if tries.is_empty() { None } else { self.finds_crawlway(here, &tries, false, &PlaceSet::default()) };
+        if let Some(way) = way {
+            let end = way.last().copied().unwrap_or(here);
+            let to = tries.into_iter().min_by_key(|&to| steps(end, to)).unwrap_or(here);
             spider.crawl.way = way;
             // All the way, and not only up to it.
-            if steps(spider.crawl.way.last().copied().unwrap_or(here), to) == 1 {
+            if steps(end, to) == 1 {
                 spider.crawl.way.push(to);
             }
             // It stays there.
@@ -689,19 +684,28 @@ mod tests {
         assert!(!eats(Kind::Beetle, 0.95, false), "it isn't hungry");
     }
 
-    /// A spider, and where animals with ids 1 and up are, so many blocks from it.
+    /// A spider at the end of a long tunnel, and animals with ids 1 and up in there, so many blocks from it.
     fn among(far: &[(Kind, f32)]) -> (Sim, Animal) {
-        let mut sim = made::sim(1, 1);
-        let mut spider = Animal::at(Kind::CaveSpider, Vec3::new(8.0, 20.0, 8.0));
+        let (mut sim, end) = hollow(1);
+        for p in cells_between(end - 1, end + IVec3::new(29, 2, 1)) {
+            let is_open = p.x >= end.x && p.z == end.z && (0..2).contains(&(p.y - end.y));
+            sim.world.set(p, if is_open { Block::Air } else { Block::Stone });
+        }
+        let mut spider = put_at(&sim.world, end, Vec3::Y, Life::default());
         (spider.id, spider.food) = (1000, 0.95);
         let mut all = Vec::new();
         for (&(kind, far), id) in far.iter().zip(1..) {
-            let mut animal = Animal::at(kind, spider.pos + Vec3::X * far);
+            let mut animal = Animal::at(kind, end.as_vec3() + Vec3::new(0.5 + far, 0.01, 0.5));
             animal.id = id;
             all.push(animal);
         }
         sim.entities.animals = all.into();
         (sim, spider)
+    }
+
+    /// A player who's where an animal is.
+    fn player_at(animal: &Animal) -> Creature {
+        Creature { who: Who::Player(crate::players::PlayerId(99)), kind: None, ..Creature::animal(animal) }
     }
 
     /// Whom it's after from now on, if it could hunt this.
@@ -758,31 +762,33 @@ mod tests {
     }
 
     #[test]
-    fn they_only_go_for_food_that_they_get_at() {
+    fn they_only_go_for_animals_that_they_get_at() {
         let (mut sim, middle) = hollow(5);
         let (behind, open) = (middle + IVec3::X * 7, middle - IVec3::X * 4);
         sim.world.set(behind, Block::Air);
         let mut all = Vec::new();
-        for (kind, id, at) in [(Kind::Beetle, 1, behind), (Kind::Beetle, 2, open), (Kind::Wolf, 3, behind)] {
+        for (kind, id, at) in [(Kind::Beetle, 1, behind), (Kind::Beetle, 2, open)] {
             let mut animal = Animal::at(kind, at.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
             animal.id = id;
             all.push(animal);
         }
         let prey = [0, 1].map(|i| Creature { moves: true, ..Creature::animal(&all[i]) });
+        let player = player_at(&all[0]);
         sim.entities.animals = all.into();
         let mut spider = put_at(&sim.world, middle, Vec3::Y, Life::default());
         (spider.id, spider.food) = (1000, 0.4);
         let hungry = spider.clone();
         assert_eq!(goes_for(&mut sim, &mut spider, &prey[..1]), None, "it's behind stone");
         assert_eq!(goes_for(&mut sim, &mut spider, &prey), None, "it doesn't look again at once");
-        sim.ticks += LEAVES_FOOD;
+        sim.ticks += LEAVES_ALONE;
         assert_eq!(goes_for(&mut sim, &mut spider, &prey), Some(2));
-        // If there's no way to it any more, it gives up, but not on who's loud and no food.
-        for (id, stays) in [(1, false), (3, true)] {
+        // If there's no way to it any more, it gives up, but not on players.
+        for (who, stays) in [(Who::Animal(1), false), (player.who, true)] {
             let mut spider = hungry.clone();
-            spider.crawl.state = State::LockedOn(Who::Animal(id));
-            sim.turn().tick_spider(&mut spider, &[], &[], &PlaceSet::default());
-            assert_eq!(spider.is_locked_on(), stays, "{id}");
+            spider.crawl.state = State::LockedOn(who);
+            sim.animals.looks.set(0);
+            sim.turn().tick_spider(&mut spider, &[player], &[], &PlaceSet::default());
+            assert_eq!(spider.is_locked_on(), stays, "{who:?}");
         }
     }
 
@@ -798,22 +804,37 @@ mod tests {
         let there = middle + IVec3::X * 11;
         cells_between(there - 2, there + 2).for_each(|p| sim.world.set(p, Block::Stone));
         sim.world.set(there, Block::Air);
-        let mut wolf = Animal::at(Kind::Wolf, there.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-        wolf.id = 1;
-        sim.entities.animals = vec![wolf].into();
+        let player = player_at(&Animal::at(Kind::Wolf, there.as_vec3() + Vec3::new(0.5, 0.01, 0.5)));
         let nest = (-2..=2).map(|z| {
             let mut spider = put_at(&sim.world, middle + IVec3::Z * z, Vec3::Y, Life::default());
-            spider.crawl.state = State::LockedOn(Who::Animal(1));
+            spider.crawl.state = State::LockedOn(player.who);
             spider
         });
         let mut nest: Vec<_> = nest.collect();
         let mut looked = Vec::new();
         for _ in 0..nest.len() {
             sim.animals.looks.set(0);
-            nest.iter_mut().for_each(|spider| sim.turn().tick_spider(spider, &[], &[], &PlaceSet::default()));
+            nest.iter_mut().for_each(|spider| sim.turn().tick_spider(spider, &[player], &[], &PlaceSet::default()));
             looked.push(nest.iter().filter(|spider| spider.crawl.until_look > 0.0).count());
         }
         assert_eq!(looked, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn they_let_go_of_whom_they_are_after_in_the_sun() {
+        let mut sim = made::sim(1, 1);
+        let at = sim.world.prepare(8, 8);
+        let player = player_at(&Animal::at(Kind::Wolf, at + Vec3::X * 6.0));
+        // On a day without clouds.
+        let noon = (15..40).map(|day| (f64::from(day) + 0.5) * crate::DAY);
+        let clear = noon.into_iter().find(|&noon| sim.world.weather_at(noon).at(at).sunshine > 0.9).unwrap();
+        for (time, stays) in [(clear - 0.5 * crate::DAY, true), (clear, false)] {
+            sim.time = time;
+            let mut spider = put_at(&sim.world, at.floor().as_ivec3(), Vec3::Y, Life::default());
+            spider.crawl.state = State::LockedOn(player.who);
+            sim.turn().tick_spider(&mut spider, &[player], &[], &PlaceSet::default());
+            assert_eq!(spider.is_locked_on(), stays, "the sun takes {}", sim.scorch(&spider));
+        }
     }
 
     #[test]

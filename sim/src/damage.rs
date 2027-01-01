@@ -372,7 +372,8 @@ impl Setting {
             _ => by.death(None).damage().sound(),
         };
         let at = animal.middle();
-        sound.into_iter().for_each(|sound| self.make_noise(by.who(), sound, at));
+        let loud = if let By::Animal(biter) = by { biter.loud() } else { 1.0 };
+        sound.into_iter().for_each(|sound| self.make_noise_as_loud(by.who(), sound, at, loud));
         if by.death(None).is_felt() {
             self.cry_out(animal.who(), animal.kind, at);
         }

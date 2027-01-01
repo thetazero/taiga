@@ -1791,6 +1791,11 @@ impl Biter {
         if self.kind == Kind::Moose { Sound::Strike } else { Sound::Bite }
     }
 
+    /// How loud that is: fish hardly make a sound.
+    pub fn loud(&self) -> f32 {
+        if self.kind.swims() { 0.1 } else { 1.0 }
+    }
+
     pub fn of(animal: &Animal) -> Self {
         Self {
             kind: animal.kind,
