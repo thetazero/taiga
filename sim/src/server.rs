@@ -44,6 +44,8 @@ const BUSY: u64 = 45;
 /// How many ticks apart those get one chunk anyway, or they'd walk out of what they know. If that's only as news is long on its
 /// way, whoever just joined has all that's around them within half a minute. A chunk is 1 to 2 kB.
 const TRICKLE: u64 = 2;
+/// The same for what land looks like from afar, which nobody can walk out of.
+const FAR_TRICKLE: u64 = 12;
 /// The same while they load, when there's nothing else to wait for it, and how much news can be on its way then.
 const LOADS: usize = 32;
 const LOADS_AHEAD: u64 = 8;
@@ -521,15 +523,15 @@ fn name_of(sim: &Sim, player: PlayerId) -> String {
 }
 
 /// How many chunks to tell a friend of at once, and in the time of how many what land looks like from afar: in the news with this
-/// number, when they've yet to take in so much, and so much that told a lot of the latter.
-fn at_once(loading: bool, told: u64, unseen: u64, far_ahead: usize) -> (usize, usize) {
+/// number, when they've yet to take in so much, and so much that told a lot of the latter. `sees_it` is
+/// whether any of that is to be seen from where they are.
+fn at_once(loading: bool, told: u64, unseen: u64, far_ahead: usize, sees_it: bool) -> (usize, usize) {
     if loading {
         (LOADS, LOADS)
     } else if told > 1 && unseen > BUSY {
-        let chunks = usize::from(told.is_multiple_of(TRICKLE));
-        (chunks, chunks)
+        (usize::from(told.is_multiple_of(TRICKLE)), usize::from(told.is_multiple_of(FAR_TRICKLE)))
     } else {
-        (CHUNKS, if far_ahead < FAR_AHEAD { LOADS } else { CHUNKS })
+        (CHUNKS, if sees_it && far_ahead < FAR_AHEAD { LOADS } else { CHUNKS })
     }
 }
 
@@ -675,7 +677,7 @@ impl Connection {
         self.far_ahead.retain(|told| *told > seen);
         let most = match self.client {
             HERE => (usize::MAX, usize::MAX),
-            _ => at_once(self.loading, self.told, self.unseen(), self.far_ahead.len()),
+            _ => at_once(self.loading, self.told, self.unseen(), self.far_ahead.len(), self.teller.lacks_far()),
         };
         if most.1 == LOADS {
             self.far_ahead.push_back(self.told);
@@ -1339,18 +1341,20 @@ mod tests {
 
     #[test]
     fn who_keeps_up_soon_sees_the_horizon_and_who_does_not_is_told_less() {
-        assert_eq!(at_once(true, 5, 5, 5), (LOADS, LOADS));
+        assert_eq!(at_once(true, 5, 5, 5, false), (LOADS, LOADS));
         // They just got in.
-        assert_eq!(at_once(false, 20, 3, 3), (CHUNKS, LOADS));
-        assert_eq!(at_once(false, 20, 5, FAR_AHEAD), (CHUNKS, CHUNKS));
-        let busy = [TRICKLE * 9, TRICKLE * 9 + 1].map(|told| at_once(false, told, BUSY + 1, 0));
-        assert_eq!(busy, [(1, 1), (0, 0)]);
+        assert_eq!(at_once(false, 20, 3, 3, true), (CHUNKS, LOADS));
+        // Others went somewhere, out of sight.
+        assert_eq!(at_once(false, 20, 3, 3, false), (CHUNKS, CHUNKS));
+        assert_eq!(at_once(false, 20, 5, FAR_AHEAD, true), (CHUNKS, CHUNKS));
+        let busy = [0, TRICKLE, TRICKLE + 1].map(|more| at_once(false, FAR_TRICKLE * 9 + more, BUSY + 1, 0, true));
+        assert_eq!(busy, [(1, 1), (1, 0), (0, 0)]);
     }
 
     #[test]
     fn who_is_far_away_has_all_around_them_within_half_a_minute() {
         // So much is always on its way if it takes a second there and back.
-        let told: usize = (0..1800).map(|told| at_once(false, told, 60, 0).0).sum();
+        let told: usize = (0..1800).map(|told| at_once(false, told, 60, 0, true).0).sum();
         let needed = crate::ChunkPos::new(0, 0).within(LOAD_RADIUS).len();
         assert!(told >= needed, "{told} of {needed}");
     }

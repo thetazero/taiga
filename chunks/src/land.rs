@@ -244,6 +244,13 @@ pub struct LandTold {
     center: Option<ChunkPos>,
 }
 
+impl LandTold {
+    /// Whether some of what's still to be told is within so many chunks of the player, as of the last news.
+    pub fn lacks_within(&self, radius: i32) -> bool {
+        self.left.peek().is_some_and(|(Reverse(distance), ..)| *distance <= radius * radius)
+    }
+}
+
 /// How far the player has to go for what's nearest to be worked out again, in chunks.
 const FAR_FROM_CENTER: i32 = 8;
 
@@ -1119,6 +1126,20 @@ mod tests {
         drop(used);
         client.learn(&mut news);
         assert!(client.has(pos) && news.new.is_empty());
+    }
+
+    #[test]
+    fn it_is_known_whether_any_that_is_left_is_near() {
+        let (land, mut told) = (Land::new(1), LandTold::default());
+        for x in [1, 50] {
+            let (pos, chunk) = (ChunkPos::new(x, 0), generated_for_a_test(1, ChunkPos::new(x, 0)));
+            land.add(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()), true);
+        }
+        let mut lacks = |most: usize| {
+            land.news(&mut told, std::iter::empty(), ChunkPos::new(0, 0), most);
+            [10, 50].map(|radius| told.lacks_within(radius))
+        };
+        assert_eq!([0, 1, 1].map(&mut lacks), [[true, true], [false, true], [false, false]]);
     }
 
     #[test]

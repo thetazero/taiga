@@ -325,7 +325,7 @@ fn bandwidth_of_joining() {
 fn lag_after_joining() {
     let file = std::env::var("WORLD").expect("there's a world to join");
     let now = |guest: &Guest| guest.ticks as f64 / RATE as f64;
-    for speed in [60e3, 120e3, 250e3] {
+    for speed in [30e3, 60e3, 120e3, 250e3] {
         let mut sim = crate::worlds::read(file.as_ref(), LOAD_RADIUS).unwrap();
         sim.world.see_far(FAR_VIEW / SIZE);
         sim.finish_far_view();

@@ -38,8 +38,8 @@ use crate::water::{Flowing, Surface};
 use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::{
-    Animal, Block, Boat, Character, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest,
-    Player, Point, Rules, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables, torches, water,
+    Animal, Block, Boat, Character, Chest, ChunkPos, Drop, FADES, FAR_VIEW, Hands, Inventory, Land, Line, Noise,
+    OpenChest, Player, Point, Rules, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -491,6 +491,12 @@ impl Teller {
         let (has, all) = self.loaded(sim);
         let world = &sim.world;
         has == all && (world.covering.is_none() || world.cover.is_known()) && self.cover.has_all(&world.cover)
+    }
+
+    /// Whether it's yet to be told what some land looks like that the player can see from afar. Land around others is told of
+    /// too, but there's no hurry.
+    pub(crate) fn lacks_far(&self) -> bool {
+        self.land.lacks_within(FAR_VIEW / SIZE)
     }
 
     /// The client is told nothing in this tick.
