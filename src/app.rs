@@ -2,7 +2,7 @@
 
 use crate::SEED;
 use crate::audio::{AFTER, Audio};
-use crate::book::Book;
+use crate::book::{Book, Topic};
 use crate::chat::Chat;
 use crate::clicks::Button;
 use crate::command::{Command, Does};
@@ -1257,7 +1257,7 @@ impl App {
         if open.book.has_picture() {
             open.book.follow(&layout, open.cursor, &self.client.entities.me.inventory);
         } else if let Some(item) = open.points_at(&self.client.inventory_and_chest(), &layout) {
-            open.book.picture(item);
+            open.book.picture(Topic::Item(item));
         }
     }
 

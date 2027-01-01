@@ -1,7 +1,8 @@
 //! What's made in the world rather than by hand: what goes in, where, and what comes out, for the recipe book. All of
-//! that follows from the rules by which it happens. Only `Method::how`, which tells players what to do, has to be kept up to
+//! that follows from the rules by which it happens. Only `Way::how`, which tells players what to do, has to be kept up to
 //! date with them.
 
+use crate::animals::Kind;
 use crate::charcoal::CHARS_AT;
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::item::{BURNT, Kinds};
@@ -58,9 +59,52 @@ impl Way {
             Way::Drying => "dry",
             Way::Smoke => "smoke",
             Way::Retort => "char",
-            Way::Cast => "melt",
+            Way::Cast => "smelt",
             Way::Deer => "milk",
             Way::Sheep => "shear",
+        }
+    }
+
+    /// How to do it, for players.
+    pub fn how(self) -> String {
+        match self {
+            Way::Mill => "Right-click a hand mill with grain. If an axle turns the mill, leave the grain in it.".into(),
+            Way::Water => {
+                "Right-click water with a pot or flour in hand. A pot that's put down can be filled with snow instead."
+                    .into()
+            }
+            Way::Fire => {
+                "Right-click a burning campfire with it. Flour takes snow too, which melts. Torches and candles can also be \
+                 lit with one that burns."
+                    .into()
+            }
+            Way::Boiling => {
+                "Put a pot of water on a burning campfire, and right-click it with the food. It's done once the water boils."
+                    .into()
+            }
+            Way::Drying => "Hang it on a rack for half a day. Under a roof, it also dries while it rains.".into(),
+            Way::Smoke => {
+                "Hang it on a rack over a burning campfire. The thicker the smoke, the sooner it's done.".into()
+            }
+            Way::Retort => format!(
+                "{FORGE} a retort. Put logs in the retort, light the fire, shut the door, and pump the bellows until it's \
+                 hot enough."
+            ),
+            Way::Cast => format!(
+                "{FORGE} a cast. Fill the cast, light the fire, shut the door, and pump the bellows until it's hot enough. \
+                 For steel, let a fast axle drive them."
+            ),
+            Way::Deer => "Right-click a tame deer with it. She gives milk while she's fed and has young.".into(),
+            Way::Sheep => "Right-click a tame, grown sheep with shears. Its wool grows back while it's fed.".into(),
+        }
+    }
+
+    /// Which animal it's done to, if any. What it takes is the tool for that.
+    pub fn animal(self) -> Option<Kind> {
+        match self {
+            Way::Deer => Some(Kind::Deer),
+            Way::Sheep => Some(Kind::Sheep),
+            _ => None,
         }
     }
 
@@ -123,50 +167,12 @@ impl Method {
         METHODS.iter().filter(|other| (other.way, other.makes().0) == (self.way, self.makes().0))
     }
 
-    /// What to do, for players.
-    pub fn how(&self) -> String {
-        let made = self.makes().0;
-        match self.way {
-            Way::Mill => "Right-click a hand mill with grain. If an axle turns the mill, leave the grain in it.".into(),
-            Way::Water if made == Item::Block(Block::PotOfWater) => {
-                "Right-click water with a pot in hand. Or put the pot down, and right-click it with snow in hand.".into()
-            }
-            Way::Water => "Right-click water with flour in hand.".into(),
-            Way::Fire if made.torch().is_some() => {
-                "Right-click a burning campfire with it, or a torch or candle that's lit.".into()
-            }
-            Way::Fire if made == Item::Dough => {
-                "Right-click a burning campfire with flour in hand. It melts the snow that you carry.".into()
-            }
-            Way::Fire => "Right-click a burning campfire with it.".into(),
-            Way::Boiling => {
-                "Put a pot of water on a burning campfire, and right-click it with the food. It's done once the water boils."
-                    .into()
-            }
-            Way::Drying => "Hang it on a rack for half a day. Under a roof, it also dries while it rains.".into(),
-            Way::Smoke => {
-                "Hang it on a rack over a burning campfire. The thicker the smoke, the sooner it's done.".into()
-            }
-            Way::Retort => format!(
-                "{FORGE} a retort. Put logs in the retort, light the fire, shut the door, and pump the bellows until it's \
-                 {CHARS_AT}°C."
-            ),
-            Way::Cast => {
-                let melts_at = match made {
-                    Item::Ingot(metal) => metal.melts_at().unwrap_or_default(),
-                    _ => 0.0,
-                };
-                // It's too hot for one who pumps by hand.
-                let blow = match made {
-                    Item::Ingot(Metal::Steel) => "let a fast axle drive the bellows",
-                    _ => "pump the bellows",
-                };
-                format!(
-                    "{FORGE} a cast. Fill the cast, light the fire, shut the door, and {blow} until it's {melts_at}°C."
-                )
-            }
-            Way::Deer => "Right-click a tame deer with it. She gives milk while she's fed and has young.".into(),
-            Way::Sheep => "Right-click a tame, grown sheep with shears. Its wool grows back while it's fed.".into(),
+    /// How hot it has to get, in °C, if that's up to whoever makes it.
+    pub fn temperature(&self) -> Option<f32> {
+        match (self.way, self.makes().0) {
+            (Way::Retort, _) => Some(CHARS_AT),
+            (Way::Cast, Item::Ingot(metal)) => metal.melts_at(),
+            _ => None,
         }
     }
 }
@@ -263,11 +269,11 @@ mod tests {
     }
 
     #[test]
-    fn what_to_do_says_how_hot_it_has_to_get() {
-        let how = |item| of(item)[0].how();
-        assert!(how(Item::Charcoal).ends_with("pump the bellows until it's 400°C."));
-        assert!(how(Item::Ingot(Metal::Copper)).ends_with("pump the bellows until it's 1085°C."));
-        assert!(how(Item::Ingot(Metal::Steel)).ends_with("let a fast axle drive the bellows until it's 1600°C."));
+    fn what_is_done_in_a_forge_says_how_hot_it_has_to_get() {
+        let hot = |item| of(item)[0].temperature();
+        let metals = [Metal::Copper, Metal::Steel].map(|metal| hot(Item::Ingot(metal)));
+        assert_eq!((hot(Item::Charcoal), metals), (Some(400.0), [Some(1085.0), Some(1600.0)]));
+        assert_eq!(hot(Item::Leather), None);
     }
 
     #[test]
