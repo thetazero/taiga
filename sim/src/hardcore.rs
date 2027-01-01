@@ -115,6 +115,17 @@ mod tests {
     }
 
     #[test]
+    fn who_was_killed_right_before_the_world_was_saved_still_dies() {
+        let mut sim = made::sim(1, 1);
+        sim.turn().damage_player(1000.0, Hazard::Fall);
+        let mut loaded = made::load(&sim.save(), 1).unwrap();
+        assert_eq!((loaded.entities.me.death, loaded.entities.me.times_died), (None, 0));
+        loaded.tick(&Input::default());
+        assert!(loaded.entities.me.death.is_some() && loaded.entities.me.died_at.is_some());
+        assert_eq!(loaded.entities.me.times_died, 1);
+    }
+
+    #[test]
     fn it_is_known_who_is_out_also_once_they_left() {
         let (me, friend) = (PlayerId(4), PlayerId(5));
         let outs = |sim: &Sim| {
