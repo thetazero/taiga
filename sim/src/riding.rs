@@ -102,8 +102,8 @@ impl Sim {
             return;
         }
         // It has its sled to pull, and they've no hand for theirs.
-        self.let_go();
-        self.give_up_seat();
+        self.turn().let_go();
+        self.turn().give_up_seat();
         let animal = &mut self.entities.animals[i];
         let id = self.around.animals.ecology.name(&mut animal.life);
         (animal.asleep, animal.fear) = (false, 0.0);
@@ -141,7 +141,7 @@ impl Sim {
         let mount = self.mount().map(|i| &self.entities.animals[i]);
         let at = mount.map_or(self.entities.me.player.pos, |a| a.pos);
         let falls = mount.filter(|a| !a.on_ground && a.velocity.y < -FALLS).map(|a| a.velocity);
-        self.give_up_seat();
+        self.turn().give_up_seat();
         // A fall that they rode through hurt them already.
         (self.entities.me.player.velocity, self.entities.me.player.fell) = (falls.unwrap_or(Vec3::ZERO), 0.0);
         if falls.is_some() {

@@ -9,7 +9,7 @@ use crate::animals::{Animals, is_clear};
 use crate::body::{Body, GAP};
 use crate::chat::called;
 use crate::chunk::HEIGHT;
-use crate::death::{Death, Hazard};
+use crate::death::Death;
 use crate::hands::{Did, march};
 use crate::heat::Here;
 use crate::key::Me;
@@ -161,9 +161,7 @@ pub struct Person {
     pub here: Here,
     /// Seconds since they were last hurt by anything but cold and hunger.
     pub since_hurt: f32,
-    /// What they die of if that was too much.
-    pub(crate) hurt_by: Death,
-    /// What the other player is called who hurt them then, if one did.
+    /// What the other player is called who killed them, if one did.
     pub(crate) killer: Option<String>,
     pub inventory: Inventory,
     pub hands: Hands,
@@ -230,7 +228,6 @@ impl Person {
             vitals: Vitals::default(),
             here: Here::default(),
             since_hurt: f32::MAX,
-            hurt_by: Hazard::Cold.into(),
             killer: None,
             inventory: Inventory::default(),
             hands: Hands::default(),
@@ -797,9 +794,9 @@ impl Sim {
         }
         self.entities.me.here.leave_room();
         self.leave_seat();
-        self.let_go();
+        self.turn().let_go();
         self.clear_cursor();
-        self.take_in_line();
+        self.turn().take_in_line();
         (self.entities.me.open_chest, self.entities.me.sleep) = (None, None);
         self.entities.me.hands = Hands::default();
         (self.entities.me.held, self.entities.me.doing) = Default::default();
@@ -807,13 +804,6 @@ impl Sim {
         self.entities.me.arriving = false;
         self.entities.me.player.velocity = Vec3::new(0.0, self.entities.me.player.velocity.y.min(0.0), 0.0);
         self.entities.me.player.hold_still();
-    }
-
-    /// Let go of what the player pulls.
-    pub(crate) fn let_go(&mut self) {
-        let id = self.entities.me.id;
-        self.entities.sleds.iter_mut().for_each(|sled| sled.lose_rope(Puller::Player(id)));
-        self.entities.boats.iter_mut().for_each(|boat| boat.dragged = boat.dragged.filter(|d| d.0 != id));
     }
 
     /// Those that a client is told of.
@@ -959,6 +949,7 @@ impl Crowd {
 mod tests {
     use super::*;
     use crate::animals::{Animal, Kind};
+    use crate::death::Hazard;
     use crate::{Block, DAY, Item, made};
 
     const FRIEND: PlayerId = PlayerId(5);
@@ -1182,9 +1173,12 @@ mod tests {
         sim.shoot(0.0, 0);
         ticks(&mut sim, 30);
         assert_eq!(sim.entities.me.player.health, 100.0);
+        sim.entities.me.player.health = 1.0;
+        sim.entities.me.inventory.add(Item::Stick, 3);
         ticks(&mut sim, 60 * 8);
-        assert!(sim.entities.me.player.health < 100.0);
-        assert_eq!(sim.entities.me.hurt_by, Death::OwnWeapon);
+        assert_eq!(sim.entities.me.death, Some(Death::OwnWeapon));
+        // What they had is there, though they died while the drops were moved.
+        assert!(sim.entities.drops.iter().any(|d| d.item == Item::Stick && d.batch.count == 3));
     }
 
     #[test]
@@ -1232,7 +1226,6 @@ mod tests {
         let at = friend(&mut sim, |sim| {
             sim.entities.me.inventory.add(Item::Stick, 3);
             sim.turn().hurt_me(Hazard::Fall, 1000.0);
-            sim.live(false);
             assert!(sim.entities.me.death.is_some() && sim.entities.me.inventory.count(Item::Stick) == 0);
             sim.entities.me.player.pos
         });
@@ -1541,7 +1534,6 @@ mod tests {
         friend(&mut sim, |sim| {
             (sim.entities.me.player.seated, sim.entities.me.player.aboard) = (true, true);
             sim.turn().hurt_me(Hazard::Fall, 1000.0);
-            sim.live(false);
             assert!(
                 sim.entities.me.death.is_some() && !sim.entities.me.player.seated && !sim.entities.me.player.aboard
             );

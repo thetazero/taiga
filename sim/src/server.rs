@@ -906,8 +906,8 @@ impl Server {
                     self.throw_out(who.id, "You were kicked", &format!("{} was kicked.", who.name));
                 } else if who.is_dead {
                     return Err(format!("{} is dead already.", who.name));
-                } else {
-                    self.sim.as_player(who.id, |sim| sim.strike_down());
+                } else if self.sim.as_player(who.id, |sim| sim.strike_down()) != Some(true) {
+                    return Err(format!("{} is still joining.", who.name));
                 }
             }
             Order::Ban | Order::Op => {

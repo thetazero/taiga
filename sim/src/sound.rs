@@ -7,7 +7,7 @@ use crate::generate::WATER_LEVEL;
 use crate::players::PlayerId;
 use crate::senses::Who;
 use crate::songs::Song;
-use crate::{Block, Item, Point, Setting, Sim, TICK, World};
+use crate::{Block, Item, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -311,12 +311,19 @@ impl Sim {
         self.around.block_noise(Some(self.entities.me.who()), sound, block, p);
     }
 
+    pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
+        self.turn().wear_tool(tool, uses);
+    }
+}
+
+impl Turn<'_> {
     /// Use a tool or weapon, which may be the last time.
     pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
         let before = self.entities.me.inventory.count(tool);
         self.entities.me.inventory.wear(tool, uses);
         if self.entities.me.inventory.count(tool) < before {
-            self.my_noise(Sound::Snap, self.entities.me.player.eye(1.0));
+            let me = Some(self.entities.me.who());
+            self.around.make_noise(me, Sound::Snap, self.entities.me.player.eye(1.0));
         }
     }
 }

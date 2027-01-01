@@ -582,9 +582,9 @@ mod tests {
             let bitten = until(&mut sim, 60.0, |sim| {
                 sim.entities.animals.iter().any(|a| a.kind == Kind::Beetle && a.health < Kind::Beetle.health())
             });
-            assert!(bitten && !spider(&sim).is_roused(), "the spider is number {spider_at}, bitten: {bitten}");
+            assert!(bitten && !spider(&sim).is_locked_on(), "the spider is number {spider_at}, bitten: {bitten}");
             sim.tick(&Input::default());
-            assert!(spider(&sim).is_roused(), "the spider is number {spider_at}");
+            assert!(spider(&sim).is_locked_on(), "the spider is number {spider_at}");
             assert!(until(&mut sim, 30.0, |sim| spider(sim).food > 0.4), "it eats one, as number {spider_at}");
         }
     }

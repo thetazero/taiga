@@ -1,7 +1,8 @@
-//! Cave spiders: they live deep down, most of them in nests (see `depths`), and are blind. They feel the rock shake when
-//! someone mines or fights, and come to where that was, for whoever they find there: a player, or what they hunt, if they're
-//! hungry. What they fight gives itself away like that, too. Nobody who only walks by disturbs them. When they're hungry,
-//! they go for the beetles and salamanders that come close, and for bats that flew into a web: see `species`.
+//! Cave spiders: they live deep down, most of them in nests (see `depths`), and are blind. One is either chilling or locked
+//! on to someone: see `State`. They feel the rock shake when someone mines or fights nearby, and lock on to whoever that is:
+//! a player, or an animal. From then on they know where that one is, and come for them, until they get away. Nobody who only
+//! walks by disturbs them. Hungry ones also lock on to beetles and salamanders that come close, and to bats that flew into a
+//! web: see `species`.
 //!
 //! They hold on to anything, so walls and ceilings are as good as floors to them, and dig through all that's softer than
 //! stone. What they shoot turns into webs around whom it hits, which hold anyone but them.
@@ -15,11 +16,11 @@ use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::noise::Random;
 use crate::places::PlaceSet;
-use crate::senses::{Creature, Foe, Who};
-use crate::sound::Material;
+use crate::senses::{Creature, Who};
+use crate::sound::{Material, Noise};
 use crate::torus::near;
 use crate::young::Life;
-use crate::{Block, Point, Setting, Sim, Sound, TICK, Turn, World};
+use crate::{Block, Point, Sim, Sound, TICK, Turn, World};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -33,15 +34,13 @@ const BITES: f32 = 1.2;
 /// the next one.
 const SHOOTS: std::ops::Range<f32> = 2.5..14.0;
 const WEBS: (f32, f32) = (5.0, 8.0);
-/// How many seconds they stay roused for after they felt something.
-const ROUSED: f32 = 20.0;
-/// While they're roused, how near they feel someone who moves, and someone who doesn't, in blocks.
+/// How far off they know where someone is whom they're locked on to, and the farthest that they feel any sound, in blocks.
+const TRACKS: f32 = 20.0;
+/// How near hungry ones feel what they hunt, if it moves, and if it doesn't, in blocks.
 const FEELS_STEPS: f32 = 12.0;
 const FEELS_STILL: f32 = 2.5;
 /// How near the hungry ones feel what struggles in a web, in blocks: its threads lead there.
 const FEELS_WEBS: f32 = 20.0;
-/// How near they get to what they hunt before they know that they can reach it, in steps.
-const CLOSES_IN: i32 = 3;
 /// Blocks per second, when they come for someone, and when they just crawl about. The player walks at 4.5, and runs at 7.
 pub(crate) const RUNS: f32 = 5.8;
 const CRAWLS: f32 = 0.9;
@@ -51,6 +50,8 @@ const RESTS: (f32, f32) = (4.0, 16.0);
 /// How many cells they look at for a way, at most, and seconds until they look again.
 const MOST: usize = 3000;
 const LOOKS: (f32, f32) = (0.6, 1.1);
+/// The same if there was no way all the way there, as they won't find one soon.
+const LOOKS_IN_VAIN: (f32, f32) = (2.0, 4.0);
 /// How much worse than an empty cell one with another spider in it is, in steps.
 const CROWDED: u32 = 4;
 /// How fast someone gets on in webs, of how fast they would, and how fast they sink in them, in blocks per second.
@@ -60,6 +61,16 @@ pub(crate) const SAGS: f32 = 0.4;
 const TURNS_UP: f32 = 24.0;
 const UNSEEN: f32 = 10.0;
 
+/// What one is up to.
+#[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
+pub(crate) enum State {
+    /// It crawls about near its home.
+    #[default]
+    Chilling,
+    /// It comes for this one, until either is dead, or that one is out of reach of what it feels.
+    LockedOn(Who),
+}
+
 /// How it gets about.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Crawl {
@@ -67,8 +78,8 @@ pub struct Crawl {
     pub up: Vec3,
     /// Where it lives.
     home: Option<IVec3>,
-    /// Where it last felt someone, and for how many more seconds it looks for them.
-    felt: Option<(Point, f32)>,
+    #[serde(default)]
+    state: State,
     /// The cells that it goes through next.
     way: Vec<IVec3>,
     until_look: f32,
@@ -77,7 +88,7 @@ pub struct Crawl {
 
 impl Default for Crawl {
     fn default() -> Self {
-        Self { up: Vec3::Y, home: None, felt: None, way: Vec::new(), until_look: 0.0, until_web: 0.0 }
+        Self { up: Vec3::Y, home: None, state: State::Chilling, way: Vec::new(), until_look: 0.0, until_web: 0.0 }
     }
 }
 
@@ -90,30 +101,21 @@ impl Crawl {
 /// From how far off they feel what made a sound, in blocks: mining and fighting. The harder what's mined, the farther.
 fn shakes(sound: Sound) -> f32 {
     match sound {
-        Sound::Dig(Material::Stone) | Sound::Break(Material::Stone) => 32.0,
+        Sound::Dig(Material::Stone) | Sound::Break(Material::Stone) => TRACKS,
         Sound::Dig(Material::Earth | Material::Grass | Material::Wood)
         | Sound::Break(Material::Earth | Material::Grass | Material::Wood) => 18.0,
         Sound::Dig(Material::Snow | Material::Leaves) | Sound::Break(Material::Snow | Material::Leaves) => 10.0,
-        Sound::Strike | Sound::Bite => 24.0,
+        Sound::Strike | Sound::Bite => TRACKS,
         _ => 0.0,
     }
 }
 
-/// How a hunt goes on.
-enum Hunt {
-    /// It bites this animal now.
-    Bites(u32),
-    GoesOn,
-    /// There's no way there.
-    CannotGet,
-}
-
-/// Whether one that's roused feels someone this far off.
+/// Whether a hungry one feels what it hunts this far off.
 fn feels(distance: f32, moves: bool) -> bool {
     distance < if moves { FEELS_STEPS } else { FEELS_STILL }
 }
 
-/// The same of a hungry one, and what it hunts.
+/// The same if that may be in a web.
 fn feels_prey(distance: f32, moves: bool, webbed: bool) -> bool {
     feels(distance, moves) || webbed && distance < FEELS_WEBS
 }
@@ -229,8 +231,8 @@ impl Animal {
     }
 
     /// Whether it's after someone.
-    pub fn is_roused(&self) -> bool {
-        self.crawl.felt.is_some()
+    pub fn is_locked_on(&self) -> bool {
+        self.crawl.state != State::Chilling
     }
 
     /// Hold on to a side of a cell at once.
@@ -304,7 +306,6 @@ impl Turn<'_> {
         crowd: &PlaceSet<IVec3>,
     ) -> Option<u32> {
         spider.hold_still();
-        let was_hit = spider.since_hit == 0.0;
         spider.since_hit += TICK;
         let here = spider.cell();
         self.world.at(here)?;
@@ -317,126 +318,107 @@ impl Turn<'_> {
         }
         // The young stay at home, and are fed there.
         if spider.is_young() {
+            spider.crawl.state = State::Chilling;
             self.laze(spider, home);
             return None;
         }
-        spider.foe = spider.foe.map(|f| Foe { left: f.left - TICK, ..f }).filter(|f| f.left > 0.0);
-        let quarry = self.felt_quarry(spider, prey);
-        // What it hunts may fight back, but that's no reason to look for someone.
-        let hit_by = spider.foe.filter(|f| was_hit && !prey.iter().any(|c| c.who == f.who)).map(|f| f.at);
-        let someone = self.feel(spider, players, quarry.map(|q| q.who), hit_by);
-        if let Some(someone) = &someone
-            && self.attack_from(spider, someone)
-        {
-            spider.stop_at(someone.seen_at);
-            return None;
-        }
-        if let Some(quarry) = quarry.filter(|_| someone.is_none()) {
-            match self.hunt(spider, &quarry, crowd) {
-                Hunt::Bites(id) => return Some(id),
-                Hunt::GoesOn => return None,
-                Hunt::CannotGet => {}
-            }
-        }
-        let Some((at, _)) = spider.crawl.felt else {
+        let Some(target) = self.track(spider, players, prey) else {
             self.laze(spider, home);
             return None;
         };
-        if spider.crawl.until_look <= 0.0 {
-            spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
-            // Not while it's on its way through something, or it would never get there.
-            if !spider.is_digging(self.ticks) {
-                let to = near(at.floor().as_ivec3(), here);
-                spider.crawl.way = self.world.crawlway(here, to, true, crowd);
+        if self.attack_from(spider, &target) {
+            spider.stop_at(target.seen_at);
+            let bites = target.who.as_animal().filter(|_| spider.until_attack <= 0.0);
+            if bites.is_some() {
+                spider.until_attack = BITES;
             }
+            return bites;
         }
-        self.crawl_on(spider, RUNS);
+        self.come_for(spider, &target, crowd);
         None
     }
 
-    /// What it feels that it would bite: what it fights, or anything that it hunts, if it's hungry.
-    fn felt_quarry(&self, spider: &Animal, prey: &[Creature]) -> Option<Creature> {
-        let hungry = spider.would_hunt(self.time);
+    /// Lock on to someone, or stay so, or lose them. Returns whom it's after by now.
+    fn track(&mut self, spider: &mut Animal, players: &[Creature], prey: &[Creature]) -> Option<Creature> {
+        let before = spider.crawl.state;
+        // Whoever hits it comes before whom it's after, and nothing else does.
+        let hit_by = spider.foe.take().map(|foe| foe.who);
+        let after = if let State::LockedOn(who) = before { Some(who) } else { None };
+        let known = hit_by.into_iter().chain(after).find_map(|who| self.feels_where(spider, who, players));
+        let target = known.or_else(|| self.loudest(spider, players)).or_else(|| self.felt_prey(spider, prey));
+        let state = target.map_or(State::Chilling, |target| State::LockedOn(target.who));
+        if state != before {
+            (spider.crawl.state, spider.crawl.way, spider.crawl.until_look) = (state, Vec::new(), 0.0);
+            if spider.is_locked_on() {
+                self.make_noise(Some(spider.who()), Sound::Hiss, spider.middle());
+            }
+        }
+        target
+    }
+
+    /// Where someone is whom it could be after, if they're near enough: not another spider, nor what flies, unless that's in a
+    /// web.
+    fn feels_where(&self, spider: &Animal, who: Who, players: &[Creature]) -> Option<Creature> {
+        let gets = |a: &Animal| {
+            a.kind != Kind::CaveSpider && !a.is_dead() && (!a.kind.flies() || self.world.is_webbed(&a.body()))
+        };
+        let someone = match who {
+            Who::Player(_) => players.iter().find(|c| c.who == who).copied(),
+            Who::Animal(id) => {
+                self.entities.animals.iter().find(|a| a.id == id).filter(|a| gets(a)).map(|a| Creature::animal(a))
+            }
+        };
+        someone.filter(|c| c.seen_at.distance(spider.middle()) < TRACKS)
+    }
+
+    /// Who made the nearest sound that shakes the rock.
+    fn loudest(&self, spider: &Animal, players: &[Creature]) -> Option<Creature> {
+        let from = spider.middle();
+        let far = |noise: &Noise| noise.at.distance(from);
+        let shaking = self.heard_by(spider.who()).filter(|n| far(n) < shakes(n.sound) * n.loud);
+        let known = shaking.filter_map(|n| Some((far(n), self.feels_where(spider, n.by?, players)?)));
+        known.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, who)| who)
+    }
+
+    /// What it feels that it would eat, if it's hungry.
+    fn felt_prey(&self, spider: &Animal, prey: &[Creature]) -> Option<Creature> {
+        if !spider.would_hunt(self.time) {
+            return None;
+        }
         spider.nearest(prey, |c| {
-            let far = spider.middle().distance(c.seen_at);
             let webbed = self.world.at(c.seen_at.floor().as_ivec3()) == Some(Block::Web);
-            (hungry || spider.foe.is_some_and(|f| f.who == c.who)) && feels_prey(far, c.moves, webbed)
+            feels_prey(spider.middle().distance(c.seen_at), c.moves, webbed)
         })
     }
 
-    /// Go and bite its quarry.
-    fn hunt(&mut self, spider: &mut Animal, quarry: &Creature, crowd: &PlaceSet<IVec3>) -> Hunt {
-        let (here, from) = (spider.cell(), spider.middle());
-        if from.distance(quarry.seen_at) < REACH && is_clear(&self.world, from, quarry.seen_at) {
-            spider.stop_at(quarry.seen_at);
-            let Some(id) = quarry.who.as_animal().filter(|_| spider.until_attack <= 0.0) else { return Hunt::GoesOn };
-            spider.until_attack = BITES;
-            return Hunt::Bites(id);
-        }
-        let to = near(quarry.seen_at.floor().as_ivec3(), here);
+    /// Get on towards whom it's after, through what's in the way. Only here does it look for a way to them.
+    fn come_for(&mut self, spider: &mut Animal, target: &Creature, crowd: &PlaceSet<IVec3>) {
         if spider.crawl.until_look <= 0.0 {
-            let way = self.world.crawlway(here, to, false, crowd);
-            if way.last().is_some_and(|&p| steps(p, to) <= 1) {
-                spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
+            let mut looks = LOOKS;
+            // Not while it's on its way through something, or it would never get there.
+            if !spider.is_digging(self.ticks) {
+                let here = spider.cell();
+                let to = near(target.pos.floor().as_ivec3(), here);
+                let way = self.world.crawlway(here, to, true, crowd);
+                if steps(way.last().copied().unwrap_or(here), to) > 1 {
+                    looks = LOOKS_IN_VAIN;
+                }
                 spider.crawl.way = way;
-            } else if !spider.is_roused() {
-                // It won't find one soon. One that's roused goes to look where it felt something, at once.
-                spider.crawl.until_look = self.animals.random.between(RESTS.0, RESTS.1);
             }
-        }
-        if spider.crawl.way.last().is_none_or(|&p| steps(p, to) > CLOSES_IN) {
-            return Hunt::CannotGet;
+            spider.crawl.until_look = self.animals.random.between(looks.0, looks.1);
         }
         self.crawl_on(spider, RUNS);
-        Hunt::GoesOn
-    }
-}
-
-impl Setting {
-    /// Notice who mines, fights, or is near, or who hit it from somewhere. Returns which player it knows to be where they are.
-    /// It knows already where its `quarry` is.
-    fn feel(
-        &mut self,
-        spider: &mut Animal,
-        players: &[Creature],
-        quarry: Option<Who>,
-        hit_by: Option<Point>,
-    ) -> Option<Creature> {
-        let from = spider.middle();
-        let foe = spider.foe.map(|f| f.who);
-        let felt = self.heard_by(spider.who()).filter(|n| n.by.is_none() || n.by != quarry);
-        let felt = felt.map(|n| (n.by.is_none() || n.by != foe, n.at.distance(from), shakes(n.sound) * n.loud, n.at));
-        let felt = felt.filter(|(_, far, most, _)| far < most);
-        // What it fights comes first, and then what's nearest.
-        let felt = felt.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))).map(|f| f.3);
-        // It knows where that came from, too.
-        let felt = hit_by.or(felt);
-        if let Some(at) = felt {
-            if !spider.is_roused() {
-                (spider.crawl.way, spider.crawl.until_look) = (Vec::new(), 0.0);
-                self.make_noise(Some(spider.who()), Sound::Hiss, from);
-            }
-            spider.crawl.felt = Some((at, ROUSED));
-        }
-        let (_, left) = spider.crawl.felt.as_mut()?;
-        *left -= TICK;
-        if *left <= 0.0 {
-            spider.crawl.felt = None;
-            return None;
-        }
-        let prey = spider.nearest(players, |c| feels(spider.body().nearest(c.pos).distance(c.pos), c.moves));
-        if let Some(prey) = &prey {
-            spider.crawl.felt = Some((prey.pos, ROUSED));
-        }
-        prey
     }
 }
 
 impl Turn<'_> {
-    /// Bite someone, if they're in reach, or shoot a web at them. Returns whether it stays where it is for that.
-    fn attack_from(&mut self, spider: &mut Animal, prey: &Creature) -> bool {
-        let Some(id) = prey.as_player() else { return false };
+    /// Bite a player, if they're in reach, or shoot a web at them. Returns whether it stays where it is to bite: an animal
+    /// still has to be bitten then.
+    fn attack_from(&mut self, spider: &mut Animal, target: &Creature) -> bool {
         let from = spider.middle();
+        let Some(id) = target.as_player() else {
+            return from.distance(target.seen_at) < REACH && is_clear(&self.world, from, target.seen_at);
+        };
         let Some(body) = self.entities.me.someone(id).map(|p| p.body()) else { return false };
         let Some(nearest) = self.entities.me.someone(id).map(|p| p.nearest(from)) else { return false };
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
@@ -502,7 +484,7 @@ impl Turn<'_> {
     /// Get on along its way, through what's in that.
     fn crawl_on(&mut self, spider: &mut Animal, speed: f32) {
         let Some(blocked) = spider.crawl(&self.world, speed) else { return };
-        if !spider.is_roused() || self.dig_through(spider, blocked) == Dug::Never {
+        if !spider.is_locked_on() || self.dig_through(spider, blocked) == Dug::Never {
             spider.crawl.way.clear();
         }
     }
@@ -582,7 +564,6 @@ mod tests {
     use crate::depths::UNFELT;
     use crate::hands::HIT_INTERVAL;
     use crate::metal::{Metal, Tool};
-    use crate::sound::Noise;
     use crate::{Input, made};
     use crate::{Inventory, Item};
 
@@ -657,9 +638,7 @@ mod tests {
         (0..15 * 60).any(|_| {
             (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
-            let spider = &sim.entities.animals[0];
-            assert!(!spider.is_roused(), "its own meal roused it");
-            spider.food > food
+            sim.entities.animals[0].food > food
         })
     }
 
@@ -672,30 +651,63 @@ mod tests {
         assert!(!eats(Kind::Beetle, 0.95, false), "it isn't hungry");
     }
 
-    /// Where a spider at a point goes to look after it heard these sounds, by whoever made them.
-    fn looks(foe: Option<u32>, quarry: Option<u32>, sounds: &[(Option<Who>, Sound, f32)]) -> Option<f32> {
+    /// A spider, and where animals with ids 1 and up are, so many blocks from it.
+    fn among(far: &[(Kind, f32)]) -> (Sim, Animal) {
         let mut sim = made::sim(1, 1);
-        let at = Point::from(Vec3::new(8.0, 20.0, 8.0));
-        let mut spider = Animal::at(Kind::CaveSpider, at);
-        spider.id = 1;
-        spider.foe = foe.map(|id| Foe { who: Who::Animal(id), at, left: 10.0 });
-        let middle = spider.middle();
-        let noise = |&(by, sound, far)| Noise { by, ..Noise::new(sound, middle + Vec3::X * far, 1.0) };
-        sim.around.heard = sounds.iter().map(noise).collect();
-        assert!(sim.around.feel(&mut spider, &[], quarry.map(Who::Animal), None).is_none());
-        spider.crawl.felt.map(|(at, _)| at.distance(middle).round())
+        let mut spider = Animal::at(Kind::CaveSpider, Vec3::new(8.0, 20.0, 8.0));
+        (spider.id, spider.food) = (1000, 0.95);
+        let mut all = Vec::new();
+        for (&(kind, far), id) in far.iter().zip(1..) {
+            let mut animal = Animal::at(kind, spider.pos + Vec3::X * far);
+            animal.id = id;
+            all.push(animal);
+        }
+        sim.entities.animals = all.into();
+        (sim, spider)
+    }
+
+    /// Whom it's after once these bit someone in the last tick.
+    fn after(sim: &mut Sim, spider: &mut Animal, loud: &[u32]) -> Option<u32> {
+        let noise = |&id: &u32| {
+            let by = sim.entities.animals.iter().find(|a| a.id == id).unwrap();
+            Noise { by: Some(by.who()), ..Noise::new(Sound::Bite, by.middle(), 1.0) }
+        };
+        sim.around.heard = loud.iter().map(noise).collect();
+        sim.turn().track(spider, &[], &[]).and_then(|target| target.who.as_animal())
     }
 
     #[test]
-    fn they_look_where_others_fight_but_first_for_what_they_fight() {
-        let [own, near, far] =
-            [(1, 2.0), (2, 6.0), (3, 15.0)].map(|(id, off)| (Some(Who::Animal(id)), Sound::Bite, off));
-        assert_eq!(looks(None, None, &[own]), None, "it did that itself");
-        assert_eq!(looks(None, None, &[own, far, near]), Some(6.0));
-        assert_eq!(looks(Some(3), None, &[near, far]), Some(15.0));
-        assert_eq!(looks(Some(3), None, &[near]), Some(6.0), "what it fights is silent");
-        assert_eq!(looks(Some(2), Some(2), &[near]), None, "it knows where that is");
-        assert_eq!(looks(None, None, &[(None, Sound::Dig(Material::Stone), 9.0)]), Some(9.0), "nobody did that");
+    fn one_locks_on_to_who_is_loud_until_they_get_away_or_die() {
+        let (mut sim, mut spider) = among(&[(Kind::Beetle, 6.0), (Kind::Salamander, 15.0), (Kind::Beetle, 21.0)]);
+        assert_eq!(after(&mut sim, &mut spider, &[]), None);
+        assert_eq!(after(&mut sim, &mut spider, &[3]), None, "it's too far off");
+        assert!(!spider.is_locked_on());
+        assert_eq!(after(&mut sim, &mut spider, &[2]), Some(2));
+        assert!(spider.is_locked_on());
+        assert_eq!(after(&mut sim, &mut spider, &[]), Some(2), "however quiet it is by then");
+        assert_eq!(after(&mut sim, &mut spider, &[1]), Some(2), "whoever else is loud");
+        sim.entities.animals[1].pos += Vec3::X * 6.0;
+        assert_eq!(after(&mut sim, &mut spider, &[]), None, "it got away");
+        assert!(!spider.is_locked_on());
+        assert_eq!(after(&mut sim, &mut spider, &[1]), Some(1));
+        sim.entities.animals[0].health = 0.0;
+        assert_eq!(after(&mut sim, &mut spider, &[]), None, "it's dead");
+    }
+
+    #[test]
+    fn one_goes_for_whoever_hits_it() {
+        let (mut sim, mut spider) = among(&[(Kind::Beetle, 6.0), (Kind::Salamander, 15.0)]);
+        assert_eq!(after(&mut sim, &mut spider, &[1]), Some(1));
+        spider.anger_at(Who::Animal(2), spider.pos, 10.0);
+        assert_eq!(after(&mut sim, &mut spider, &[1]), Some(2));
+        assert_eq!(after(&mut sim, &mut spider, &[1]), Some(2), "and stays after it");
+    }
+
+    #[test]
+    fn they_do_not_lock_on_to_each_other_or_to_what_flies() {
+        let (mut sim, mut spider) = among(&[(Kind::CaveSpider, 3.0), (Kind::Bat, 4.0), (Kind::Beetle, 9.0)]);
+        assert_eq!(after(&mut sim, &mut spider, &[1, 2]), None);
+        assert_eq!(after(&mut sim, &mut spider, &[1, 2, 3]), Some(3));
     }
 
     #[test]

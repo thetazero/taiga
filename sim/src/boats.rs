@@ -1092,7 +1092,7 @@ impl Sim {
                 self.as_player(id, |sim| sim.entities.me.player.turn_along(turned));
             }
             if torn {
-                self.my_noise(Sound::Break(Material::Leaves), at);
+                self.make_noise(None, Sound::Break(Material::Leaves), at);
             }
             if sinks {
                 self.spill_boat(i);
@@ -1182,17 +1182,6 @@ impl Sim {
         }
     }
 
-    /// Sit in nothing anymore, wherever that leaves the player.
-    pub(crate) fn give_up_seat(&mut self) {
-        let id = self.entities.me.id;
-        self.entities.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
-        for sled in self.entities.sleds.iter_mut().filter(|sled| sled.rider == Some(id)) {
-            (sled.rider, sled.bears) = (None, 0.0);
-        }
-        (self.entities.me.player.seated, self.entities.me.player.chair, self.entities.me.player.rides) =
-            (false, None, None);
-    }
-
     /// Where the player could stand around a point, on what's solid, and not in water.
     pub(crate) fn dry_ground(&self, around: Point) -> impl Iterator<Item = Point> {
         let is_free = |p: &Point| !Player::at(*p).is_stuck(&self.world);
@@ -1218,7 +1207,7 @@ impl Sim {
         }
         let id = self.entities.me.id;
         let found = self.entities.boats.iter().enumerate().find_map(|(i, b)| Some((i, b.seat_of(id)?)));
-        self.give_up_seat();
+        self.turn().give_up_seat();
         let Some((i, (s, n))) = found else { return };
         let boat = &self.entities.boats[i];
         let seat = boat.place(boat.room_at(s, n));
@@ -1359,8 +1348,8 @@ impl Sim {
                 return self.use_stored(Holder::Boat(self.entities.boats[i].id, s, n), Block::Crate, cell, true);
             }
             if self.entities.boats[i].water < 1.0 {
-                self.let_go();
-                self.give_up_seat();
+                self.turn().let_go();
+                self.turn().give_up_seat();
                 self.entities.boats[i].rowers.push((self.entities.me.id, (s, n)));
                 self.entities.boats[i].dragged = None;
                 self.entities.me.player.seated = true;
@@ -1374,7 +1363,7 @@ impl Sim {
         }
         let drops = self.entities.boats[i].dragged.is_some_and(|d| d.0 == self.entities.me.id);
         let by = if s * 2 < self.entities.boats[i].len() { Dragged::ByBow } else { Dragged::ByStern };
-        self.let_go();
+        self.turn().let_go();
         if !drops {
             self.entities.boats[i].dragged = Some((self.entities.me.id, by));
         }
