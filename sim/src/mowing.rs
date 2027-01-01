@@ -1,4 +1,4 @@
-//! Cutting all that's ripe around with a scythe.
+//! Cutting all that's ripe in front of someone with a scythe.
 
 use crate::food::Batch;
 use crate::{Item, Sim};
@@ -6,12 +6,13 @@ use glam::IVec3;
 use taiga_matter::mowing::in_stroke;
 
 impl Sim {
-    /// Cut all that one stroke of a scythe gets, and leave it in a pile where that was aimed at. What snow covers stays.
-    pub(crate) fn mow(&mut self, pos: IVec3) {
+    /// Cut all that one stroke gets, of a scythe that reaches so far, and leave it in a pile where that was aimed at. What
+    /// snow covers stays.
+    pub(crate) fn mow(&mut self, pos: IVec3, reach: i32) {
         // From the ground, whichever part of the grass was aimed at.
         let at = if self.under_grass_top(pos).is_some() { pos - IVec3::Y } else { pos };
         let mut pile: Vec<(Item, u32)> = Vec::new();
-        for p in in_stroke(at) {
+        for p in in_stroke(self.player.pos, self.player.yaw, reach, at) {
             // The top of grass comes off with what's under it, unless snow hides that.
             let Some(block) = self.world.outermost(p).filter(|b| b.is_mown()) else { continue };
             if self.under_grass_top(p).is_some() {
@@ -34,14 +35,15 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use crate::{Block, Item, Metal, Sim, Sown, Tool, made};
-    use glam::IVec3;
+    use glam::{IVec3, Vec3};
 
-    /// With a copper scythe in hand, and where there's bare ground all around.
+    /// With a copper scythe in hand, looking north, and where they stand, with bare ground all around.
     fn mower() -> (Sim, IVec3) {
         let mut sim = made::sim(1, 1);
         sim.inventory = Default::default();
         sim.inventory.add(Item::Tool(Tool::Scythe, Metal::Copper), 1);
-        let at = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 0, -4);
+        let at = sim.player.pos.floor().as_ivec3();
+        (sim.player.pos, sim.player.yaw) = ((at.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).into(), 0.0);
         for p in (-4..=4).flat_map(|x| (-4..=4).map(move |z| at + IVec3::new(x, 0, z))) {
             sim.world.set(p - IVec3::Y, Block::Soil);
             (0..3).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
@@ -51,22 +53,23 @@ mod tests {
     }
 
     #[test]
-    fn a_stroke_cuts_what_is_ripe_within_two_blocks_and_wears_the_scythe_once() {
+    fn a_stroke_cuts_what_is_ripe_in_front_and_wears_the_scythe_once() {
         let (mut sim, at) = mower();
-        let [grass, ripe, unripe, clover, small, far] =
-            [(0, 0), (2, 2), (1, 0), (-2, 1), (0, -1), (3, 0)].map(|(x, z)| at + IVec3::new(x, 0, z));
+        let [grass, ripe, unripe, clover, small, far, behind] =
+            [(0, -2), (2, -2), (1, -2), (-2, -1), (0, -1), (0, -4), (1, 1)].map(|(x, z)| at + IVec3::new(x, 0, z));
         sim.world.set(grass, Block::TallGrass4);
         sim.world.set(grass + IVec3::Y, Block::TallGrassTop4);
         sim.world.set(ripe, Sown::Barley.stage(3));
         sim.world.set(unripe, Sown::Barley.stage(2));
         sim.world.set(clover, Block::Clover);
         sim.world.set(small, Block::SmallClover);
-        sim.world.set(far, Block::Clover);
+        [far, behind].map(|p| sim.world.set(p, Block::Clover));
         // At its top.
         sim.finish_digging(grass + IVec3::Y);
-        let left = [grass, grass + IVec3::Y, ripe, unripe, clover, small, far].map(|p| sim.world.at(p).unwrap());
-        let (air, little) = (Block::Air, Block::SmallClover);
-        assert_eq!(left, [air, air, air, Sown::Barley.stage(2), little, little, Block::Clover]);
+        let left = [grass, grass + IVec3::Y, ripe, unripe, clover, small, far, behind];
+        let (air, little, full) = (Block::Air, Block::SmallClover, Block::Clover);
+        let expected = [air, air, air, Sown::Barley.stage(2), little, little, full, full];
+        assert_eq!(left.map(|p| sim.world.at(p).unwrap()), expected);
         // The fiber of grass, straw and clover is one pile.
         let given: Vec<_> = sim.drops.iter().map(|d| (d.item, d.batch.count)).collect();
         assert!(given.len() == 2 && given.contains(&(Item::Fiber, 2 + 2 + 18)) && given.contains(&(Item::Grain, 3)));
@@ -77,7 +80,8 @@ mod tests {
 
     #[test]
     fn a_stroke_goes_up_and_down_a_step_and_leaves_what_snow_covers() {
-        let (mut sim, at) = mower();
+        let (mut sim, feet) = mower();
+        let at = feet - IVec3::Z * 2;
         let [up, down, covered] = [IVec3::new(1, 1, 0), IVec3::new(-1, -1, 0), IVec3::Z].map(|by| at + by);
         sim.world.set(up - IVec3::Y, Block::Soil);
         sim.world.set(down - IVec3::Y, Block::Soil);
@@ -91,7 +95,7 @@ mod tests {
     #[test]
     fn tops_of_grass_that_stick_out_of_deep_snow_are_cut() {
         let (mut sim, at) = mower();
-        let tops = [IVec3::Y, IVec3::new(2, 1, 0)].map(|by| at + by);
+        let tops = [IVec3::new(0, 1, -2), IVec3::new(2, 1, -2)].map(|by| at + by);
         for top in tops {
             sim.world.set(top - IVec3::Y, Block::of_snow(8));
             sim.world.set(top, Block::TallGrassTop4);

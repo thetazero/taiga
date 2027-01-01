@@ -4,7 +4,7 @@
 use crate::ahead::Ahead;
 use crate::changes::Change;
 use crate::chat::Said;
-use crate::hands::{Button, Did, Use, chunks_around};
+use crate::hands::{Button, Did, Dug, Use};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
 use crate::opening::Crowd;
@@ -126,9 +126,9 @@ impl Own {
     }
 
     /// Dig something out here already.
-    fn dig(&mut self, sim: &mut Sim, pos: IVec3) {
-        self.keep(sim, chunks_around(pos));
-        sim.dig_ahead(pos);
+    fn dig(&mut self, sim: &mut Sim, dug: Dug, from: Motion) {
+        self.keep(sim, sim.chunks_dug(dug, from));
+        sim.dig_ahead(dug, from);
     }
 }
 
@@ -189,8 +189,8 @@ impl Seen {
                 if let Some(blow) = blow {
                     self.sim.spend(blow);
                 }
-                if let Some(pos) = dug {
-                    own.dig(&mut self.sim, *pos);
+                if let Some(dug) = dug {
+                    own.dig(&mut self.sim, *dug, *went);
                 }
                 if let Some(used) = used {
                     own.use_ahead(&mut self.sim, used, *went);
@@ -250,7 +250,7 @@ impl Seen {
             self.blows.deal(sim, blow, self.actions + 1);
         }
         let dug = sim.digs_now(moved.as_ref());
-        dug.iter().for_each(|&pos| own.dig(sim, pos));
+        dug.iter().for_each(|&dug| own.dig(sim, dug, from));
         let used = sim.uses_now(&mut self.button, input);
         if let Some(used) = &used {
             self.new_sign = own.use_ahead(sim, used, from).or(self.new_sign);
@@ -2278,23 +2278,25 @@ mod tests {
     }
 
     #[test]
-    fn what_a_scythe_cuts_around_is_gone_at_once_and_stays_gone() {
-        let (mut party, who, at) = digger(Some(0.3));
+    fn what_a_scythe_cuts_is_gone_at_once_and_stays_gone_for_who_turns_and_walks_away() {
+        let (mut party, who, _) = digger(Some(0.3));
         let id = PlayerId(party.all[who].id.into());
-        let grass = at + IVec3::Y;
-        fill(&mut party.server.sim, grass, (-2, 0, -2), (2, 0, 2), |_| Block::TallGrass3);
+        let feet = party.pos(party.all[who].id).floor().as_ivec3();
+        fill(&mut party.server.sim, feet, (-3, 0, -3), (3, 0, 3), |_| Block::TallGrass3);
         party.server.sim.as_player(id, |sim| {
             sim.inventory = Inventory::default();
             sim.inventory.add(Item::Tool(crate::Tool::Scythe, crate::Metal::Copper), 1);
         });
         party.play(2.0);
         let left =
-            |sim: &Sim| cells((-2, 0, -2), (2, 0, 2)).filter(|&p| sim.world.at(grass + p) != Some(Block::Air)).count();
+            |sim: &Sim| cells((-3, 0, -3), (3, 0, 3)).filter(|&p| sim.world.at(feet + p) != Some(Block::Air)).count();
         let target = party.all[who].client.target().unwrap().pos;
-        assert_eq!((left(&party.all[who].client), target.y), (25, grass.y));
+        assert_eq!((left(&party.all[who].client), target.y), (49, feet.y));
         dig_out(&mut party, who, target);
         let now = left(&party.all[who].client);
-        assert!(now < 25 && left(&party.server.sim) == 25, "{now} are left before the server knows");
+        assert!((20..40).contains(&now) && left(&party.server.sim) == 49, "{now} are left before the server knows");
+        party.all[who].client.act(Action::Look { right: 2.0, up: 0.0 });
+        party.all[who].input = WALK;
         for _ in 0..90 {
             party.play(1.0 / 60.0);
             assert_eq!(left(&party.all[who].client), now, "none comes back");

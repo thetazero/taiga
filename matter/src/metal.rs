@@ -77,7 +77,7 @@ impl Tool {
             Tool::Sword => 30,
             // Blocks climbed: a copper pair gets up several mountains and down again.
             Tool::ClimbingPick => 1000,
-            // Strokes, each of which cuts up to 25 plants.
+            // Strokes, each of which cuts all in a half circle.
             Tool::Scythe => 30,
         }
     }
