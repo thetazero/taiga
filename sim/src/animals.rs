@@ -67,8 +67,6 @@ const DUCKS: f32 = 0.01;
 const STOOPS: f32 = 0.8;
 /// How long a wolf or bear backs off after a bite, in seconds.
 pub(crate) const BACK_OFF: f32 = 1.3;
-/// How far it bites prey, from middle to middle.
-pub(crate) const PREY_REACH: f32 = 1.5;
 /// How close it comes to whom it attacks.
 const BESIDE: f32 = 0.8;
 /// Below this much health, a wolf gives up, and a bear.
@@ -377,10 +375,10 @@ impl Kind {
         }
     }
 
-    /// How far it reaches a player with that, from its middle, in blocks.
+    /// How far it reaches with that, from its middle to the nearest point of whom it bites, in blocks.
     fn bite_reach(self) -> f32 {
         match self {
-            Kind::Bear => 1.4,
+            Kind::Bear | Kind::CaveSpider => 1.4,
             Kind::Beetle => 1.2,
             _ => 1.15,
         }
@@ -2190,8 +2188,7 @@ impl Sim {
             } else if let Some(foe) = turn.to_kick(animal, &feared) {
                 turn.tick_kicks(animal, &foe);
             } else if animal.kind == Kind::CaveSpider {
-                let bitten = turn.tick_spider(animal, &players, &known.for_spiders, spiders);
-                turn.bites(animal, bitten);
+                turn.tick_spider(animal, &players, &known.for_spiders, spiders);
             } else if animal.kind == Kind::Beetle && !animal.fights() {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 turn.tick_shy(animal, if small { &feared_by_small } else { &feared });
@@ -3098,21 +3095,31 @@ impl Turn<'_> {
         let cell = |at: Point| if swims { at.floor().as_ivec3() } else { self.world.cell_under(at) };
         // Players are seen by their eyes, which are too high up to be where they stand.
         let stands = |p: &Creature| if p.as_player().is_some() { p.mount.map_or(p.pos, |m| m.pos) } else { p.seen_at };
-        let noticed: Vec<_> = match hunter.looks_again(Aim::Prey, self.ticks) {
-            true => near.iter().map(|p| cell(stands(p))).collect(),
-            false => Vec::new(),
-        };
-        let goals = || noticed.into_iter().collect();
         // On land, it may only see from up close where to dig.
         let way = if swims { (Through::Nothing, false) } else { (Through::Soft, true) };
-        if self.finds_way(hunter, Aim::Prey, way, goals) != Some(true) {
-            return None;
-        }
-        // It has moved on a bit since.
-        let end = paths::center(hunter.route.as_ref()?.goal()?);
-        let nearest = near.into_iter().min_by(|a, b| stands(a).distance(end).total_cmp(&stands(b).distance(end)))?;
+        self.first_in_reach(hunter, &near, stands, |hunter, goals| {
+            let goals = || goals.into_iter().map(cell).collect();
+            let gets_there = self.finds_way(hunter, Aim::Prey, way, goals) == Some(true);
+            hunter.route.as_ref().filter(|_| gets_there)?.goal()
+        })
+    }
+
+    /// Whom of these a hunter goes for: only one that it gets to. `finds` sets it on its way to the first that it can get to
+    /// of some points, and returns where that ends. It's given none if the hunter isn't to look for another way now.
+    pub(crate) fn first_in_reach(
+        &self,
+        hunter: &mut Animal,
+        near: &[&Creature],
+        stands: impl Fn(&Creature) -> Point,
+        finds: impl FnOnce(&mut Animal, Vec<Point>) -> Option<IVec3>,
+    ) -> Option<Creature> {
+        let looks = hunter.looks_again(Aim::Prey, self.ticks);
+        let goals = if looks { near.iter().map(|p| stands(p)).collect() } else { Vec::new() };
+        // They have moved on a bit since.
+        let end = paths::center(finds(hunter, goals)?);
+        let nearest = near.iter().min_by(|a, b| stands(a).distance(end).total_cmp(&stands(b).distance(end)))?;
         hunter.hunts = Some(nearest.who);
-        Some(*nearest)
+        Some(**nearest)
     }
 
     /// Whom a predator is after, of some prey and `players`, who are prey like any other.
@@ -3262,17 +3269,16 @@ impl Turn<'_> {
         fire: Option<Point>,
         pack: &[(u32, Point)],
     ) -> Option<u32> {
-        let Quarry { who, aim, at, seen_at } = quarry;
+        let Quarry { who, aim, at, .. } = quarry;
         let is_prey = aim == Aim::Prey;
         let bites_back = !is_prey || matches!(who, Some(Who::Player(_)));
         if who.is_some() {
             self.speak(hunter, at.distance(hunter.pos));
         }
-        let from = hunter.middle();
-        let is_close = from.distance(seen_at) < PREY_REACH && bites_through(&self.world, from, seen_at);
+        let is_close = who.is_some_and(|who| self.is_in_reach(hunter, who));
         let bitten = who.filter(|_| hunter.fear <= 0.0).filter(|who| match who {
             Who::Animal(_) => is_close,
-            Who::Player(id) => self.bite(hunter, *id),
+            Who::Player(_) => self.bite(hunter, *who),
         });
         if bitten.is_some() {
             hunter.fear = BACK_OFF;
@@ -3370,16 +3376,24 @@ impl Setting {
 }
 
 impl Turn<'_> {
-    /// Bite a player, if they're in reach. Returns whether they were.
-    fn bite(&mut self, wolf: &mut Animal, id: PlayerId) -> bool {
-        let from = wolf.middle();
-        let Some(nearest) = self.entities.me.someone(id).map(|p| p.nearest(from)) else { return false };
-        if from.distance(nearest) > wolf.kind.bite_reach() || !bites_through(&self.world, from, nearest) {
-            return false;
+    /// Whether an animal can bite someone from where it is.
+    pub(crate) fn is_in_reach(&self, biter: &Animal, victim: Who) -> bool {
+        let from = biter.middle();
+        let nearest = match victim {
+            Who::Player(id) => self.entities.me.someone(id).map(|p| p.nearest(from)),
+            Who::Animal(id) => self.entities.animals.iter().find(|a| a.id == id).map(|a| a.upright().nearest(from)),
+        };
+        nearest.is_some_and(|at| from.distance(at) < biter.kind.bite_reach() && bites_through(&self.world, from, at))
+    }
+
+    /// Bite someone, if they're in reach. Returns whether they were.
+    pub(crate) fn bite(&mut self, biter: &mut Animal, victim: Who) -> bool {
+        let reaches = self.is_in_reach(biter, victim);
+        if reaches {
+            let bite = Harm::bite(biter.kind.bite(), Vec3::ZERO);
+            self.hurt(Actor::Animal(biter), victim, bite);
         }
-        let bite = Harm::bite(wolf.kind.bite(), Vec3::ZERO);
-        self.hurt(Actor::Animal(wolf), Who::Player(id), bite);
-        true
+        reaches
     }
 }
 
@@ -3721,7 +3735,7 @@ mod tests {
             sim.entities.me.player.pos = paths::center(there) + Vec3::Y * 2.0;
             sim.entities.me.player.health = 100.0;
             let me = sim.entities.me.id;
-            assert!(sim.turn().bite(&mut wolf, me));
+            assert!(sim.turn().bite(&mut wolf, Who::Player(me)));
             100.0 - sim.entities.me.player.health
         };
         let bare = hurts(&mut sim);
@@ -3733,7 +3747,7 @@ mod tests {
         for block in [Block::PackedSnow, Block::Planks] {
             sim.world.set(there + IVec3::Y, block);
             let me = sim.entities.me.id;
-            assert!(!sim.turn().bite(&mut wolf, me), "{block:?}");
+            assert!(!sim.turn().bite(&mut wolf, Who::Player(me)), "{block:?}");
         }
     }
 

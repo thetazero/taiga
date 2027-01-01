@@ -1,7 +1,7 @@
 //! Fish, which live in water that's deep enough not to freeze to the bottom: perch, which swim in schools, and in lakes,
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
-use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
+use crate::animals::{Animal, GoesOn, Kind, is_clear};
 use crate::body::{cells_between, columns_between};
 use crate::death::Hazard;
 use crate::heading::{self, ahead};
@@ -386,11 +386,12 @@ impl Turn<'_> {
                 fish.swim(world, wanted);
             }
             FishDoes::Hunts(i, at) => {
+                let gets_it = self.is_in_reach(fish, Who::Animal(i));
                 let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at));
                 let to = around.map_or(at, |p| Point::from(p.as_vec3() + 0.5)) - middle;
                 fish.heading = heading::yaw(to);
                 fish.swim(world, to.normalize_or_zero() * fish.speed());
-                return (at.distance(middle) < PREY_REACH && around.is_none()).then_some(i);
+                return gets_it.then_some(i);
             }
             FishDoes::SwimsOn => self.swim_on(fish, &water, scared, others),
         }
