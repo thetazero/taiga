@@ -1252,7 +1252,11 @@ impl App {
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
         if pressed && open.book.has_picture() {
-            return open.book.click_picture(&layout, open.cursor, &self.client.entities.me.inventory);
+            let inventory = &self.client.entities.me.inventory;
+            if let Some(recipe) = open.book.click_picture(&layout, open.cursor, button, inventory) {
+                self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
+            }
+            return;
         }
         let slot = layout.slot_at(open.cursor);
         if !pressed {
@@ -1269,8 +1273,7 @@ impl App {
         step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
         if was_empty
             && !layout.chest
-            && button == Button::Left
-            && let Some(recipe) = open.book.click(&layout, open.cursor)
+            && let Some(recipe) = open.book.click(&layout, open.cursor, button)
         {
             self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
         }
