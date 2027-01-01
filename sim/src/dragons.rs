@@ -708,7 +708,7 @@ impl Turn<'_> {
                 let more = others.iter().filter(|c| !is_target(c) && c.kind != Some(dragon.kind)).map(Target::of);
                 let hit = std::iter::once(target).chain(more).filter(|t| !t.lost && in_reach(t));
                 let hit: Vec<_> = hit.filter(|t| is_clear(&self.world, dragon.middle(), t.at)).collect();
-                self.make_noise(Sound::Throw, dragon.middle());
+                self.make_noise(Some(dragon.who()), Sound::Throw, dragon.middle());
                 let push = |t: &Target| {
                     let away = flat(t.at - dragon.pos).normalize_or_zero();
                     away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0
@@ -720,11 +720,11 @@ impl Turn<'_> {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
                 let velocity = throw(target.at - from);
                 self.entities.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, (Biter::of(dragon), hurts)));
-                self.make_noise(Sound::Throw, from);
+                self.make_noise(Some(dragon.who()), Sound::Throw, from);
             }
             Strike::Kick => {}
             Strike::Cold => {
-                self.make_noise_as_loud(Sound::ColdBreath, dragon.mouth(), size.sqrt());
+                self.make_noise_as_loud(Some(dragon.who()), Sound::ColdBreath, dragon.mouth(), size.sqrt());
             }
         }
     }
@@ -736,7 +736,7 @@ impl Setting {
         dragon.until_voice -= TICK;
         if dragon.until_voice <= 0.0 {
             dragon.until_voice = self.animals.voices.between(ROARS.0, ROARS.1);
-            self.make_noise_as_loud(Sound::Roar, dragon.mouth(), size.sqrt());
+            self.make_noise_as_loud(Some(dragon.who()), Sound::Roar, dragon.mouth(), size.sqrt());
         }
     }
 
@@ -744,7 +744,7 @@ impl Setting {
     fn flap(&mut self, dragon: &Animal, size: f32) {
         let beat = |time: f32| (time * beats(size)).floor();
         if dragon.airborne > 0.3 && beat(dragon.airborne) != beat(dragon.airborne - TICK) {
-            self.make_noise_as_loud(Sound::WingBeat, dragon.pos, size.sqrt());
+            self.make_noise_as_loud(Some(dragon.who()), Sound::WingBeat, dragon.pos, size.sqrt());
         }
     }
 }
@@ -848,7 +848,7 @@ impl Sim {
                 continue;
             }
             if std::mem::take(&mut is_first) {
-                self.block_noise(Sound::Break, Block::IceBlock, p);
+                self.block_noise(None, Sound::Break, Block::IceBlock, p);
             }
         }
     }

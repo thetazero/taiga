@@ -70,14 +70,14 @@ impl Sim {
             if block == Block::Bellows {
                 self.blow(Blow::new(at, blows(speed), SETTLES + TICK));
                 if passes {
-                    self.make_noise_as_loud(Sound::Pump, at.as_vec3() + 0.5, blows(speed).min(1.0));
+                    self.make_noise_as_loud(None, Sound::Pump, at.as_vec3() + 0.5, blows(speed).min(1.0));
                 }
             } else if self.world.mill_is_clear(at)
                 && let Some(stored) = self.crates.get_mut(&at)
                 && stored.grind(speed.abs() * TICK / PER_GRAIN)
                 && passes
             {
-                self.block_noise(Sound::Dig, block, at);
+                self.block_noise(None, Sound::Dig, block, at);
             }
         }
     }

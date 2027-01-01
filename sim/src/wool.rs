@@ -56,7 +56,7 @@ impl Sim {
         self.entities.me.inventory.add(Item::Wool, wool);
         self.wear_tool(Item::Shears, 1);
         self.entities.me.hands.swing = Some(0.0);
-        self.make_noise(Sound::PickUp(Material::Leaves), at);
+        self.my_noise(Sound::PickUp(Material::Leaves), at);
     }
 }
 

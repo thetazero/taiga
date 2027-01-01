@@ -256,13 +256,7 @@ impl Turn<'_> {
             }
         };
         let harm = harm.done_by(&by);
-        let before = self.noises.len();
-        let is_hidden = animal.is_some() && victim.as_animal().is_some();
         self.hit(&by, animal, victim, &harm);
-        if is_hidden {
-            let made = self.around.noises.split_off(before);
-            self.fights.extend(made);
-        }
     }
 
     /// The same for an animal in its own turn, by something that wears it down.
@@ -315,7 +309,8 @@ impl Turn<'_> {
         }
         let (hurts, broke) = death.damage().get_through(harm.amount, &mut self.entities.me.inventory);
         if broke {
-            self.around.make_noise(Sound::Snap, self.entities.me.player.pos + Vec3::Y);
+            let me = Some(self.entities.me.who());
+            self.around.make_noise(me, Sound::Snap, self.entities.me.player.pos + Vec3::Y);
         }
         self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
         if death.is_felt() {
@@ -340,7 +335,7 @@ impl Turn<'_> {
             _ => death.damage().sound(),
         };
         let at = self.entities.me.player.pos + Vec3::Y;
-        sound.into_iter().for_each(|sound| self.around.make_noise(sound, at));
+        sound.into_iter().for_each(|sound| self.around.make_noise(by.who(), sound, at));
     }
 }
 
@@ -371,15 +366,16 @@ impl Setting {
         let push = harm.push * budges(animal);
         animal.velocity += push;
         let sound = match by {
-            // Spiders don't mind it from each other, or each meal would rouse them.
+            // It eats what it bites.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
             By::Animal(biter) => Some(biter.sound()),
             _ => by.death(None).damage().sound(),
         };
         let at = animal.middle();
-        sound.into_iter().for_each(|sound| self.make_noise(sound, at));
+        let loud = if let By::Animal(biter) = by { biter.loud() } else { 1.0 };
+        sound.into_iter().for_each(|sound| self.make_noise_as_loud(by.who(), sound, at, loud));
         if by.death(None).is_felt() {
-            self.cry_out(animal.kind, at);
+            self.cry_out(animal.who(), animal.kind, at);
         }
     }
 }

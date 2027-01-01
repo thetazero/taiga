@@ -143,10 +143,10 @@ impl Turn<'_> {
         let [before, steps] = [walked, walker.walked].map(|walked| (walked / STRIDE) as u32);
         if steps > before {
             if let Some(material) = Material::underfoot(&self.world, walker.pos) {
-                self.make_noise(Sound::Paw(material), walker.pos);
+                self.make_noise(Some(walker.who()), Sound::Paw(material), walker.pos);
             }
             if before.is_multiple_of(CREAKS) {
-                self.make_noise(Sound::Creak(Material::Stone), walker.middle());
+                self.make_noise(Some(walker.who()), Sound::Creak(Material::Stone), walker.middle());
             }
         }
     }

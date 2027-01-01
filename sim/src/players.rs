@@ -16,6 +16,7 @@ use crate::key::Me;
 use crate::ladders::Hold;
 use crate::player::Input;
 use crate::ranks::Sorts;
+use crate::senses::Who;
 use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::stats::{Stats, Trek};
@@ -213,6 +214,10 @@ pub struct Person {
 }
 
 impl Person {
+    pub(crate) fn who(&self) -> Who {
+        Who::Player(self.id)
+    }
+
     /// Someone who's new.
     pub(crate) fn new(id: PlayerId, pos: impl Into<Point>) -> Self {
         Self {

@@ -113,7 +113,7 @@ impl Sim {
         }
         for at in heard {
             let block = self.world.at(at).unwrap_or_default();
-            self.block_noise(Sound::Creak, block, at);
+            self.block_noise(None, Sound::Creak, block, at);
         }
         for creak in self.creaks.extract_if(.., |c| c.left <= 0.0).collect::<Vec<_>>() {
             // It may have been propped up.
@@ -142,7 +142,7 @@ impl Sim {
     /// Not one for each of many that fall together.
     fn crash(&mut self, block: Block, p: IVec3) {
         if self.noises.iter().filter(|n| matches!(n.sound, Sound::Break(_))).count() < 4 {
-            self.block_noise(Sound::Break, block, p);
+            self.block_noise(None, Sound::Break, block, p);
         }
     }
 

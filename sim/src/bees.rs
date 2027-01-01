@@ -345,7 +345,7 @@ impl Sim {
         for hive in stinging {
             if let Some((who, at)) = self.closest_to_bees(hive) {
                 self.turn().hurt(Actor::Hazard(Hazard::Bees), who, Harm::new(STING, Some(hive)));
-                self.make_noise(Sound::Buzz, at);
+                self.make_noise(None, Sound::Buzz, at);
             }
         }
     }
@@ -454,7 +454,7 @@ impl Sim {
         }
         let heard = hive.out && self.far_from_players(hive.middle()) < HEARD;
         if heard && turn.is_multiple_of(BUZZ_INTERVAL) {
-            self.make_noise(Sound::Buzz, hive.middle());
+            self.make_noise(None, Sound::Buzz, hive.middle());
         }
     }
 

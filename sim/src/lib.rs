@@ -330,12 +330,8 @@ pub struct Setting {
     pub forced_weather: Option<Forced>,
     /// What made a sound in the last tick.
     pub noises: Vec<Noise>,
-    /// What made one in the tick before, after the animals had listened.
-    late_noises: Vec<Noise>,
-    /// What animals did to others in their turns. No animal hears it: it's only added to `noises` after all turns.
-    fights: Vec<Noise>,
-    /// How many of `noises` they've heard.
-    heard: usize,
+    /// What made one in the tick before that. This is what animals hear.
+    heard: Vec<Noise>,
     /// How many of those can be public, for each player.
     pub most_public: u32,
     /// The public ones of others. Only a client has them here.
@@ -453,9 +449,7 @@ impl Sim {
             flows: true,
             forced_weather: None,
             noises: Vec::new(),
-            late_noises: Vec::new(),
-            fights: Vec::new(),
-            heard: 0,
+            heard: Vec::new(),
             most_public: MOST_PUBLIC,
             theirs: Vec::new(),
             advancements: Advancements::default(),
@@ -493,8 +487,7 @@ impl Sim {
     pub(crate) fn pass(&mut self) {
         let mut lap = metrics::Lap::start();
         self.world.trim_log();
-        self.late_noises = self.around.noises.split_off(self.around.heard.min(self.around.noises.len()));
-        (self.noises, self.heard) = (Vec::new(), 0);
+        self.heard = std::mem::take(&mut self.noises);
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
         if self.is_alone() && !self.is_up() && !self.goes_on && !self.entities.me.player.is_spectating() {
@@ -554,7 +547,6 @@ impl Sim {
         lap.end(&metrics::HANDS);
         self.tick_animals();
         lap.end(&metrics::ANIMALS);
-        self.heard = self.noises.len();
         self.tick_bolts();
         self.tick_bees();
         self.tick_structures();
@@ -627,7 +619,7 @@ impl Sim {
         if wears && self.felt() < vitals::COMFORTABLE {
             let tore = self.entities.me.inventory.wear_clothes();
             if tore {
-                self.around.make_noise(Sound::Tear, self.entities.me.player.pos + glam::Vec3::Y);
+                self.my_noise(Sound::Tear, self.entities.me.player.pos + glam::Vec3::Y);
             }
         }
         if wears {

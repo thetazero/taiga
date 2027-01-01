@@ -8,6 +8,7 @@ use crate::item::Item;
 use crate::jobs::Job;
 use crate::metal::Tool;
 use crate::players::{Person, PlayerId};
+use crate::senses::Who;
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
 use crate::water::FULL;
@@ -1081,7 +1082,7 @@ impl Sim {
                 boat.paddled = (before + TICK / STROKE).fract();
                 boat.stroke = Some(boat.paddled);
                 if boat.paddled < before {
-                    self.make_noise(Sound::Step(Material::Water), at);
+                    self.make_noise(None, Sound::Step(Material::Water), at);
                 }
             }
             for (id, stood) in standing {
@@ -1091,7 +1092,7 @@ impl Sim {
                 self.as_player(id, |sim| sim.entities.me.player.turn_along(turned));
             }
             if torn {
-                self.make_noise(Sound::Break(Material::Leaves), at);
+                self.make_noise(None, Sound::Break(Material::Leaves), at);
             }
             if sinks {
                 self.spill_boat(i);
@@ -1164,7 +1165,7 @@ impl Sim {
     /// It went under: whoever and whatever is in it comes out.
     fn spill_boat(&mut self, i: usize) {
         for (id, _) in self.entities.boats[i].rowers.clone() {
-            self.around.make_noise(Sound::Break(Material::Water), self.entities.boats[i].pos);
+            self.around.make_noise(Some(Who::Player(id)), Sound::Break(Material::Water), self.entities.boats[i].pos);
             self.as_player(id, Self::leave_seat);
         }
         for s in 0..self.entities.boats[i].len() {
@@ -1316,7 +1317,7 @@ impl Sim {
     /// A keel was laid in this cell, in place of any junk.
     fn lay_over(&mut self, cell: IVec3) {
         self.entities.me.stats.add_of(Stat::Placed, Item::Keel.name(), 1.0);
-        self.block_noise(Sound::Place, Block::Planks, cell);
+        self.my_block_noise(Sound::Place, Block::Planks, cell);
         if self.world.at(cell).is_some_and(Block::is_junk) {
             self.world.set(cell, Block::Air);
         }
@@ -1376,7 +1377,7 @@ impl Sim {
             if self.lengthen_boat(i, s * 2 < self.entities.boats[i].len()) {
                 self.entities.me.inventory.take(item, 1);
                 self.entities.me.stats.add_of(Stat::Placed, item.name(), 1.0);
-                self.block_noise(Sound::Place, Block::Planks, at);
+                self.my_block_noise(Sound::Place, Block::Planks, at);
             }
             return true;
         }
@@ -1420,7 +1421,7 @@ impl Sim {
         if added {
             let at = self.entities.boats[i].room_cell((s, 0));
             let hide = item == Item::HidePanel;
-            self.block_noise(Sound::Place, if hide { Block::Shrub } else { Block::Planks }, at);
+            self.my_block_noise(Sound::Place, if hide { Block::Shrub } else { Block::Planks }, at);
         }
         true
     }
@@ -1490,7 +1491,7 @@ impl Sim {
                 self.turn().drop_item(item, Batch { rot: 0.0, count }, from);
             }
         }
-        self.block_noise(Sound::Break, Block::Planks, from.floor().as_ivec3());
+        self.my_block_noise(Sound::Break, Block::Planks, from.floor().as_ivec3());
         true
     }
 }

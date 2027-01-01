@@ -209,7 +209,7 @@ impl Sim {
             }
         }
         for (sound, at, loud) in noises {
-            self.make_noise_as_loud(sound, at, loud);
+            self.make_noise_as_loud(None, sound, at, loud);
         }
         self.moved = moved;
     }

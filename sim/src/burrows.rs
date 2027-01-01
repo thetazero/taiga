@@ -897,7 +897,7 @@ impl Sim {
             self.world.snow_over(p, &filled);
         }
         if let Some(&p) = filled.first() {
-            self.block_noise(Sound::Break, Block::Dirt, p);
+            self.block_noise(None, Sound::Break, Block::Dirt, p);
         }
         if taken.is_empty() {
             self.animals.burrows.close(burrow);

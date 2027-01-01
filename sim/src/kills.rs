@@ -174,7 +174,7 @@ impl Setting {
                     carcass.pos += to.with_y(0.0) * eases(8.0);
                     let bites = |time: f32| (time / BITES).floor();
                     if bites(kill.time) != bites(kill.time - TICK) {
-                        self.make_noise_as_loud(Sound::Cut, carcass.pos, size.sqrt());
+                        self.make_noise_as_loud(Some(dragon.who()), Sound::Cut, carcass.pos, size.sqrt());
                     }
                     carcass.cut += TICK / eat_time(carcass.life.health(carcass.kind), size);
                     is_done = carcass.cut >= 1.0;

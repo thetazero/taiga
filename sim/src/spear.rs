@@ -34,7 +34,7 @@ impl Sim {
     /// Throw the spear that's in hand, by someone who saw the world as it was so many ticks `ago`.
     pub(crate) fn throw_spear(&mut self, item: Item, ago: u32) {
         let Some(spear) = self.take_spear(item) else { return };
-        self.make_noise(Sound::Throw, spear.pos);
+        self.my_noise(Sound::Throw, spear.pos);
         self.let_fly(spear, ago);
     }
 
@@ -96,7 +96,7 @@ impl Sim {
         drop.worn += 1;
         let is_whole = drop.worn < most;
         if !is_whole {
-            self.make_noise(Sound::Snap, drop.pos);
+            self.make_noise(None, Sound::Snap, drop.pos);
         }
         is_whole
     }
@@ -141,13 +141,13 @@ impl Sim {
                     drop.stop(Vec3::ZERO);
                     drop.points = Some(across * (1.0 - down * down).max(0.0).sqrt() + Vec3::Y * down);
                     if let Some(material) = Material::underfoot(&self.world, drop.pos) {
-                        self.make_noise(Sound::Place(material), drop.pos);
+                        self.make_noise(None, Sound::Place(material), drop.pos);
                     }
                 } else {
                     // It bounces off, or else it'd be out of reach up there.
                     drop.stop(direction * -1.5);
                     if let Some(block) = self.world.at(to.floor().as_ivec3()) {
-                        self.block_noise(Sound::Place, block, to.floor().as_ivec3());
+                        self.block_noise(None, Sound::Place, block, to.floor().as_ivec3());
                     }
                 }
                 return None;

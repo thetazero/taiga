@@ -614,7 +614,7 @@ impl Setting {
             return false;
         }
         if under_snow {
-            self.make_noise(Sound::Break(Material::Snow), bird.pos);
+            self.make_noise(Some(bird.who()), Sound::Break(Material::Snow), bird.pos);
         }
         bird.until_flight = stays * if bird.kind.is_songbird() { FIDGETS } else { 1.0 };
         (bird.asleep, bird.fear, bird.warned_of) = (false, 0.0, None);
@@ -626,7 +626,7 @@ impl Setting {
             _ => true,
         };
         if heard {
-            self.make_noise(Sound::Wings, bird.pos);
+            self.make_noise(Some(bird.who()), Sound::Wings, bird.pos);
         }
         true
     }
@@ -646,7 +646,7 @@ impl Turn<'_> {
         let here = bird.pos.xz();
         if !aloft && let Some(top) = self.world.snow_bed(here.into()).filter(|bed| bed.distance(bird.pos) < 1.0) {
             bird.dive(top);
-            self.make_noise(Sound::Dig(Material::Snow), top);
+            self.make_noise(Some(bird.who()), Sound::Dig(Material::Snow), top);
             return true;
         }
         // If it was just scared, it sits in a tree for a while.
@@ -795,7 +795,7 @@ impl Setting {
         if bird.until_voice <= 0.0 {
             bird.until_voice = self.animals.voices.between(least, most);
             if !self.is_hushed(bird) {
-                self.make_noise(sound, bird.pos);
+                self.make_noise(Some(bird.who()), sound, bird.pos);
             }
         }
     }
@@ -811,7 +811,7 @@ impl Setting {
         if let Some(danger) = jay.screams_at(hunters, players, sitting, &mut self.animals.voices) {
             // It doesn't call right after that.
             jay.until_voice = jay.until_voice.max(CALLS.0);
-            self.make_noise(Sound::JayScream, jay.pos);
+            self.make_noise(Some(jay.who()), Sound::JayScream, jay.pos);
             let spares_tame = danger.is_friend_of_tame();
             self.animals.alarms.push(Alarm { at: jay.pos, danger: danger.pos, spares_tame, herd: None });
         }

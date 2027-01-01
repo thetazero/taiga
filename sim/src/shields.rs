@@ -115,9 +115,9 @@ impl Turn<'_> {
         }
         let middle = self.entities.me.player.pos + Vec3::Y;
         self.entities.me.hands.shield_rests = shield.shield_rests();
-        self.make_noise(BLOCKED, middle);
+        self.around.make_noise(Some(self.entities.me.who()), BLOCKED, middle);
         if self.entities.me.inventory.wear_in(slot, (harm.amount * 10.0).round() as u32) {
-            self.make_noise(Sound::Snap, middle);
+            self.around.make_noise(Some(self.entities.me.who()), Sound::Snap, middle);
         }
         true
     }

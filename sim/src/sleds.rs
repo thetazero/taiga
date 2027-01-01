@@ -891,7 +891,7 @@ impl Sim {
             // Something else may have broken them just now.
             let rails = self.world.at(cell).filter(|b| b.rails().is_some() && load > holds(b.rail_metal()));
             let Some(rails) = rails else { continue };
-            self.block_noise(Sound::Break, rails, cell);
+            self.block_noise(None, Sound::Break, rails, cell);
             self.turn().break_block(cell, rails);
         }
     }
@@ -1094,7 +1094,7 @@ impl Sim {
                 && !self.entities.me.someone_overlaps(target.front)
         };
         if is_free && self.entities.me.inventory.take(sled.item(), 1) {
-            self.block_noise(Sound::Place, Block::Planks, sled.cell());
+            self.my_block_noise(Sound::Place, Block::Planks, sled.cell());
             self.entities.me.stats.add_of(Stat::Placed, sled.item().name(), 1.0);
             self.entities.sleds.push(sled);
         }
@@ -1116,14 +1116,14 @@ impl Sim {
             && let Some(free) = self.entities.sleds[i].room()
         {
             if self.entities.me.inventory.take(item, 1) {
-                self.around.block_noise(Sound::Place, loaded.block(), self.entities.sleds[i].cell());
+                self.my_block_noise(Sound::Place, loaded.block(), self.entities.sleds[i].cell());
                 self.entities.sleds[i].crates[free] = Some(loaded);
             }
             return;
         }
         if pressed && held == Some(Item::Seat) && self.entities.sleds[i].has_room_for_seat() {
             if self.entities.me.inventory.take(Item::Seat, 1) {
-                self.around.block_noise(Sound::Place, Block::Planks, self.entities.sleds[i].cell());
+                self.my_block_noise(Sound::Place, Block::Planks, self.entities.sleds[i].cell());
                 self.entities.sleds[i].seat = true;
             }
             return;
@@ -1135,7 +1135,7 @@ impl Sim {
             SledPart::Crate(n) if self.entities.sleds[i].crates[n].as_ref().is_some_and(|l| l.chest.is_some()) => {
                 if pressed {
                     self.entities.me.open_chest = Some(OpenChest::On(self.entities.sleds[i].id, n));
-                    self.around.block_noise(Sound::Place, Block::Chest, self.entities.sleds[i].cell());
+                    self.my_block_noise(Sound::Place, Block::Chest, self.entities.sleds[i].cell());
                 }
             }
             SledPart::Crate(n) => self.use_stored(
@@ -1197,7 +1197,7 @@ impl Sim {
                 self.spill_loaded(loaded, from);
             }
         }
-        self.block_noise(Sound::Break, Block::Crate, from.floor().as_ivec3());
+        self.my_block_noise(Sound::Break, Block::Crate, from.floor().as_ivec3());
         true
     }
 

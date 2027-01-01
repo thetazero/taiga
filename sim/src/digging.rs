@@ -106,7 +106,7 @@ impl Turn<'_> {
         };
         if !is_done {
             if is_heard && is_time {
-                self.block_noise(sounds[0], block, p);
+                self.block_noise(Some(animal.who()), sounds[0], block, p);
             }
             return Dug::NotYet;
         }
@@ -120,12 +120,12 @@ impl Turn<'_> {
         if there(&self.world, p).is_some_and(Block::is_in_the_way) {
             // There's more of the snow, which would rattle.
             if is_heard && is_time {
-                self.block_noise(sounds[0], block, p);
+                self.block_noise(Some(animal.who()), sounds[0], block, p);
             }
             return Dug::NotYet;
         }
         if is_heard {
-            self.block_noise(sounds[1], block, p);
+            self.block_noise(Some(animal.who()), sounds[1], block, p);
         }
         Dug::Through
     }

@@ -475,7 +475,7 @@ impl Turn<'_> {
             if let Some(to) = plan.flies_to.filter(|_| !goose.is_chick()) {
                 let its = self.world.place_to_float(place).or_else(|| self.world.place_to_stand(place.with_y(0.0)));
                 if its.is_some_and(|to| self.fly_to(goose, to, 0.0, true)) || self.fly_to(goose, to, 0.0, true) {
-                    return self.make_noise(Sound::Honk, goose.pos);
+                    return self.make_noise(Some(goose.who()), Sound::Honk, goose.pos);
                 }
             }
             let away = goose.pos - from;
@@ -500,7 +500,7 @@ impl Turn<'_> {
         if calls {
             goose.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
             if !self.is_hushed(goose) {
-                self.make_noise(Sound::Honk, goose.pos);
+                self.make_noise(Some(goose.who()), Sound::Honk, goose.pos);
             }
         }
     }
@@ -525,7 +525,7 @@ impl Sim {
                 flock.until_call = voices.between(FLOCK_CALLS.0, FLOCK_CALLS.1);
                 let i = (voices.next() * flock.geese.len() as f32) as usize;
                 let at = flock.geese.get(i).map_or(flock.lead, |g| g.pos);
-                self.make_noise(Sound::Honk, at);
+                self.make_noise(None, Sound::Honk, at);
             }
         }
         // All of one may have been shot.
@@ -673,7 +673,7 @@ impl Sim {
         self.entities.animals.extend(stay);
         for (to, geese) in flocks.into_values() {
             let Some(middle) = Point::middle_of(geese.iter().map(|g| g.pos)) else { continue };
-            self.make_noise(Sound::Wings, middle);
+            self.make_noise(None, Sound::Wings, middle);
             let heading = (to - middle.xz()).normalize_or(Vec2::Y);
             let flock = Flock::new(geese, middle, heading, START, None);
             // They climb from the start.

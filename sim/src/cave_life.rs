@@ -277,8 +277,8 @@ impl Turn<'_> {
         (bat.velocity, bat.airborne) = (Vec3::ZERO, 0.0);
     }
 
-    /// It grazes on fungi, and minds nobody until it's hurt. Returns which animal it bit, if it did.
-    pub(crate) fn tick_beetle(&mut self, beetle: &mut Animal, others: &[Creature]) -> Option<u32> {
+    /// It grazes on fungi, and minds nobody until it's hurt.
+    pub(crate) fn tick_beetle(&mut self, beetle: &mut Animal, others: &[Creature]) {
         beetle.fear -= TICK;
         let foe = self.watch_foe(beetle, others);
         if beetle.foe.is_some() {
@@ -286,20 +286,13 @@ impl Turn<'_> {
         }
         beetle.fear = 0.0;
         if let Some(wanted) = self.go_in_or_out(beetle) {
-            beetle.step(&self.world, wanted, beetle.hops);
-            return None;
+            return beetle.step(&self.world, wanted, beetle.hops);
         }
         self.tick_prey(beetle, &[]);
-        None
     }
 
-    /// It runs from what's bigger, and hunts when it's hungry. Returns which animal it bit, if it did.
-    pub(crate) fn tick_salamander(
-        &mut self,
-        salamander: &mut Animal,
-        threats: &[Creature],
-        prey: &[Creature],
-    ) -> Option<u32> {
+    /// It runs from what's bigger, and hunts when it's hungry.
+    pub(crate) fn tick_salamander(&mut self, salamander: &mut Animal, threats: &[Creature], prey: &[Creature]) {
         salamander.until_attack -= TICK;
         let is_calm = salamander.fear <= 0.0 && salamander.hears_any(threats).is_none();
         if is_calm && !salamander.is_young() && salamander.would_hunt(self.time) {
@@ -310,18 +303,17 @@ impl Turn<'_> {
             let prey: Vec<_> = prey.iter().copied().filter(|p| low(p.seen_at)).collect();
             if let Some((i, at)) = self.prey_in_reach(salamander, &prey) {
                 if salamander.until_attack > 0.0 {
-                    salamander.step(&self.world, Vec3::ZERO, false);
-                    return None;
+                    return salamander.step(&self.world, Vec3::ZERO, false);
                 }
-                let bitten = self.go_for(salamander, Quarry::prey(i, at), None, &[]);
-                if bitten.is_some() {
+                self.go_for(salamander, Quarry::prey(i, at), None, &[]);
+                // It bit that.
+                if salamander.fear > 0.0 {
                     (salamander.fear, salamander.until_attack) = (0.0, BACK_OFF);
                 }
-                return bitten;
+                return;
             }
         }
         self.tick_shy(salamander, threats);
-        None
     }
 
     /// One that runs from what's bigger, and otherwise heads for the dark by day.
@@ -562,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn a_spider_does_not_mind_that_others_bite_each_other() {
+    fn a_hungry_spider_comes_to_where_others_fight_and_eats_one() {
         // Whether it has its turn before they do, or after.
         for spider_at in [0, 2] {
             let (mut sim, middle) = hall(9);
@@ -572,17 +564,18 @@ mod tests {
             ];
             all[0].food = 0.4;
             all.insert(spider_at, Animal::at(Kind::CaveSpider, center(middle - IVec3::X * 8)));
+            all[spider_at].food = 0.4;
             sim.entities.animals.extend(all);
             // Out of the way.
             sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
-            let mut roused = false;
+            let spider = |sim: &Sim| sim.entities.animals.iter().find(|a| a.kind == Kind::CaveSpider).unwrap().clone();
             let bitten = until(&mut sim, 60.0, |sim| {
-                roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
                 sim.entities.animals.iter().any(|a| a.kind == Kind::Beetle && a.health < Kind::Beetle.health())
             });
+            assert!(bitten && !spider(&sim).is_locked_on(), "the spider is number {spider_at}, bitten: {bitten}");
             sim.tick(&Input::default());
-            roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
-            assert!(bitten && !roused, "the spider is number {spider_at}, bitten: {bitten}, roused: {roused}");
+            assert!(spider(&sim).is_locked_on(), "the spider is number {spider_at}");
+            assert!(until(&mut sim, 30.0, |sim| spider(sim).food > 0.4), "it eats one, as number {spider_at}");
         }
     }
 

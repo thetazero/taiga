@@ -21,7 +21,7 @@ impl Sim {
     pub(crate) fn shoot(&mut self, drawn: f32, ago: u32) {
         let Some(arrow) = self.nock(drawn) else { return };
         self.wear_tool(Item::Bow, 1);
-        self.make_noise(Sound::Shoot, arrow.pos);
+        self.my_noise(Sound::Shoot, arrow.pos);
         self.let_fly(arrow, ago);
     }
 

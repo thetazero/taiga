@@ -176,7 +176,7 @@ impl Sim {
     /// Peel the bark off a birch, if there's any.
     pub(crate) fn peel(&mut self, p: IVec3) {
         let Some(block) = self.world.at(p).filter(|_| self.world.peel(p)) else { return };
-        self.block_noise(Sound::Break, block, p);
+        self.my_block_noise(Sound::Break, block, p);
         if self.entities.me.inventory.has_room_for(Item::BirchBark) {
             self.entities.me.inventory.add(Item::BirchBark, BARK);
         } else {

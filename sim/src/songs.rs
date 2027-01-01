@@ -259,7 +259,7 @@ impl Setting {
         let pause = PAUSE / urge * (1.0 - 0.6 * heat);
         bird.until_voice = length + pause * self.animals.voices.between(PAUSES.0, PAUSES.1);
         self.animals.sung.push(Sung { song, at: bird.pos, id: bird.id, left: length, new: true });
-        self.make_noise(Sound::Song(song), bird.pos + Vec3::Y * 0.3);
+        self.make_noise(Some(bird.who()), Sound::Song(song), bird.pos + Vec3::Y * 0.3);
     }
 
     fn next_song(&mut self, bird: &mut Animal) -> Song {
@@ -292,7 +292,7 @@ impl Setting {
         if flying.iter().any(|c| bird.notices(c)) {
             // The others know by now.
             if bird.singer.quiet < FREEZES / 2.0 {
-                self.make_noise(Sound::Seet, eye);
+                self.make_noise(Some(bird.who()), Sound::Seet, eye);
                 self.animals.warnings.push(Warning::Seet(eye));
             }
             return bird.freeze();
@@ -315,7 +315,7 @@ impl Setting {
         bird.singer.until_scold = self.animals.voices.between(least, most);
         bird.singer.scolded += 1.0;
         bird.singer.quiet = bird.singer.quiet.max(HUSHES);
-        self.make_noise(Sound::Scold(bird.kind, rattled), eye);
+        self.make_noise(Some(bird.who()), Sound::Scold(bird.kind, rattled), eye);
         if !joins {
             self.animals.warnings.push(Warning::Scold(eye));
         }
@@ -323,7 +323,7 @@ impl Setting {
 }
 
 impl Setting {
-    /// What songbirds make of what they heard in this tick.
+    /// What songbirds make of what they heard.
     pub(crate) fn hear_songs(&mut self, all: &mut [Animal]) {
         let mut sung = std::mem::take(&mut self.animals.sung);
         for song in &mut sung {
@@ -347,9 +347,11 @@ impl Setting {
                 }),
             }
         }
-        for noise in self.audible() {
+        for noise in &self.heard {
             if let Some((reach, seconds)) = noise.sound.hushes() {
-                songbirds(all, noise.at, reach, &mut |bird| bird.singer.quiet = bird.singer.quiet.max(seconds));
+                songbirds(all, noise.at, noise.carries(reach), &mut |bird| {
+                    bird.singer.quiet = bird.singer.quiet.max(seconds)
+                });
             }
         }
     }

@@ -176,11 +176,11 @@ impl Sim {
     pub(crate) fn use_table(&mut self, p: IVec3) {
         let (Some(slot), Some(block)) = (self.slot_looked_at(p), self.world.at(p)) else { return };
         if self.kindle(p, slot) {
-            return self.block_noise(Sound::Place, Block::Torch, p);
+            return self.my_block_noise(Sound::Place, Block::Torch, p);
         }
         let is_taken = self.tables.get(&p).is_some_and(|laid| laid.0[slot].is_some());
         if if is_taken { self.take_thing(p, slot) } else { self.lay_held(p, slot) } {
-            self.block_noise(Sound::Place, block, p);
+            self.my_block_noise(Sound::Place, block, p);
         }
     }
 

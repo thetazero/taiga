@@ -165,7 +165,7 @@ impl Sim {
                 continue;
             }
             self.around.world.set(p, self.around.world.left_without(p));
-            self.block_noise(Sound::Break, block, p);
+            self.block_noise(None, Sound::Break, block, p);
             self.turn().drop_item(Item::Block(block.as_carried()), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
         }
     }
