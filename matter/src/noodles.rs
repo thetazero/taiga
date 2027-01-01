@@ -2,7 +2,7 @@
 
 use crate::feeding::FLOUR_KCAL;
 use crate::meat::{DRIED, RAW};
-use crate::{EggOf, Item};
+use crate::{EggOf, Item, Keeps};
 use serde::{Deserialize, Serialize};
 
 /// How noodles are prepared.
@@ -43,6 +43,15 @@ impl Noodles {
         ((of.food(true) + FLOUR_KCAL) * share).round()
     }
 
+    pub(crate) fn keeps(self) -> Keeps {
+        Keeps::Days(match self {
+            Noodles::Raw => 1.0,
+            // A year.
+            Noodles::Dried => 24.0,
+            Noodles::Boiled => 2.0,
+        })
+    }
+
     /// Dried, they have lost their water.
     pub fn weight(self, of: EggOf) -> f32 {
         let fresh = Item::Egg(of).weight() + Item::Flour.weight();
@@ -53,15 +62,15 @@ impl Noodles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RECIPES;
     use crate::feeding::FLOUR_PER_DOUGH;
-    use crate::{DAY, RECIPES};
 
     #[test]
     fn noodles_are_worth_what_went_into_them_once_they_are_boiled() {
-        let flour = Item::Flatbread.food().unwrap() / FLOUR_PER_DOUGH as f32;
+        let flour = Item::Flatbread.kcal().unwrap() / FLOUR_PER_DOUGH as f32;
         for of in EggOf::ALL {
-            let all = Item::RoastEgg(of).food().unwrap() + flour;
-            let [raw, dried, boiled] = Noodles::ALL.map(|noodles| Item::Noodles(of, noodles).food().unwrap());
+            let all = Item::RoastEgg(of).kcal().unwrap() + flour;
+            let [raw, dried, boiled] = Noodles::ALL.map(|noodles| Item::Noodles(of, noodles).kcal().unwrap());
             assert_eq!(boiled, all);
             assert!((raw - 0.4 * all).abs() <= 0.5 && (dried - 0.85 * all).abs() <= 0.5, "{of:?}: {raw} {dried}");
             assert!(RECIPES.iter().any(|r| r.makes == (Item::Noodles(of, Noodles::Raw), 1)));
@@ -72,7 +81,7 @@ mod tests {
     fn only_dried_noodles_keep_for_long_and_only_water_cooks_them() {
         let of = EggOf::Goose;
         let [raw, dried, boiled] = Noodles::ALL.map(|noodles| Item::Noodles(of, noodles));
-        assert_eq!([raw, dried, boiled].map(|i| i.keeps().unwrap() / DAY as f32), [1.0, 24.0, 2.0]);
+        assert_eq!([raw, dried, boiled].map(Item::keeps), [1.0, 24.0, 2.0].map(|days| Some(Keeps::Days(days))));
         assert_eq!([raw, dried, boiled].map(Item::dried), [Some(dried), None, None]);
         assert_eq!([raw, dried, boiled].map(Item::boiled), [Some(boiled), Some(boiled), None]);
         assert_eq!([raw, dried, boiled].map(Item::roasted), [None; 3]);

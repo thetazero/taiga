@@ -42,11 +42,9 @@ pub(crate) const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
-/// Seconds that the button is held to eat a piece of food or drink a potion, after how many of them it's chewed, and how long that takes each
-/// time, as it sounds.
+/// Seconds that the button is held to take a bite of food or drink a potion, after how many of them it's chewed, and how
+/// long that takes each time, as it sounds.
 const EAT_TIME: f32 = 1.0;
-/// How many kcal of small things, like berries, are eaten at once, and how many of them at most.
-const MOUTHFUL: (f32, f32) = (67.0, 5.0);
 const CHEW_FROM: f32 = 0.25;
 const CHEW_TIME: f32 = 0.2;
 const CHEWS: f32 = 3.0;
@@ -102,11 +100,6 @@ pub struct Hands {
     digs_there: bool,
     /// Seconds since the arm began to swing to use something, if it's swinging for that.
     pub(crate) swing: Option<f32>,
-}
-
-/// How many of something with so many kcal are eaten at once.
-fn mouthful(kcal: f32) -> u32 {
-    (MOUTHFUL.0 / kcal).clamp(1.0, MOUTHFUL.1) as u32
 }
 
 impl Hands {
@@ -215,7 +208,7 @@ impl Hands {
     }
 
     /// Go on eating what's `in_hand`, which is none if the button isn't held for that. Returns how that sounds, once for each
-    /// piece.
+    /// bite.
     fn eat(
         &mut self,
         in_hand: Option<Item>,
@@ -237,19 +230,18 @@ impl Hands {
             *health = (*health + heals).min(MOST);
             // More, by the same rule as food.
             self.eating = (*health + heals <= MOST).then_some((item, 0.0));
-        } else if let Some(kcal) = item.food() {
-            let count = mouthful(kcal).min(inventory.count(item));
+        } else if let Some(kcal) = item.kcal() {
+            let count = vitals.bite(kcal).min(inventory.count(item));
             if count == 0 || !inventory.take(item, count) {
                 return None;
             }
             stats.add_of(Stat::Eaten, item.name(), count.into());
-            let fills = Vitals::filled_by(kcal * count as f32);
-            vitals.food = (vitals.food + fills).min(MOST);
+            vitals.food = (vitals.food + Vitals::filled_by(kcal * count as f32)).min(MOST);
             if let Some(empty) = item.emptied() {
                 inventory.add(empty, count);
             }
             // More, for as long as none of it goes to waste.
-            self.eating = (vitals.food + fills <= 100.0).then_some((item, 0.0));
+            self.eating = (vitals.fits(kcal) >= 1).then_some((item, 0.0));
         }
         (was < CHEW_FROM && time >= CHEW_FROM).then_some(Sound::Eat)
     }
@@ -301,7 +293,6 @@ enum Click {
     PutOn(Item),
     /// Hold up a shield: see `shields`.
     Guard,
-    Salt,
     Till(Item, IVec3),
     Sow(Item, IVec3, Sown),
     /// With a bone.
@@ -1090,7 +1081,6 @@ impl Sim {
             _ if worn_in(item).is_some() => Click::PutOn(item),
             _ if let Some(click) = self.click_at_water(item) => click,
             Item::Rotten => Click::ThrowAway(item),
-            Item::Salt => Click::Salt,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
             _ if let Some(sown) = item.sows() => Click::Sow(item, target?.pos, sown),
             Item::Bone => Click::Fertilize(target?.pos),
@@ -1147,11 +1137,6 @@ impl Sim {
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
                     self.inventory.add_food(item, batch);
-                }
-            }
-            Click::Salt => {
-                if self.inventory.salt_food() {
-                    self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
                 }
             }
             Click::Till(hoe, pos) => {
@@ -1748,17 +1733,17 @@ mod tests {
     }
 
     #[test]
-    fn small_things_are_eaten_by_the_handful() {
-        let small = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
-        let few = [Item::Berries(crate::Berry::Blueberry), small, Item::Turnip, Item::Honey];
-        assert_eq!(few.map(|item| mouthful(item.food().unwrap())), [3, 5, 1, 1]);
+    fn bites_go_on_until_no_more_fits_and_none_is_wasted() {
         let (mut hands, mut inventory, mut vitals) =
-            (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
-        inventory.add(small, 7);
-        hands.eating = Some((small, EAT_TIME));
-        hands.eat(Some(small), &mut inventory, &mut 100.0, &mut vitals, &mut Stats::default());
-        assert_eq!(inventory.count(small), 2);
-        assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.food().unwrap()));
+            (Hands::default(), Inventory::default(), Vitals { food: 85.0, ..Vitals::default() });
+        inventory.add(Item::Cone, 100);
+        for (left, food) in [(80, 95.0), (70, 100.0)] {
+            hands.eating = Some((Item::Cone, EAT_TIME));
+            hands.eat(Some(Item::Cone), &mut inventory, &mut 100.0, &mut vitals, &mut Stats::default());
+            assert_eq!(inventory.count(Item::Cone), left);
+            assert!((vitals.food - food).abs() < 1e-3);
+            assert_eq!(hands.eating.is_some(), left == 80, "it goes on only while there's room");
+        }
     }
 
     #[test]
@@ -1781,7 +1766,7 @@ mod tests {
             assert_eq!(inventory.count(from), 0, "{from:?}");
             assert!(makes.iter().all(|&(item, count)| inventory.count(item) == count), "{from:?}");
         }
-        assert!(Item::RoastTurnip.food() > Item::Turnip.food());
+        assert!(Item::RoastTurnip.kcal() > Item::Turnip.kcal());
         let dried = Item::Meat(Meat::Game(Piece::Small), Cure::Dried);
         assert_eq!(Block::LitCampfire.tended_with(dried), None, "drying is final");
     }
@@ -1833,7 +1818,7 @@ mod tests {
     }
 
     #[test]
-    fn eating_is_heard_once_for_each_piece_and_the_pot_of_milk_stays() {
+    fn eating_is_heard_once_for_each_bite_and_the_pot_of_milk_stays() {
         let (berries, milk) = (Item::Berries(crate::Berry::Blueberry), Item::Milk(Vessel::Pot));
         for (item, feeds, left) in [(berries, 0.0, None), (milk, 4.0, Some(Vessel::Pot.empty()))] {
             let mut hands = Hands { eating: Some((item, 0.0)), ..Hands::default() };

@@ -20,8 +20,8 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
-    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory, Item, Metal,
-    OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
+    ALL_SLOTS, ARMOR, Animal, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
+    Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -288,7 +288,7 @@ pub fn strokes(c: char) -> Vec<[f32; 3]> {
     strokes
 }
 
-/// `named` is what other players are called and where that goes, `told` is what's told about what's looked at, and `chat` is
+/// `named` is what other players and animals are called, or how those are doing, and where that goes, `told` is what's told about what's looked at, and `chat` is
 /// what was said.
 pub fn paint(
     sim: &Sim,
@@ -296,7 +296,7 @@ pub fn paint(
     size: (u32, u32),
     view_proj: &Mat4,
     from: &Viewpoint,
-    named: &[(Vec3, String)],
+    named: &[(Vec3, Tag)],
     told: Option<String>,
     chat: &Chat,
 ) -> Vec<Vertex> {
@@ -344,6 +344,12 @@ pub fn paint(
     let is_covered = matches!(screen, Screen::Feats(_));
     if has_body && !is_covered {
         vitals(&mut ui, sim, pain);
+        if let Some(mount) = sim.ridden()
+            && is_up
+            && matches!(screen, Screen::Playing | Screen::Chat(_))
+        {
+            describe_mount(&mut ui, sim, mount);
+        }
         pelts_and_armor(&mut ui, sim);
     }
     // The inventory's clothes go there.
@@ -405,14 +411,42 @@ const NAME_PAD: f32 = 2.0;
 /// How far up from where it goes a name reaches, with that, and how far down.
 pub const NAME_REACHES: (f32, f32) = (LETTER + NAME_PAD, NAME_PAD);
 
+/// What's over someone on the screen: what they're called, or how healthy and how full an animal is, 0 to 1.
+pub enum Tag {
+    Name(String),
+    Bars([f32; 2]),
+}
+
+/// How big one of those bars is, and how far up from where they go both reach, with what's behind them.
+const TAG_BAR: Vec2 = Vec2::new(48.0, 4.0);
+pub const BARS_REACH: f32 = 2.0 * TAG_BAR.y + 3.0;
+
+/// How healthy and how full an animal is, 0 to 1, of what one of its size can be.
+pub fn condition(animal: &Animal) -> [f32; 2] {
+    [animal.health / animal.life.health(animal.kind), animal.food].map(|part| part.clamp(0.0, 1.0))
+}
+
 /// Each in the middle over whoever has it.
-fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, String)]) {
-    for (at, name) in named {
+fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, Tag)]) {
+    for (at, tag) in named {
         let Some((at, _)) = on_screen(view_proj, ui.size, *at) else { continue };
-        let width = name.chars().count() as f32 * LETTER;
-        let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
-        ui.rect(corner.x - 3.0, corner.y - NAME_PAD, width + 6.0, LETTER + 2.0 * NAME_PAD, [10, 14, 18, 110]);
-        ui.text(corner.x, corner.y, name, WHITE);
+        match tag {
+            Tag::Name(name) => {
+                let width = name.chars().count() as f32 * LETTER;
+                let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
+                ui.rect(corner.x - 3.0, corner.y - NAME_PAD, width + 6.0, LETTER + 2.0 * NAME_PAD, [10, 14, 18, 110]);
+                ui.text(corner.x, corner.y, name, WHITE);
+            }
+            Tag::Bars(parts) => {
+                let corner = (at - Vec2::new(TAG_BAR.x / 2.0, BARS_REACH)).round();
+                ui.boxed(corner - Vec2::X, Vec2::new(TAG_BAR.x + 2.0, BARS_REACH), None, [10, 14, 18, 200]);
+                // Like the player's own.
+                for (i, (part, color)) in parts.iter().zip([RED, GREEN]).enumerate() {
+                    let y = corner.y + 1.0 + i as f32 * (TAG_BAR.y + 1.0);
+                    ui.rect(corner.x, y, (TAG_BAR.x * part).ceil(), TAG_BAR.y, color);
+                }
+            }
+        }
     }
 }
 
@@ -663,20 +697,44 @@ fn pip(ui: &mut Painter, at: Vec2, item: Item, parts: u8, kind: u8, color: Color
     }
 }
 
+/// A vital is red under this, 0 to 1.
+const LOW: f32 = 0.25;
+
+/// One of the rows from `at` down that say how someone is: its name, and a bar that's filled this much, 0 to 1.
+fn vital(ui: &mut Painter, at: Vec2, row: usize, name: &str, filled: f32, color: Color, is_low: bool) {
+    let at = at + Vec2::Y * 13.0 * row as f32;
+    ui.text(at.x, at.y, name, if is_low { RED } else { WHITE });
+    ui.rect(at.x + 55.0, at.y, 70.0, 8.0, [0, 0, 0, 160]);
+    ui.rect(at.x + 55.0, at.y, (70.0 * filled).ceil(), 8.0, color);
+}
+
 fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     let v = sim.vitals;
     let bars = [("Health", sim.player.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
     let top = ui.size.y - 59.0;
     ui.rect(6.0, top - 5.0, 136.0, 58.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
-        let y = top + i as f32 * 13.0;
-        ui.text(11.0, y, name, if value < 25.0 { RED } else { WHITE });
-        ui.rect(66.0, y, 70.0, 8.0, [0, 0, 0, 160]);
-        ui.rect(66.0, y, (70.0 * value / 100.0).ceil(), 8.0, color);
+        let part = value / 100.0;
+        vital(ui, Vec2::new(11.0, top), i, name, part, color, part < LOW);
     }
     // Health flashes when it's lost.
     ui.rect(66.0, top, (70.0 * sim.player.health / 100.0).ceil(), 8.0, [255, 255, 255, (pain * 200.0) as u8]);
     weight(ui, sim, top + bars.len() as f32 * 13.0);
+}
+
+/// How what the player rides is doing, in the top right under the time, where nothing else goes.
+fn describe_mount(ui: &mut Painter, sim: &Sim, mount: &Animal) {
+    let name = sim.name_of(mount).map_or_else(|| feats::capital(mount.kind.name()), String::from);
+    let [health, food] = condition(mount);
+    let size = Vec2::new((name.chars().count() as f32 * LETTER + 10.0).max(136.0), 44.0);
+    let at = Vec2::new(ui.size.x - size.x - 6.0, TIME);
+    ui.boxed(at, size, None, SHADE);
+    ui.text(at.x + 5.0, at.y + 5.0, &name, WHITE);
+    // Its food is red when a sign over it would say so too.
+    let bars = [("Health", health, RED, health < LOW), ("Food", food, GREEN, mount.wants_food())];
+    for (i, (name, part, color, is_low)) in bars.into_iter().enumerate() {
+        vital(ui, at + Vec2::new(5.0, 18.0), i, name, part, color, is_low);
+    }
 }
 
 /// How much the player carries. Left of a notch is what they don't notice. Right of it is the speed they lose, so it's
@@ -942,7 +1000,7 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
 pub fn fills(item: Item) -> Option<String> {
     match item {
         Item::Block(block) if block.is_chest() || block.is_crate() => Some(format!("holds {}", block.capacity())),
-        _ => item.food().map(|kcal| format!("{kcal} kcal")),
+        _ => item.kcal().map(|kcal| format!("{kcal} kcal")),
     }
 }
 
@@ -1053,7 +1111,8 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         let bait = seen.bait(i);
         let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
         let fills = fills(item);
-        let second = on_it.map(|on_it| (on_it, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
+        let likes = if let Item::Block(block) = item { block.likes() } else { None };
+        let second = on_it.or(likes).map(|text| (text, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
         let bait = bait.map(|b| b.1);
         let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
         let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));
@@ -1116,6 +1175,16 @@ mod tests {
             let bottom = layout.slot(ARMOR - 1).y + SLOT + CLOTHES_EDGE;
             assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
         }
+    }
+
+    #[test]
+    fn a_young_animal_is_as_healthy_as_one_of_its_size_can_be() {
+        let mut moose = Animal::at(taiga_sim::animals::Kind::Moose, Vec3::ZERO);
+        moose.life = taiga_sim::young::Life::aged(0.5);
+        (moose.health, moose.food) = (moose.life.health(moose.kind), 0.4);
+        assert_eq!(condition(&moose), [1.0, 0.4]);
+        moose.health /= 2.0;
+        assert_eq!(condition(&moose), [0.5, 0.4]);
     }
 
     #[test]

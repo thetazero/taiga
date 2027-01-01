@@ -177,6 +177,8 @@ macro_rules! own {
 own! {
     id: PlayerId = UNNAMED,
     character: Character = Character::default(),
+    /// Whether they're an op of this server: see `ops`. It isn't saved.
+    is_op: bool = false,
     player: Player = Player::at(Vec3::ZERO),
     vitals: Vitals = Vitals::default(),
     since_hurt: f32 = f32::MAX,
@@ -666,7 +668,7 @@ impl Sim {
     }
 
     /// Have the player be done with everything, before they go.
-    fn finish_up(&mut self) {
+    pub(crate) fn finish_up(&mut self) {
         self.catch_up();
         if self.player.is_spectating() {
             self.player.spectate();

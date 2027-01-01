@@ -228,8 +228,9 @@ fn a_goose_goes_in_to_its_fodder_and_out_again_through_a_flap() {
         fodder(&sim) < 60
     });
     assert!(ate && is_in(&sim), "{}", sim.animals.all[0].pos);
-    sim.animals.all[0].food = 1.0;
     let left = (0..240).any(|_| {
+        // Or it would stay for more once it has laid.
+        sim.animals.all[0].food = 1.0;
         wait(&mut sim, 1.0);
         !is_in(&sim)
     });
