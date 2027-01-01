@@ -866,6 +866,10 @@ impl Turn<'_> {
             goose.step(&self.world, Vec3::ZERO, false);
             return goose.turn_to((at - goose.pos).with_y(0.0));
         }
+        if plan.asleep {
+            // It keeps watch, and is quiet unless it warns the others.
+            return goose.step(&self.world, Vec3::ZERO, false);
+        }
         goose.until_voice -= goose.since_it_decided();
         let calls = goose.until_voice <= 0.0;
         let wanted = match self.follow(goose) {
@@ -1516,6 +1520,25 @@ mod tests {
         raft.geese.retain(|id| *id != sentry);
         raft.post(&by_id, 1);
         assert_eq!(raft.sentry, None);
+    }
+
+    #[test]
+    fn the_one_on_watch_is_still_and_quiet_at_night() {
+        let calls_or_moves = |asleep: bool| {
+            let mut sim = crate::made::sim(1, 1);
+            let mut goose = Animal::at(Kind::Goose, sim.entities.me.player.pos);
+            goose.id = 1;
+            let mut raft = Raft::new(1, vec![1, 2], goose.pos + Vec3::X * 9.0, 0);
+            (raft.sentry, raft.asleep) = (Some(1), asleep);
+            sim.around.animals.plans.insert(1, raft.plan());
+            goose.until_voice = 0.0;
+            sim.turn().tick_goose(&mut goose, &[]);
+            assert!(!goose.asleep);
+            // The wind may drown out its call, but then it still waits for the next.
+            (goose.until_voice > 0.0, goose.route.is_some())
+        };
+        assert_eq!(calls_or_moves(false), (true, true));
+        assert_eq!(calls_or_moves(true), (false, false));
     }
 
     #[test]
