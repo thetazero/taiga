@@ -2143,10 +2143,9 @@ impl Sim {
             let (animal, mut turn) = self.turn_of(i);
             animal.get_scared(turn.ticks);
             turn.endanger(animal);
-            let was_dead = animal.is_dead();
             turn.chill_animal(animal);
             // They all get here once they're dead, before they're gone.
-            if let Some(why) = Why::died(animal, was_dead) {
+            if let Some(why) = Why::died(animal) {
                 turn.note_death(animal, why);
                 turn.shed_saddle(animal);
             }
@@ -3443,6 +3442,7 @@ impl Sim {
             };
             let around = Around { is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place };
             let born = ecology.advance(all, &around, self.around.time);
+            self.waste_away();
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
             // It's long done by now, unless time was changed.
@@ -3459,6 +3459,16 @@ impl Sim {
             self.plan_hunts(Job::Dragons.seconds());
         }
         self.look_at_squares();
+    }
+
+    /// Those die that starved, or are too old.
+    fn waste_away(&mut self) {
+        for i in 0..self.entities.animals.len() {
+            let (animal, mut turn) = self.turn_of(i);
+            if let Some(hazard) = animal.wastes_away() {
+                turn.drain(hazard, animal, animal.health);
+            }
+        }
     }
 
     fn read_land_on(&mut self, all: bool) {
