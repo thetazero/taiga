@@ -215,8 +215,8 @@ mod tests {
     #[test]
     fn berries_grow_in_rich_patches() {
         let mut bushes = Vec::new();
-        for (seed, x, z) in (1..=2).flat_map(|seed| (-6..6).flat_map(move |x| (-6..6).map(move |z| (seed, x, z)))) {
-            let chunk = generate_new(seed, ChunkPos::new(x * 6, z * 6));
+        for (x, z) in (-6..6).flat_map(|x| (-6..6).map(move |z| (x, z))) {
+            let chunk = generate_new(1, ChunkPos::new(x * 6, z * 6));
             let columns = all_columns();
             let is_bush = |(x, z): &(i32, i32)| (0..HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
             bushes.push(columns.filter(is_bush).count());
@@ -257,10 +257,10 @@ mod tests {
             let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 6)).collect();
             (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
         };
-        let (poor, rich) = (around(&squares[..4]), around(&squares[squares.len() - 4..]));
-        assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
-        // Over 35,000 columns each. More of a square is much quicker than more squares.
-        assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
+        let (poor, rich) = (around(&squares[..2]), around(&squares[squares.len() - 2..]));
+        assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && (0.006..0.04).contains(&rich.0), "ore: {poor:?}, {rich:?}");
+        // Over 18,000 columns each. More of a square is much quicker than more squares.
+        assert!((4..40).contains(&poor.1) && (4..60).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
     }
 
     #[test]

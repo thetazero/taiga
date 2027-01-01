@@ -113,7 +113,7 @@ impl World {
         let (x, z) = growing.column();
         self.forget_tree(x, z);
         if growing.stage != Stage::Sapling {
-            self.unsurveyed.insert(ChunkPos::of_block(x, z));
+            self.chunks.survey_later(ChunkPos::of_block(x, z));
         }
         self.growing.or_default(ChunkPos::of_block(x, z)).push(growing);
     }
@@ -123,7 +123,7 @@ impl World {
         let Some(growing) = self.growing_in(x, z).copied() else { return };
         let pos = ChunkPos::of_block(x, z);
         if growing.stage != Stage::Sapling {
-            self.unsurveyed.insert(pos);
+            self.chunks.survey_later(pos);
         }
         if let Some(all) = self.growing.get_mut(&pos) {
             all.retain(|g| !same(g.column(), (x, z)));
@@ -511,11 +511,11 @@ impl Sim {
     pub(crate) fn tick_trees(&mut self) {
         let players =
             self.everyone().filter(|p| !p.is_dead).map(|p| p.player.stands_at()).collect::<Vec<_>>().into_iter();
-        let animals = self.animals.all.iter().map(|a| a.pos);
-        self.world.bodies.clear();
-        let boats = self.boats.iter().flat_map(|b| b.bodies()).map(|(_, body)| body.pos);
-        let sleds = self.sleds.iter().map(|s| s.pos);
-        self.world.bodies.extend(players.chain(animals).chain(sleds).chain(boats));
+        let animals = self.entities.animals.iter().map(|a| a.pos);
+        self.around.world.bodies.clear();
+        let boats = self.entities.boats.iter().flat_map(|b| b.bodies()).map(|(_, body)| body.pos);
+        let sleds = self.entities.sleds.iter().map(|s| s.pos);
+        self.around.world.bodies.extend(players.chain(animals).chain(sleds).chain(boats));
         self.world.tend_some();
     }
 
@@ -694,7 +694,10 @@ mod tests {
     #[test]
     fn a_tree_that_is_taken_away_has_no_leaves_to_grow_back() {
         let mut sim = crate::made::sim(1, 2);
-        let pos = ChunkPos::of_block(sim.player.pos.floor().as_ivec3().x, sim.player.pos.floor().as_ivec3().z);
+        let pos = ChunkPos::of_block(
+            sim.entities.me.player.pos.floor().as_ivec3().x,
+            sim.entities.me.player.pos.floor().as_ivec3().z,
+        );
         let is_leafy = |t: &Tree| t.species.leaves().is_some() && t.height > 5;
         let trees: Vec<_> = pos.within(1).into_iter().flat_map(|pos| sim.world.trees_in_chunk(pos)).collect();
         let tree = trees.into_iter().find(is_leafy).expect("there are trees");

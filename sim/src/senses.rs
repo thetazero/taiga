@@ -4,7 +4,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::players::PlayerId;
-use crate::{Item, Point, Sim, Someone};
+use crate::{Item, Point, Setting, Someone};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -28,10 +28,16 @@ fn noise(moves: bool, runs: bool, crouched: bool) -> f32 {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
-pub(crate) enum Who {
+pub enum Who {
     Player(PlayerId),
-    /// Its `tag`.
+    /// Its `id`.
     Animal(u32),
+}
+
+impl Who {
+    pub(crate) fn as_animal(self) -> Option<u32> {
+        if let Self::Animal(id) = self { Some(id) } else { None }
+    }
 }
 
 /// Someone others may have to fear.
@@ -40,12 +46,12 @@ pub(crate) struct Creature {
     pub who: Who,
     /// None is a player's.
     pub kind: Option<Kind>,
-    /// Which of all animals it is, if it isn't a player.
-    pub index: Option<usize>,
     pub tame: bool,
     pub pos: Point,
     /// What others see of it.
     pub seen_at: Point,
+    /// What it's worth to who catches it: see `Kind::worth`. 0 for players.
+    pub kcal: f32,
     /// How far off it's heard, in blocks.
     pub noise: f32,
     /// Whether it's on its way somewhere.
@@ -59,8 +65,8 @@ pub(crate) struct Creature {
 /// An animal that someone rides.
 #[derive(Clone, Copy)]
 pub(crate) struct Mount {
-    /// Which of all animals it is.
-    pub index: usize,
+    /// Which animal it is.
+    pub id: u32,
     pub pos: Point,
     pub middle: Point,
 }
@@ -86,7 +92,7 @@ impl Creature {
         let in_bed = someone.sleep.map(|sleep| sleep.halves()[0]);
         let (pos, seen_at) = in_bed.map_or((player.pos, player.eye(1.0)), |bed| (bed, bed + Vec3::Y * 1.05));
         let moves = walks || input.jump || speed > 1.0;
-        Self { who, kind: None, index: None, tame: false, pos, seen_at, noise, moves, offers, mount: None }
+        Self { who, kind: None, tame: false, pos, seen_at, kcal: 0.0, noise, moves, offers, mount: None }
     }
 
     /// Which player it is, if it's one.
@@ -99,14 +105,19 @@ impl Creature {
         self.offers.is_some_and(|item| kind.likes(item))
     }
 
-    pub fn animal(index: usize, animal: &Animal) -> Self {
+    /// Whether tame animals are used to it: players, and other tame ones, such as wolves.
+    pub fn is_friend_of_tame(&self) -> bool {
+        self.kind.is_none() || self.tame
+    }
+
+    pub fn animal(animal: &Animal) -> Self {
         Self {
-            who: Who::Animal(animal.tag),
+            who: Who::Animal(animal.id),
             kind: Some(animal.kind),
-            index: Some(index),
             tame: animal.life.tame,
             pos: animal.pos,
             seen_at: animal.middle(),
+            kcal: animal.kind.worth(&animal.life),
             noise: animal.noise(),
             moves: animal.moves(),
             offers: None,
@@ -183,9 +194,9 @@ impl Animal {
     }
 
     /// The nearest that scares it. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
-    /// don't mind players, and those with some of their hearts full let them get closer.
+    /// don't mind players or each other, and those with some of their hearts full let them get closer.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
-        let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()));
+        let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.is_friend_of_tame()));
         self.nearest(threats, |c| minds(c) && self.hears_from(c, self.kind.wary() * self.shyness_of(c)))
     }
 
@@ -207,7 +218,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// Keep an eye on whom it's angry at. Returns it if it's noticed.
     pub(crate) fn watch_foe(&self, animal: &mut Animal, others: &[Creature]) -> Option<Creature> {
         let mut foe = animal.foe?;
@@ -252,23 +263,35 @@ mod tests {
     #[test]
     fn wild_deer_only_let_those_near_who_hold_out_food() {
         let deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::ZERO));
-        let near = Creature::animal(0, &Animal::at(Kind::Deer, Point::from(glam::Vec3::X * 4.0)));
+        let near = Creature::animal(&Animal::at(Kind::Deer, Point::from(glam::Vec3::X * 4.0)));
         let fears = |item| deer.hears_any(&[Creature { kind: None, offers: Some(item), ..near }]).is_some();
         assert!(fears(Item::Rock) && !fears(Item::Berries(crate::Berry::Blueberry)));
+    }
+
+    #[test]
+    fn only_tame_animals_do_not_fear_a_tame_wolf() {
+        let fears = |tame: bool, tame_wolf: bool| {
+            let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::ZERO));
+            let mut wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::X * 3.0));
+            (deer.life.tame, wolf.life.tame, wolf.velocity.x) = (tame, tame_wolf, 5.0);
+            deer.hears_any(&[Creature::animal(&wolf)]).is_some()
+        };
+        assert!(!fears(true, true));
+        assert!(fears(true, false) && fears(false, true) && fears(false, false));
     }
 
     #[test]
     fn hunters_notice_others_from_farther_off_than_they_fear_them_unless_they_sleep() {
         let mut wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::ZERO));
         let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::X * WALK_NOISE * 2.0));
-        assert!(!wolf.notices(&Creature::animal(0, &deer)), "it stands still");
+        assert!(!wolf.notices(&Creature::animal(&deer)), "it stands still");
         deer.velocity.x = 2.0;
-        let deer = Creature::animal(0, &deer);
+        let deer = Creature::animal(&deer);
         assert!(wolf.notices(&deer) && !wolf.fears(&deer));
         wolf.asleep = true;
         assert!(!wolf.notices(&deer));
         wolf.asleep = false;
-        let still = |at: glam::Vec3| Creature::animal(0, &Animal::at(Kind::Deer, Point::from(at)));
+        let still = |at: glam::Vec3| Creature::animal(&Animal::at(Kind::Deer, Point::from(at)));
         assert!(wolf.notices(&still(glam::Vec3::X * 9.0)));
         assert!(!wolf.notices(&still(glam::Vec3::new(9.0, -20.0, 0.0))), "it's in a mine far below");
     }
@@ -281,7 +304,7 @@ mod tests {
     #[test]
     fn standing_still_does_not_shake_off_a_hunter() {
         let wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::ZERO));
-        let still = |far: f32| Creature::animal(0, &Animal::at(Kind::Deer, Point::from(glam::Vec3::X * far)));
+        let still = |far: f32| Creature::animal(&Animal::at(Kind::Deer, Point::from(glam::Vec3::X * far)));
         let deer = still(20.0);
         assert!(!wolf.tracks(&deer, None) && wolf.tracks(&deer, Some(deer.who)));
         assert!(!wolf.tracks(&still(30.0), Some(deer.who)), "it's too far off by now");
@@ -292,9 +315,9 @@ mod tests {
         let mut dragon = Animal::at(Kind::IceDragon, Point::from(glam::Vec3::ZERO));
         let far = WALK_NOISE * dragon.kind.keen() * 0.9;
         let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::X * far));
-        let still = [Creature::animal(0, &deer)];
+        let still = [Creature::animal(&deer)];
         deer.velocity.x = 2.0;
-        let walks = [Creature::animal(0, &deer)];
+        let walks = [Creature::animal(&deer)];
         let mut picks = |game: &[Creature], clear: bool| dragon.picks(game.iter(), 60.0, |_| clear).is_some();
         assert!(!picks(&still, true), "it hasn't noticed it yet");
         assert!(picks(&walks, true) && !picks(&still, false) && picks(&still, true));
@@ -304,12 +327,12 @@ mod tests {
     #[test]
     fn all_prey_lets_those_nearer_who_crouch() {
         let mut sim = made::sim(1, 1);
-        sim.doing = Input { walk: Vec2::Y, ..Input::default() };
+        sim.entities.me.doing = Input { walk: Vec2::Y, ..Input::default() };
         for kind in [Kind::Deer, Kind::Hare, Kind::Goose, Kind::Grouse] {
-            let mut animal = Animal::at(kind, sim.player.pos);
+            let mut animal = Animal::at(kind, sim.entities.me.player.pos);
             animal.pos.x += WALK_NOISE * kind.wary() * 0.75;
             let mut is_heard = |crouched| {
-                sim.player.crouched = crouched;
+                sim.entities.me.player.crouched = crouched;
                 let players: Vec<_> = sim.everyone().map(Creature::player).collect();
                 animal.hears_any(&players).is_some()
             };

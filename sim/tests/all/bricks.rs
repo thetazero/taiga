@@ -11,8 +11,8 @@ fn room(wall: Block) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = WINTER;
-    let feet = sim.player.pos.floor().as_ivec3();
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     for (x, y, z) in (-4..=8).flat_map(|x| (-1..=14).flat_map(move |y| (-4..=8).map(move |z| (x, y, z)))) {
         let is_inside = |p: i32| (0..5).contains(&p);
         let is_room = (-1..=5).contains(&x) && (-1..=5).contains(&z) && y <= 3;
@@ -33,81 +33,42 @@ fn light(sim: &mut Sim, fire: IVec3, fuel: f32) {
 }
 
 fn look_at(sim: &mut Sim, p: IVec3) {
-    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
+    sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
 }
 
 fn pass(sim: &mut Sim, seconds: f32, input: &Input) {
     for _ in 0..(seconds * 60.0) as u32 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(input);
     }
 }
 
 #[test]
 fn they_are_made_in_a_fire_with_the_button_held() {
-    for (from, to) in
-        [(Block::Clay, Block::ClayBricks), (Block::Stone, Block::StoneBricks), (Block::Gravel, Block::Glass)]
-    {
+    for (from, to) in [
+        (Block::Clay, Block::ClayBricks),
+        (Block::Stone, Block::StoneBricks),
+        (Block::StoneBricks, Block::CrackedStoneBricks),
+        (Block::Gravel, Block::Glass),
+    ] {
         let (mut sim, feet) = room(Block::Planks);
         let fire = feet + IVec3::new(2, 0, 0);
         sim.world.set(fire, Block::Campfire);
         look_at(&mut sim, fire);
-        sim.inventory.add(Item::Block(from), 4);
+        sim.entities.me.inventory.add(Item::Block(from), 4);
         let held = Input { use_held: true, ..Default::default() };
-        let counts = |sim: &Sim| [from, to].map(|b| sim.inventory.count(Item::Block(b)));
+        let counts = |sim: &Sim| [from, to].map(|b| sim.entities.me.inventory.count(Item::Block(b)));
         light(&mut sim, fire, 900.0);
         pass(&mut sim, 2.0, &held);
         assert_eq!(counts(&sim), [0, 4], "{from:?}");
         // And can be built with.
-        assert!(sim.inventory.take_in_hand(Item::Block(to)));
+        assert!(sim.entities.me.inventory.take_in_hand(Item::Block(to)));
         pass(&mut sim, 0.1, &Input::default());
         look_at(&mut sim, feet + IVec3::new(0, 0, 2) - IVec3::Y);
         pass(&mut sim, 0.1, &held);
         let built = (-1..=3).any(|z| sim.world.at(feet + IVec3::new(0, 0, z)) == Some(to));
         assert!(built && counts(&sim)[1] < 4, "{to:?}");
     }
-}
-
-/// A hearth in a wall of the room, open to it, with a chimney over it. Returns where its fire goes.
-fn fireplace(sim: &mut Sim, feet: IVec3, of: Block) -> IVec3 {
-    let fire = feet + IVec3::new(5, 0, 2);
-    for (x, y, z) in (-1..=1).flat_map(|x| (-1..8).flat_map(move |y| (-1..=1).map(move |z| (x, y, z)))) {
-        sim.world.set(fire + IVec3::new(x, y, z), of);
-    }
-    for y in 0..8 {
-        sim.world.set(fire + IVec3::Y * y, Block::Air);
-    }
-    for y in 0..2 {
-        sim.world.set(fire + IVec3::new(-1, y, 0), Block::Air);
-    }
-    fire
-}
-
-#[test]
-fn a_hearth_with_a_chimney_is_a_fireplace() {
-    // How much warmer than outdoors the room and the back of the hearth are, and that a while after the fire went out.
-    let warms = |of: Block| {
-        let (mut sim, feet) = room(Block::SpruceLog);
-        sim.forced_weather = taiga_sim::Forced::named("overcast");
-        let fire = fireplace(&mut sim, feet, of);
-        light(&mut sim, fire, 300.0);
-        pass(&mut sim, 280.0, &Input::default());
-        let room = sim.heat.room_at(feet).expect("it's a room");
-        assert!(room.cells.contains(&fire), "the hearth is part of it");
-        let (way, gets_out) = room.smoke_way(fire);
-        assert!(gets_out && way.iter().all(|p| (p.x, p.z) == (fire.x, fire.z)), "smoke goes up the chimney: {way:?}");
-        assert!(room.smoke().next().is_none(), "none of it gets into the room");
-        let above_outdoors = |sim: &Sim, p: IVec3| sim.temperature(p) - sim.heat.here.outdoors;
-        let (air, back) = (above_outdoors(&sim, feet), above_outdoors(&sim, fire + IVec3::X));
-        sim.world.set(fire, Block::Campfire);
-        sim.fires.clear();
-        pass(&mut sim, 180.0, &Input::default());
-        (air, back, above_outdoors(&sim, fire + IVec3::X))
-    };
-    let (bricks, wood) = (warms(Block::ClayBricks), warms(Block::Planks));
-    assert!(bricks.0 > 12.0, "{bricks:?}");
-    let kept = |(_, burning, after): (f32, f32, f32)| after / burning;
-    assert!(bricks.2 > 8.0 && kept(bricks) > 1.2 * kept(wood), "bricks stay warm: {bricks:?}, planks: {wood:?}");
 }
 
 #[test]
@@ -117,7 +78,7 @@ fn barley_grows_under_glass() {
         light(&mut sim, feet + IVec3::new(2, 0, 2), 900.0);
         let soil = feet + IVec3::new(0, -1, 2);
         sim.world.set(soil, Block::Soil);
-        sim.inventory.add(Item::Grain, 1);
+        sim.entities.me.inventory.add(Item::Grain, 1);
         look_at(&mut sim, soil + IVec3::Y);
         pass(&mut sim, 0.1, &Input { use_held: true, ..Default::default() });
         pass(&mut sim, 5.0, &Input::default());

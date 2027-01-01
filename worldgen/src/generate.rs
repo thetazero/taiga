@@ -652,7 +652,7 @@ fn ground_at(
         return match patch {
             p if p > 0.1 => Ground::new(Block::Clay, Block::Clay),
             p if p < -0.3 => Ground::new(Block::Gravel, Block::Gravel),
-            _ => Ground::new(Block::Mud, Block::Dirt),
+            _ => Ground::new(Block::Mud, Block::Mud),
         };
     }
     let (steep, at_cliff) = steepness();
@@ -862,8 +862,22 @@ pub fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
     if Berry::on(ground).is_none() {
         return 0.0;
     }
-    let patch = smoothstep(0.67, 0.75, noise_over(seed ^ 0xBE, x as f32, z as f32, 40.0));
-    BERRIES_SPARSE + (BERRIES_RICH - BERRIES_SPARSE) * patch
+    in_patches(seed ^ 0xBE, x, z, 0.67, BERRIES_SPARSE)
+}
+
+/// How likely a column between patches of clover has some.
+const CLOVER_SPARSE: f32 = 0.0008;
+
+/// The same for clover, which has patches as rich, but elsewhere, and twice as much of it on the ground it grows on.
+pub fn clover(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
+    if ground.is_grassy() { in_patches(seed ^ 0xC10, x, z, 0.62, CLOVER_SPARSE) } else { 0.0 }
+}
+
+/// How likely a column has something that grows in rare, rich patches. They are where the noise is over `from`, and `sparse`
+/// is how likely it is between them.
+fn in_patches(seed: u32, x: i32, z: i32, from: f32, sparse: f32) -> f32 {
+    let patch = smoothstep(from, from + 0.08, noise_over(seed, x as f32, z as f32, 40.0));
+    sparse + (BERRIES_RICH - sparse) * patch
 }
 
 /// Whether nuggets can lie there: anywhere but in bogs.
@@ -921,6 +935,7 @@ pub fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool)
     let shrub = || (0.1..0.1 + shrub_share(seed, x, z, ground, slopes)).contains(&chance);
     match ground {
         _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(Bush::Ripe)),
+        _ if place_hash01(seed ^ 0xC10E, x, z) < clover(seed, x, z, ground) => Some(Block::Clover),
         _ if is_dry(ground) && place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) => {
             Some(Block::CopperNugget)
         }
@@ -1411,5 +1426,26 @@ mod tests {
         // The rock over the middle is the thinnest.
         let [middle, side] = [36, 33].map(|high| sunk_opening([17, high], 40.5, 20.0));
         assert!(middle.is_some() && side.is_some(), "{middle:?}, {side:?}");
+    }
+
+    #[test]
+    fn mud_banks_are_mud_all_the_way_down_to_the_rock() {
+        let bank = |x: i32| ground_at(1, x, 0, (WATER_LEVEL, WATER_LEVEL, 0.0), || (0.0, false));
+        let muddy: Vec<_> = (0..200).map(bank).filter(|g| g.top == Block::Mud).collect();
+        assert!(!muddy.is_empty());
+        for ground in muddy {
+            let blocks: Vec<_> = (0..6).map(|down| ground.at(down)).collect();
+            assert_eq!(blocks, [[Block::Mud; 4].as_slice(), &[Block::Stone; 2]].concat());
+        }
+    }
+
+    #[test]
+    fn there_is_twice_as_much_clover_in_grass_as_berries() {
+        let places = || (0..300).flat_map(|x| (0..300).map(move |z| (x * 13, z * 13)));
+        let all = |share: fn(u32, i32, i32, Block) -> f32| -> f32 {
+            (1..=4).flat_map(|seed| places().map(move |(x, z)| share(seed, x, z, Block::Grass))).sum()
+        };
+        let times = all(clover) / all(berries);
+        assert!((1.8..2.2).contains(&times), "{times}");
     }
 }

@@ -12,26 +12,30 @@
 //! Those that are only seen from afar are generated too, once there's nothing nearer to do: see `see_far`. They aren't loaded.
 //!
 //! What's in memory is a cache of the world's file. A chunk that's there as it is now can be let go of at any time, and is read
-//! again when it's needed. One that has changed since, or that's still being written, can't: see `World::is_only_here`. Each
+//! again when it's needed. One that has changed since, or that's still being written, can't: see `is_only_here`. Each
 //! tick, a few of those that nobody can see at all go: see `Unseen`. So how much memory a world takes goes by where its
 //! players are, not by how much of it there is.
 //!
-//! What else is known by chunk, like its snow, is in `World`. That's told first, as soon as chunks were loaded or evicted, by
-//! `World::tell_of_chunks`: what's among those there is let go of along with the chunks.
+//! What a player can see or feel about a place is here too: its blocks, the water, snow and ice there, and how warm it is. What a simulation only
+//! notes for itself is in `World`. That's told first, as soon as chunks were loaded or evicted, by `World::tell_of_chunks`:
+//! what's among those there is let go of along with the chunks.
 
 use crate::atlas::Atlas;
+use crate::background;
 use crate::by_chunk::ByChunk;
+use crate::changes::Log;
 use crate::chunk::{Chunk, ChunkPos, SIZE, chunks_from};
 use crate::currents::{beside, goes_on};
+use crate::generate::Tree;
 use crate::hash::{HashMap, HashSet};
-use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, unpack};
-use crate::places::PlaceSet;
+use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, runs_in, unpack};
+use crate::places::{PlaceSet, Places};
 use crate::ranks::Sorts;
 use crate::restored::Restored;
 use crate::shelf::Shelf;
 use crate::torus::wrap_chunk;
 use crate::{Block, Land, metrics};
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::{Bound, Index};
@@ -41,12 +45,27 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 use taiga_matter::swimming::matters;
 
+mod blocks;
 mod filed;
 mod generator;
+pub mod ground;
+pub mod heated;
+mod left;
 mod loaded;
+pub mod rooms;
+mod snow;
+mod standing;
+pub mod streams;
+mod water;
 
 pub(crate) use filed::Filed;
+use ground::Column;
+use heated::Heated;
+use left::Left;
 use loaded::Loaded;
+pub use snow::{DEEPEST as DEEPEST_SNOW, falls_past, lets_snow_by};
+use streams::Streams;
+pub use water::{DEEPEST as DEEPEST_WATER, HEAVIEST, UNFROZEN, Water};
 
 const GENERATOR_THREADS: usize = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
@@ -164,6 +183,11 @@ impl Packed {
 
     fn bytes(&self) -> Vec<u8> {
         zstd::decode_all(&self.blocks[..]).expect("it was packed here")
+    }
+
+    /// How often each block is there in a row, as by `Chunk::runs`, without unpacking it. A run may go on in the next one.
+    pub fn runs(&self) -> Vec<(Block, usize)> {
+        runs_in(&self.bytes()).expect("it was packed here")
     }
 
     fn unpack(&self) -> Chunk {
@@ -585,6 +609,30 @@ pub struct ChunkManager {
     noted: HashSet<ChunkPos>,
     /// Chunks that `ChunkEvent::Changed` is yet to be told of.
     changed: HashSet<ChunkPos>,
+    /// Everywhere a loaded block was changed.
+    log: Log,
+    /// Chunks that `land` is yet to be told about.
+    unsurveyed: HashSet<ChunkPos>,
+    /// Chunks that are being written to the world's file. Until that's done, it doesn't have them as they are.
+    saving: HashSet<ChunkPos>,
+    left: Left,
+    /// Layers of loose snow around things that stand in it, for all chunks in memory. `bury` changes it.
+    pub buried: ByChunk<Places<IVec3, u8>>,
+    /// How full the topmost blocks of water are, in sixteenths, unless it's as usual, and how frozen it is around blocks: see
+    /// `matter/src/water.rs`. Kept like `buried`. `set_fill` changes it.
+    pub fills: ByChunk<Places<IVec3, u8>>,
+    /// The columns of water in chunks, if there are any. Kept like `buried`.
+    pub waters: ByChunk<Vec<Water>>,
+    /// The water that moves. Whoever moves it takes it out for that long.
+    pub streams: Streams,
+    /// How warm the ground in loaded chunks is, by column, along z, then x.
+    pub grounds: HashMap<ChunkPos, Vec<Column>>,
+    /// The same in columns that matter elsewhere.
+    pub far_grounds: Places<IVec2, Column>,
+    /// How warm it is where something heats it. Whoever does takes it out for that long.
+    pub heated: Heated,
+    /// How often `buried` or `fills` changed in loaded chunks: see `stirred`.
+    stirred: HashMap<ChunkPos, u64>,
 }
 
 impl ChunkManager {
@@ -593,7 +641,7 @@ impl ChunkManager {
         let requests = Arc::new(Mutex::new(requests));
         for thread in 0..GENERATOR_THREADS {
             let (rx, tx, land, todo) = (requests.clone(), done.clone(), manager.land.clone(), manager.todo.clone());
-            let generator = crate::background::spawn("generator", move || {
+            let generator = background::spawn("generator", move || {
                 // This doesn't hold on to it: a tick may wait for it.
                 let next = || todo.lock().unwrap().next(thread);
                 // Until nobody's there for it.
@@ -647,6 +695,18 @@ impl ChunkManager {
             told_world: 0,
             noted: HashSet::default(),
             changed: HashSet::default(),
+            log: Log::default(),
+            unsurveyed: HashSet::default(),
+            saving: HashSet::default(),
+            left: Left::default(),
+            buried: ByChunk::default(),
+            fills: ByChunk::default(),
+            waters: ByChunk::default(),
+            streams: Streams::default(),
+            grounds: HashMap::default(),
+            far_grounds: Places::default(),
+            heated: Heated::default(),
+            stirred: HashMap::default(),
         };
         (manager, asked, does)
     }
@@ -669,6 +729,36 @@ impl ChunkManager {
         }
         self.atlas.put(pos, &surveyed.survey.cells());
         self.land.add(pos, surveyed, as_guessed);
+    }
+
+    /// A chunk looks different from afar now. `land` is told of it later: see `survey`.
+    pub fn survey_later(&mut self, pos: ChunkPos) {
+        self.unsurveyed.insert(pos);
+    }
+
+    /// Whether one changed since `land` was told what it looks like.
+    pub fn is_unsurveyed(&self, pos: &ChunkPos) -> bool {
+        self.unsurveyed.contains(pos)
+    }
+
+    pub fn has_unsurveyed(&self) -> bool {
+        !self.unsurveyed.is_empty()
+    }
+
+    /// This many of those, to `survey` them now.
+    pub fn take_unsurveyed(&mut self, most: usize) -> Vec<ChunkPos> {
+        let some: Vec<_> = self.unsurveyed.iter().copied().take(most).collect();
+        some.iter().for_each(|pos| _ = self.unsurveyed.remove(pos));
+        some
+    }
+
+    /// Tell `land` what a chunk looks like now, with these trees.
+    pub fn survey(&mut self, pos: ChunkPos, trees: Vec<Tree>) {
+        if let Some(chunk) = self.blocks(&pos)
+            && let Some(survey) = self.land.resurvey(pos, &chunk, trees)
+        {
+            self.atlas.put(pos, &survey.cells());
+        }
     }
 
     pub fn load_radius(&self) -> i32 {
@@ -747,6 +837,27 @@ impl ChunkManager {
     /// Those that have to be saved again.
     pub fn unsaved(&mut self) -> &mut HashSet<ChunkPos> {
         &mut self.dirty
+    }
+
+    /// The same, and those where only what's kept along with the blocks has to be.
+    pub fn all_unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 4] {
+        [&mut self.dirty, self.waters.dirty(), self.buried.dirty(), self.fills.dirty()]
+    }
+
+    /// These are being written to the world's file now, as they are.
+    pub fn save(&mut self, some: &HashSet<ChunkPos>) {
+        self.saving.extend(some);
+    }
+
+    /// All of those are in it.
+    pub fn saved(&mut self) {
+        self.saving.clear();
+    }
+
+    /// Whether memory has the only copy of a chunk's blocks as they are now: they changed since the last save, or that isn't
+    /// done.
+    pub fn is_only_here(&self, pos: &ChunkPos) -> bool {
+        self.saving.contains(pos) || self.is_unsurveyed(pos) || self.dirty.contains(pos)
     }
 
     /// One that's loaded or not, to change it.
@@ -893,6 +1004,14 @@ impl ChunkManager {
         }
         self.land.let_go(&gone);
         gone.len()
+    }
+
+    /// So many chunks aren't in memory any more, or their blocks aren't: all of those of a tick, as `Left` has it.
+    pub fn give_back(&mut self, count: usize) {
+        if self.left.add(count) {
+            // Those who hold on to memory would wait for it if it gave way.
+            background::lead("memory", background::give_back_memory);
+        }
     }
 
     /// Look for what's missing in the far view again, as chunks may be gone though nobody moved.
@@ -1145,10 +1264,14 @@ impl ChunkManager {
         !self.centers.is_empty() && self.wanted.is_empty() && self.pending.is_empty()
     }
 
-    /// What happened since this was last asked, for what `World` keeps. Everyone else is still to be told of it.
+    /// What happened since this was last asked, for what `World` keeps. Everyone else is still to be told of it. What's kept
+    /// here by chunk is let go of now.
     pub fn events_for_world(&mut self) -> Vec<ChunkEvent> {
         let new = self.events[self.told_world..].to_vec();
         self.told_world = self.events.len();
+        let kept: [&mut dyn ChunkListener; 5] =
+            [&mut self.buried, &mut self.fills, &mut self.waters, &mut self.grounds, &mut self.stirred];
+        kept.into_iter().for_each(|kept| kept.hear(&new));
         new
     }
 

@@ -4,6 +4,7 @@ use super::roll::{RollNews, RollSeen};
 use super::{Answer, ChunkNews, News, Same, SameKnown, Shown};
 use crate::air::Near;
 use crate::animals::{ANIMAL, Animal};
+use crate::changes::Change;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::cover;
 use crate::hash::HashMap;
@@ -12,7 +13,6 @@ use crate::net::Message;
 use crate::places::Places;
 use crate::water::Surface;
 use crate::wire::{Expect, In, Out, Rows, to_bytes};
-use crate::world::Change;
 use crate::{Block, TICK, vitals};
 use glam::IVec3;
 use std::sync::Arc;
@@ -257,6 +257,8 @@ impl Message for News {
             not_saved,
             finished,
             opened,
+            names,
+            sent_away,
             said,
             loading,
             ticks_per_second,
@@ -287,7 +289,7 @@ impl Message for News {
         parts.clear();
         out.int(heard.wrapping_sub(known.heard) as i64);
         known.heard = *heard;
-        out.put(&(not_saved, finished, opened, said, loading, ticks_per_second));
+        out.put(&(not_saved, finished, opened, names, sent_away, said, loading, ticks_per_second));
         out.news(current, &mut known.current);
         out.news(aurora, &mut known.aurora);
         out.news(centers, &mut known.centers);
@@ -359,7 +361,7 @@ impl Message for News {
         let from = &mut In(bytes);
         known.heard = known.heard.wrapping_add(from.int()? as u64);
         let heard = known.heard;
-        let (not_saved, finished, opened, said, loading, ticks_per_second) = from.get()?;
+        let (not_saved, finished, opened, names, sent_away, said, loading, ticks_per_second) = from.get()?;
         let (current, aurora) = (from.news(&mut known.current)?, from.news(&mut known.aurora)?);
         let centers = from.news(&mut known.centers)?;
         let death = read_new::<Option<String>>(from, &mut known.death)?;
@@ -411,6 +413,8 @@ impl Message for News {
             not_saved,
             finished,
             opened,
+            names,
+            sent_away,
             said,
             loading,
             ticks_per_second,
@@ -448,7 +452,7 @@ mod tests {
     #[test]
     fn water_is_seen_to_flow_elsewhere_too() {
         let mut sim = made::sim(1, 3);
-        let high = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 3, 0);
+        let high = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(4, 3, 0);
         let (mut to, mut from) = <(NewsKnown, NewsKnown)>::default();
         let mut teller = Teller::default();
         let mut most = 0;
@@ -479,7 +483,7 @@ mod tests {
         sim.world.see_far(4);
         sim.finish_far_view();
         // More than what's loaded, and it isn't there yet.
-        let far = ChunkPos::containing(sim.player.pos).within(4);
+        let far = ChunkPos::containing(sim.entities.me.player.pos).within(4);
         let far = || far.iter().filter(|pos| !sim.world.chunks.is_loaded(pos)).flat_map(|pos| pos.columns());
         assert!(far().count() > 0);
         let (mut to, mut from) = <(NewsKnown, NewsKnown)>::default();

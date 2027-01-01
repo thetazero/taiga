@@ -15,7 +15,7 @@ use crate::globe;
 use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
 use crate::hud;
-use crate::light::{self, Lights};
+use crate::light::{self, Level, Lights};
 use crate::map::{self, Cartographer};
 use crate::menu::Menu;
 use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
@@ -49,9 +49,10 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::hitboxes::Hitbox;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
-use taiga_sim::torus::{closest, near};
+use taiga_sim::places::same;
+use taiga_sim::torus::{closest, near, off};
 use taiga_sim::wind::{self, Leaf};
-use taiga_sim::{Animal, Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, World, climate};
+use taiga_sim::{Animal, Block, ChunkPos, Client, Flat, Land, Point, Sim, Someone, TICK, World, climate};
 use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
@@ -89,6 +90,8 @@ pub const RIPPLE_PERIOD: f64 = 64.0;
 const SPACE: wgpu::Color = wgpu::Color { r: 0.004, g: 0.006, b: 0.011, a: 1.0 };
 /// The most doors that swing at once.
 pub const DOORS: usize = 16;
+/// The most blocks that are shown partly broken at once.
+pub const BREAKING: usize = 8;
 const MESH_THREADS: usize = 4;
 /// How many chunks may be asked for at once. They're made in that order, so what the player does waits for those before it,
 /// but the threads shouldn't run out before the next frame.
@@ -177,17 +180,17 @@ pub struct Camera {
     pub precipitation: Precipitation,
     pub flames: Vec<Vertex>,
     pub smoke: Vec<Vertex>,
-    /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
+    /// How thick smoke is where the eye is, 0 to 1, and how much light there is.
     pub in_smoke: f32,
-    pub firelight: f32,
-    /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
+    pub light: Level,
+    /// Where torches and pale lanterns in hands are, from the eye, and how bright: see `friends::torches`.
     pub torches: [Vec4; friends::TORCHES],
     /// Other players, animals, and what those throw.
     pub creatures: Vec<Vertex>,
     /// What other players are called, over their heads.
-    pub names: Vec<(Vec3, String)>,
-    /// Where things can be hit, if that's shown.
-    pub hitboxes: Vec<Hitbox>,
+    pub names: Vec<(Vec3, hud::Tag)>,
+    /// Where things can be hit, and what of animals bumps into blocks, if that's shown.
+    pub hitboxes: Vec<(Hitbox, hud::Color)>,
     /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
@@ -214,7 +217,8 @@ impl Camera {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let view = Viewpoint::new(sim, perspective, wider, t);
         let seen_from = view.eye;
-        let screen = needs::Screen::new(&view, field_of_view, window);
+        let looked_at = sim.tame_looked_at().filter(|_| playing && view.is_aimed() && sim.is_up());
+        let screen = needs::Screen::new(&view, field_of_view, window, looked_at);
         let eye = going_on(from, seen_from);
         let mut cold = Cold::of_player(sim, t);
         if !view.is_first() {
@@ -224,7 +228,7 @@ impl Camera {
         let medium = Medium::at(&sim.world, eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
-        let here = weather.at(climate::under_clouds(sim.player.pos.raw()));
+        let here = weather.at(climate::under_clouds(sim.entities.me.player.pos.raw()));
         // Over the clouds, it's always clear.
         let under = sky::under_clouds(eye.y);
         let clouds = here.clouds * under;
@@ -254,14 +258,15 @@ impl Camera {
             precipitation: Precipitation::around(sim, lights, eye, t, medium != Medium::Air),
             flames: flames::paint(sim, &view, t),
             smoke: smoke::paint(sim, lights, &flow.warm, &view, t),
-            in_smoke: sim.heat.smoke_at(p),
-            firelight: lights.at(eye).fire,
+            in_smoke: sim.world.smoke_at(p),
+            light: lights.at(eye),
             torches: friends::torches(sim, seen_from, playing, t),
             creatures: [friends::paint(sim, lights, &view, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
                 .into_iter()
-                .chain(if playing { needs::names(sim, &screen, t) } else { Vec::new() })
-                .map(|(from_eye, name)| (eye + from_eye, name))
+                .map(|(from_eye, name)| (from_eye, hud::Tag::Name(name)))
+                .chain(if playing { needs::tags(sim, &screen, t) } else { Vec::new() })
+                .map(|(from_eye, tag)| (eye + from_eye, tag))
                 .collect(),
             hitboxes: Vec::new(),
             items: [
@@ -388,10 +393,12 @@ struct Globals {
     daylight: Vec4,
     /// Ripple time, how bare trees far away are, the texture of the leaves of larches, and how far up and down hands are seen.
     ripples_and_leaves: Vec4,
-    /// The block that's being broken, and how far along that is.
-    breaking: Vec4,
-    /// The textures of cracks, of what crumbles, of springs, and of saplings that shed their leaves.
+    /// How many blocks are being broken, and the textures of cracks, of springs, and of saplings that shed their leaves.
     breaking_layers: [u32; 4],
+    /// The blocks that are being broken, and how far along that is.
+    breaking: [Vec4; BREAKING],
+    /// The texture of each that crumbles.
+    crumbling: [[u32; 4]; BREAKING],
     /// Frost, glow, and the screen's size.
     cold: Vec4,
     /// The breath, how far along it is, and how much smoke and firelight there is where the eye is.
@@ -419,7 +426,7 @@ struct Globals {
     /// The color of a clear sky, low and high, and which way the sun is along x and z.
     horizon: Vec4,
     zenith: Vec4,
-    /// The color of a sunrise or sunset.
+    /// The color of a sunrise or sunset, and how much pale light there is where the eye is.
     glow: Vec4,
     /// How bright northern lights are, how far along they are, and from where up to where clouds are.
     aurora: Vec4,
@@ -459,6 +466,7 @@ struct FarTile {
 }
 
 /// A block that's being broken.
+#[derive(Clone, PartialEq, Debug)]
 struct Breaking {
     pos: IVec3,
     block: Block,
@@ -469,12 +477,28 @@ struct Breaking {
 }
 
 impl Breaking {
-    fn of(sim: &Sim) -> Option<Self> {
-        let (pos, progress) = sim.hands.digging()?;
-        let block = sim.world.at(pos)?;
-        let above = sim.world.at(pos + IVec3::Y).unwrap_or(Block::Air);
+    /// What someone breaks, if they do.
+    fn by(someone: &Someone, world: &World) -> Option<Self> {
+        let (pos, progress) = someone.hands.digging().filter(|_| someone.is_up)?;
+        let block = world.at(pos)?;
+        let above = world.at(pos + IVec3::Y).unwrap_or(Block::Air);
         Some(Self { pos, block, crumbling: textures::crumbling(block, above), progress })
     }
+}
+
+/// Which blocks are shown partly broken: the closest to the eye. `broken` are those that aren't there anymore, but still drawn.
+/// Of those that several dig, it's how far along the first to be through is.
+fn shown_breaking(broken: Vec<Breaking>, mut dug: Vec<Breaking>, eye: IVec3) -> Vec<Breaking> {
+    dug.sort_by(|a, b| b.progress.total_cmp(&a.progress));
+    let mut shown = broken;
+    for b in dug {
+        if !shown.iter().any(|s| same(s.pos, b.pos)) {
+            shown.push(b);
+        }
+    }
+    shown.sort_by_key(|b| off(b.pos, eye).length_squared());
+    shown.truncate(BREAKING);
+    shown
 }
 
 type MeshRequest = (ChunkPos, Box<Neighborhood>);
@@ -534,7 +558,7 @@ pub struct Renderer {
     stale: HashSet<ChunkPos>,
     /// When chunks were last drawn anew, if that's not long ago.
     drawn_anew: HashMap<ChunkPos, Instant>,
-    breaking: Option<Breaking>,
+    breaking: Vec<Breaking>,
     /// Of the world's changes.
     log: LogReader,
     meshes: Meshing,
@@ -613,7 +637,7 @@ impl Renderer {
             meshing: HashSet::new(),
             stale: HashSet::new(),
             drawn_anew: HashMap::new(),
-            breaking: None,
+            breaking: Vec::new(),
             log: LogReader::default(),
             meshes: start_meshing(),
             gpu_times: None,
@@ -635,7 +659,7 @@ impl Renderer {
         self.stale.clear();
         self.drawn_anew.clear();
         self.log = LogReader::default();
-        self.breaking = None;
+        self.breaking.clear();
         self.glow = Glow::default();
         // Meshes of the old world that are still being made go nowhere.
         self.meshes = start_meshing();
@@ -675,7 +699,7 @@ impl Renderer {
 
     /// Catch up with the world, so many seconds after the last time: which chunks there are to draw. Doesn't block.
     pub fn update(&mut self, sim: &Sim, passed: f32) {
-        let (world, player) = (&sim.world, &sim.player);
+        let (world, player) = (&sim.world, &sim.entities.me.player);
         self.here = going_on(self.here, player.pos);
         let here = ChunkPos::containing(self.here);
         // Others are loaded for what's in them, not to be seen.
@@ -807,19 +831,19 @@ impl Renderer {
     /// Catch up with what's being broken.
     fn update_breaking(&mut self, sim: &Sim) {
         // What has just been broken is drawn until its chunk's new mesh is there. It shouldn't look whole again.
-        let lingers = self.breaking.as_ref().is_some_and(|b| {
+        let mut broken = std::mem::take(&mut self.breaking);
+        broken.retain(|b| {
             let chunk = ChunkPos::of_block(b.pos.x, b.pos.z);
             let outdated = self.meshing.contains(&chunk) || self.stale.contains(&chunk);
             outdated && sim.world.at(b.pos).is_some_and(|block| block != b.block)
         });
-        if !lingers {
-            self.breaking = Breaking::of(sim);
-        }
+        let dug = sim.everyone().filter_map(|someone| Breaking::by(&someone, &sim.world)).collect();
+        self.breaking = shown_breaking(broken, dug, sim.entities.me.player.pos.floor().as_ivec3());
     }
 
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
-        let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO, self.settings);
+        let map = map::Map::new(sim.entities.me.player.pos.raw(), glam::Vec2::ZERO, self.settings);
         self.draw_land(map.scope(&hud::Layout::new(self.size)), sim, false);
     }
 
@@ -912,7 +936,7 @@ impl Renderer {
         names.retain(|&(at, _)| !camera.is_hidden((at, at)));
         camera.names = names;
         if self.debug.hitboxes {
-            camera.hitboxes = sim.hitboxes(t);
+            camera.hitboxes = debug::boxes(sim, t);
         }
         camera
     }
@@ -939,7 +963,7 @@ impl Renderer {
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
-            let mut out = debug::paint(debug, &card, sim, screen, size, view, &camera.hitboxes);
+            let mut out = debug::paint(debug, &card, sim, screen, size, view, camera.from.raw_eye, &camera.hitboxes);
             out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
             if lists_players {
                 let mut ui = hud::Painter::new(size);
@@ -959,12 +983,15 @@ impl Renderer {
     ) {
         self.update_quality();
         let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), self.aspect());
-        let breaking = self.breaking.as_ref();
-        let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u16::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
         let eye_block = camera.eye.floor().as_ivec3();
         // They may have crossed the seam of the world since it was asked for.
         let section = |center: IVec3| near(center * SIZE, eye_block) / SIZE;
+        let (mut breaking, mut crumbling) = ([Vec4::ZERO; BREAKING], [[0; 4]; BREAKING]);
+        for (i, b) in self.breaking.iter().enumerate() {
+            breaking[i] = near(b.pos, eye_block).as_vec3().extend(b.progress);
+            crumbling[i][0] = b.crumbling.unwrap_or(u16::MAX).into();
+        }
         let globals = Globals {
             view_proj: from_eye,
             unproject,
@@ -981,15 +1008,16 @@ impl Renderer {
                 f32::from(textures::TURNING[1]),
                 (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan(),
             ),
-            breaking: breaking.map_or(Vec4::ZERO, |b| near(b.pos, eye_block).as_vec3().extend(b.progress)),
             breaking_layers: [
+                self.breaking.len() as u32,
                 textures::CRACKS.into(),
-                crumbling.into(),
                 textures::SPRING.into(),
                 textures::SHEDDING.into(),
             ],
+            breaking,
+            crumbling,
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
-            breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
+            breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.light.fire),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING[0]), snows, camera.clouds),
             weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
             cover_corner: self.cover.corner().extend(textures::THIN_ICE.into()).extend(0.0),
@@ -1009,7 +1037,7 @@ impl Renderer {
             pole: taiga_sim::sun::pole().extend(camera.sky.turn),
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
-            glow: camera.sky.glow.extend(0.0),
+            glow: camera.sky.glow.extend(camera.light.pale),
             wind: Vec4::new(camera.wind.length(), camera.doors.len().min(DOORS) as f32, camera.wind.x, camera.wind.y),
             gusts: camera.gusts,
             doors: std::array::from_fn(|i| {
@@ -1843,6 +1871,23 @@ mod tests {
         assert!(!may_draw_anew(false, 0, true), "changes add up first");
         assert!(!may_draw_anew(false, MAX_ANEW, false));
         const { assert!(MAX_ANEW < MAX_MESHING, "there's room for new land") };
+    }
+
+    #[test]
+    fn the_closest_blocks_that_anyone_digs_are_shown_partly_broken() {
+        let at = |x: i32, progress: f32| Breaking {
+            pos: IVec3::new(x, 60, 0),
+            block: Block::Stone,
+            crumbling: None,
+            progress,
+        };
+        let eye = IVec3::new(0, 60, 0);
+        let shown = |broken: &[Breaking], dug: &[Breaking]| shown_breaking(broken.to_vec(), dug.to_vec(), eye);
+        assert_eq!(shown(&[], &[at(3, 0.2), at(-1, 0.5)]), [at(-1, 0.5), at(3, 0.2)]);
+        assert_eq!(shown(&[], &[at(3, 0.2), at(3, 0.7)]), [at(3, 0.7)], "two dig the same one");
+        assert_eq!(shown(&[at(3, 0.9)], &[at(3, 1.0), at(4, 0.1)]), [at(3, 0.9), at(4, 0.1)], "it's still drawn");
+        let many: Vec<_> = (0..2 * BREAKING as i32).rev().map(|x| at(x, 0.5)).collect();
+        assert_eq!(shown(&[], &many), (0..BREAKING as i32).map(|x| at(x, 0.5)).collect::<Vec<_>>());
     }
 
     #[test]

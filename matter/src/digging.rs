@@ -2,8 +2,9 @@
 
 use crate::bees::out_of_combs;
 use crate::item::ICE;
+use crate::mowing::stroke_time;
 use crate::noise::place_hash;
-use crate::{Block, Bush, Item, Metal, Tool};
+use crate::{Block, Bush, EggOf, Item, Metal, Tool};
 use glam::IVec3;
 
 /// How hard it is to get through something, the softest first.
@@ -20,7 +21,8 @@ impl Block {
     pub fn tier(self) -> Tier {
         use Block::*;
         let is_stone = self.is_stone()
-            || matches!(self.whole(), StoneBricks | StoneWall | StoneChest | StoneCrate | Mill)
+            || matches!(self.whole(), StoneBricks | CrackedStoneBricks | StoneWall | StoneChest | StoneCrate | Mill)
+            || self.is_iron_bound()
             || self.is_ore()
             || self.is_spring()
             || self.in_engine();
@@ -52,14 +54,17 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
-        _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
-        Block::Glass => (0.6, None),
+        _ if block == Block::RockSalt || block.is_sturdy_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
+        Block::Glass | Block::PaleLantern => (0.6, None),
+        _ if block.ingots().is_some() => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.is_thatch() => (0.5, None),
         _ if block.bed().is_some() || block.is_chair() || block.is_cut() || block.has_slots() => wooden,
         _ if block.is_planks() || block.is_shingles() || block.is_beehive() || block.turner().is_some() => wooden,
+        // Like all of clay.
+        _ if block.forge_door().is_some() => dig_time(Block::Cast),
         _ if block.in_fence() || block.toggled().is_some() => wooden,
         Block::Window | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => wooden,
         _ if block.in_engine() => (3.0, Some((Tool::Pick, 1.0))),
@@ -69,7 +74,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
         _ if block.has_cones() => (0.05, None),
         _ if block.is_leaves() => (0.25, None),
-        _ if block.is_campfire() || (block.is_bush() && !block.is_ripe_bush()) => (0.6, None),
+        _ if block.is_campfire() || (block.regrows() && !block.is_ripe_again()) => (0.6, None),
         Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
         Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
         _ if block == Block::Stump || block.is_roots() => (1.5, Some((Tool::Axe, 0.4))),
@@ -80,7 +85,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug || block.is_animal_bed() => {
             (0.4, None)
         }
-        _ if block.is_sign() || block.is_antlers() => (0.4, None),
+        _ if block.is_sign() || block.is_trophy() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -88,6 +93,9 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
 
 /// Seconds to dig a block with this in hand, and whether that's the tool that helps.
 pub fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
+    if let Some(time) = held.and_then(|held| stroke_time(block, held)) {
+        return (time, true);
+    }
     let (by_hand, tool) = dig_time(block);
     let helps = tool.zip(held).filter(|((tool, _), held)| held.tool() == Some(*tool));
     helps.map_or((by_hand, false), |((_, time), held)| (time / held.speed(), true))
@@ -97,6 +105,26 @@ pub fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
 pub fn stone_tool_time(block: Block) -> f32 {
     let (by_hand, tool) = dig_time(block);
     tool.map_or(by_hand, |t| t.1)
+}
+
+/// How an animal digs.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Claws {
+    /// How fast it is, of someone with tools of stone.
+    pub strength: f32,
+    /// The hardest that it gets through.
+    pub tier: Tier,
+    /// Whether it also gnaws through logs, and through the ice on water.
+    pub gnaws: bool,
+}
+
+impl Claws {
+    /// Seconds to dig a block, or a layer of snow, if it can.
+    pub fn time(&self, block: Block) -> Option<f32> {
+        let can =
+            block.is_in_the_way() && (block.tier() <= self.tier || (self.gnaws && (block.is_log() || block.is_ice())));
+        can.then(|| stone_tool_time(block) / self.strength)
+    }
 }
 
 /// Whether digging it wears the tool that helps. Snow is too soft to.
@@ -127,7 +155,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         _ if block == Block::TallGrass2 || block.snowy_grass().is_some() => vec![(Item::Fiber, half(0xF1B))],
         _ if block.is_tall_grass() => vec![],
         _ if let Some(harvest) = block.harvest() => harvest,
-        _ if block.is_dug_out() => vec![(Item::Block(Block::Dirt), 1)],
+        _ if let Some((ground, _)) = block.dug_out() => vec![(Item::Block(ground), 1)],
         Block::Lodge => vec![(Item::Stick, 1), (Item::Block(Block::Mud), third())],
         Block::Branches | Block::Sticks => vec![(Item::Stick, 2)],
         _ if block == Block::Stump || block.is_roots() => vec![(Item::Stick, 1)],
@@ -143,31 +171,35 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         // Never both, or putting them back and breaking them again would give sticks without end.
         _ if block.is_leaves() => vec![(Item::Block(block), 1 - twig()), (Item::Stick, twig())],
         _ if block.is_small_bed() => {
-            vec![(Item::Block(Block::SmallBed), 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
+            vec![(Item::Block(Block::SmallBed), 1), (Item::Egg(EggOf::Goose), block.eggs().unwrap_or(0).into())]
         }
         _ if block.is_nest() => {
-            let twigs = (block.laid() == Some(Item::Egg)).then_some((Item::Stick, 1));
+            let twigs = (!block.is_dragon_nest()).then_some((Item::Stick, 1));
             twigs.into_iter().chain(block.laid().map(|egg| (egg, block.eggs().unwrap_or(0).into()))).collect()
         }
         _ if let Some(combs) = block.combs() => {
             let built = (Item::Block(Block::Beehive), u32::from(block.is_beehive()));
             std::iter::once(built).chain(out_of_combs(combs.into())).collect()
         }
+        // The water is poured out.
+        Block::PotOfWater => vec![(Item::Block(Block::Pot), 1)],
         Block::Mushroom | Block::CaveFungus => vec![(Item::Mushroom, 1)],
         _ if let Some(count) = block.cones() => vec![(Item::Cone, count.into())],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
         _ if let Some(item) = block.lone() => vec![(item, 1)],
+        _ if let Some((metal, count)) = block.ingots() => vec![(Item::Ingot(metal), count.into())],
         _ => vec![(Item::Block(block.as_carried().upright()), 1)],
     }
 }
 
-/// The same for all of it: also the bush that berries were picked from, or the leaves that cones were.
+/// The same for all of it: also what stays when it's picked.
 pub fn all_drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
-    let bush = block.bush().filter(|b| b.1 == Bush::Ripe).map(|(berry, _)| berry.bush(Bush::Bare));
-    let left = bush.or_else(|| block.has_cones().then(|| block.without_cones()));
-    drops(block, p, now).into_iter().chain(left.into_iter().flat_map(|left| drops(left, p, now))).collect()
+    drops(block, p, now)
+        .into_iter()
+        .chain(block.once_picked().into_iter().flat_map(|left| drops(left, p, now)))
+        .collect()
 }
 
 impl Block {
@@ -179,10 +211,12 @@ impl Block {
                 return ICE;
             }
             _ if let Some(item) = self.lone() => return item,
+            _ if let Some((metal, _)) = self.ingots() => return Item::Ingot(metal),
             Block::ReedsTop => Block::Reeds,
             _ if self.is_tall_grass() || self.snowy_grass().is_some() => Block::TallGrass3,
             _ if self.is_snow() && self != Block::PackedSnow => Block::Snow1,
             _ if let Some((berry, _)) = self.bush() => berry.bush(Bush::Bare),
+            _ if self.is_clover() => Block::SmallClover,
             _ if self.is_nest() => self.emptied(),
             _ if self.is_hive() => self.with_combs(0),
             _ if self.cones().is_some() => Block::of_cones(1),
@@ -191,10 +225,11 @@ impl Block {
         Item::Block(plain.as_carried().upright())
     }
 
-    /// What stays of it when it's dug, if only what grew on it comes off: berries or cones.
+    /// What stays of it when it's dug, if only what grew on it comes off: berries, cones or hay.
     pub fn once_picked(self) -> Option<Self> {
         match self.bush() {
             Some((berry, Bush::Ripe)) => Some(berry.bush(Bush::Bare)),
+            _ if self == Block::Clover => Some(Block::SmallClover),
             _ => self.has_cones().then(|| self.without_cones()),
         }
     }
@@ -221,7 +256,7 @@ impl Block {
         let only_dug = (self.is_tall_grass() && !self.is_wild_crop())
             || self.snowy_grass().is_some()
             || (self.is_crop() && !self.is_ripe_crop())
-            || (self.is_bush() && !self.is_ripe_bush());
+            || (self.regrows() && !self.is_ripe_again());
         self.has_cones() || self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
     }
 }
@@ -275,6 +310,15 @@ mod tests {
     }
 
     #[test]
+    fn grown_clover_gives_hay_and_stays_and_small_clover_is_dug_up() {
+        assert_eq!(drops(Block::Clover, IVec3::ZERO, 0), [(Item::Fiber, 18)]);
+        assert_eq!(Block::Clover.once_picked(), Some(Block::SmallClover));
+        assert_eq!(drops(Block::SmallClover, IVec3::ZERO, 0), [(Item::Block(Block::SmallClover), 1)]);
+        assert_eq!(Block::SmallClover.once_picked(), None);
+        assert_eq!([Block::Clover, Block::SmallClover].map(Block::is_browsed), [true, false]);
+    }
+
+    #[test]
     fn springs_cant_be_broken() {
         assert!(Block::ALL.iter().filter(|b| b.is_spring()).all(|&spring| dig_time(spring) == (f32::INFINITY, None)));
     }
@@ -282,7 +326,7 @@ mod tests {
     #[test]
     fn cave_fungi_give_something_to_eat() {
         let given = drops(Block::CaveFungus, IVec3::ZERO, 0);
-        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
+        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.kcal().is_some() && *count > 0));
     }
 
     #[test]

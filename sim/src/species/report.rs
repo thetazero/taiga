@@ -2,14 +2,14 @@
 
 use super::{Eggs, Food, Hours, Site, Species};
 use crate::animals::Kind;
-use crate::young::Life;
+use crate::regions::kinds::FOODS;
 use std::fmt::Write;
 
 const HEAD: [&str; 7] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most", "Stands", "Faked"];
 
 const NOTES: &str = "
 * marks food that isn't really in the world.
-Greens are grass, shrubs, sedge and mushrooms.
+Grass is also moss, lichen and mushrooms. Twigs are also shrubs, and the bark of trees.
 Gnats live on cave fungi. Both come back all year, from nothing.
 Only near you do animals eat crops, stored food and bait, or go for you.
 
@@ -22,23 +22,13 @@ Faked for all of them:
 impl Food {
     fn name(self) -> &'static str {
         match self {
-            Food::Greens => "greens",
-            Food::Berries => "berries",
-            Food::Cones => "cones",
-            Food::Honey => "honey",
-            Food::Moss => "moss and lichen",
-            Food::Fungi => "cave fungi",
-            Food::Gnats => "gnats",
-            Food::Bark { .. } => "bark and twigs",
+            Food::Wild(food, _) => FOODS[food as usize].0,
+            Food::Prey(kind, _) => kind.name(),
             Food::Branches => "stored branches",
             Food::Crops => "crops",
             Food::Stores => "your stored food",
             Food::Bait => "bait",
             Food::MeatBait => "bait that's meat",
-            Food::Tidbits => "seeds and insects",
-            Food::Morsels => "small things in water",
-            Food::ShorePlants => "plants by water",
-            Food::Prey { kind, .. } => kind.name(),
             Food::Player => "you",
         }
     }
@@ -52,18 +42,12 @@ fn eaters(kind: Kind) -> Vec<String> {
         (false, true) => Some("you (its eggs)"),
         (false, false) => None,
     };
-    let hunters = Kind::ALL.into_iter().filter(|h| kind.is_hunted_by(*h)).map(|hunter| {
-        let only_young = hunter.preys_on(kind, &Life::default()).is_none();
-        format!("{}{}", hunter.name(), if only_young { " (young)" } else { "" })
-    });
+    let hunters = Kind::ALL.into_iter().filter(|h| kind.is_hunted_by(*h)).map(|hunter| hunter.name().to_string());
     hunters.chain(you.map(String::from)).collect()
 }
 
 fn eats(species: &Species) -> String {
-    let marked = |f: &Food| match f {
-        Food::Prey { only_young: true, .. } => format!("young {}", f.name()),
-        _ => format!("{}{}", f.name(), if f.is_fake() { "*" } else { "" }),
-    };
+    let marked = |f: &Food| format!("{}{}", f.name(), if f.is_fake() { "*" } else { "" });
     let mut all = species.eats.iter().map(marked).collect::<Vec<_>>().join(", ");
     match species.hunts.as_ref().map(|h| h.hours) {
         Some(Hours::Day) => all += " (by day)",
@@ -71,7 +55,7 @@ fn eats(species: &Species) -> String {
         _ => {}
     }
     if species.lean {
-        all += "; greens don't make it fat";
+        all += "; grass doesn't make it fat";
     }
     if species.hibernates.is_some() {
         all += "; hibernates";
@@ -81,12 +65,12 @@ fn eats(species: &Species) -> String {
 
 fn young(species: &Species) -> String {
     let y = &species.young;
-    if y.a_day == 0.0 {
+    if y.every == 0.0 {
         return "none".into();
     }
     let what = match y.eggs {
-        Eggs::Nest(_) => "eggs ",
-        Eggs::None | Eggs::Faked => "",
+        Eggs::Nest(_) => "an egg",
+        Eggs::None | Eggs::Faked => "one",
     };
     let nest = match y.eggs {
         Eggs::Nest(Site::Ground) => "; nests on the ground",
@@ -97,7 +81,7 @@ fn young(species: &Species) -> String {
         Eggs::None | Eggs::Faked => "",
     };
     let (fat, costs) = (y.fat * 100.0, y.costs * 100.0);
-    format!("{} {what}a day, if {fat:.0}% fat; each costs {costs:.0}%{nest}", y.a_day)
+    format!("{what} every {} days, if {fat:.0}% fat; each costs {costs:.0}%{nest}", y.every)
 }
 
 fn fakes(species: &Species) -> String {
@@ -144,7 +128,7 @@ pub fn flowchart() -> String {
         for food in species.eats {
             let (from, to) = (food.name(), kind.name());
             match food {
-                Food::Prey { .. } => {
+                Food::Prey(..) => {
                     let _ = writeln!(out, "\"{from}\" -> \"{to}\" [color=\"#c0392b\", penwidth=1.5];");
                 }
                 Food::Player => {

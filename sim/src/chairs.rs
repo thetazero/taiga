@@ -29,14 +29,14 @@ impl Sim {
         }
         self.let_go();
         self.give_up_seat();
-        (self.player.seated, self.player.chair) = (true, Some(p));
+        (self.entities.me.player.seated, self.entities.me.player.chair) = (true, Some(p));
         // They looked down at the seat.
-        self.player.look_along(-back.as_vec3());
+        self.entities.me.player.look_along(-back.as_vec3());
     }
 
     /// Where the player sits, if it's in a chair that's loaded.
     pub(crate) fn chair_seat(&self) -> Option<Point> {
-        let p = self.player.chair?;
+        let p = self.entities.me.player.chair?;
         let back = self.world.at(p)?.chair()?;
         let (up, along) = SITS_AT;
         Some((p.as_vec3() + Vec3::new(0.5, up, 0.5) + back.as_vec3() * along).into())
@@ -44,14 +44,14 @@ impl Sim {
 
     /// Whether the player sits in a chair that broke, was buried, or the like.
     pub(crate) fn lost_chair(&self) -> bool {
-        self.player.chair.is_some_and(|p| self.world.at(p).is_some() && !self.world.lets_sit(p))
+        self.entities.me.player.chair.is_some_and(|p| self.world.at(p).is_some() && !self.world.lets_sit(p))
     }
 
     /// Get up from a chair: in front of it or beside it, or else onto it. Returns whether they were in one.
     pub(crate) fn leave_chair(&mut self) -> bool {
-        let Some(p) = self.player.chair else { return false };
+        let Some(p) = self.entities.me.player.chair else { return false };
         self.give_up_seat();
-        self.player.velocity = Vec3::ZERO;
+        self.entities.me.player.velocity = Vec3::ZERO;
         // If it's gone, they're left where they were, over what's under it.
         let Some(back) = self.world.at(p).and_then(Block::chair) else { return true };
         let side = back.cross(IVec3::Y);
@@ -60,7 +60,8 @@ impl Sim {
             self.dry_ground(middle.into()).find(|to| same(to.floor().as_ivec3(), p + way))
         };
         let top = p.as_vec3() + Vec3::new(0.5, SEAT, 0.5);
-        self.player.pos = [-back, side, -side].into_iter().find_map(room).unwrap_or(top.into()) + Vec3::Y * GAP;
+        self.entities.me.player.pos =
+            [-back, side, -side].into_iter().find_map(room).unwrap_or(top.into()) + Vec3::Y * GAP;
         true
     }
 }
@@ -81,7 +82,7 @@ mod tests {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Planks);
         }
         sim.world.set(p, Block::PineChair);
-        sim.player = Player::at(p.as_vec3() + Vec3::new(0.5, 0.0, 1.5));
+        sim.entities.me.player = Player::at(p.as_vec3() + Vec3::new(0.5, 0.0, 1.5));
         sim.sit_down(p);
         (sim, p)
     }
@@ -90,12 +91,12 @@ mod tests {
     fn who_sits_faces_away_from_the_back_until_they_get_out() {
         let (mut sim, p) = sitting();
         sim.tick_boats();
-        assert!(sim.player.seated && sim.player.look_direction().z > 0.99);
-        assert_eq!(sim.player.pos.floor().as_ivec3(), p);
+        assert!(sim.entities.me.player.seated && sim.entities.me.player.look_direction().z > 0.99);
+        assert_eq!(sim.entities.me.player.pos.floor().as_ivec3(), p);
         sim.act(&Action::GetOut);
-        assert!(!sim.player.seated && sim.player.chair.is_none());
-        assert_eq!(sim.player.pos.floor().as_ivec3(), p + IVec3::Z);
-        assert!(!sim.player.is_stuck(&sim.world));
+        assert!(!sim.entities.me.player.seated && sim.entities.me.player.chair.is_none());
+        assert_eq!(sim.entities.me.player.pos.floor().as_ivec3(), p + IVec3::Z);
+        assert!(!sim.entities.me.player.is_stuck(&sim.world));
     }
 
     #[test]
@@ -112,16 +113,19 @@ mod tests {
         let (mut sim, p) = sitting();
         sim.leave_seat();
         sim.world.set(p, Block::Air);
-        sim.inventory.add(Item::Block(Block::LarchChair), 2);
+        sim.entities.me.inventory.add(Item::Block(Block::LarchChair), 2);
         let click = |sim: &mut Sim, at: Vec3| {
-            sim.player.look_at(at);
+            sim.entities.me.player.look_at(at);
             sim.use_hands(&Input { use_held: true, ..Input::default() });
             sim.use_hands(&Input::default());
         };
         click(&mut sim, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         assert_eq!(sim.world.at(p), Some(Block::LarchChair));
         click(&mut sim, p.as_vec3() + Vec3::new(0.5, SEAT, 0.5));
-        assert_eq!((sim.player.chair, sim.inventory.count(Item::Block(Block::LarchChair))), (Some(p), 1));
+        assert_eq!(
+            (sim.entities.me.player.chair, sim.entities.me.inventory.count(Item::Block(Block::LarchChair))),
+            (Some(p), 1)
+        );
     }
 
     #[test]
@@ -129,12 +133,12 @@ mod tests {
         let (mut sim, p) = sitting();
         sim.world.set(p + IVec3::Z, Block::Planks);
         sim.leave_seat();
-        assert_eq!((sim.player.pos.floor().as_ivec3() - p).abs(), IVec3::X);
+        assert_eq!((sim.entities.me.player.pos.floor().as_ivec3() - p).abs(), IVec3::X);
         sim.sit_down(p);
         [IVec3::X, IVec3::NEG_X].into_iter().for_each(|side| sim.world.set(p + side, Block::Planks));
         sim.leave_seat();
-        assert_eq!(sim.player.pos.floor().as_ivec3(), p);
-        assert!(!sim.player.is_stuck(&sim.world));
+        assert_eq!(sim.entities.me.player.pos.floor().as_ivec3(), p);
+        assert!(!sim.entities.me.player.is_stuck(&sim.world));
     }
 
     #[test]
@@ -143,9 +147,9 @@ mod tests {
             let (mut sim, p) = sitting();
             sim.world.set(p + at, block);
             sim.tick_boats();
-            assert!(!sim.player.seated, "{block:?}");
+            assert!(!sim.entities.me.player.seated, "{block:?}");
             sim.sit_down(p);
-            assert!(!sim.player.seated, "{block:?}");
+            assert!(!sim.entities.me.player.seated, "{block:?}");
         }
     }
 
@@ -154,22 +158,22 @@ mod tests {
         let (mut sim, p) = sitting();
         sim.tick_boats();
         let mut saved = made::load(&sim.save(), 2).unwrap();
-        assert_eq!((saved.player.seated, saved.player.chair), (true, Some(p)));
+        assert_eq!((saved.entities.me.player.seated, saved.entities.me.player.chair), (true, Some(p)));
         saved.tick_boats();
-        assert_eq!(saved.player.pos, sim.player.pos);
+        assert_eq!(saved.entities.me.player.pos, sim.entities.me.player.pos);
     }
 
     #[test]
     fn who_sits_weighs_on_the_chair() {
         let (sim, p) = sitting();
         let loads = sim.loads_that_strain();
-        assert_eq!(loads[0].blocks, [(p, sim.inventory.weight_with_body())]);
+        assert_eq!(loads[0].blocks, [(p, sim.entities.me.inventory.weight_with_body())]);
     }
 
     #[test]
     fn it_turns_with_its_wood() {
         for back in WAYS {
-            let chair = Block::BirchChair.backed_to(back);
+            let chair = Block::BirchChair.put_to(back);
             assert_eq!((chair.chair(), chair.as_carried()), (Some(back), Block::BirchChair));
         }
     }

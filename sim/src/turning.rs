@@ -8,7 +8,6 @@ use crate::block::{EngineSize, Turner};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::engines::Engine;
-use crate::heat::is_indoors;
 use crate::places::{PlaceSet, Places};
 use crate::ranks::Sorts;
 use crate::{Block, Sim, TICK, Weather, World};
@@ -224,7 +223,7 @@ impl World {
         if !self.has_water(p) {
             return Some((Vec3::ZERO, 0.0));
         }
-        self.flow.pool_at(p)?;
+        self.chunks.streams.at(p)?;
         // Big lakes stand still.
         Some((self.flowing(p).map_or(Vec3::ZERO, |f| f.velocity), self.fill(p)))
     }
@@ -248,7 +247,8 @@ impl World {
                 Turner::Windmill => {
                     let across = IVec3::Y.cross(axis);
                     let tips = [across, -across, IVec3::Y, -IVec3::Y].map(|way| p + way * SAILS as i32);
-                    let share = tips.iter().filter(|&&tip| !is_indoors(self, tip)).count() as f32 / tips.len() as f32;
+                    let share =
+                        tips.iter().filter(|&&tip| !self.chunks.is_indoors(tip)).count() as f32 / tips.len() as f32;
                     power.add_wind(axis, weather.blows(p.as_vec3() + 0.5), share);
                 }
                 Turner::Engine(size) => {
@@ -274,8 +274,8 @@ impl Sim {
         }
         if changed || self.ticks.is_multiple_of(LOOK_TICKS) {
             let weather = self.weather();
-            for shaft in &mut self.shafts {
-                shaft.power = self.world.power_of(shaft, &weather, &self.engines).unwrap_or(shaft.power);
+            for shaft in &mut self.around.shafts {
+                shaft.power = self.around.world.power_of(shaft, &weather, &self.around.engines).unwrap_or(shaft.power);
             }
         }
         self.shafts.iter_mut().for_each(Shaft::tick);

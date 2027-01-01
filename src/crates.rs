@@ -1,4 +1,4 @@
-//! What's in crates, casts and mills, and on racks, tables and shelves. It lies in rows, and what's small in a heap.
+//! What's in crates, casts, pots and mills, and on racks, tables and shelves. It lies in rows, and what's small in a heap.
 //! Nothing is at random: the same things look the same everywhere.
 
 use crate::light::{Level, Lights};
@@ -7,23 +7,26 @@ use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
-use taiga_sim::food::{CRATE_HOLDS, MILL_HOLDS, RACK_HOLDS, Stored};
-use taiga_sim::shape::{BAR, is_rack_along_x};
+use taiga_sim::food::{MILL_HOLDS, RACK_HOLDS, Stored};
+use taiga_sim::pots::POT_HOLDS;
+use taiga_sim::shape::{BAR, PIXEL, POT_WATER, is_rack_along_x};
 use taiga_sim::tables::Thing;
-use taiga_sim::{Block, Cure, Item, Point, Sim};
+use taiga_sim::{Block, Cure, Item, Noodles, Point, Sim};
 
 /// How far away it's drawn, in blocks.
 const SEEN: f32 = 48.0;
 /// The bottom of a crate, which isn't deep, so that what's in it can be seen from beside it.
-pub const BOTTOM: f32 = 0.78;
+pub const BOTTOM: f32 = 12.0 / 16.0;
 /// How wide a crate is inside.
-const INSIDE: f32 = 0.78;
+const INSIDE: f32 = 12.0 / 16.0;
 /// How wide pictures are that lie two by two in it, so that they don't overlap.
 const BY_TWO: f32 = INSIDE / 2.0;
 /// How many things hang on a full rack, how big each is, and how high.
 const HANGING: u32 = 4;
 const HUNG_SIZE: f32 = 0.5;
 const HUNG_AT: f32 = 0.52;
+/// How many things are seen in a full pot.
+const FLOATING: u32 = 4;
 /// How far pictures lean back on a shelf, in radians.
 const LEANS: f32 = 0.2;
 /// How many pieces lie on a full mill.
@@ -43,9 +46,12 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
             // It's closed.
         } else if sim.world.at(p) == Some(Block::Mill) {
             strew(&mut out, stored, p, lit(p));
+        } else if sim.world.at(p) == Some(Block::PotOfWater) {
+            float(&mut out, stored, p, lit(p));
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
-            fill(&mut out, stored, lit(above), |v| p.as_vec3() + v);
+            let holds = sim.world.at(p).unwrap_or(Block::Crate).capacity();
+            fill(&mut out, stored, holds, lit(above), |v| p.as_vec3() + v);
         }
     }
     for (&p, laid) in sim.tables.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
@@ -65,7 +71,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
 fn lay(out: &mut Vec<Vertex>, thing: &Thing, on: Block, spot: Vec3, lit: Lit) {
     let at = spot + Vec3::Y * 0.003;
     if let Some(candle) = thing.candle {
-        return torch_boxes(out, candle.kind, candle.lit, lit, |v| at + v);
+        return torch_boxes(out, candle.kind, candle.lit, lit, |v| at + candle.kind.aside() + v);
     }
     let model = Model::of(thing.block().map_or(thing.item(), Item::Block));
     // Away from the back of a shelf.
@@ -83,9 +89,18 @@ fn lay(out: &mut Vec<Vertex>, thing: &Thing, on: Block, spot: Vec3, lit: Lit) {
         return model.paint(out, lit, |v| at + Vec3::Y * 0.025 + turn * (v * scale));
     }
     // Cubes are smaller than what has a shape of its own, so that they don't look like the blocks that they are.
-    let is_cube = model.size.min_element() > 0.99;
-    let scale = if is_cube { most * 0.6 } else { most * 0.95 / model.longest };
+    let scale = if is_plain_cube(thing.block().map_or(thing.item(), Item::Block)) {
+        most * 0.6
+    } else {
+        most * 0.95 / model.longest
+    };
     model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * model.size.y * scale / 2.0);
+}
+
+/// Whether it's a block that's the same all over, and not furniture that fills its cell.
+fn is_plain_cube(item: Item) -> bool {
+    let is_furniture = matches!(item, Item::Block(block) if block.is_crate() || block.is_chest() || block.has_slots());
+    !is_furniture && Model::of(item).size.min_element() > 0.99
 }
 
 /// How many of `most` things are seen, when that's how many are if it's full. `full` is how full it is, 0 to 1.
@@ -93,9 +108,9 @@ fn seen(stored: &Stored, full: f32, most: u32) -> u32 {
     ((full * most as f32).ceil() as u32).min(stored.pile.count()).clamp(1, most)
 }
 
-/// The same, in a crate. Light things are seen even though a lot more of them would fit.
-fn seen_in_crate(stored: &Stored, most: u32) -> u32 {
-    seen(stored, (stored.weight() / CRATE_HOLDS).sqrt(), most)
+/// The same, in a crate that holds this much. Light things are seen even though a lot more of them would fit.
+fn seen_in_crate(stored: &Stored, holds: f32, most: u32) -> u32 {
+    seen(stored, (stored.weight() / holds).sqrt(), most)
 }
 
 /// What each of the things that are seen is. Any that's bad shows, and how far along drying or smoking it is.
@@ -125,13 +140,30 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
     }
 }
 
+/// Pictures of what's in a pot, flat on the water, two by two.
+fn float(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
+    let (top, half) = (POT_WATER.0 * PIXEL, POT_WATER.1 * PIXEL);
+    let shown = seen(stored, stored.pile.count() as f32 / POT_HOLDS as f32, FLOATING);
+    let turn = Mat3::from_rotation_x(-FRAC_PI_2);
+    for (i, item) in (0u32..).zip(kinds(stored, shown, None)) {
+        let side = |n: u32| (n as f32 - 0.5) * half;
+        // The second one is across from the first.
+        let spot = if shown == 1 { Vec3::ZERO } else { Vec3::new(side(i % 2), 0.0, side((i % 2) ^ (i / 2))) };
+        let model = Model::of(item);
+        let size = if shown == 1 { 2.0 * half } else { half } * 0.9;
+        let scale = Vec3::new(size, size, 0.05 / model.size.z);
+        let at = p.as_vec3() + Vec3::new(0.5, top + 0.015, 0.5) + spot;
+        model.paint(out, lit, |v| at + turn * (v * scale));
+    }
+}
+
 /// Grain on the lower stone of a mill, around the upper one, and the flour it becomes.
 fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     let shown = seen(stored, stored.pile.count() as f32 / MILL_HOLDS as f32, STREWN);
     for (i, item) in (0u32..).zip(kinds(stored, shown, stored.grinding())) {
         // On each side in turn.
         let side = Mat3::from_rotation_y((i % 4) as f32 * FRAC_PI_2);
-        let at = side * Vec3::new(((i / 4) as f32 - 2.0) * 0.1, 0.22, 0.39);
+        let at = side * Vec3::new(((i / 4) as f32 - 2.0) * 0.1, 4.0 / 16.0, 0.38);
         let (patch, half) = match item {
             Item::Flour => ([1, 6, 6, 1], Vec3::new(0.05, 0.018, 0.035)),
             _ => ([2, 2, 2, 1], Vec3::new(0.04, 0.014, 0.02)),
@@ -144,7 +176,7 @@ fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
 /// How far the mouth of a cast is from the middle of its side, to the left and right, and up and down, as in its picture.
 const MOUTH: (f32, f32) = (3.0 / 16.0, 1.0 / 16.0);
 
-/// Molten metal is seen in the mouth on each side.
+/// Molten metal comes a pixel out of the mouth on each side.
 fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     if stored.molten().is_none() {
         return;
@@ -152,8 +184,8 @@ fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     let middle = p.as_vec3() + 0.5;
     for quarter in 0..4 {
         let turn = Mat3::from_rotation_y(quarter as f32 * FRAC_PI_2);
-        let half = Vec3::new(MOUTH.0, MOUTH.1, 0.003);
-        add_box(out, -half, half, textures::MOLTEN, lit, |v| middle + turn * (v + Vec3::Z * 0.5));
+        let (min, max) = (Vec3::new(-MOUTH.0, -MOUTH.1, 0.5), Vec3::new(MOUTH.0, MOUTH.1, 0.5 + PIXEL));
+        add_box(out, min, max, textures::MOLTEN, lit, |v| middle + turn * v);
     }
 }
 
@@ -215,15 +247,14 @@ impl Lying {
             }
             Item::Block(block) if block.is_log() => {
                 let (row, thick) = if block.is_thin_log() { (6, 0.12) } else { (4, 0.185) };
-                Lying::Stacked { row, high: 3, deep: 1, size: Vec3::new(thick, thick, 0.76) }
+                Lying::Stacked { row, high: 3, deep: 1, size: Vec3::new(thick, thick, 0.74) }
             }
             Item::Block(block) if block.is_planks() => {
-                Lying::Stacked { row: 4, high: 4, deep: 1, size: Vec3::new(0.18, 0.06, 0.76) }
+                Lying::Stacked { row: 4, high: 4, deep: 1, size: Vec3::new(0.18, 0.06, 0.74) }
             }
-            Item::Block(block) if !Model::of(item).is_flat => {
+            Item::Block(_) if !Model::of(item).is_flat => {
                 // Cubes are small, and other things big enough to tell what they are.
-                let is_cube = Model::of(item).size.min_element() > 0.99;
-                let (row, each) = if is_cube && !block.is_crate() { (3, 0.24) } else { (2, 0.36) };
+                let (row, each) = if is_plain_cube(item) { (3, 0.24) } else { (2, 0.36) };
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
@@ -233,10 +264,10 @@ impl Lying {
                     Item::Shears | Item::Skis | Item::FishingRod | Item::Stick | Item::Bow | Item::Arrow
                 ) =>
             {
-                Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
+                Lying::Flat { row: 1, high: 6, size: Vec3::new(0.74, 0.74, 0.05) }
             }
             Item::DriedMushroom => Lying::Flat { row: 2, high: 5, size: Vec3::new(BY_TWO, BY_TWO, 0.04) },
-            Item::Flatbread | Item::Meat(_, Cure::Dried) => {
+            Item::Flatbread | Item::Meat(_, Cure::Dried) | Item::Noodles(_, Noodles::Dried) => {
                 Lying::Flat { row: 2, high: 5, size: Vec3::new(BY_TWO, BY_TWO, 0.05) }
             }
             _ => Lying::Flat { row: 2, high: 3, size: Vec3::new(BY_TWO, BY_TWO, 0.08) },
@@ -263,8 +294,8 @@ fn shade(place: u32) -> f32 {
     [0.93, 1.05, 0.99][place as usize % 3]
 }
 
-/// From the corner of the crate; `place` puts it in the world.
-pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+/// What's in a crate that holds this much, from its corner; `place` puts it in the world.
+pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, holds: f32, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let bottom = Vec3::new(0.5, BOTTOM, 0.5);
     // The middle of a place in a row of them, from the middle of the crate.
     let across = |i: u32, row: u32| ((i as f32 + 0.5) / row as f32 - 0.5) * INSIDE;
@@ -273,7 +304,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec
         Lying::Loose { row, high, size, patches } => {
             let pitch = INSIDE / row as f32;
             // How high it's heaped at each place.
-            let columns = heap(row, high, seen_in_crate(stored, row * row * high));
+            let columns = heap(row, high, seen_in_crate(stored, holds, row * row * high));
             let kinds = kinds(stored, columns.len() as u32, stored.becoming());
             for (n, (&(i, layers), item)) in columns.iter().zip(kinds).enumerate() {
                 let height = layers as f32 * pitch;
@@ -288,15 +319,16 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec
         Lying::Flat { row, high, size } => {
             let each = row * row;
             // The first few are all seen.
-            let shown = seen_in_crate(stored, each * high).max(stored.pile.count().min(each.max(3)));
+            let shown = seen_in_crate(stored, holds, each * high).max(stored.pile.count().min(each.max(3)));
             // Those on top of each other are alike, so that as many are bad as look it.
             let kinds = kinds(stored, shown.min(each), stored.becoming());
             for i in 0..shown {
                 let item = kinds[(i % each) as usize];
                 let model = Model::of(item);
-                let height = ((i / each) as f32 + 0.5) * size.z + 0.005;
                 // Two are in opposite corners.
                 let nth = i * 3 % each;
+                // Mushrooms are so wide that they overlap those next to them, which aren't as high, so that they don't flicker.
+                let height = ((i / each) as f32 + 0.5) * size.z + 0.005 + 0.002 * nth as f32;
                 let spot = if shown == 1 { Vec3::ZERO } else { cell(nth, row) };
                 let at = bottom + spot + Vec3::Y * height;
                 // Those in a lone stack lie across each other, so that there's more to see than the one on top.
@@ -314,7 +346,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec
         }
         Lying::Stacked { row, high, deep, size } => {
             let spots = stack(row, high, deep);
-            let shown = seen_in_crate(stored, spots.len() as u32);
+            let shown = seen_in_crate(stored, holds, spots.len() as u32);
             let model = Model::of(stored.item);
             let is_laid = matches!(stored.item, Item::Block(block) if block.is_log());
             let lay = if is_laid { Mat3::from_rotation_x(FRAC_PI_2) } else { Mat3::IDENTITY };
@@ -376,7 +408,28 @@ fn heap(row: u32, high: u32, count: u32) -> Vec<(u32, u32)> {
 mod tests {
     use super::*;
     use crate::flicker;
+    use taiga_sim::food::Batch;
     use taiga_sim::{Berry, Vessel};
+
+    #[test]
+    fn furniture_is_not_as_small_as_plain_cubes() {
+        assert!([Block::Stone, Block::Dirt, Block::Planks].iter().all(|&b| is_plain_cube(Item::Block(b))));
+        let furniture = [Block::Table, Block::Crate, Block::StoneCrate, Block::Chest, Block::IronBoundChest];
+        assert!(!furniture.iter().any(|&b| is_plain_cube(Item::Block(b))));
+    }
+
+    #[test]
+    fn a_crate_looks_full_only_once_it_is() {
+        let planks = Item::Block(Block::Planks);
+        for block in [Block::Crate, Block::StoneCrate, Block::IronBoundCrate] {
+            let seen = |count: f32| {
+                let mut stored = Stored::new(planks);
+                stored.pile.add(Batch { rot: 0.0, count: count as u32 });
+                seen_in_crate(&stored, block.capacity(), 20)
+            };
+            assert!(seen(block.capacity()) == 20 && seen(block.capacity() * 0.7) < 20, "{block:?}");
+        }
+    }
 
     #[test]
     fn heaps_have_as_much_as_there_is() {
@@ -449,7 +502,7 @@ mod tests {
                 stored.pile.add(taiga_sim::food::Batch { rot: 0.0, count });
                 let mut out = Vec::new();
                 crate::mesh::crate_or_chest(&mut out, Block::Crate, lit, |p| p);
-                fill(&mut out, &stored, lit, |p| p);
+                fill(&mut out, &stored, Block::Crate.capacity(), lit, |p| p);
                 let found = flicker::find_from_above(&out);
                 if !found.is_empty() {
                     failed.push(format!("{item:?} {count}: {} {:?}", found.len(), found[0]));

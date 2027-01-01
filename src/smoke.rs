@@ -8,8 +8,9 @@ use crate::{dragons, friends, hand};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
 use taiga_sim::fires::Burns;
-use taiga_sim::heat::{Room, lets_air_by, spread};
+use taiga_sim::heat::{Room, lets_air_by};
 use taiga_sim::noise::hash01;
+use taiga_sim::pots::BOILS;
 use taiga_sim::water::Surface;
 use taiga_sim::{FADES, Point, Sim, TICK};
 
@@ -24,21 +25,21 @@ struct Plume {
     size: f32,
     /// How far they go before they're seen, which is above the flames, in blocks.
     unseen: f32,
+    what: What,
 }
 
-const FIRE: Plume = Plume { speed: 1.3, size: 1.0, unseen: 0.6 };
+const FIRE: Plume = Plume { speed: 1.3, size: 1.0, unseen: 0.6, what: What::Smoke };
 /// A train's comes right out of its chimney, with no flames under it.
 const CHIMNEY: Plume = Plume { unseen: -0.3, ..FIRE };
-const CANDLE: Plume = Plume { speed: 0.4, size: 0.25, unseen: 0.06 };
+const CANDLE: Plume = Plume { speed: 0.4, size: 0.25, unseen: 0.06, what: What::Smoke };
+/// Steam from a pot, and where that comes out of it.
+const POT: Plume = Plume { speed: 0.5, size: 0.7, unseen: 0.05, what: What::Steam };
+const POT_MOUTH: Vec3 = Vec3::new(0.5, 0.75, 0.5);
 /// They're drawn smaller in a hand.
-const HELD_CANDLE: Plume = Plume { speed: 0.25, size: 0.13, unseen: 0.04 };
+const HELD_CANDLE: Plume = Plume { speed: 0.25, size: 0.13, unseen: 0.04, what: What::Smoke };
 /// How far a candle's goes before it's gone, in blocks, and how far off it's drawn.
 const CANDLE_RISE: usize = 2;
 const CANDLE_SEEN: f32 = 48.0;
-/// How far they go outdoors before they're gone, in blocks.
-const RISE: i32 = 12;
-/// How many cells outdoors are searched for a way up.
-const SEARCHED: usize = 600;
 /// How far from the end of their way they start to fade, in blocks.
 const FADE: f32 = 7.0;
 /// How far off smoke is drawn, in blocks.
@@ -137,20 +138,21 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
     }
     let others = friends::torch_tips(sim, view.shows_player, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
     let own = if view.is_first() { hand::torch_tips(sim, t) } else { Vec::new() };
-    let own =
-        own.into_iter().map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.inventory.flame(kind)));
+    let own = own
+        .into_iter()
+        .map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.entities.me.inventory.flame(kind)));
     for (tip, _, high) in others.chain(own).filter(|(_, kind, _)| kind.smoke() > 0.0) {
         if eye.distance(tip) < CANDLE_SEEN {
             rise(&HELD_CANDLE, &above(sim, tip), IVec3::ZERO, time, high, &mut puffs);
         }
     }
-    for sled in &sim.sleds {
+    for sled in &sim.entities.sleds {
         let Some(motor) = sled.motor.filter(|motor| motor.burns()) else { continue };
         let from = sled.chimney(t);
         let cell = from.floor().as_ivec3();
         if eye.distance(from) < SEEN {
             // It's left behind as the train goes on.
-            let velocity = (sled.pos - sled.previous_pos) / TICK;
+            let velocity = sled.moved() / TICK;
             let from = from.near(eye.raw());
             let mut path = path(sim, cell);
             let off = from - path[0];
@@ -162,6 +164,11 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
             }
         }
     }
+    for (&p, &water) in sim.pots.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < STEAM_SEEN) {
+        // The hotter it is, the more, and it's thickest once it boils.
+        let thick = ((water / BOILS - 0.5) * 2.0).clamp(0.0, 1.0);
+        rise(&POT, &above(sim, p.as_vec3() + POT_MOUTH), p, time, thick, &mut puffs);
+    }
     let weather = sim.weather();
     for water in warm {
         let at = IVec3::new(water.x, water.y, water.z);
@@ -169,7 +176,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
         if eye.distance(at.as_vec3()) > STEAM_SEEN || !sim.world.has_water(at) {
             continue;
         }
-        let indoors = sim.heat.room_temperature(at + IVec3::Y);
+        let indoors = sim.world.room_temperature(at + IVec3::Y);
         let thick = steaming(water.temperature, indoors.unwrap_or_else(|| weather.outdoors(at.as_vec3())));
         if thick > 0.0 {
             let wind = if indoors.is_some() { Vec3::ZERO } else { wind_at(sim, at.as_vec3().into()) };
@@ -177,7 +184,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
         }
     }
     let seen = |r: &&Room| r.cells.iter().any(|p| eye.distance(p.as_vec3()) < SEEN);
-    for room in sim.heat.rooms().iter().filter(seen) {
+    for room in sim.world.rooms().iter().filter(seen) {
         for (p, thick) in room.smoke() {
             for i in 0..IN_CELL {
                 let random = |n: i32| hash01(n as u32, p.x * 31 + p.z, p.y * IN_CELL + i);
@@ -215,22 +222,16 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
 fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let middle = |p: IVec3| p.as_vec3() + 0.5;
     let is_free = |p: IVec3| sim.world.at(p).is_some_and(lets_air_by);
-    let (mut way, gets_out) = sim.heat.smoke_way(fire).unwrap_or((vec![fire], true));
+    let (way, gets_out) = sim.world.smoke_path(fire);
     if !gets_out {
         return way.into_iter().map(middle).collect();
-    }
-    let out = way.pop().unwrap_or(fire);
-    let outdoors = spread(out, is_free, |p| p.y >= out.y + RISE, SEARCHED);
-    match outdoors.out {
-        Some(top) => way.extend(outdoors.way_to(top)),
-        None => way.extend((0..=RISE).map(|y| out + IVec3::Y * y).take_while(|&p| p == out || is_free(p))),
     }
     // The wind takes it once nothing's in the way any more, and it's above what's around.
     let rises = way.windows(2).rev().take_while(|w| w[1] - w[0] == IVec3::Y).count();
     let in_flue = |p: &IVec3| FLAT_SIDES.iter().any(|&side| !is_free(p + side));
     let above = way.iter().rposition(in_flue).map_or(0, |i| i + 1);
     let calm = (way.len() - 1 - rises.saturating_sub(2)).max(above);
-    let wind = wind_at(sim, sim.player.pos);
+    let wind = wind_at(sim, sim.entities.me.player.pos);
     way.iter().enumerate().map(|(i, &p)| middle(p) + wind * i.saturating_sub(calm) as f32).collect()
 }
 
@@ -268,7 +269,7 @@ fn rise(plume: &Plume, path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs:
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
         let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
         let alpha = 0.9 * thick * ((went - plume.unseen) * 2.0 / plume.size).clamp(0.0, 1.0) * fade;
-        puffs.push(Puff { pos, size, alpha, what: What::Smoke });
+        puffs.push(Puff { pos, size, alpha, what: plume.what });
     }
 }
 

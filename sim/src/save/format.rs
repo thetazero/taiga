@@ -37,6 +37,8 @@ taiga_chunks::saved! {
         seed: u32,
         hardcore: bool,
         cheats: bool,
+        /// Older saves don't say, and have none.
+        advancements: bool,
         time: f64,
         pos: DVec3,
         yaw: f32,
@@ -199,7 +201,8 @@ taiga_chunks::saved! {
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
     /// `kind` is what it's carried as. `coupled` is whether
     /// its front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by who's in
-    /// `State::player`, and `puller` the `id` of the animal that does, if it isn't 0. `ridden` is by that player too.
+    /// `State::player`, and `team` the `id`s of the animals that do. Older saves have one of those at most, in `puller`, if
+    /// it isn't 0. `ridden` is by that player too. `seat` is whether there's one on it.
     Sled {
         pos: DVec3,
         yaw: f32,
@@ -209,7 +212,9 @@ taiga_chunks::saved! {
         rolling: Vec3,
         pulled: bool,
         puller: u32,
+        team: Vec<u32>,
         ridden: bool,
+        seat: bool,
         crates: Vec<Option<Loaded>>,
     }
     Boat {
@@ -275,6 +280,8 @@ taiga_chunks::saved! {
         looks: Vec<u32>,
         /// Whether the land only feeds half as many as it did in older versions of the game: see `Sim::halve_animals`.
         halved: bool,
+        /// The same of the kinds in `populations::NOW_HALF`, which it feeds half as many of again.
+        halved_small: bool,
     }
     /// The regions in one of the squares that the world is split into, and where animals can go there. Chunks are by their
     /// place in it: in rows from the north.
@@ -320,6 +327,8 @@ taiga_chunks::saved! {
         loaded: Vec<f32>,
         full: Vec<f32>,
         loaded_full: Vec<f32>,
+        /// How many blocks of branches beavers banked there, also on the piles that were loaded. Older saves don't say.
+        bank: Option<f32>,
     }
     /// It goes through the regions with these chunks, and is around `spot`.
     SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, spot: Option<u32>, }
@@ -330,16 +339,18 @@ taiga_chunks::saved! {
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
-    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32, }
+    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32,
+        /// The player who owns it. Older saves don't say.
+        owner: Option<u128>,
+        /// Saves from before animals had to wait until they have young again don't have it.
+        rested: Option<f32>, stunted: f32, }
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }
     Lodge { middle: IVec3, out: IVec3,
-        /// Only of older saves: how many blocks of branches it has, how many of them are in the world, if it's there at all,
-        /// which they may not say, and whether it was yet to be put there, or changed.
-        pile: f32, shown: Option<(u32, u32)>, outdated: bool,
-        /// How much of the top block of its pile is eaten.
-        eaten: Option<f32>,
+        /// Only of older saves: how many blocks of its pile were in the world, if it was there at all, and whether it was yet to
+        /// be put there.
+        shown: Option<(u32, u32)>, outdated: bool,
         /// Whether they're still building it.
         unfinished: bool,
         /// When its land was last loaded, unless it was as this was saved.
@@ -352,7 +363,9 @@ taiga_chunks::saved! {
         built: bool,
         clutch: Vec<Egg>,
     }
-    Egg { warmed: f64, cold: f64, tame: bool, }
+    Egg { warmed: f64, cold: f64, tame: bool,
+        /// Like `Life::owner`.
+        owner: Option<u128>, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }

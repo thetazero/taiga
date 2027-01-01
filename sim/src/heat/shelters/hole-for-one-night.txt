@@ -1,0 +1,5 @@
+# Night came: a hole just big enough to stand in, with dirt over one's head.
+origin 1156,54,602
+fill 0,-2,0 0,-1,0 air
+fill 0,0,0 0,0,0 dirt
+# Inside: 1156,52,602

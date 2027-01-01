@@ -1,11 +1,12 @@
 //! How players hit, throw and shoot. A player's own computer moves their arm and says what they do with it, or it would all
 //! come late, and miss. The server does the same as soon as it hears of it, to what they saw then: see `hindsight`.
 
-use crate::damage::Victim;
 use crate::hands::HIT_INTERVAL;
 use crate::item::Item;
 use crate::limits::Doing;
 use crate::players::Motion;
+use crate::senses::Who;
+use crate::shields::Guard;
 use crate::{Input, Sim, TICK, hindsight};
 use serde::{Deserialize, Serialize};
 
@@ -30,12 +31,18 @@ pub(crate) struct Arm {
     swing: Option<f32>,
     /// Whether the other arm swings along, to hit with a knife in each hand.
     both_swing: bool,
+    pub guard: Guard,
     /// How many seconds later than everything else it's to be drawn, as steps don't come at the same time as the news.
     #[serde(skip)]
     pub later: f32,
 }
 
 impl Arm {
+    /// Whether it's hitting something, or only just did.
+    pub fn hits(&self) -> bool {
+        self.swing.is_some() || self.until_next_hit > 0.0
+    }
+
     /// How long something took until it's drawn, `t` (0 to 1) of the way from the last tick to this one.
     fn drawn(&self, time: f32, t: f32) -> f32 {
         time - TICK * (1.0 - t) + self.later
@@ -73,6 +80,7 @@ impl Arm {
 
     pub fn hold_still(&mut self) {
         self.swing = None;
+        self.guard.rest();
         self.lower();
     }
 
@@ -131,57 +139,65 @@ pub(crate) struct Moved {
     /// Whether to dig, or hit.
     pub digs: bool,
     /// Who's in reach of that.
-    pub victim: Option<Victim>,
+    pub victim: Option<Who>,
     pub blow: Option<Blow>,
 }
 
 impl Sim {
-    /// Move the player's arm for a tick.
-    pub(crate) fn move_arm(&mut self, input: &Input) -> Moved {
-        self.hands.arm.until_next_hit -= TICK;
+    /// Move the player's arm for a tick. `guards` is whether the button holds up a shield, if their client said so.
+    pub(crate) fn move_arm(&mut self, input: &Input, guards: Option<bool>) -> Moved {
+        self.entities.me.hands.arm.until_next_hit -= TICK;
+        let held_shield = self.entities.me.hands.arm.guard.holds();
+        self.move_shield(input, guards);
         // Without arrows, a bow is like anything else.
-        let has_arrows = self.inventory.count(Item::Arrow) > 0;
-        let aims_with = self.inventory.held().filter(|&held| held.is_spear() || (held == Item::Bow && has_arrows));
-        let drawn = self.hands.arm.draw(1.0);
-        let (stabs, throws) = aims_with.map_or((false, false), |with| self.hands.arm.take_aim(input, with));
-        if aims_with.is_none() || input.use_held {
-            self.hands.arm.lower();
+        let has_arrows = self.entities.me.inventory.count(Item::Arrow) > 0;
+        let aims_with =
+            self.entities.me.inventory.held().filter(|&held| held.is_spear() || (held == Item::Bow && has_arrows));
+        let drawn = self.entities.me.hands.arm.draw(1.0);
+        let (stabs, throws) = aims_with.map_or((false, false), |with| self.entities.me.hands.arm.take_aim(input, with));
+        // Pressing the other button does that, but not holding up a shield with it since before.
+        let keeps_shield = held_shield && self.entities.me.hands.arm.guard.holds();
+        if aims_with.is_none() || (input.use_held && !keeps_shield) {
+            self.entities.me.hands.arm.lower();
         }
-        self.hands.arm.dig_held = input.dig;
+        self.entities.me.hands.arm.dig_held = input.dig;
         // They aren't dug with, as the button is held to throw or shoot.
         let digs = if aims_with.is_some() { stabs } else { input.dig };
         // Going over everyone takes long, so only if it matters.
         let victim = if digs { self.victim_in_reach() } else { None };
-        let strikes = victim.is_some() && self.hands.arm.until_next_hit <= 0.0;
+        let strikes = victim.is_some() && self.entities.me.hands.arm.until_next_hit <= 0.0;
         let what = match aims_with {
             Some(Item::Bow) if throws => Some(What::Shoot(drawn)),
             Some(spear) if throws => Some(What::Throw(spear)),
             _ => strikes.then_some(What::Strike),
         };
         let swings = if victim.is_some() { strikes } else { digs || matches!(what, Some(What::Throw(_))) };
-        self.hands.arm.keep_swinging(swings);
+        self.entities.me.hands.arm.keep_swinging(swings);
         if strikes {
-            self.hands.arm.until_next_hit = HIT_INTERVAL;
-            self.hands.arm.both_swing = self.inventory.second_knife().is_some();
+            self.entities.me.hands.arm.until_next_hit = HIT_INTERVAL;
+            self.entities.me.hands.arm.both_swing = self.entities.me.inventory.second_knife().is_some();
         }
-        let blow = what.map(|what| Blow { what, yaw: self.player.yaw, pitch: self.player.pitch });
+        let blow =
+            what.map(|what| Blow { what, yaw: self.entities.me.player.yaw, pitch: self.entities.me.player.pitch });
         Moved { aims: aims_with.is_some(), digs, victim, blow }
     }
 
     /// For a client, after each step: the same, as far as its player can.
     pub(crate) fn arm_now(&mut self, input: &Input) -> Option<Moved> {
-        if !self.is_up() || self.sleep.is_some() {
-            self.hands.arm = Arm { dig_held: input.dig, ..Arm::default() };
+        if !self.is_up() || self.entities.me.sleep.is_some() || self.entities.me.player.is_on_face() {
+            self.entities.me.hands.arm = Arm { dig_held: input.dig, ..Arm::default() };
+            self.entities.me.hands.arm.guard.put_down(input.use_held);
             return None;
         }
         // The server takes it in once the rod isn't in hand, but that's yet to be told.
-        if self.line.is_some() && self.inventory.held() == Some(Item::FishingRod) {
+        if self.is_fishing() {
             // That only pulls it out.
-            self.hands.arm.dig_held = input.dig;
-            self.hands.arm.keep_swinging(false);
+            self.entities.me.hands.arm.dig_held = input.dig;
+            self.entities.me.hands.arm.keep_swinging(false);
+            self.entities.me.hands.arm.guard.put_down(input.use_held);
             return None;
         }
-        Some(self.move_arm(input))
+        Some(self.move_arm(input, None))
     }
 
     /// Do what the player does, to what they saw so many ticks ago.
@@ -203,13 +219,13 @@ impl Sim {
             What::Strike => (true, (Doing::Hit, HIT_INTERVAL)),
             What::Throw(item) => (item.is_spear(), (Doing::Aim, AIM)),
             What::Shoot(drawn) => {
-                let has_bow = self.inventory.held() == Some(Item::Bow);
+                let has_bow = self.entities.me.inventory.held() == Some(Item::Bow);
                 let takes = (RAISE + drawn * (DRAW - RAISE)).max(AIM);
                 (has_bow && (0.0..=1.0).contains(&drawn), (Doing::Aim, takes))
             }
         };
         let way = (blow.yaw, blow.pitch);
-        if is_right && (way.0 + way.1).is_finite() && self.hands.limits.allow(doing, takes) {
+        if is_right && (way.0 + way.1).is_finite() && self.entities.me.hands.limits.allow(doing, takes) {
             self.standing(from, way, |sim| sim.deal(blow, ago));
         }
     }
@@ -226,13 +242,13 @@ mod tests {
     fn a_spear_is_raised_while_the_line_is_yet_to_be_taken_in() {
         let raises = |slot: usize| {
             let mut sim = made::sim(1, 1);
-            sim.inventory = crate::Inventory::default();
-            sim.inventory.add(Item::FishingRod, 1);
-            sim.inventory.add(Item::Spear, 1);
+            sim.entities.me.inventory = crate::Inventory::default();
+            sim.entities.me.inventory.add(Item::FishingRod, 1);
+            sim.entities.me.inventory.add(Item::Spear, 1);
             sim.cast();
-            sim.inventory.select(slot);
+            sim.entities.me.inventory.select(slot);
             sim.arm_now(&Input { dig: true, ..Input::default() });
-            sim.hands.takes_aim()
+            sim.entities.me.hands.takes_aim()
         };
         assert_eq!([0, 1].map(raises), [false, true]);
     }
@@ -240,41 +256,42 @@ mod tests {
     #[test]
     fn a_throw_right_after_fishing_counts() {
         let mut sim = made::sim(1, 1);
-        sim.inventory = crate::Inventory::default();
-        sim.inventory.add(Item::FishingRod, 1);
-        sim.inventory.add(Item::Spear, 1);
+        sim.entities.me.inventory = crate::Inventory::default();
+        sim.entities.me.inventory.add(Item::FishingRod, 1);
+        sim.entities.me.inventory.add(Item::Spear, 1);
         sim.cast();
-        assert!(sim.line.is_some());
-        sim.inventory.select(1);
+        assert!(sim.entities.me.line.is_some());
+        sim.entities.me.inventory.select(1);
         let blow = Blow { what: What::Throw(Item::Spear), yaw: 0.0, pitch: 0.0 };
-        sim.told_uses = true;
-        let from = Motion::of(&sim.player);
+        sim.entities.me.told_uses = true;
+        let from = Motion::of(&sim.entities.me.player);
         sim.use_hands_as(&Input::default(), &Did { blow: Some(blow), ..Did::default() }, from, 0);
-        assert!(sim.line.is_none() && sim.drops.iter().any(|drop| drop.flying));
+        assert!(sim.entities.me.line.is_none() && sim.entities.drops.iter().any(|drop| drop.flying));
     }
 
     #[test]
     fn a_hit_is_with_what_was_in_hand_then() {
         let hurts = |spear_first: bool| {
             let mut sim = made::sim(1, 1);
-            sim.inventory = crate::Inventory::default();
-            sim.inventory.add(Item::Spear, 1);
-            let mut deer = Animal::at(Kind::Deer, sim.player.pos + glam::Vec3::X * 2.0);
-            deer.tag = 7;
-            sim.player.look_at(deer.middle());
-            sim.animals.all = vec![deer];
-            let blow = Blow { what: What::Strike, yaw: sim.player.yaw, pitch: sim.player.pitch };
-            let (went, moves) = (Motion::of(&sim.player), sim.moves);
+            sim.entities.me.inventory = crate::Inventory::default();
+            sim.entities.me.inventory.add(Item::Spear, 1);
+            let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos + glam::Vec3::X * 2.0);
+            deer.id = 7;
+            sim.entities.me.player.look_at(deer.middle());
+            sim.entities.animals = vec![deer].into();
+            let blow =
+                Blow { what: What::Strike, yaw: sim.entities.me.player.yaw, pitch: sim.entities.me.player.pitch };
+            let (went, moves) = (Motion::of(&sim.entities.me.player), sim.entities.me.moves);
             let step =
                 Action::Step { input: Input::default(), went, moves, did: Did { blow: Some(blow), ..Did::default() } };
             let change = Action::Move(crate::Move::Select(1));
             // Both come in the same tick.
             let both = if spear_first { [step, change] } else { [change, step] };
             both.iter().for_each(|action| sim.act(action));
-            sim.told_uses = true;
+            sim.entities.me.told_uses = true;
             sim.do_steps();
-            assert_eq!(sim.inventory.selected(), 1);
-            Kind::Deer.health() - sim.animals.all[0].health
+            assert_eq!(sim.entities.me.inventory.selected(), 1);
+            Kind::Deer.health() - sim.entities.animals[0].health
         };
         assert!(hurts(true) > hurts(false) && hurts(false) > 0.0);
     }

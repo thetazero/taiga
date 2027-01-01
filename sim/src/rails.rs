@@ -1,8 +1,10 @@
-//! Rails, and how what's on them rolls. Each joins the rails beside it that either of them points to, and those a block
-//! higher or lower, so what shape it has follows from what's around it. With three of them it's a junction, with a curve from
-//! the one at the side to both others. With four, two lines cross. What's pushed goes whichever way it's pushed: at a
-//! junction it takes that curve, and where lines cross it's turned in the middle. It also is at a junction on a slope, which
-//! has no curves.
+//! Rails, and how what's on them rolls. Each joins the rails beside it that either of them points to, so what shape it has
+//! follows from what's around it. With three of them it's a junction, with a curve from the one at the side to both others.
+//! With four, two lines cross. What's pushed goes whichever way it's pushed: at a junction it takes that curve, and where
+//! lines cross it's turned in the middle.
+//!
+//! Only straight ones climb: they join those a block higher or lower if both were laid that way, and then none at their
+//! sides. So corners, junctions and crossings are level.
 
 use crate::body::{Body, GAP};
 use crate::{Block, Point, World};
@@ -77,7 +79,7 @@ impl World {
     }
 
     /// Roll so many blocks along the rails from somewhere on them, the way that's closest to `way`. At their end it goes on
-    /// past them, unless something is in its way.
+    /// past them, unless something is in its way, or rails that these don't join.
     pub(crate) fn roll(&self, body: Body, way: Vec3, far: f32) -> Option<Rolled> {
         let mut spot = self.on_rails_towards(body.pos, way)?;
         let mut left = far;
@@ -131,9 +133,13 @@ impl World {
     fn roll_off(&self, spot: &Spot, body: Body, far: f32) -> Rolled {
         let (way, start) = (spot.route.legs[spot.leg].way, spot.pos());
         let axis = if way.x != 0 { 0 } else { 2 };
-        // Not to where the world isn't loaded yet.
-        let wanted = if self.at(spot.cell + way).is_some() { far } else { far.min(0.5 - spot.out) };
-        let moved = Body { pos: start, ..body }.free_distance(self, axis, wanted * way[axis] as f32).abs();
+        // Not to where the world isn't loaded yet, or onto rails that these don't join, like a slope's from its side.
+        // Those that climb from the cell under the next one are in the way too.
+        let next = spot.cell + way;
+        let climbs = self.track(next - IVec3::Y).is_some_and(|under| !under.is_level());
+        let may_leave = !climbs && self.at(next).is_some_and(|block| block.rails().is_none());
+        let wanted = if may_leave { far } else { far.min((0.5 - GAP - spot.out).max(0.0)) };
+        let moved = Body { pos: start, ..body }.free_distance(&self.chunks, axis, wanted * way[axis] as f32).abs();
         let out = spot.out + moved;
         let on = Spot { out: out.min(0.5), track: spot.track.clone(), ..*spot };
         let pos = on.pos() + way.as_vec3() * (out - on.out);
@@ -208,26 +214,15 @@ mod tests {
     }
 
     #[test]
-    fn it_can_be_turned_at_junctions_on_slopes() {
-        let rails = [([0, 0, 0], Z), ([0, 0, 1], Z), ([0, 0, 2], Z), ([1, 1, 1], X), ([2, 1, 1], X)];
-        for (way, to) in [(Vec3::Z, Vec3::Z * 2.0), (Vec3::new(0.8, 0.0, 0.6), Vec3::new(1.0, 1.0, 1.0))] {
-            let (at, _) = rolled(&rails, way, 2.0);
-            assert!(at.distance(to) < 1e-3, "{at}, not {to}");
-        }
-    }
-
-    #[test]
     fn it_goes_on_the_same_way_a_bit_at_a_time() {
         let mut crossing = JUNCTION.to_vec();
         crossing.push(([-1, 0, 1], X));
-        let mut slope = JUNCTION[..3].to_vec();
-        slope.push(([1, 1, 1], X));
         let cell = |p: Point| (p - Point::from(BASE.as_vec3())).floor().as_ivec3();
-        for (rails, aside) in [(&JUNCTION[..], X), (&crossing, X), (&slope, X + IVec3::Y)] {
+        for rails in [&JUNCTION[..], &crossing] {
             let world = world_with(rails);
             for step in [0.004, 0.05, 0.13] {
                 // By itself it goes straight on. By someone who pushes it to the side, it's turned.
-                for (push, to) in [(None, Z * 2), (Some(Vec3::new(0.8, 0.0, 0.6)), Z + aside)] {
+                for (push, to) in [(None, Z * 2), (Some(Vec3::new(0.8, 0.0, 0.6)), Z + X)] {
                     let mut pos = start(&world);
                     let mut way = Vec3::Z;
                     for _ in 0..(1.8 / step) as u32 {
@@ -245,5 +240,17 @@ mod tests {
     fn it_rolls_off_the_end() {
         let (to, rolled) = rolled(&[([0, 0, 0], Z), ([0, 0, 1], Z)], Vec3::Z, 2.0);
         assert!(to.distance(Vec3::Z * 2.0) < 1e-3 && !rolled.goes_on, "{to}");
+    }
+
+    #[test]
+    fn it_stops_at_the_side_of_a_slope() {
+        let line = [([0, 0, 0], X), ([-1, 0, 0], X)];
+        // Its foot is beside the end of the line, then its top, then its foot a block lower.
+        let slopes = [[1, 0, 0], [1, -1, -1], [1, -1, 0]].map(|foot| [(foot, Z), ([1, foot[1] + 1, foot[2] + 1], Z)]);
+        for slope in slopes {
+            let (to, rolled) = rolled(&[line, slope].concat(), Vec3::X, 2.0);
+            assert!(to.distance(Vec3::X * 0.5) < 0.01 && to.x < 0.5, "{to}");
+            assert!(rolled.is_stopped && !rolled.goes_on);
+        }
     }
 }

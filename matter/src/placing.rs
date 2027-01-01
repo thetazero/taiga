@@ -12,6 +12,8 @@ pub enum Tending {
     Stoke,
     /// Of flour, with snow that melts at a fire.
     MakeDough,
+    /// A pot, with snow, which melts in it.
+    FillPot,
     /// It burns in a campfire for so many seconds.
     Fuel(f32),
     /// It's lit there.
@@ -27,6 +29,7 @@ impl Block {
         let torch = self.torch();
         match item.torch() {
             _ if let Some(roast) = item.roasted().filter(|_| burns) => Some(Tending::Roast(roast)),
+            _ if self == Block::Pot && item == Item::Block(Block::Snow1) => Some(Tending::FillPot),
             _ if self == Block::Mill && item.is_grain() => Some(Tending::Grind),
             _ if self.in_engine() && item.engine_fuel().is_some() => Some(Tending::Stoke),
             _ if burns && item == Item::Flour => Some(Tending::MakeDough),
@@ -40,12 +43,13 @@ impl Block {
     /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
     /// right away.
     pub fn is_put_singly(self) -> bool {
-        self.has_to_root() || self == Block::Pot || self.lone().is_some() || self.is_sign() || self.is_antlers()
+        self.has_to_root() || self.is_pot() || self.lone().is_some() || self.is_sign() || self.is_trophy()
     }
 
     /// What's taken from the inventory to place it.
     pub fn placed_from(self) -> Item {
-        self.lone().unwrap_or(Item::Block(self))
+        let ingot = self.ingots().map(|(metal, _)| Item::Ingot(metal));
+        self.lone().or(ingot).unwrap_or(Item::Block(self))
     }
 }
 
@@ -56,6 +60,7 @@ impl Item {
             Item::Block(block) => Some(block),
             Item::Rock => Some(Block::LoneRock),
             Item::Stick => Some(Block::LoneStick),
+            Item::Ingot(metal) => Block::of_ingots(metal, 1),
             _ => None,
         }
     }

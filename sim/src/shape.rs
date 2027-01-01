@@ -15,9 +15,9 @@ impl World {
         in_snow(parts, self.buried(p)).into_iter().map(|part| part.moved(p.as_vec3())).collect()
     }
 
-    /// The shape of the stairs in a cell, if there are any.
-    pub(crate) fn steps(&self, p: IVec3) -> Option<Steps> {
-        Some(Steps::new(self.at(p)?.stairs()?, |to| self.at(p + to).unwrap_or(Block::Air)))
+    /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
+    pub fn is_lower_step(&self, p: IVec3, at: Point) -> bool {
+        self.chunks.is_lower_step(p, at)
     }
 
     /// What can be pointed at, which is also what's between some of the parts.
@@ -26,13 +26,13 @@ impl World {
         let mut aimed_at = match self.at(p) {
             // Also what stands on it, and where that could.
             Some(block) if let Some(back) = block.shelf().filter(|_| self.buried(p) == 0) => {
-                vec![against(back, (0.0, SHELF_DEPTH), (0.0, 0.99), (-0.5, 0.5)).moved(p.as_vec3())]
+                vec![against(back, (0.0, SHELF_DEPTH), (0.0, 1.0), (-0.5, 0.5)).moved(p.as_vec3())]
             }
             // Or else they'd be hard to use. But snow around them is wider.
             Some(block)
                 if (matches!(block.in_spruce(), Block::Gate | Block::Rack)
                     || block.is_ladder()
-                    || block.is_antlers())
+                    || block.is_trophy())
                     && self.buried(p) == 0 =>
             {
                 shape.into_iter().reduce(Part::around).into_iter().collect()

@@ -11,6 +11,7 @@ use crate::{SEED, app, screenshot, trial};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use taiga_say::say;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::server::Start;
 use taiga_sim::worlds::{self, Saver};
@@ -72,7 +73,7 @@ impl Options {
         for pair in args.chunks(2) {
             let [name, value] = pair else { return None };
             if !fits(name, joins) {
-                eprintln!("{name} does nothing {} --join", if joins { "with" } else { "without" });
+                say!("{name} does nothing {} --join", if joins { "with" } else { "without" });
                 return None;
             }
             match name.as_str() {
@@ -131,10 +132,10 @@ struct There {
 impl There {
     fn now(client: &Client, renderer: &Renderer) -> Self {
         let share = |all: Vec<bool>| all.iter().filter(|&&is| is).count() as f32 / all.len() as f32;
-        let pos = client.player.pos.floor().as_ivec3();
+        let pos = client.entities.me.player.pos.floor().as_ivec3();
         let center = ChunkPos::of_block(pos.x, pos.z);
         let is_loaded = |pos: &ChunkPos| client.world.chunk(*pos).is_some();
-        let look = client.player.look_direction();
+        let look = client.entities.me.player.look_direction();
         let is_ahead = |by: &i32| {
             let at = pos + (look * (by * SIZE) as f32).as_ivec3();
             is_loaded(&ChunkPos::of_block(at.x, at.z))
@@ -223,8 +224,8 @@ pub fn run(options: &Options) {
             break;
         }
         let mut laps = Laps::start();
-        let before = client.player.pos;
-        if options.flies.is_some() && !client.player.is_spectating() && !spectates {
+        let before = client.entities.me.player.pos;
+        if options.flies.is_some() && !client.entities.me.player.is_spectating() && !spectates {
             client.act(Action::Spectate);
             spectates = true;
         }
@@ -234,7 +235,7 @@ pub fn run(options: &Options) {
         let flies = options.flies.unwrap_or_default();
         let input = Input { jump: input.jump && !is_flying, flies, ..input };
         client.frame(input, false, passed, |_| {});
-        went += (client.player.pos - before).with_y(0.0).length();
+        went += (client.entities.me.player.pos - before).with_y(0.0).length();
         laps.done(Part::Client);
         if counted_from.is_some() && frames.len().is_multiple_of(LOOKS) {
             there.push(There::now(&client, &renderer));
@@ -280,7 +281,7 @@ pub fn run(options: &Options) {
         std::thread::sleep(due - now);
         due += frame;
     }
-    let weather = client.weather().at(client.player.pos);
+    let weather = client.weather().at(client.entities.me.player.pos);
     println!(
         "it's {:.0}°C, and the storm is {:.2} strong, and the rain {:.2}",
         weather.temperature,
@@ -288,11 +289,11 @@ pub fn run(options: &Options) {
         weather.rain
     );
     let mut kinds: HashMap<_, usize> = HashMap::new();
-    client.animals.all.iter().for_each(|a| *kinds.entry(a.kind.name()).or_default() += 1);
+    client.entities.animals.iter().for_each(|a| *kinds.entry(a.kind.name()).or_default() += 1);
     let mut kinds: Vec<_> = kinds.into_iter().collect();
     kinds.sort_by_key(|(name, count)| (std::cmp::Reverse(*count), *name));
     let kinds: Vec<_> = kinds.iter().map(|(name, count)| format!("{count} {name}")).collect();
-    println!("{} animals are near: {}", client.animals.all.len(), kinds.join(", "));
+    println!("{} animals are near: {}", client.entities.animals.len(), kinds.join(", "));
     report(&frames, late, options.seconds);
     report_gpu(&gpu);
     There::report(&there);
@@ -321,7 +322,7 @@ fn prepare(options: &Options, file: &Path) {
     }
     if options.storm || options.rain {
         let has_come = |sim: &Sim| {
-            let weather = sim.weather().at(sim.player.pos);
+            let weather = sim.weather().at(sim.entities.me.player.pos);
             if options.storm { weather.severity > 0.5 } else { weather.rain > 0.9 }
         };
         while !has_come(&sim) {

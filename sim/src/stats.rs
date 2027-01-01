@@ -89,11 +89,6 @@ pub const PLAYER: &str = "player";
 /// The ways around the world: along x and along z.
 pub const WAYS: [&str; 2] = ["east to west", "north to south"];
 
-/// Whether it's what a block is counted as.
-fn is_plain_block(name: &str) -> bool {
-    Block::named(name).is_some_and(|block| block.counted_as().name() == name)
-}
-
 /// What there's a way to get, by what it's counted as once it's placed: by digging, by hand, or in the world. Not water, or a
 /// crop as it grows.
 static COME_BY: LazyLock<HashSet<Item>> = LazyLock::new(|| {
@@ -123,7 +118,7 @@ impl Stat {
             }),
             // By the block, as an item may have the same name, like mushrooms.
             // Litter is picked up, not dug.
-            By::Item if self == Self::Dug => is_plain_block(name) && !Block::named(name).is_some_and(Block::is_litter),
+            By::Item if self == Self::Dug => Block::ALL.iter().any(|b| !b.is_litter() && b.counted_as().name() == name),
             // Not by a name that it once had, as it isn't counted by that.
             By::Item => Item::named(name).filter(|item| item.name() == name).is_some_and(|item| match (self, item) {
                 (Self::Placed, Item::Keel) => true,
@@ -133,7 +128,7 @@ impl Stat {
                 }
                 (Self::Crafted, _) => RECIPES.iter().any(|recipe| recipe.makes.0 == item),
                 (Self::Smelted, _) => matches!(item, Item::Ingot(metal) if metal.melts_at().is_some()),
-                _ => item.food().is_some(),
+                _ => item.kcal().is_some(),
             }),
             By::Way => WAYS.contains(&name),
         }
@@ -240,44 +235,45 @@ impl Goes {
 impl Sim {
     /// Count the tick that just passed for a player who's up, and how far they got in it.
     pub(crate) fn count_tick(&mut self) {
-        self.stats.add(Stat::Played, TICK.into());
-        let went = self.went(self.player.previous_pos);
+        self.entities.me.stats.add(Stat::Played, TICK.into());
+        let went = self.went(self.entities.me.player.previous_pos);
         // Their body stays where it is while they fly around.
-        if went == Vec2::ZERO || self.player.is_spectating() {
+        if went == Vec2::ZERO || self.entities.me.player.is_spectating() {
             return;
         }
-        let id = self.id;
+        let id = self.entities.me.id;
         let goes = Goes {
-            rides: self.player.rides.is_some(),
-            drives: self.sleds.iter().any(|sled| sled.rider == Some(id)),
-            boated: self.player.aboard || self.boats.iter().any(|boat| boat.rowers.iter().any(|(who, _)| *who == id)),
-            swims: self.heat.here.in_water,
-            skis: self.player.skis,
+            rides: self.entities.me.player.rides.is_some(),
+            drives: self.entities.sleds.iter().any(|sled| sled.rider == Some(id)),
+            boated: self.entities.me.player.aboard
+                || self.entities.boats.iter().any(|boat| boat.rowers.iter().any(|(who, _)| *who == id)),
+            swims: self.entities.me.here.in_water,
+            skis: self.entities.me.player.skis,
         };
-        self.stats.add(goes.stat(), went.length().into());
+        self.entities.me.stats.add(goes.stat(), went.length().into());
         for (i, way) in WAYS.into_iter().enumerate() {
-            if self.treks[i].go(went[i]) {
-                self.stats.add_of(Stat::Around, way, 1.0);
+            if self.entities.me.treks[i].go(went[i]) {
+                self.entities.me.stats.add_of(Stat::Around, way, 1.0);
             }
         }
     }
 
     fn went(&self, from: Point) -> Vec2 {
-        self.player.pos.xz() - from.xz()
+        self.entities.me.player.pos.xz() - from.xz()
     }
 
     /// How much a stat of the player is of this, or altogether, also if it's kept elsewhere.
     pub(crate) fn total(&self, stat: Stat, of: Option<&str>) -> f64 {
         match stat {
-            Stat::Winters => self.winters.into(),
-            Stat::Died => self.times_died.into(),
-            _ => self.stats.total(stat, of),
+            Stat::Winters => self.entities.me.winters.into(),
+            Stat::Died => self.entities.me.times_died.into(),
+            _ => self.entities.me.stats.total(stat, of),
         }
     }
 
     /// The player's stats, with those that are kept elsewhere.
     pub fn all_stats(&self) -> Stats {
-        let mut stats = self.stats.clone();
+        let mut stats = self.entities.me.stats.clone();
         [Stat::Winters, Stat::Died].into_iter().for_each(|stat| stats.add(stat, self.total(stat, None)));
         stats
     }
@@ -296,12 +292,12 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let mut went = |flies: bool| {
             if flies {
-                sim.player.spectate();
+                sim.entities.me.player.spectate();
             }
-            sim.player.previous_pos = sim.player.pos;
-            sim.player.pos += Vec3::X;
+            sim.entities.me.player.hold_still();
+            sim.entities.me.player.pos += Vec3::X;
             sim.count_tick();
-            sim.stats.total(Stat::Walked, None)
+            sim.entities.me.stats.total(Stat::Walked, None)
         };
         assert_eq!([went(false), went(true)], [1.0, 1.0]);
     }
@@ -356,14 +352,14 @@ mod tests {
         sim.animals.spawning = false;
         let ahead = Input { walk: Vec2::Y, ..Input::default() };
         (0..60).for_each(|_| sim.tick(&ahead));
-        let walked = sim.stats.total(Stat::Walked, None);
+        let walked = sim.entities.me.stats.total(Stat::Walked, None);
         assert!((1.0..6.0).contains(&walked), "{walked}");
-        assert!((sim.stats.total(Stat::Played, None) - 1.0).abs() < 0.1);
-        assert!(sim.treks.iter().any(|trek| trek.at != 0.0));
+        assert!((sim.entities.me.stats.total(Stat::Played, None) - 1.0).abs() < 0.1);
+        assert!(sim.entities.me.treks.iter().any(|trek| trek.at != 0.0));
         sim.respawn();
-        assert_eq!(sim.treks, <[Trek; 2]>::default());
+        assert_eq!(sim.entities.me.treks, <[Trek; 2]>::default());
         sim.tick(&Input::default());
-        assert!(sim.stats.total(Stat::Walked, None) - walked < 0.5);
+        assert!(sim.entities.me.stats.total(Stat::Walked, None) - walked < 0.5);
     }
 
     #[test]
@@ -371,13 +367,14 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let other = PlayerId(5);
         sim.join(other);
-        let mut deer = Animal::at(Kind::Deer, sim.player.pos);
+        let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         let blow = |by, amount| Harm::weapon(amount, by, Point::from(Vec3::ZERO), Vec3::X);
-        sim.wound(&mut deer, &blow(sim.id, 1.0));
-        assert_eq!(sim.stats.total(Stat::Killed, None), 0.0);
-        sim.wound(&mut deer, &blow(other, 1000.0));
-        assert_eq!(sim.stats.total(Stat::Killed, None), 0.0);
-        let killed = sim.as_player(other, |sim| sim.stats.total(Stat::Killed, Some("deer")));
+        let me = sim.entities.me.id;
+        sim.around.wound(&mut sim.entities.me, &mut deer, &blow(me, 1.0));
+        assert_eq!(sim.entities.me.stats.total(Stat::Killed, None), 0.0);
+        sim.around.wound(&mut sim.entities.me, &mut deer, &blow(other, 1000.0));
+        assert_eq!(sim.entities.me.stats.total(Stat::Killed, None), 0.0);
+        let killed = sim.as_player(other, |sim| sim.entities.me.stats.total(Stat::Killed, Some("deer")));
         assert_eq!(killed, Some(1.0));
     }
 
@@ -385,45 +382,48 @@ mod tests {
     fn what_is_crafted_counts() {
         let mut sim = made::sim(1, 1);
         let recipe = RECIPES.iter().position(|r| r.makes.0 == Item::Block(Block::Planks)).unwrap();
-        sim.inventory.add(RECIPES[recipe].needs[0].0.items()[0], 3 * RECIPES[recipe].needs[0].1);
+        sim.entities.me.inventory.add(RECIPES[recipe].needs[0].0.items()[0], 3 * RECIPES[recipe].needs[0].1);
         sim.act(&Action::Move(Move::Craft { recipe, all: true }));
         let made = 3 * RECIPES[recipe].makes.1;
-        assert_eq!(sim.stats.total(Stat::Crafted, Some("spruce planks")), f64::from(made));
+        assert_eq!(sim.entities.me.stats.total(Stat::Crafted, Some("spruce planks")), f64::from(made));
         sim.act(&Action::Move(Move::Craft { recipe, all: false }));
-        assert_eq!(sim.stats.total(Stat::Crafted, None), f64::from(made), "there was nothing left");
+        assert_eq!(sim.entities.me.stats.total(Stat::Crafted, None), f64::from(made), "there was nothing left");
     }
 
     #[test]
     fn what_is_dug_and_placed_counts_by_its_plain_name() {
         let mut sim = made::sim(1, 1);
-        let at = sim.player.pos.floor().as_ivec3() + glam::IVec3::X * 2;
+        let at = sim.entities.me.player.pos.floor().as_ivec3() + glam::IVec3::X * 2;
         sim.world.set(at, Block::OpenDoor);
         sim.count_dug(Block::OpenDoor, at);
-        assert_eq!(sim.stats.total(Stat::Dug, Some(Block::Door.name())), 1.0);
+        assert_eq!(sim.entities.me.stats.total(Stat::Dug, Some(Block::Door.name())), 1.0);
         assert!(Stat::Dug.is_of(Block::Door.name()) && !Stat::Dug.is_of(Block::OpenDoor.name()));
 
         // Only its berries come off first.
         let bush = |state| Berry::Blueberry.bush(state);
         [Bush::Ripe, Bush::Bare].map(bush).into_iter().for_each(|block| sim.count_dug(block, at));
-        assert_eq!(sim.stats.total(Stat::Dug, Some(bush(Bush::Bare).name())), 1.0);
+        assert_eq!(sim.entities.me.stats.total(Stat::Dug, Some(bush(Bush::Bare).name())), 1.0);
 
         // A cast that's dug out gives its metal, too.
         let ingot = Item::Ingot(Metal::Copper);
         sim.crates.insert(at, Stored { smelted: 2, ..Stored::new(ingot) });
         sim.count_dug(Block::Cast, at);
-        assert_eq!(sim.stats.total(Stat::Smelted, Some(ingot.name())), 2.0);
+        assert_eq!(sim.entities.me.stats.total(Stat::Smelted, Some(ingot.name())), 2.0);
 
         // Ice is put down as much at once as there's room for.
         let ice = Block::IceLayer1.counted_as();
-        sim.inventory.add(ice, 5);
+        sim.entities.me.inventory.add(ice, 5);
         let ground = at - glam::IVec3::Y;
         [(ground, Block::Stone), (at, Block::Air)].into_iter().for_each(|(p, block)| sim.world.set(p, block));
         sim.place(Block::IceLayer1, crate::hands::Target { pos: ground, front: at });
-        assert_eq!((sim.stats.total(Stat::Placed, Some(ice.name())), sim.inventory.count(ice)), (5.0, 0));
+        assert_eq!(
+            (sim.entities.me.stats.total(Stat::Placed, Some(ice.name())), sim.entities.me.inventory.count(ice)),
+            (5.0, 0)
+        );
         sim.world.set(at, Block::Air);
-        sim.inventory.add(Item::Sled, 1);
+        sim.entities.me.inventory.add(Item::Sled, 1);
         sim.place_sled(crate::hands::Target { pos: ground, front: at }, SledKind::Sled);
-        assert_eq!((sim.stats.total(Stat::Placed, Some("sled")), sim.sleds.len()), (1.0, 1));
+        assert_eq!((sim.entities.me.stats.total(Stat::Placed, Some("sled")), sim.entities.sleds.len()), (1.0, 1));
     }
 
     #[test]
@@ -431,6 +431,7 @@ mod tests {
         for (stat, can, cannot) in [
             (Stat::Dug, "mushroom", "open door"),
             (Stat::Dug, "reeds", "rock"),
+            (Stat::Dug, "copper ingot", "titanium ingot"),
             (Stat::Dug, "stone", Block::Pebbles.name()),
             (Stat::Placed, "sled", "wool"),
             (Stat::Placed, "keel", "barley grain"),
@@ -462,7 +463,7 @@ mod tests {
         sim.crates.insert(glam::IVec3::ZERO, cast);
         let mut smelted = || {
             assert!(sim.take_stored(holder, 1));
-            sim.stats.total(Stat::Smelted, Some(ingot.name()))
+            sim.entities.me.stats.total(Stat::Smelted, Some(ingot.name()))
         };
         assert_eq!([smelted(), smelted(), smelted()], [1.0, 2.0, 2.0]);
     }

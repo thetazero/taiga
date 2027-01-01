@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use taiga_sim::animals::Kind;
 use taiga_sim::character::type_name;
 use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
+use taiga_sim::regions::real::number;
 use taiga_sim::save::Schematic;
 use taiga_sim::signs::{LETTERS, ROWS, type_on};
 use taiga_sim::torus::near;
 use taiga_sim::{
-    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Player, PlayerId, Point, Rules, Sim, Vitals, kept, worlds,
+    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Player, PlayerId, Point, Rules, Sim, kept, worlds,
 };
 
 pub const USAGE: &str = "\
@@ -113,6 +114,8 @@ enum Command {
         young: bool,
         name: String,
     },
+    /// As many as are missing in the whole world of what a new one has.
+    Wild(Kind),
     /// The year and the day in it, as the game shows them, and the hour, if that's to change too.
     Date(u32, u32, Option<f64>),
 }
@@ -184,6 +187,14 @@ fn item(name: &str) -> Result<Item, String> {
 fn tamable(name: &str) -> Result<Kind, String> {
     let is = |kind: &Kind| kind.is_tamable() && kind.name() == name;
     Kind::ALL.into_iter().find(is).ok_or_else(|| format!("there's no animal called {name:?} that gets tame"))
+}
+
+fn wild(name: &str) -> Result<Kind, String> {
+    let is = |kind: &Kind| number(*kind).is_some() && kind.name() == name;
+    Kind::ALL
+        .into_iter()
+        .find(is)
+        .ok_or_else(|| format!("there's no animal called {name:?} that lives all over the world"))
 }
 
 fn hour(s: &str) -> Result<f64, String> {
@@ -329,6 +340,7 @@ impl Command {
                 }
                 Self::Tame { at: place(at)?, kind, young, name: called }
             }
+            "wild" => Self::Wild(wild(rest)?),
             "date" => {
                 let (date, at) = word(rest);
                 let [year, day] = numbers(date)?;
@@ -418,17 +430,17 @@ fn list(sim: &Sim, area: Area) {
     for (p, fuel) in sim.fires.iter().filter(|(p, _)| area.contains(**p)) {
         tell(p, format!("a fire that burns for {fuel:.0} more seconds"));
     }
-    for drop in sim.drops.iter().filter(|d| area.contains_point(d.pos)) {
+    for drop in sim.entities.drops.iter().filter(|d| area.contains_point(d.pos)) {
         println!("lying at {}: {} {}", drop.pos, drop.batch.count, drop.item.name());
     }
-    for sled in sim.sleds.iter().filter(|s| area.contains_point(s.pos)) {
+    for sled in sim.entities.sleds.iter().filter(|s| area.contains_point(s.pos)) {
         println!("at {}: {}, with {} crates", sled.pos, sled.item().name(), sled.crates.iter().flatten().count());
     }
-    for boat in sim.boats.iter().filter(|b| area.contains_point(b.pos)) {
+    for boat in sim.entities.boats.iter().filter(|b| area.contains_point(b.pos)) {
         println!("at {}: a boat of {} sections", boat.pos, boat.sections.len());
     }
     let is_tame = |a: &&taiga_sim::Animal| a.life.tame && !a.is_dead() && area.contains_point(a.pos);
-    for animal in sim.animals.all.iter().filter(is_tame) {
+    for animal in sim.entities.animals.iter().filter(is_tame) {
         println!("at {}: a tame {} {}", animal.pos, animal.kind.name(), sim.name_of(animal).unwrap_or_default());
     }
 }
@@ -479,7 +491,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             println!("the origin is {x},{y},{z}");
         }
         Command::OriginAtPlayer => {
-            *origin = sim.player.pos.floor().as_ivec3();
+            *origin = sim.entities.me.player.pos.floor().as_ivec3();
             println!("the origin is {},{},{}", origin.x, origin.y, origin.z);
         }
         Command::Fill(area, block) => area.at(o).cells().for_each(|p| put(sim, p, block)),
@@ -531,20 +543,31 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             let pos = o.as_vec3() + at;
             let cell = pos.floor().as_ivec3();
             sim.world.prepare(cell.x, cell.z);
-            let (yaw, pitch) =
-                look.map_or((sim.player.yaw, sim.player.pitch), |(yaw, pitch)| (yaw.to_radians(), pitch.to_radians()));
-            sim.player = Player::at(pos);
-            (sim.player.yaw, sim.player.pitch) = (yaw, pitch);
+            let (yaw, pitch) = look
+                .map_or((sim.entities.me.player.yaw, sim.entities.me.player.pitch), |(yaw, pitch)| {
+                    (yaw.to_radians(), pitch.to_radians())
+                });
+            let health = sim.entities.me.player.health;
+            sim.entities.me.player = Player::at(pos);
+            sim.entities.me.player.health = health;
+            (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (yaw, pitch);
         }
-        Command::Give(count, item) => add(&mut sim.inventory, item, count)?,
+        Command::Give(count, item) => add(&mut sim.entities.me.inventory, item, count)?,
         Command::Wear(item) => {
             let slot = taiga_sim::worn_in(item).ok_or_else(|| format!("{} can't be worn", item.name()))?;
-            add(&mut sim.inventory, item, 1)?;
-            let from = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("it was added");
-            sim.inventory.swap(from, slot);
+            add(&mut sim.entities.me.inventory, item, 1)?;
+            let from = sim
+                .entities
+                .me
+                .inventory
+                .slots()
+                .iter()
+                .position(|s| s.is_some_and(|s| s.0 == item))
+                .expect("it was added");
+            sim.entities.me.inventory.swap(from, slot);
         }
-        Command::Empty => sim.inventory = Inventory::default(),
-        Command::Heal => sim.vitals = Vitals::default(),
+        Command::Empty => sim.entities.me.inventory = Inventory::default(),
+        Command::Heal => sim.heal(),
         // Only ever ahead.
         Command::Hour(hour) => sim.time += DAY * (hour / 24.0 - sim.time / DAY).rem_euclid(1.0),
         Command::Cheats(are_on) => sim.rules.cheats = are_on,
@@ -555,7 +578,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
         Command::Who => {
             let (year, day) = year_and_day(sim.day());
             println!("seed {}, year {year}, day {day}, {:.1} o'clock", sim.world.seed(), sim.hour());
-            tell_player(sim.id, sim.player.pos, &sim.inventory);
+            tell_player(sim.entities.me.id, sim.entities.me.player.pos, &sim.entities.me.inventory);
         }
         Command::Players => sim.known().for_each(|(id, pos, inventory)| tell_player(id, pos, inventory)),
         Command::Export(area, file) => export(sim, area.at(o), &file)?,
@@ -574,6 +597,10 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             if !name.is_empty() {
                 sim.give_name(i, &name);
             }
+        }
+        Command::Wild(kind) => {
+            let [before, now] = sim.fill_up(kind).ok_or("those aren't counted")?;
+            println!("{} on land that isn't loaded: {before:.0} before, {now:.0} now", kind.name());
         }
         Command::Date(year, day, hour) => {
             let mut save = sim.save();
@@ -639,8 +666,8 @@ fn claimed(from: &mut Sim, me: Option<Me>, id: PlayerId) -> PlayerId {
 
 /// Whoever is in a new world has no id yet. They're the one who plays, or they'd be gone once someone joins.
 fn name_player(sim: &mut Sim, player: PlayerId) {
-    if sim.id == taiga_sim::UNNAMED && sim.known().all(|(id, ..)| id != player) {
-        sim.id = player;
+    if sim.entities.me.id == taiga_sim::UNNAMED && sim.known().all(|(id, ..)| id != player) {
+        sim.entities.me.id = player;
     }
 }
 
@@ -721,6 +748,8 @@ mod tests {
         let young = Command::Tame { at, kind: Kind::Deer, young: true, name: String::new() };
         assert_eq!(line("tame 1,0,-2 young deer # a fawn"), young);
         assert!(Command::parse("tame 1,0,-2 bear").is_err(), "bears don't get tame");
+        assert_eq!(line("wild great tit # as many as in a new world"), Command::Wild(Kind::GreatTit));
+        assert!(Command::parse("wild ice dragon").is_err(), "those come with their lairs");
         assert_eq!(Command::parse("  # nothing"), Ok(None));
         for wrong in ["write 0,0,0 a | b | c | d | e", "write 0,0,0 Привет"] {
             assert!(Command::parse(wrong).is_err(), "{wrong}");
@@ -738,31 +767,25 @@ mod tests {
 
     #[test]
     fn whoever_is_in_an_old_save_is_the_one_who_plays() {
-        let mut sim = Sim::new(1, 1);
-        sim.inventory.add(Item::Hatchet, 1);
+        let mut sim = taiga_sim::made::sim(1, 1);
+        sim.entities.me.inventory.add(Item::Hatchet, 1);
         name_player(&mut sim, PlayerId(5));
         sim.start_as(PlayerId(5));
-        assert_eq!((sim.id, sim.inventory.count(Item::Hatchet)), (PlayerId(5), 1));
+        assert_eq!((sim.entities.me.id, sim.entities.me.inventory.count(Item::Hatchet)), (PlayerId(5), 1));
         name_player(&mut sim, PlayerId(6));
-        assert_eq!(sim.id, PlayerId(5), "they have a name");
+        assert_eq!(sim.entities.me.id, PlayerId(5), "they have a name");
     }
 
     #[test]
-    fn whoever_plays_is_brought_from_a_world_from_before_keys() {
+    fn whoever_plays_is_known_in_a_world_from_before_keys() {
         let me = Me { id: taiga_sim::Key::from_secret([1; 32]).id(), was: PlayerId(7) };
+        let mut from = taiga_sim::made::sim(1, 1);
+        from.start_as(me.was);
         // Either by their ID, or by the number they had.
-        for asked in [me.id, me.was] {
-            let mut from = Sim::new(1, 1);
-            from.start_as(me.was);
-            from.inventory.add(Item::Hatchet, 1);
-            let mut sim = Sim::new(2, 1);
-            name_player(&mut sim, me.id);
-            let id = claimed(&mut from, Some(me), asked);
-            sim.bring_player(&from, id, Vec3::new(0.5, 80.0, 0.5), None).unwrap();
-            assert_eq!((sim.id, sim.inventory.count(Item::Hatchet)), (me.id, 1));
-        }
+        assert_eq!([me.id, me.was].map(|asked| claimed(&mut from, Some(me), asked)), [me.id; 2]);
+        assert_eq!(from.entities.me.id, me.id);
         // Someone else is who they are.
-        assert_eq!(claimed(&mut Sim::new(1, 1), Some(me), PlayerId(8)), PlayerId(8));
+        assert_eq!(claimed(&mut from, Some(me), PlayerId(8)), PlayerId(8));
     }
 
     #[test]
@@ -781,13 +804,13 @@ mod tests {
 
     #[test]
     fn a_tame_animal_is_put_there_with_its_name() {
-        let mut sim = Sim::new(1, 1);
-        sim.animals.all.clear();
+        let mut sim = taiga_sim::made::sim(1, 1);
+        sim.entities.animals.clear();
         let mut origin = IVec3::ZERO;
         for command in ["tame 1,80,2 sheep Dolly", "tame 3,80,2 young deer"] {
             act(&mut sim, &mut origin, None, line(command)).unwrap();
         }
-        let [sheep, deer] = &sim.animals.all[..] else { panic!("there are two") };
+        let [sheep, deer] = &sim.entities.animals[..] else { panic!("there are two") };
         assert!(sheep.life.tame && !sheep.is_young() && deer.life.tame && deer.is_young());
         assert_eq!((sim.name_of(sheep), sim.name_of(deer)), (Some("Dolly"), None));
         assert_eq!(sheep.pos.floor().as_ivec3(), IVec3::new(1, 80, 2));

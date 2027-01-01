@@ -12,14 +12,16 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::heading::{self, angle};
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
-use taiga_sim::{Item, Point, Sim, Sled, Someone, TICK};
+use taiga_sim::{Block, Item, OFF_HAND, Point, Sim, Sled, Someone, TICK};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
 /// The same of their names, and how far those are above the feet.
 const NAMED: f32 = 48.0;
 const NAME: f32 = 2.05;
-/// How many torches in hands give light at once.
+/// Where the lamp of a miner's helmet is, on someone who stands at the middle.
+const LAMP: Vec3 = Vec3::new(0.0, 1.77, 0.3);
+/// How many lights that players carry shine at once.
 pub const TORCHES: usize = 4;
 
 /// What limbs turn around, above the feet, in blocks, and how far from the middle hands are.
@@ -54,6 +56,9 @@ const HOLDS: f32 = 0.6;
 const HOLDS_UP: f32 = 1.25;
 const STRIKES: f32 = 1.4;
 const THROWS: f32 = 2.6;
+/// How far the arm is raised to hold up a shield, and how far to the middle.
+const GUARDS: f32 = 1.3;
+const GUARDS_INWARDS: f32 = 0.45;
 /// How far arms are raised to hold the reins of what they ride, and legs forward and to the sides, around it.
 const REINS: f32 = 0.75;
 const RIDES: f32 = 0.35;
@@ -114,7 +119,7 @@ impl Pose {
             return Self::in_bed(sleep.head, sleep.way);
         }
         let (player, hands) = (who.player, who.hands);
-        let speed = (player.pos - player.previous_pos).with_y(0.0).length() / TICK;
+        let speed = player.moved().with_y(0.0).length() / TICK;
         let stride = ((sim.time + f64::from(t * TICK)) % 1000.0) as f32 * STRIDES;
         let on_skis = who.inventory.wears(Item::Skis) && !player.seated && player.hold.is_none();
         // Nobody pushes off once they're fast.
@@ -144,7 +149,14 @@ impl Pose {
         let (eats, mut inwards) = (usize::from(hands.eats_from_off_hand), [0.0; 2]);
         arms[eats] = mix(arms[eats], up + BITES * hands.chew(t), at_mouth);
         inwards[eats] = inward * at_mouth;
-        let mut pos = player.previous_pos.lerp(player.pos, t).raw();
+        let mut guards = [0.0; 2];
+        if let Some((slot, _)) = who.inventory.shield() {
+            let (i, up) = (usize::from(slot == OFF_HAND), climbing::smooth(hands.guard(t)));
+            guards[i] = up;
+            arms[i] = mix(arms[i], GUARDS, up);
+            inwards[i] = mix(inwards[i], GUARDS_INWARDS, up);
+        }
+        let mut pos = player.drawn_at(t).raw();
         let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
         if on_skis {
             // On the slope, and not from step to step, but hardly in the snow of a step.
@@ -154,12 +166,12 @@ impl Pose {
             // On the seat, with the legs along the bottom.
             legs = [1.45; 2];
             // Carts tilt.
-            if let Some(cart) = sim.sleds.iter().find(|sled| sled.rider == Some(who.id)) {
+            if let Some(cart) = sim.entities.sleds.iter().find(|sled| sled.rider == Some(who.id)) {
                 tilt = Mat3::from_quat(cart.turned(t) * Sled::turn(cart.drawn(t).1).inverse());
             }
             pos -= tilt * Vec3::Y * (HIPS - 0.42);
         }
-        let mount = player.rides.and_then(|id| sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()));
+        let mount = player.rides.and_then(|id| sim.entities.animals.iter().find(|a| a.life.id == id && !a.is_dead()));
         let astride = if mount.is_some() { ASTRIDE } else { 0.0 };
         if mount.is_some() {
             legs = [RIDES; 2];
@@ -167,12 +179,14 @@ impl Pose {
             let free = [who.inventory.held(), who.inventory.off_hand()].map(|item| item.is_none());
             (0..2).filter(|&i| free[i]).for_each(|i| arms[i] = arms[i].max(REINS));
         }
-        // It's the way that legs go, even when looking straight up. Those in a chair or on an animal only turn their head.
+        // It's the way that legs go, even when looking straight up. Those in a chair, on an animal or on a sled only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
-        let went = (player.pos - player.previous_pos).with_y(0.0);
+        let went = player.moved().with_y(0.0);
+        let driven = sim.entities.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
         let body = match (chair, mount) {
             (Some(back), _) => heading::yaw(-back.as_vec3()),
             (_, Some(animal)) => animal.yaw,
+            _ if let Some(sled) = driven => sled.drawn(t).1,
             _ if on_skis && speed > POINTS => heading::yaw(went),
             _ => player.facing(t),
         };
@@ -196,15 +210,19 @@ impl Pose {
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
-            pose.climb(hold, player.facing(t), busy);
+            (0..2).for_each(|i| busy[i] = busy[i].max(guards[i]));
+            let yet = player.moved() * (1.0 - t);
+            pose.climb(hold, player.facing(t), yet, busy);
         }
         pose
     }
 
-    /// Be on a ladder instead, as far as they hold on to it. They look this way, and hands may be `busy`, 0 to 1.
-    fn climb(&mut self, hold: &Hold, yaw: f32, busy: [f32; 2]) {
+    /// Be on a ladder instead, as far as they hold on to it. They look this way, are `yet` to get that far
+    /// in the tick, and hands may be `busy`, 0 to 1.
+    fn climb(&mut self, hold: &Hold, yaw: f32, yet: Vec3, busy: [f32; 2]) {
         let (firm, feet) = (climbing::smooth(hold.firm), self.pos.y);
-        let middle = hold.top.near(self.pos) - hold.on.as_vec3() * CLIMBS_OUT;
+        let at = self.pos;
+        let middle = climbing::ahead(hold, at) - hold.on.as_vec3() * CLIMBS_OUT;
         self.pos = self.pos.lerp(middle.with_y(feet), firm);
         let turns = angle(climbing::yaw(hold) - yaw) * firm;
         self.turn = Mat3::from_rotation_y(PI - yaw - turns);
@@ -212,7 +230,7 @@ impl Pose {
         self.glances = (-turns).clamp(-GLANCES, GLANCES) * (1.0 - busy[0].max(busy[1]));
         self.crouched *= 1.0 - firm;
         for (i, side) in [(0, -1.0), (1, 1.0)] {
-            let (up, off) = climbing::hand(hold, feet, HANDS_UP, i == 1);
+            let (up, off) = climbing::hand(hold, at, yet, HANDS_UP, i == 1);
             let hand = Vec3::new(side * climbing::HANDS_APART, up, CLIMBS_OUT - climbing::HAND_OUT - off);
             let way = hand - Vec3::new(side * HANDS.0, SHOULDERS, 0.0);
             let (raised, inward) = reaches(way * Vec3::new(side, 1.0, 1.0));
@@ -222,7 +240,7 @@ impl Pose {
             self.arms_long[i] = mix(1.0, way.length() / (SHOULDERS - HANDS.1), grips);
             self.grips[i] = grips;
 
-            let (under, off) = climbing::goes(feet, i == 1);
+            let (under, off) = climbing::goes(climbing::climbed(hold, at, yet), i == 1);
             let way = Vec3::new(0.0, FEET_UP - under - HIPS, FEET_OUT - off);
             self.legs[i] = mix(self.legs[i], reaches(way).0, firm);
             self.legs_long[i] = mix(1.0, way.length() / HIPS, firm);
@@ -366,7 +384,7 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
     for who in seen_with(sim, view.shows_player).filter(|p| p.player.pos.distance(view.eye) < SEEN) {
         paint_one(&mut out, sim, lights, &who, false, t);
     }
-    if let Some(me) = sim.someone(sim.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
+    if let Some(me) = sim.someone(sim.entities.me.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
         paint_one(&mut out, sim, lights, &me, true, t);
     }
     out
@@ -405,7 +423,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, i
     let skin = textures::skin(who.character.skin);
     for vertex in &mut out[start..] {
         let is_bare = vertex.layer() == skin;
-        vertex.level[3] = if is_bare { thermal::BODY } else { thermal::MITTEN };
+        vertex.set_heat(if is_bare { thermal::BODY } else { thermal::MITTEN });
     }
     if who.sleep.is_none() {
         paint_held(out, who, &pose, false, lit, t);
@@ -430,6 +448,13 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
             let way = (turn * Vec3::Y).lerp(pose.turn * Vec3::Z, ahead);
             held::Pose::turned(Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y))))
         }
+        Held::Shield(_) => {
+            // To the side at rest, and ahead as it's held up.
+            let is_it = who.inventory.shield().is_some_and(|(slot, _)| (slot == OFF_HAND) == is_left);
+            let up = if is_it { climbing::smooth(who.hands.guard(t)) } else { 0.0 };
+            let side = if is_left { FRAC_PI_2 } else { -FRAC_PI_2 };
+            held::Pose::turned(pose.turn * Mat3::from_rotation_y(PI + side * (1.0 - up)))
+        }
         Held::Bow => held::Pose::turned(pose.turn * Mat3::from_rotation_y(PI)),
         Held::Thick(model) => {
             let scale = 0.3 / model.longest;
@@ -437,7 +462,8 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
             held::Pose { turn, at, scale }
         }
         Held::Long(_) => {
-            let turned = turn * on_its_side * Mat3::from_rotation_z(FRAC_PI_4);
+            // With the blade to the front.
+            let turned = turn * on_its_side.transpose() * Mat3::from_rotation_z(FRAC_PI_4);
             held::Pose { turn: turned, at: turn * Vec3::Y * 0.3, scale: 0.65 }
         }
         Held::Flat(_) => held::Pose { turn: turn * on_its_side, at: turn * Vec3::Y * 0.18, scale: 0.35 },
@@ -458,16 +484,36 @@ pub fn torch_tips(sim: &Sim, shows_player: bool, t: f32) -> impl Iterator<Item =
     })
 }
 
-/// Where the nearest torches in hands are, from the eye, and how bright. The player's own is first, if they're `playing`, and
-/// always at their own eyes, so that it lights as much however they're seen.
+/// Where the pale lanterns are that they hold, or have on their heads, and how bright.
+fn lanterns(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
+    seen(sim).filter(|p| p.sleep.is_none()).filter_map(move |who| {
+        let bright = who.inventory.pale_light();
+        let is_lantern = |item: Option<Item>| item == Some(Item::Block(Block::PaleLantern));
+        let hands = [who.inventory.held(), who.inventory.off_hand()].map(is_lantern);
+        (bright > 0.0).then(|| {
+            let pose = Pose::of(sim, &who, t);
+            let at = match hands {
+                [false, false] => pose.place(Limb::Head, LAMP),
+                [is_right, _] => pose.hand(!is_right).0,
+            };
+            (at.into(), bright)
+        })
+    })
+}
+
+/// Where the nearest torches and pale lanterns in hands are, from the eye, and how bright, which is negative for pale light.
+/// The player's own are first, if they're `playing`, and always at their own eyes, so that they light as much however they're
+/// seen.
 pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] {
-    let mut torches = [Vec4::ZERO; TORCHES];
-    torches[0] = (sim.eye(t) - eye).extend(if playing { sim.held_flame() } else { 0.0 });
-    let mut others: Vec<_> =
-        torch_tips(sim, false, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness())).collect();
+    let own =
+        [sim.held_flame(), -sim.entities.me.inventory.pale_light()].map(|bright| (sim.eye(t) - eye).extend(bright));
+    let flames = torch_tips(sim, false, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness()));
+    let mut others: Vec<_> = flames.chain(lanterns(sim, t).map(|(at, bright)| (at - eye).extend(-bright))).collect();
     others.sort_by(|a, b| a.truncate().length().total_cmp(&b.truncate().length()));
-    for (torch, other) in torches[1..].iter_mut().zip(others) {
-        *torch = other;
+    let mut torches = [Vec4::ZERO; TORCHES];
+    let own = own.into_iter().filter(|light| playing && light.w != 0.0);
+    for (torch, light) in torches.iter_mut().zip(own.chain(others)) {
+        *torch = light;
     }
     torches
 }
@@ -523,10 +569,10 @@ mod tests {
     fn hands_and_feet_are_on_the_ladder() {
         for on in FLAT_SIDES {
             let wall = Vec3::new(3.5, 9.0, 7.5) + on.as_vec3() * 0.5;
-            let hold = Hold { top: wall.into(), on, firm: 1.0 };
+            let hold = Hold { top: wall.into(), on, firm: 1.0, picks: false, climbed: 0.0 };
             for feet in (0..160).map(|i| 5.0 + i as f32 / 40.0) {
                 let mut pose = Pose { pos: Vec3::new(3.3, feet, 7.6), ..Pose::STANDS };
-                pose.climb(&hold, 2.0, [0.0; 2]);
+                pose.climb(&hold, 2.0, Vec3::ZERO, [0.0; 2]);
                 for is_left in [false, true] {
                     let from_wall = |p: Vec3| (wall - p).dot(on.as_vec3());
                     let hand = pose.hand(is_left).0;

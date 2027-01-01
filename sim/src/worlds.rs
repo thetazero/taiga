@@ -288,7 +288,7 @@ impl Saver {
         }
         self.shelf = Some(shelf);
         if self.is_of(sim) {
-            sim.world.saving.clear();
+            sim.world.chunks.saved();
             sim.populations.squares_are_saved();
         }
         Ok(())
@@ -341,14 +341,14 @@ mod tests {
     fn worlds_are_saved_listed_and_loaded() {
         let folder = folder("worlds");
         assert!(list(&folder).is_empty());
-        drop(create(&folder.join("world.taiga"), 1));
+        let other = &mut crate::made::sim(7, 1);
+        Saver::new(folder.join("world.taiga"), None).finish(other).unwrap();
         let path = unused(&folder);
-        drop(create(&path, 7));
+        drop(create(&path, 1));
         assert_ne!(unused(&folder), path);
 
         let worlds = list(&folder);
-        let seed = |w: &Saved| read(&w.path, 2).unwrap().world.seed();
-        let mut seeds: Vec<_> = worlds.iter().map(|w| (seed(w), w.day)).collect();
+        let mut seeds: Vec<_> = worlds.iter().map(|w| (Store::seed(&w.path).unwrap(), w.day)).collect();
         seeds.sort();
         assert_eq!(seeds, [(1, Some(1)), (7, Some(1))]);
 
@@ -396,7 +396,7 @@ mod tests {
     fn a_world_is_kept_as_it_was() {
         let folder = folder("kept-before");
         let path = folder.join("Home.taiga");
-        drop(create(&path, 7));
+        drop(create(&path, 1));
         let saved = || list(&folder).remove(0);
         assert!(saved().is_of_this_release());
         let world = Saved { release: Some("0.5.0".into()), ..saved() };
@@ -431,13 +431,13 @@ mod tests {
         let (mut sim, mut saver) = create(&path, 1);
         let opened = || open(&path, 2).map(|(sim, _)| sim.rules);
         // One without such a file gets one.
-        sim.rules.hardcore = true;
+        (sim.rules.hardcore, sim.rules.advancements) = (true, true);
         saver.finish(&mut sim).unwrap();
         drop(saver);
-        let old = Rules { cheats: false, hardcore: true };
+        let old = Rules { cheats: false, hardcore: true, advancements: true };
         assert_eq!((opened(), Rules::read(&path)), (Ok(old), Ok(Some(old))));
 
-        let new = Rules { cheats: true, hardcore: false };
+        let new = Rules { cheats: true, ..Rules::default() };
         new.write(&path).unwrap();
         assert_eq!(opened(), Ok(new));
         std::fs::write(Rules::file(&path), "cheats please").unwrap();

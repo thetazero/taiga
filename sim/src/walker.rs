@@ -10,7 +10,7 @@ use crate::heat::{FIRE_HEAT, Warm};
 use crate::jobs::Job;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
-use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, FLAT_SIDES, Material, Point, Setting, Sim, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec3};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -83,7 +83,7 @@ impl Animal {
 
     /// Stand as tall as there's room for.
     fn straighten(&mut self, world: &World) {
-        let room = STOOPS + self.body().free_distance(world, 1, TALL - STOOPS);
+        let room = STOOPS + self.body().free_distance(&world.chunks, 1, TALL - STOOPS);
         self.stands += (room - self.stands) * eases(6.0);
     }
 }
@@ -99,20 +99,24 @@ pub(crate) type Source = (Point, f32);
 impl Sim {
     /// What draws frost walkers, also through walls, if there are any.
     pub(crate) fn draws_walkers(&self) -> Vec<Source> {
-        if !self.animals.living().any(|a| a.kind == Kind::FrostWalker) {
+        if !self.entities.living().any(|a| a.kind == Kind::FrostWalker) {
             return Vec::new();
         }
         let middle = |p: IVec3| Point::from(p.as_vec3() + 0.5);
         // What's in a burrow is hidden from it.
         self.warm().filter(|w| !w.in_burrow && w.heat > 0.0).map(|w| (middle(w.pos), w.heat)).collect()
     }
+}
 
+impl Setting {
     /// How warm a place feels to a walker.
     fn warmth_for_walker(&self, p: Point) -> f32 {
         let radiation = self.heat.warm_radiation_at(&self.world, p) + self.world.sun_on_body(&self.weather(), p);
         self.temperature(p.floor().as_ivec3()) + radiation
     }
+}
 
+impl Turn<'_> {
     /// It grows or melts, and goes to what's warm.
     pub(crate) fn tick_walker(&mut self, walker: &mut Animal, sources: &[Source]) {
         let (warmth, whole) = (self.warmth_for_walker(walker.middle()), walker.life.health(walker.kind));
@@ -165,7 +169,9 @@ impl Sim {
             walker.turn_to(to);
         }
     }
+}
 
+impl Sim {
     /// Maybe some appear, somewhere around the players.
     pub(crate) fn raise_walkers(&mut self) {
         if self.is_due(Job::Walkers) {
@@ -176,20 +182,20 @@ impl Sim {
     /// Maybe one appears, somewhere around the player.
     fn raise_walker(&mut self) {
         let weather = self.weather();
-        let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.id.0 as u32, self.time as i32, i);
-        let walkers = self.animals.living().filter(|a| a.kind == Kind::FrostWalker);
-        let nearby = walkers.filter(|w| w.pos.distance(self.player.pos) < NEARBY).count();
-        if random(0) >= appear(weather.outdoors(self.player.pos), nearby) {
+        let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.entities.me.id.0 as u32, self.time as i32, i);
+        let walkers = self.entities.living().filter(|a| a.kind == Kind::FrostWalker);
+        let nearby = walkers.filter(|w| w.pos.distance(self.entities.me.player.pos) < NEARBY).count();
+        if random(0) >= appear(weather.outdoors(self.entities.me.player.pos), nearby) {
             return;
         }
         let place = (0..TRIES).find_map(|i| {
             let way = glam::Vec2::from_angle(random(1 + 2 * i) * std::f32::consts::TAU);
-            let at = self.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
+            let at = self.entities.me.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
             let place = self.open_snow(at.x.floor() as i32, at.z.floor() as i32)?;
             let is_cold = weather.outdoors(place) < APPEARS;
             (is_cold && self.warmth_for_walker(Animal::risen(place).middle()) < MELTS - WARY).then_some(place)
         });
-        self.animals.all.extend(place.map(Animal::risen));
+        self.entities.animals.extend(place.map(Animal::risen));
     }
 
     /// The top of the ground in a column, if it's loaded, with nothing but snow on it.
@@ -229,7 +235,7 @@ mod tests {
         let mut sim = made::sim(1, 4);
         // Every second that it's that cold, in a few winters.
         let times = |sim: &Sim, cold: std::ops::Range<f32>| {
-            let (seed, at) = (sim.world.seed(), sim.player.pos);
+            let (seed, at) = (sim.world.seed(), sim.entities.me.player.pos);
             let seconds = (0..(4.0 * YEAR) as i32).map(f64::from);
             seconds.filter(move |t| cold.contains(&Weather::new(seed, *t).outdoors(at)))
         };
@@ -242,16 +248,58 @@ mod tests {
             sim.time = time;
             sim.raise_walker();
         }
-        assert!(sim.animals.all.is_empty(), "it isn't cold enough");
+        assert!(sim.entities.animals.is_empty(), "it isn't cold enough");
         for time in times(&sim, -60.0..-41.0).take(3000) {
             sim.time = time;
             sim.raise_walker();
-            if !sim.animals.all.is_empty() {
+            if !sim.entities.animals.is_empty() {
                 break;
             }
         }
-        let seen = |sim: &Sim| sim.animals.all.iter().map(|w| (w.kind, w.pos, w.yaw, w.formed())).collect::<Vec<_>>();
+        let seen =
+            |sim: &Sim| sim.entities.animals.iter().map(|w| (w.kind, w.pos, w.yaw, w.formed())).collect::<Vec<_>>();
         assert_eq!(seen(&sim).len(), 1);
         assert_eq!(seen(&made::load(&sim.save(), 1).expect("it was just saved")), seen(&sim));
+    }
+
+    #[test]
+    fn it_gets_close_to_a_fire_but_not_as_close_to_a_bigger_one() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        let (seed, at) = (sim.world.seed(), sim.entities.me.player.pos);
+        let cold = |t: &f64| (-52.0..-48.0).contains(&Weather::new(seed, *t).outdoors(at));
+        sim.time = (0..(4.0 * YEAR) as i32).map(f64::from).find(cold).expect("it's that cold at some time");
+        let fire = IVec3::new(0, made::GROUND + 1, 0);
+        // How near it gets to the edge of so many fires in a row.
+        let mut near = |across: i32| {
+            let mut sources = Vec::new();
+            for p in (0..across).flat_map(|x| (0..across).map(move |z| fire + IVec3::new(-x, 0, z - across / 2))) {
+                sim.world.set(p - IVec3::Y, Block::Stone);
+                sim.world.set(p, Block::LitCampfire);
+                sim.fires.insert(p, 500.0);
+                sources.push((Point::from(p.as_vec3() + 0.5), FIRE_HEAT));
+            }
+            (0..60).for_each(|_| sim.tick(&crate::Input::default()));
+            let mut walker = Animal::at(Kind::FrostWalker, fire.as_vec3() + Vec3::new(12.5, 0.0, 0.5));
+            for _ in 0..(8.0 / TICK) as u32 {
+                sim.ticks += 1;
+                sim.animals.looks.set(0);
+                sim.turn().tick_walker(&mut walker, &sources);
+            }
+            assert_eq!(walker.formed(), 1.0);
+            walker.pos.distance(Point::from(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
+        };
+        let (one, nine) = (near(1), near(3));
+        assert!((0.9..4.0).contains(&one) && (one + 1.0..10.0).contains(&nine), "{one} {nine}");
+    }
+
+    #[test]
+    fn it_takes_heat_as_fires_give_it() {
+        let mut walker = Animal::at(Kind::FrostWalker, Vec3::ZERO);
+        let takes = |a: &Animal| a.radiates_cold().map(|cold| cold.heat);
+        assert_eq!((takes(&walker), takes(&Animal::at(Kind::Deer, Vec3::ZERO))), (Some(HEAT), None));
+        assert!(HEAT < 0.0);
+        walker.health /= 2.0;
+        assert_eq!(takes(&walker), Some(HEAT / 2.0));
     }
 }

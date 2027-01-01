@@ -13,7 +13,9 @@
 mod away;
 mod territory;
 
-use crate::damage::{Harm, Victim};
+use crate::List;
+use crate::damage::Harm;
+use crate::paths::{ARRIVES, Aim, center};
 use crate::places::same;
 use crate::ranks::Sorts;
 pub(crate) use away::{Colony, Ground};
@@ -21,8 +23,8 @@ use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
-use crate::body::{Body, InSnow};
-use crate::ecology::would_hunt;
+use crate::body::{Body, InSnow, cells_between, columns_between};
+use crate::ecology::HUNTS_FROM;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::kills::{Grip, Kill};
@@ -33,11 +35,12 @@ use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
+use crate::{Block, ChunkPos, DAY, Entity, Point, Setting, Sim, Sound, TICK, TICK_RATE, Turn, World, eases, is_entity};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_chunks::lairs::size;
 pub(crate) use taiga_chunks::lairs::{LIVES, RANGE};
+use taiga_paths::stops_flight;
 
 pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
 
@@ -118,10 +121,12 @@ pub enum Strike {
     Ice,
     /// It breathes cold.
     Cold,
+    /// Only moose do: see `kicks`.
+    Kick,
 }
 
 impl Strike {
-    pub const ALL: [Strike; 4] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold];
+    pub const ALL: [Strike; 5] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Kick];
 
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -129,6 +134,7 @@ impl Strike {
             "tail" => Strike::Tail,
             "ice" => Strike::Ice,
             "cold" => Strike::Cold,
+            "kick" => Strike::Kick,
             _ => return None,
         })
     }
@@ -140,6 +146,7 @@ impl Strike {
             Strike::Tail => (0.9, 0.4, 1.0),
             Strike::Ice => (1.0, 0.55, 2.0),
             Strike::Cold => (3.0, 0.5, 2.5),
+            Strike::Kick => (0.5, 0.0, 1.3),
         }
     }
 }
@@ -150,7 +157,7 @@ pub struct Attack {
     pub strike: Strike,
     /// How long it has been, in seconds.
     pub time: f32,
-    /// Where to.
+    /// Where to. For a kick, that's as seen from the moose as it began.
     pub way: Vec3,
 }
 
@@ -164,11 +171,8 @@ pub enum Thrown {
 /// Ice that a dragon threw, or a web that a spider did.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bolt {
+    pub entity: Entity,
     pub what: Thrown,
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    pub velocity: Vec3,
     /// How big it is, in blocks. Of ice, that's how far from where it lands there's some then.
     pub size: f32,
     #[serde(skip)]
@@ -177,13 +181,11 @@ pub struct Bolt {
     by: Option<Biter>,
 }
 
+is_entity!(Bolt);
+
 impl Bolt {
     pub(crate) fn new(what: Thrown, from: Point, velocity: Vec3, size: f32, by: Biter) -> Self {
-        Self { what, pos: from, previous_pos: from, velocity, size, age: 0.0, by: Some(by) }
-    }
-
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
+        Self { entity: Entity { velocity, ..Entity::at(from) }, what, size, age: 0.0, by: Some(by) }
     }
 }
 
@@ -204,9 +206,9 @@ pub(crate) struct Rival {
 }
 
 impl Rival {
-    pub fn of(index: usize, dragon: &Animal) -> Self {
+    pub fn of(dragon: &Animal) -> Self {
         Self {
-            seen: Creature::animal(index, dragon),
+            seen: Creature::animal(dragon),
             life: dragon.life,
             gives_way: dragon.gives_way > 0.0,
             drives_out: dragon.drives_out,
@@ -220,29 +222,32 @@ pub(crate) fn toughness(size: f32) -> f32 {
 }
 
 /// How many of something the carcass of one this big gives, if one that has just hatched gives so many: what fills it goes
-/// by its volume, in 3 dimensions, and its hide by its surface, in 2.
+/// by its volume, in 3 dimensions, its hide by its surface, in 2, and its teeth by its length, in 1.
 pub(crate) fn yields(hatched: u32, size: f32, dimensions: i32) -> u32 {
     (hatched as f32 * size.powi(dimensions)).round() as u32
 }
 
 /// How much health each attack takes.
-fn damage(strike: Strike, size: f32) -> f32 {
+pub(crate) fn damage(strike: Strike, size: f32) -> f32 {
     match strike {
         Strike::Claws => 20.0 * size.powf(0.75),
         Strike::Tail => 12.0 * size.powf(0.75),
         Strike::Ice => 14.0 * size.powf(0.5),
         // That's up to how cold it is.
         Strike::Cold => 0.0,
+        // Two make a wolf give up.
+        Strike::Kick => 20.0 * size,
     }
 }
 
-/// How far each attack reaches, in blocks: from its body, or its mouth.
+/// How far each attack reaches, in blocks: from its body, its mouth, or for a kick, its middle.
 pub fn reach(strike: Strike, size: f32) -> f32 {
     match strike {
         Strike::Claws => 0.6 + 0.45 * size,
         Strike::Tail => 1.2 + 0.9 * size,
         Strike::Ice => 24.0 + 7.0 * size,
         Strike::Cold => 6.0 + 3.0 * size,
+        Strike::Kick => 2.0 * size,
     }
 }
 
@@ -268,8 +273,6 @@ fn choose(size: f32, far: f32, behind: bool, sees: bool, fur: bool, luck: f32) -
 #[derive(Clone, Copy)]
 struct Target {
     who: Who,
-    /// Which of all animals it is, if it's one.
-    index: Option<usize>,
     at: Point,
     /// Where it isn't any more, as far as it knows.
     lost: bool,
@@ -279,14 +282,12 @@ struct Target {
 
 impl Target {
     fn of(c: &Creature) -> Self {
-        Self { who: c.who, index: c.index, at: c.seen_at, lost: false, rival: None }
+        Self { who: c.who, at: c.seen_at, lost: false, rival: None }
     }
 
-    fn victim(&self) -> Victim {
-        match self.who {
-            Who::Player(id) => Victim::Player(id),
-            Who::Animal(_) => Victim::Animal(self.index.expect("it's an animal")),
-        }
+    /// Whether it's an animal that's known to be here.
+    fn is_game(&self) -> bool {
+        !self.lost && self.who.as_animal().is_some()
     }
 
     /// How far it is from a dragon's body.
@@ -300,7 +301,7 @@ fn flat(v: Vec3) -> Vec3 {
 }
 
 impl Animal {
-    fn facing(&self) -> Vec3 {
+    pub(crate) fn facing(&self) -> Vec3 {
         Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos())
     }
 
@@ -310,7 +311,7 @@ impl Animal {
         self.pos + (self.facing() * 2.1 + Vec3::Y * 1.3) * size
     }
 
-    /// All that can be hit of it. A dragon's neck and tail stick out far.
+    /// All of it that's in the way of things. A dragon's neck and tail stick out far. What can be hit is in `hitboxes`.
     pub(crate) fn bodies(&self) -> impl Iterator<Item = Body> {
         let main = self.upright();
         let size = self.life.size(self.kind);
@@ -326,19 +327,14 @@ impl Animal {
         std::iter::once(main).chain(parts)
     }
 
-    /// How far along a ray any of it is hit, if it is.
-    pub(crate) fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
-        self.bodies().filter_map(|b| b.hit(from, direction)).min_by(f32::total_cmp)
-    }
-
     /// How far a point is from its body.
     pub(crate) fn away_from(&self, to: Point) -> f32 {
         self.body().nearest(to).distance(to)
     }
 
-    /// Whether it's where it lies at home, or right over that.
+    /// Whether it's where it lies at home, or right over or under that.
     pub(crate) fn is_at(&self, home: Point) -> bool {
-        flat(home - self.pos).length() <= 1.0 && self.pos.y - home.y <= 4.0
+        flat(home - self.pos).length() <= 1.0 && (self.pos.y - home.y).abs() <= 4.0
     }
 
     /// How far its breath gets, the way it goes, before something stops it.
@@ -379,22 +375,12 @@ impl World {
         lair
     }
 
-    /// Fly towards a point for a tick, over whatever is in the way.
-    pub(crate) fn soar(&self, dragon: &mut Animal, to: Point, speed: f32) {
-        let left = to - dragon.pos;
-        let (way, far) = (flat(left).normalize_or_zero(), flat(left).length());
-        let side = Vec3::new(-way.z, 0.0, way.x) * dragon.size().0 / 2.0;
-        let ahead = (0..=AHEAD).step_by(2).map(|d| d as f32).filter(|d| *d < far);
-        let ahead = ahead.flat_map(|d| [-1.0, 0.0, 1.0].map(|s| dragon.pos + way * d + side * s));
-        let highest = ahead.filter_map(|p| self.skyline(p)).fold(f32::MIN, f32::max);
-        // It comes down where it wants to be.
-        let over = if far > 2.0 { highest + OVER } else { f32::MIN };
-        let height = to.y.max(over);
-        let up = height - dragon.pos.y;
-        // First up, and then on.
-        let on = if over > dragon.pos.y { (1.0 - (over - dragon.pos.y) / 3.0).clamp(0.0, 1.0) } else { 1.0 };
-        let on = way * (far * 1.5).min(speed) * on;
-        self.beat(dragon, on + Vec3::Y * (up * 2.0).clamp(-0.7 * speed, 0.6 * speed));
+    /// Whether there's something over any of these columns that a dragon can't fly through, higher than `lo` and `hi`.
+    fn is_roofed(&self, lo: IVec3, hi: IVec3) -> bool {
+        columns_between(lo, hi).any(|(x, z)| {
+            let is_lower = self.top(x, z).is_some_and(|top| top <= hi.y);
+            !is_lower && self.is_under(IVec3::new(x, hi.y, z), stops_flight)
+        })
     }
 
     /// Move through the air for a tick, with the velocity it wants.
@@ -408,7 +394,48 @@ impl World {
     }
 }
 
-impl Sim {
+impl Setting {
+    /// Fly towards a point for a tick, over whatever is in the way. From under rock, it walks out first.
+    pub(crate) fn soar(&self, dragon: &mut Animal, to: Point, speed: f32) {
+        let left = to - dragon.pos;
+        let (way, far) = (flat(left).normalize_or_zero(), flat(left).length());
+        let side = Vec3::new(-way.z, 0.0, way.x) * dragon.size().0 / 2.0;
+        let ahead = (0..=AHEAD).step_by(2).map(|d| d as f32).filter(|d| *d < far);
+        let ahead = ahead.flat_map(|d| [-1.0, 0.0, 1.0].map(|s| dragon.pos + way * d + side * s));
+        let highest = ahead.filter_map(|p| self.world.skyline(p)).fold(f32::MIN, f32::max);
+        // It comes down where it wants to be.
+        let over = if far > 2.0 { highest + OVER } else { f32::MIN };
+        let (lo, hi) = dragon.body().cells();
+        // Also from right under where it wants to be, unless that's under the same roof.
+        let below = to.y.ceil() as i32 - 1;
+        let is_between = || cells_between(lo.with_y(hi.y + 1), hi.with_y(below)).any(|p| self.world.stops_birds(p));
+        if over > dragon.pos.y && self.world.is_roofed(lo, hi) || below > hi.y && is_between() {
+            return self.walk_out(dragon);
+        }
+        // The next roof has another way out.
+        dragon.route = dragon.route.take().filter(|route| route.aim != Aim::Dark);
+        let height = to.y.max(over);
+        let up = height - dragon.pos.y;
+        // First up, and then on.
+        let on = if over > dragon.pos.y { (1.0 - (over - dragon.pos.y) / 3.0).clamp(0.0, 1.0) } else { 1.0 };
+        let on = way * (far * 1.5).min(speed) * on;
+        self.world.beat(dragon, on + Vec3::Y * (up * 2.0).clamp(-0.7 * speed, 0.6 * speed));
+    }
+
+    /// Walk to the nearest open sky for a tick. If it's in the air, it comes down first.
+    fn walk_out(&self, dragon: &mut Animal) {
+        let (width, tall) = dragon.size();
+        // It doesn't stop right in the middle.
+        let half = Vec3::new(1.0, 0.0, 1.0) * (width / 2.0 + ARRIVES);
+        self.finds_room(dragon, Aim::Dark, |feet| {
+            // Not wrapped around, or its sides could be at both ends of the world.
+            let head = center(feet).raw() + Vec3::Y * tall;
+            !self.world.is_roofed((head - half).floor().as_ivec3(), (head + half).floor().as_ivec3())
+        });
+        let wanted = if dragon.next_to(Aim::Dark).is_some() { dragon.walk(&self.world, WALKS) } else { Vec3::ZERO };
+        dragon.step(&self.world, wanted, dragon.hops);
+    }
+
     /// Where a dragon lives. One that came from somewhere without lairs lives where it is.
     fn lair_of(&self, dragon: &mut Animal) -> Lair {
         if dragon.lair.is_none() {
@@ -419,15 +446,17 @@ impl Sim {
         dragon.lair = Some(lair);
         lair
     }
+}
 
-    /// What it does in a tick. Returns whom it hit, and what that does to them.
+impl Turn<'_> {
+    /// What it does in a tick.
     pub(crate) fn tick_dragon(
         &mut self,
         dragon: &mut Animal,
         others: &[Creature],
         prey: &[Creature],
         rivals: &[Rival],
-    ) -> Vec<(Victim, Harm)> {
+    ) {
         let lair = self.lair_of(dragon);
         let home = lair.middle();
         let size = dragon.life.size(dragon.kind);
@@ -435,7 +464,7 @@ impl Sim {
         self.flap(dragon, size);
         self.melt(dragon);
         dragon.gives_way -= TICK;
-        let (me, life) = (Who::Animal(dragon.tag), dragon.life);
+        let (me, life) = (Who::Animal(dragon.id), dragon.life);
         let is_other = |r: &&Rival| r.seen.who != me && !territory::is_family(&r.life, &life);
         if dragon.gives_way > 0.0 {
             let near = |r: &&Rival| r.seen.pos.distance(dragon.pos) < YIELDS;
@@ -443,8 +472,8 @@ impl Sim {
             if let Some(near) = near {
                 (dragon.attack, dragon.foe, dragon.asleep) = (None, None, false);
                 let away = flat(dragon.pos - near.seen.pos).normalize_or(Vec3::X) * 40.0;
-                self.world.soar(dragon, dragon.pos + away + Vec3::Y * 5.0, FLIES);
-                return Vec::new();
+                self.soar(dragon, dragon.pos + away + Vec3::Y * 5.0, FLIES);
+                return;
             }
         }
         let is_family = |c: &Creature| rivals.iter().any(|r| r.seen.who == c.who && !is_other(&r));
@@ -468,11 +497,9 @@ impl Sim {
             foe.at = rival.seen.pos;
         }
         // Its mother feeds it in its first year.
-        let hungry = !dragon.is_young()
-            && !dragon.too_warm
-            && dragon.gives_way <= 0.0
-            && would_hunt(dragon.kind, dragon.food, self.time);
-        if !hungry {
+        let hungry = !dragon.is_young() && !dragon.too_warm && dragon.gives_way <= 0.0 && dragon.would_hunt(self.time);
+        // Once it ate, it chooses again by how hungry it still is.
+        if !hungry || dragon.kill.is_some() {
             dragon.hunts_at = None;
         }
         let too_far = |f: &Foe| !hungry && rival.is_none() && f.at.distance(home) > LEASH;
@@ -488,22 +515,22 @@ impl Sim {
             if let Some(rival) = rival {
                 dragon.give_way(rival.drives_out);
             }
-            self.world.soar(
+            self.soar(
                 dragon,
                 dragon.pos + flat(dragon.pos - from).normalize_or(Vec3::X) * 40.0 + Vec3::Y * 10.0,
                 FLIES,
             );
-            return Vec::new();
+            return;
         }
         // However angry it is, it gets out of the heat.
         if dragon.too_warm && dragon.pos.distance(home) > GUARDS {
             (dragon.attack, dragon.foe, dragon.drives_out) = (None, None, None);
-            self.world.soar(dragon, home, FLIES);
-            return Vec::new();
+            self.soar(dragon, home, FLIES);
+            return;
         }
         let angry_at = dragon.foe.map(|f| match foe {
             Some(foe) => Target { rival: rival.map(|r| r.life.size(Kind::IceDragon)), ..Target::of(&foe) },
-            None => Target { who: f.who, index: None, at: f.at, lost: true, rival: None },
+            None => Target { who: f.who, at: f.at, lost: true, rival: None },
         });
         let target = angry_at
             .or_else(|| if hungry && dragon.kill.is_none() { self.game_of(dragon, others, prey) } else { None });
@@ -515,44 +542,47 @@ impl Sim {
         dragon.attack = None;
         if let Some(kill) = dragon.kill {
             self.bring_home(dragon, &lair, kill);
-            return Vec::new();
+            return;
         }
         if hungry {
             dragon.drives_out = None;
             self.search(dragon, home);
-            return Vec::new();
+            return;
         }
         if let Some(nest) = dragon.drives_out {
             dragon.asleep = false;
-            self.world.soar(dragon, nest.middle() + Vec3::Y * WAITS_HIGH, FLIES);
-            return Vec::new();
+            self.soar(dragon, nest.middle() + Vec3::Y * WAITS_HIGH, FLIES);
+            return;
         }
         if !dragon.is_at(home) {
             // It may have lost its nest in its sleep.
             dragon.asleep = false;
-            self.world.soar(dragon, home, FLIES);
-            return Vec::new();
+            self.soar(dragon, home, FLIES);
+            return;
         }
         dragon.step(&self.world, Vec3::ZERO, false);
         if let Some(comer) = comer {
             dragon.asleep = false;
             dragon.turn_to(flat(comer.pos - dragon.pos));
             self.roar(dragon, size);
-            return Vec::new();
+            return;
         }
         let sleeps = dragon.kind.sleeps(self.hour(), dragon.habit);
         dragon.asleep = sleeps;
         if !sleeps {
             self.speak_idly(dragon, Sound::Huff, BREATHES);
         }
-        Vec::new()
     }
+}
 
+impl Setting {
     /// The closest that it would eat, of what it notices, and gets at from the air. It doesn't wait over a roof.
     fn game_of(&self, dragon: &mut Animal, others: &[Creature], prey: &[Creature]) -> Option<Target> {
         let from = dragon.middle();
-        let players = others.iter().filter(|c| c.as_player().is_some());
-        let nearest = dragon.picks(players.chain(prey), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
+        let hungry = dragon.food < HUNTS_FROM;
+        let players = others.iter().filter(|c| hungry && c.as_player().is_some());
+        let game: Vec<_> = players.chain(prey).filter(|c| dragon.has_room_for(c)).collect();
+        let nearest = dragon.picks(game.into_iter(), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
         nearest.map(Target::of)
     }
 
@@ -573,15 +603,17 @@ impl Sim {
         }
         let ahead = dragon.pos + Vec3::new(dragon.heading.sin(), 0.0, -dragon.heading.cos()) * 30.0;
         let ground = self.world.skyline(dragon.pos).unwrap_or(dragon.pos.y);
-        self.world.soar(dragon, ahead.with_y(ground + CRUISES), FLIES);
+        self.soar(dragon, ahead.with_y(ground + CRUISES), FLIES);
     }
+}
 
-    /// Fight someone, or hunt them. Returns whom it hit, and what that does to them.
-    fn attack(&mut self, dragon: &mut Animal, target: Target, others: &[Creature]) -> Vec<(Victim, Harm)> {
+impl Turn<'_> {
+    /// Fight someone, or hunt them.
+    fn attack(&mut self, dragon: &mut Animal, target: Target, others: &[Creature]) {
         let size = dragon.life.size(dragon.kind);
         let (from, to) = (dragon.mouth(), target.at - dragon.middle());
         // It's quiet while it hunts animals.
-        if dragon.foe.is_some() || target.index.is_none() {
+        if dragon.foe.is_some() || !target.is_game() {
             self.roar(dragon, size);
         }
         dragon.until_turn -= TICK;
@@ -589,7 +621,6 @@ impl Sim {
             let random = &mut self.animals.random;
             (dragon.until_turn, dragon.closes_in) = (random.between(ROUND.0, ROUND.1), random.next() < 0.5);
         }
-        let mut hit = Vec::new();
         if let Some(mut attack) = dragon.attack.take() {
             let (lasts, starts, rests) = attack.strike.times();
             let before = attack.time;
@@ -598,7 +629,7 @@ impl Sim {
             let way = (target.at - from).normalize_or(attack.way);
             attack.way = attack.way.lerp(way, follows).normalize_or(way);
             if (before..attack.time).contains(&starts) {
-                hit = self.strike_with(dragon, attack, target, others);
+                self.strike_with(dragon, attack, target, others);
             }
             if attack.time < lasts {
                 dragon.attack = Some(attack);
@@ -609,7 +640,7 @@ impl Sim {
             let behind = flat(to).normalize_or_zero().dot(dragon.facing()) < -0.3;
             let sees = !target.lost && is_clear(&self.world, dragon.middle(), target.at);
             let luck = self.animals.random.next();
-            let strike = choose(size, target.away_from(dragon), behind, sees, target.index.is_some(), luck);
+            let strike = choose(size, target.away_from(dragon), behind, sees, target.is_game(), luck);
             dragon.attack = strike.map(|strike| Attack { strike, time: 0.0, way: to.normalize_or(Vec3::NEG_Y) });
         }
         self.close_in(dragon, target, size);
@@ -617,9 +648,10 @@ impl Sim {
         if dragon.attack.is_none_or(|a| a.strike != Strike::Tail) && flat(to).length() > 0.5 {
             dragon.turn_to(flat(to));
         }
-        hit
     }
+}
 
+impl Setting {
     /// Move in a fight.
     fn close_in(&mut self, dragon: &mut Animal, target: Target, size: f32) {
         let to = target.at - dragon.pos;
@@ -630,10 +662,10 @@ impl Sim {
         let is_still = dragon.attack.is_some();
         let way = flat(to).normalize_or_zero();
         if far > RUSHES && target.rival.is_some() {
-            return self.world.soar(dragon, target.at, FLIES);
+            return self.soar(dragon, target.at, FLIES);
         }
         // It can't wear down game, only catch it. And two dragons that each kept over the other would rise forever.
-        if (dragon.closes_in || target.index.is_some()) && !target.lost {
+        if (dragon.closes_in || target.is_game()) && !target.lost {
             // Two dragons stay as far from each other as their claws reach, not inside of each other.
             let gap = target.rival.map_or(0.0, |_| 0.7 * reach(Strike::Claws, size));
             // On foot, once it's down there.
@@ -650,23 +682,19 @@ impl Sim {
                 return dragon.step(&self.world, Vec3::ZERO, false);
             }
             let beside = target.at + way * -(size * 0.5 + wide + gap) + Vec3::NEG_Y * 1.5;
-            return self.world.soar(dragon, beside, FIGHTS);
+            return self.soar(dragon, beside, FIGHTS);
         }
         // In the air, as far off as its breath gets, or around where they went.
         let off = 0.55 * reach(Strike::Cold, size);
         let around = Vec3::new(-way.z, 0.0, way.x) * if dragon.habit < 0.5 { 4.0 } else { -4.0 };
         let hover = target.at + way * -off + around + Vec3::Y * (2.5 + size);
-        self.world.soar(dragon, hover, if is_still { 0.3 * FIGHTS } else { FIGHTS });
+        self.soar(dragon, hover, if is_still { 0.3 * FIGHTS } else { FIGHTS });
     }
+}
 
+impl Turn<'_> {
     /// What an attack does as it hits.
-    fn strike_with(
-        &mut self,
-        dragon: &Animal,
-        attack: Attack,
-        target: Target,
-        others: &[Creature],
-    ) -> Vec<(Victim, Harm)> {
+    fn strike_with(&mut self, dragon: &mut Animal, attack: Attack, target: Target, others: &[Creature]) {
         let size = dragon.life.size(dragon.kind);
         let hurts = damage(attack.strike, size);
         match attack.strike {
@@ -676,7 +704,7 @@ impl Sim {
                     let to = flat(t.at - dragon.pos).normalize_or_zero().dot(dragon.facing());
                     t.away_from(dragon) < reach(attack.strike, size) && if is_tail { to < 0.3 } else { to > -0.3 }
                 };
-                let is_target = |c: &Creature| c.who == target.who || (c.index.is_some() && c.index == target.index);
+                let is_target = |c: &Creature| c.who == target.who;
                 let more = others.iter().filter(|c| !is_target(c) && c.kind != Some(dragon.kind)).map(Target::of);
                 let hit = std::iter::once(target).chain(more).filter(|t| !t.lost && in_reach(t));
                 let hit: Vec<_> = hit.filter(|t| is_clear(&self.world, dragon.middle(), t.at)).collect();
@@ -685,22 +713,24 @@ impl Sim {
                     let away = flat(t.at - dragon.pos).normalize_or_zero();
                     away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0
                 };
-                hit.iter().map(|t| (t.victim(), Harm::bite(Biter::of(dragon, hurts), push(t)))).collect()
+                let hit: Vec<_> = hit.iter().map(|t| (t.who, Harm::bite(Biter::of(dragon, hurts), push(t)))).collect();
+                hit.into_iter().for_each(|(victim, harm)| self.strike(dragon, victim, harm));
             }
             Strike::Ice => {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
                 let velocity = throw(target.at - from);
-                self.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
+                self.entities.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
                 self.make_noise(Sound::Throw, from);
-                Vec::new()
             }
+            Strike::Kick => {}
             Strike::Cold => {
                 self.make_noise_as_loud(Sound::ColdBreath, dragon.mouth(), size.sqrt());
-                Vec::new()
             }
         }
     }
+}
 
+impl Setting {
     /// Now and then, as it's angry.
     fn roar(&mut self, dragon: &mut Animal, size: f32) {
         dragon.until_voice -= TICK;
@@ -717,12 +747,14 @@ impl Sim {
             self.make_noise_as_loud(Sound::WingBeat, dragon.pos, size.sqrt());
         }
     }
+}
 
+impl Sim {
     /// Let ice fly that dragons threw.
     pub(crate) fn tick_bolts(&mut self) {
-        let mut bolts = std::mem::take(&mut self.bolts);
+        let mut bolts = std::mem::take(&mut self.entities.bolts);
         bolts.retain_mut(|bolt| self.fly_bolt(bolt));
-        self.bolts = bolts;
+        self.entities.bolts = bolts;
     }
 
     /// Returns whether it still flies.
@@ -738,8 +770,10 @@ impl Sim {
             Thrown::Web => a.kind == Kind::CaveSpider,
             Thrown::Ice => a.kind == Kind::IceDragon && lives_with(a),
         };
-        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag()));
-        let who = self.hit_between(from, to, 0, |sim, who| who.as_animal().is_some_and(|i| mine(&sim.animals.all[i])));
+        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.id));
+        let who = self.hit_between(from, to, 0, |sim, who| {
+            who.as_animal().and_then(|id| sim.entities.animals.by_id(id)).is_some_and(mine)
+        });
         let stops = |p: IVec3| self.world.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves() || b.is_water());
         let stops = |p: IVec3| stops(p) || self.world.snow_at(p).is_some_and(|s| s.0 >= 4);
         let ground = march(from, direction, far).find(|s| stops(s.pos)).map(|s| (s.enters, s.front));
@@ -758,8 +792,8 @@ impl Sim {
         let at = from + direction * (at - 0.05).max(0.0);
         if bolt.what == Thrown::Web {
             let caught = hit.and_then(|(who, _)| match who {
-                Victim::Player(id) => self.someone(id).map(|p| p.body()),
-                Victim::Animal(i) => Some(self.animals.all[i].body()),
+                Who::Player(id) => self.someone(id).map(|p| p.body()),
+                Who::Animal(id) => self.entities.animals.by_id(id).map(|a| a.body()),
             });
             // From its feet to its head.
             let held = caught.map(|body| {
@@ -772,7 +806,7 @@ impl Sim {
             return false;
         }
         if let (Some((who, _)), Some(by)) = (hit, &bolt.by) {
-            self.harm(who, Harm::bite(by.clone(), flat(direction) * 4.0));
+            self.harm(who, Harm::bite(by.clone(), flat(direction) * 4.0).flying(direction));
         }
         // Around whoever it hit, so it's at their feet.
         let middle = match hit {
@@ -804,7 +838,7 @@ impl Sim {
             if self.world.at(p) == Some(Block::Water) {
                 // Only what's on top freezes.
                 if !self.world.at(p + IVec3::Y).is_some_and(Block::is_water) {
-                    self.world.float_ice(p, 8);
+                    self.world.freeze_over(p);
                 }
             } else if sides.iter().any(holds) {
                 self.world.set(p, Block::IceBlock);
@@ -823,7 +857,9 @@ impl Sim {
         // As far as the land is there, at most.
         NEAR.min((self.world.load_radius() * crate::chunk::SIZE) as f32 - 24.0).max(60.0)
     }
+}
 
+impl Setting {
     /// How warm a place is to something made of ice. What counts is the air, and fires, but not the sun.
     fn warmth_for_ice(&self, at: Point) -> f32 {
         self.temperature(at.floor().as_ivec3()) + FLAMES * self.heat.warm_radiation_at(&self.world, at)
@@ -831,7 +867,7 @@ impl Sim {
 
     /// It melts where it's warm.
     fn melt(&mut self, dragon: &mut Animal) {
-        if !self.ticks.wrapping_add(dragon.tag).is_multiple_of(TICK_RATE as u32) {
+        if !self.ticks.wrapping_add(dragon.id).is_multiple_of(TICK_RATE as u32) {
             return;
         }
         let at = dragon.middle();
@@ -840,7 +876,9 @@ impl Sim {
         let melts = melts(warm, dragon.life.size(dragon.kind), TICK_RATE as f32 * TICK);
         dragon.health -= dragon.life.health(dragon.kind) * melts;
     }
+}
 
+impl Sim {
     /// All dragons live, wherever they are, and those are there that a player could see now. The others are in
     /// `Ecology::dragons`.
     pub(crate) fn tick_dragons(&mut self, players: &Crowd) {
@@ -848,11 +886,11 @@ impl Sim {
         if !away.is_empty() {
             self.live_away(&mut away);
         }
-        let Animals { all, random, .. } = &mut self.animals;
+        let (all, Animals { random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         territory::meet_real(all, random);
         territory::meet_across(&mut away, all, random);
         away.retain(|d| !d.is_dead());
-        territory::drive_out(&mut away, all, &self.world.land, random);
+        territory::drive_out(&mut away, all, &self.around.world.land, random);
         self.animals.ecology.dragons = away;
         self.move_eggs();
         let away = std::mem::take(&mut self.animals.ecology.dragons);
@@ -862,15 +900,16 @@ impl Sim {
                     (new.food, new.health, new.life) = (dragon.food, dragon.health, dragon.life);
                     (new.hunts_at, new.drives_out, new.gives_way) =
                         (dragon.hunts_at, dragon.drives_out, dragon.gives_way);
+                    new.unsated = dragon.unsated;
                     new.gives_up_nest = dragon.gives_up_nest;
                     if let Some(mut prey) = dragon.carcass {
                         prey.pos = new.in_claws(&prey);
-                        prey.previous_pos = prey.pos;
-                        self.animals.all.push(*prey);
-                        let last = self.animals.all.len() - 1;
-                        new.kill = Some(Kill { grip: Grip::Held, ..Kill::of(self.animals.tagged(last)) });
+                        prey.hold_still();
+                        self.entities.animals.push(*prey);
+                        let last = self.entities.animals.len() - 1;
+                        new.kill = Some(Kill { grip: Grip::Held, ..Kill::of(&self.entities.animals[last]) });
                     }
-                    self.animals.all.push(new);
+                    self.entities.animals.push(new);
                 }
                 None => self.animals.ecology.dragons.push(dragon),
             }
@@ -888,7 +927,7 @@ impl Sim {
     }
 
     /// In a new world, some lairs in the far north have one. Picking those takes a moment.
-    pub(crate) fn settle_dragons(&mut self) {
+    pub fn settle_dragons(&mut self) {
         // Older saves have none, and no tick should have to wait for them.
         self.world.land.lairs();
         // What was loaded before that.
@@ -906,18 +945,18 @@ impl Sim {
 
     /// Let time pass for those that no player could see, and let others think about where to hunt.
     fn live_away(&mut self, away: &mut Vec<Animal>) {
-        let last = self.animals.ecology.flew.replace(self.time).unwrap_or(self.time);
+        let last = self.around.animals.ecology.flew.replace(self.around.time).unwrap_or(self.time);
         let seconds = (self.time - last).clamp(0.0, DAY);
-        let (land, players) = (self.world.land.clone(), self.whereabouts().0);
+        let (land, players) = (self.world.land.clone(), self.entities.me.whereabouts().0);
         let forecast = Forecast::new(&self.weather(), self.time);
-        let Animals { all, random, .. } = &mut self.animals;
-        let regions = self.populations.regions_mut();
+        let (all, Animals { random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
+        let regions = self.around.populations.regions_mut();
         let mut wilds = Wilds {
             regions,
             real: all,
             players: &players,
             forecast: &forecast,
-            time: self.time,
+            time: self.around.time,
             random,
             may_choose: true,
             caught: Vec::new(),
@@ -935,25 +974,23 @@ impl Sim {
         away::live_all(away, seconds, &mut wilds, &land);
         for mut animal in wilds.caught {
             self.note_death(&animal, Why::Killed);
-            self.shed_saddle(&mut animal);
+            self.turn().shed_saddle(&mut animal);
         }
     }
 
     /// Those that are there think about where to hunt, too.
     pub(crate) fn plan_hunts(&mut self, seconds: f32) {
         let is_out = |a: &Animal| {
-            a.kind == Kind::IceDragon
-                && !a.is_dead()
-                && !a.is_young()
-                && !a.too_warm
-                && would_hunt(a.kind, a.food, self.time)
+            let is_free = !a.is_dead() && !a.is_young() && !a.too_warm && a.kill.is_none();
+            a.kind == Kind::IceDragon && is_free && a.would_hunt(self.time)
         };
-        let mut hunt: Vec<usize> = (0..self.animals.all.len()).filter(|&i| is_out(&self.animals.all[i])).collect();
+        let mut hunt: Vec<usize> =
+            (0..self.entities.animals.len()).filter(|&i| is_out(&self.entities.animals[i])).collect();
         hunt.retain(|&i| {
-            let dragon = &mut self.animals.all[i];
+            let dragon = &mut self.entities.animals[i];
             dragon.until_meal -= seconds;
             let there = dragon.hunts_at.is_some_and(|at| at.distance(dragon.pos.xz()) < away::LOOKS);
-            if there && self.animals.random.next() < seconds / SEARCHES {
+            if there && self.around.animals.random.next() < seconds / SEARCHES {
                 dragon.hunts_at = None;
             }
             dragon.hunts_at.is_none() && dragon.until_meal <= 0.0
@@ -961,22 +998,22 @@ impl Sim {
         if hunt.is_empty() {
             return;
         }
-        let players = self.whereabouts().0;
+        let players = self.entities.me.whereabouts().0;
         let forecast = Forecast::new(&self.weather(), self.time);
-        let Animals { all, random, .. } = &mut self.animals;
-        let regions = self.populations.regions_mut();
+        let (all, Animals { random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
+        let regions = self.around.populations.regions_mut();
         let wilds = Wilds {
             regions,
             real: all,
             players: &players,
             forecast: &forecast,
-            time: self.time,
+            time: self.around.time,
             random,
             may_choose: true,
             caught: Vec::new(),
         };
         for i in hunt {
-            let at = wilds.choose(wilds.real[i].pos.xz());
+            let at = wilds.choose(&wilds.real[i]);
             (wilds.real[i].hunts_at, wilds.real[i].until_meal) = (at, SEARCHES);
         }
     }
@@ -987,7 +1024,7 @@ impl Sim {
         if !self.animals.ecology.has_dragons {
             return;
         }
-        let Animals { all, ecology, random, .. } = &mut self.animals;
+        let (all, Animals { ecology, random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         territory::contend(&mut ecology.dragons, all, (&land, &land.lairs()), random, days);
         ecology.dragons.retain(|d| !d.is_dead());
         self.move_eggs();
@@ -995,20 +1032,24 @@ impl Sim {
 
     /// The eggs go where their mother moved to, before the young would go back to them.
     fn move_eggs(&mut self) {
-        let Animals { all, ecology, .. } = &mut self.animals;
+        let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         let left = territory::take_eggs_along(&mut ecology.nests, all.iter().chain(&ecology.dragons));
         ecology.old_nests.extend(left);
     }
+}
 
+impl Setting {
     /// One goes where no player sees it, and takes along what it has in its claws.
-    pub(crate) fn dragon_leaves(&mut self, all: &mut Vec<Animal>, mut dragon: Animal) {
+    pub(crate) fn dragon_leaves(&mut self, all: &mut List<Animal>, mut dragon: Animal) {
         let kill = dragon.kill.take().filter(|k| k.grip != Grip::Lies);
-        let prey = kill.and_then(|k| all.iter().position(|a| a.tag == k.tag && a.is_dead()));
+        let prey = kill.and_then(|k| all.iter().position(|a| a.id == k.id && a.is_dead()));
         dragon.carcass = prey.map(|i| Box::new(all.remove(i)));
         (dragon.foe, dragon.attack) = (None, None);
         self.animals.ecology.dragons.push(dragon);
     }
+}
 
+impl Sim {
     /// One that comes near the players, if there's room: in its lair, unless a player would see it turn up there. Then it
     /// comes flying.
     fn dragon_comes(&mut self, from: &Animal, players: &Crowd) -> Option<Animal> {
@@ -1030,14 +1071,14 @@ impl Sim {
             dragon.lair = lair;
             return Some(dragon);
         }
-        let random = &mut self.animals.random;
+        let random = &mut self.around.animals.random;
         // Where it is, if that's far enough off.
         let comes_by = (players.distance(at) > PASSES * near).then_some(at);
         let to = (0..8).find_map(|i| {
             let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
             let around = players.nearest(at)? + way * (near - 5.0);
             let to = comes_by.filter(|_| i == 0).unwrap_or(around);
-            let ground = self.world.skyline(to.with_y(0.0))?;
+            let ground = self.around.world.skyline(to.with_y(0.0))?;
             (players.distance(to) > PASSES * near).then_some(to.with_y(ground + COMES_HIGH))
         })?;
         let mut dragon = Animal::at(Kind::IceDragon, to);
@@ -1062,21 +1103,49 @@ mod tests {
     fn one_is_there_only_while_a_player_could_see_it() {
         let mut sim = crate::made::sim(1, 3);
         sim.animals.spawning = true;
-        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::X * 20.0);
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::X * 20.0);
         (dragon.food, dragon.life) = (1.0, Life::aged(LIVES / 2.0));
         // It stays at home, as it's fed.
         dragon.lair = Some(Lair { at: dragon.pos.floor().as_ivec3(), age: 0.0 });
         sim.animals.ecology.dragons = vec![dragon];
         let wait = |sim: &mut Sim| {
             (0..240).for_each(|_| sim.tick(&crate::Input::default()));
-            let here = sim.animals.all.iter().filter(|a| a.kind == Kind::IceDragon).count();
+            let here = sim.entities.animals.iter().filter(|a| a.kind == Kind::IceDragon).count();
             (here, sim.animals.ecology.dragons.len())
         };
         assert_eq!(wait(&mut sim), (1, 0));
-        let dragon = sim.animals.all.iter_mut().find(|a| a.kind == Kind::IceDragon).unwrap();
+        let dragon = sim.entities.animals.iter_mut().find(|a| a.kind == Kind::IceDragon).unwrap();
         dragon.pos.x += 2000.0;
         sim.tick(&crate::Input::default());
         assert_eq!(sim.animals.ecology.dragons.len(), 1);
+    }
+
+    #[test]
+    fn it_only_goes_for_players_when_it_is_quite_hungry() {
+        let sim = crate::made::sim(1, 1);
+        let players: Vec<_> = sim.everyone().map(Creature::player).collect();
+        let hunts = |food: f32| {
+            let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::Y * 6.0);
+            (dragon.food, dragon.unsated, dragon.life) = (food, true, Life::aged(100.0));
+            sim.game_of(&mut dragon, &players, &[]).is_some()
+        };
+        assert_eq!([0.4, 0.6].map(hunts), [true, false]);
+    }
+
+    #[test]
+    fn it_forgets_where_it_was_off_to_once_it_caught_something() {
+        let mut sim = crate::made::sim(1, 1);
+        // Or it's too warm to hunt.
+        sim.time = crate::climate::WINTER + 4.5 * DAY;
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::Y * 6.0);
+        (dragon.food, dragon.life) = (0.4, Life::aged(100.0));
+        let deer = Animal::at(Kind::Deer, dragon.pos + Vec3::X * 20.0);
+        let mut stays = |kill| {
+            (dragon.kill, dragon.hunts_at) = (kill, Some(sim.entities.me.player.pos.xz()));
+            sim.turn().tick_dragon(&mut dragon, &[], &[], &[]);
+            dragon.hunts_at.is_some()
+        };
+        assert_eq!([None, Some(Kill::of(&deer))].map(&mut stays), [true, false]);
     }
 
     #[test]
@@ -1087,7 +1156,7 @@ mod tests {
         // Or they'd kill the player.
         sim.rules.cheats = true;
         sim.act(&crate::Action::Spectate);
-        let here = sim.player.pos;
+        let here = sim.entities.me.player.pos;
         let [nest, home, free] =
             [20.0, 1500.0, 6000.0].map(|x| Lair { at: (here + Vec3::X * x).floor().as_ivec3(), age: 0.0 });
         sim.world.land.have_lairs(vec![nest, home, free]);
@@ -1095,15 +1164,15 @@ mod tests {
             let mut dragon = Animal::at(Kind::IceDragon, here + Vec3::new(off, 0.0, 20.0));
             (dragon.food, dragon.life, dragon.lair) = (1.0, Life::aged(years), Some(lair));
             dragon.health = dragon.life.health(dragon.kind);
-            sim.animals.all.push(dragon);
+            sim.entities.animals.push(dragon);
         };
         dragon(100.0, 20.0, nest);
         dragon(160.0, -20.0, home);
-        sim.animals.all[1].drives_out = Some(nest);
+        sim.entities.animals[1].drives_out = Some(nest);
         let mut hurt = [false; 2];
         let is_over = (0..(120.0 / TICK) as u32).any(|_| {
             sim.tick(&crate::Input::default());
-            let Animals { all, ecology, .. } = &sim.animals;
+            let (all, Animals { ecology, .. }) = (&sim.entities.animals, &sim.animals);
             let mut dragons = all.iter().chain(&ecology.dragons).filter(|a| a.kind == Kind::IceDragon);
             let [Some(small), Some(big)] =
                 [false, true].map(|big| dragons.clone().find(|d| (d.life.years() > 130.0) == big))
@@ -1119,9 +1188,9 @@ mod tests {
 
     /// A dragon that's awake at its nest, which is `off` blocks away from it.
     fn at_nest(sim: &Sim, off: f32) -> Animal {
-        let at = sim.player.pos.floor().as_ivec3();
-        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos);
-        (dragon.tag, dragon.food, dragon.life) = (1, 1.0, Life::aged(100.0));
+        let at = sim.entities.me.player.pos.floor().as_ivec3();
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos);
+        (dragon.id, dragon.food, dragon.life) = (1, 1.0, Life::aged(100.0));
         dragon.health = dragon.life.health(dragon.kind);
         dragon.lair = Some(Lair { at: at + IVec3::X * off as i32, age: 0.0 });
         dragon
@@ -1133,15 +1202,21 @@ mod tests {
             let mut sim = crate::made::sim(1, 1);
             let mut dragon = at_nest(&sim, 0.0);
             let mut raider = at_nest(&sim, 0.0);
-            (raider.tag, raider.pos, raider.gives_way) = (2, dragon.pos + Vec3::X * 15.0, f32::from(gives_way));
+            (raider.id, raider.pos, raider.gives_way) = (2, dragon.pos + Vec3::X * 15.0, f32::from(gives_way));
             let mut wolf = Animal::at(Kind::Wolf, dragon.pos + Vec3::X * 5.0);
-            wolf.tag = 3;
-            let [raider, wolf] = [Rival::of(1, &raider), Rival::of(2, &wolf)];
+            wolf.id = 3;
+            let [raider, wolf] = [Rival::of(&raider), Rival::of(&wolf)];
             dragon.anger_at(raider.seen.who, raider.seen.pos, ANGRY);
-            sim.tick_dragon(&mut dragon, &[wolf.seen, raider.seen], &[], &[raider]);
+            sim.turn().tick_dragon(&mut dragon, &[wolf.seen, raider.seen], &[], &[raider]);
             let foe = if gives_way { wolf } else { raider };
             assert_eq!(dragon.foe.map(|f| f.who), Some(foe.seen.who), "gives way: {gives_way}");
         }
+    }
+
+    #[test]
+    fn far_under_its_nest_it_is_not_at_home() {
+        let dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+        assert_eq!([0.0, -3.0, 20.0].map(|up| dragon.is_at(dragon.pos + Vec3::Y * up)), [true, true, false]);
     }
 
     #[test]
@@ -1152,7 +1227,7 @@ mod tests {
             sim.time = crate::climate::WINTER + 5.0 * DAY;
             let mut dragon = at_nest(&sim, off);
             dragon.asleep = true;
-            sim.tick_dragon(&mut dragon, &[], &[], &[]);
+            sim.turn().tick_dragon(&mut dragon, &[], &[], &[]);
             assert_eq!(dragon.asleep, asleep, "{off} blocks away");
         }
     }
@@ -1168,7 +1243,7 @@ mod tests {
         (dragon.life, dragon.lair) = (Life::aged(100.0), Some(slope));
         sim.animals.ecology.dragons = vec![dragon];
         sim.animals.ecology.has_dragons = true;
-        sim.player.pos = Point::from(Vec3::new(top.x as f32, 210.0, top.y as f32));
+        sim.entities.me.player.pos = Point::from(Vec3::new(top.x as f32, 210.0, top.y as f32));
         while sim.world.land.lairs()[..] == [slope] || !sim.world.is_settled() {
             sim.stream();
         }
@@ -1183,12 +1258,106 @@ mod tests {
         assert!(!sim.world.land.lairs().contains(&site));
     }
 
+    /// A dragon this old on the floor of a hall of rock in the sky, so high, that's open to the east for so many blocks on
+    /// each side of the middle. With a shaft, it's open to the sky over the dragon.
+    fn in_hall(sim: &mut Sim, years: f32, (high, open): (i32, i32), has_shaft: bool) -> (Animal, IVec3) {
+        let floor = IVec3::Y * (crate::made::GROUND + 30);
+        sim.world.prepare(0, 0);
+        for (x, z) in (-10..=18i32).flat_map(|x| (-10..=10i32).map(move |z| (x, z))) {
+            let is_wall = x == -10 || x <= 10 && z.abs() == 10 || x == 10 && z.abs() > open;
+            let is_shaft = has_shaft && x.abs() <= 5 && z.abs() <= 5;
+            let is_rock = |up: i32| up == 0 || is_wall || up > high && x <= 10 && !is_shaft;
+            for up in (0..=high + 3).filter(|up| is_rock(*up)) {
+                sim.world.put(floor + IVec3::new(x, up, z), Block::Stone);
+            }
+        }
+        let mut dragon = Animal::at(Kind::IceDragon, center(floor + IVec3::Y));
+        (dragon.id, dragon.life) = (1, Life::aged(years));
+        (dragon, floor)
+    }
+
+    /// Whether it gets over the hall in so many seconds, and how far aside it went before it was that high.
+    fn flies_off(sim: &mut Sim, dragon: &mut Animal, seconds: f32, high: f32) -> (bool, f32) {
+        let (from, mut aside) = (dragon.pos, 0.0f32);
+        let to = from + Vec3::new(-60.0, high + 10.0, 0.0);
+        let is_over = (0..(seconds / TICK) as u32).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.soar(dragon, to, FLIES);
+            aside = aside.max(flat(dragon.pos - from).length());
+            dragon.pos.y > from.y + high
+        });
+        (is_over, aside)
+    }
+
+    #[test]
+    fn under_rock_it_walks_out_and_then_flies() {
+        for years in [YOUNGEST, 100.0, OLDEST] {
+            // Just wide enough, and just high enough.
+            let mut sim = crate::made::sim(1, 3);
+            let (width, tall) = {
+                let mut d = Animal::at(Kind::IceDragon, Vec3::ZERO);
+                d.life = Life::aged(years);
+                d.size()
+            };
+            let hall = (tall.ceil() as i32, (width / 2.0).ceil() as i32);
+            let (mut dragon, floor) = in_hall(&mut sim, years, hall, false);
+            dragon.pos.z += 4.0;
+            let (is_over, _) = flies_off(&mut sim, &mut dragon, 20.0, hall.0 as f32 + 4.0);
+            assert!(is_over, "{years} years: at {}", dragon.pos - center(floor));
+        }
+    }
+
+    #[test]
+    fn it_gets_out_from_beside_a_wall_also_to_right_over_it_and_forgets_the_way() {
+        let width = |years: f32| size(years) * Kind::IceDragon.size().0;
+        // Its middle is farther from the wall than that of any cell where it fits.
+        let years = (1..=OLDEST as i32).map(|y| y as f32).find(|y| width(*y) >= 3.9).unwrap();
+        let mut sim = crate::made::sim(1, 3);
+        let (mut dragon, floor) = in_hall(&mut sim, years, (8, 4), false);
+        dragon.pos.z += 9.5 - width(years) / 2.0 - 0.01;
+        let to = dragon.pos + Vec3::Y * 25.0;
+        let is_over = (0..(20.0 / TICK) as u32).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.soar(&mut dragon, to, FLIES);
+            dragon.pos.y > to.y - 12.0
+        });
+        assert!(is_over, "at {}", dragon.pos - center(floor));
+        assert!(dragon.next_to(Aim::Dark).is_none());
+    }
+
+    #[test]
+    fn it_comes_down_from_the_ceiling_to_walk_out() {
+        let mut sim = crate::made::sim(1, 3);
+        let (mut dragon, floor) = in_hall(&mut sim, 100.0, (12, 4), false);
+        (dragon.pos.y, dragon.airborne) = (dragon.pos.y + 7.0, 1.0);
+        let (is_over, _) = flies_off(&mut sim, &mut dragon, 20.0, 9.0);
+        assert!(is_over, "at {}", dragon.pos - center(floor));
+    }
+
+    #[test]
+    fn in_an_open_shaft_it_just_flies_up() {
+        let mut sim = crate::made::sim(1, 3);
+        let (mut dragon, _) = in_hall(&mut sim, 100.0, (8, 4), true);
+        let (is_over, aside) = flies_off(&mut sim, &mut dragon, 5.0, 10.0);
+        assert!(is_over && aside < 2.0, "{aside}");
+    }
+
+    #[test]
+    fn it_stays_on_the_ground_where_it_does_not_fit_through() {
+        let mut sim = crate::made::sim(1, 3);
+        let (mut dragon, floor) = in_hall(&mut sim, OLDEST, (8, 1), false);
+        let (is_over, _) = flies_off(&mut sim, &mut dragon, 5.0, 12.0);
+        assert!(!is_over && dragon.on_ground, "at {}", dragon.pos - center(floor));
+    }
+
     #[test]
     fn it_lies_on_top_of_the_ground_however_high_that_turns_out_to_be() {
         let sim = crate::made::sim(1, 1);
-        let at = sim.player.pos.floor().as_ivec3();
+        let at = sim.entities.me.player.pos.floor().as_ivec3();
         let top = sim.world.land.bare_ground(at.x, at.z) + 1;
-        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos);
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos);
         for (y, is) in [(top - 9, top), (top + 9, top + 9)] {
             dragon.lair = Some(Lair { at: at.with_y(y), age: 0.0 });
             assert_eq!((sim.lair_of(&mut dragon).at.y, dragon.lair.unwrap().at.y), (is, is));
@@ -1218,15 +1387,16 @@ mod tests {
         let gives = |years: f32| {
             let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
             dragon.life = Life::aged(years);
-            let [meat, _, bones, hide, ..] = dragon.gives().map(|g| g.1);
-            [meat, bones, hide]
+            let [meat, _, bones, hide, _, _, teeth] = dragon.gives().map(|g| g.1);
+            [meat, bones, hide, teeth]
         };
         let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);
-        assert_eq!(ages[0], [8, 8, 4]);
+        assert_eq!(ages[0], [8, 8, 4, 1]);
         for i in 0..3 {
             assert!(ages.is_sorted_by(|a, b| a[i] < b[i]), "{ages:?}");
         }
-        let [meat, _, hide] = ages[4];
+        assert_eq!(ages.map(|gives| gives[3]), [1, 1, 2, 3, 4]);
+        let [meat, _, hide, _] = ages[4];
         assert!(meat > 500 && hide < meat / 5, "{ages:?}");
     }
 

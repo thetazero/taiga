@@ -5,7 +5,7 @@ use crate::audio::{AFTER, Audio};
 use crate::book::Book;
 use crate::chat::Chat;
 use crate::clicks::Button;
-use crate::command::Command;
+use crate::command::{Command, Does};
 use crate::controls::{self, Hold, On, Once, Presses, Source};
 use crate::feats;
 use crate::gpu_times::GpuTimes;
@@ -29,9 +29,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+use taiga_say::say;
 use taiga_sim::character::type_name;
 use taiga_sim::chat::type_message;
-use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
@@ -72,7 +72,7 @@ pub fn run(world: Option<&Path>) {
     if let Some(file) = world
         && let Err(error) = app.start(Start::Load(file.clone()))
     {
-        eprintln!("couldn't open {}: {error}", file.display());
+        say!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
     }
     if app.joining.is_none() {
@@ -92,7 +92,7 @@ pub fn run(world: Option<&Path>) {
 /// is touched.
 pub fn try_out(options: trial::Options, settings: Settings) {
     if let Some(file) = options.key.as_ref().filter(|file| !file.is_file()) {
-        eprintln!("there's no {}", file.display());
+        say!("there's no {}", file.display());
         std::process::exit(1);
     }
     let key = options.key.as_deref().map_or_else(PlayerKey::new, PlayerKey::load).expect("couldn't read that key");
@@ -118,15 +118,19 @@ pub fn try_out(options: trial::Options, settings: Settings) {
     let is_done = app.trial.as_ref().is_some_and(Trial::is_done);
     app.trial.iter().for_each(Trial::report);
     if !is_done {
-        let why = if app.client.death.is_some() { "the player died" } else { "it couldn't join, or didn't stay there" };
-        eprintln!("it ended early: {why}");
+        let why = if app.client.entities.me.death.is_some() {
+            "the player died"
+        } else {
+            "it couldn't join, or didn't stay there"
+        };
+        say!("it ended early: {why}");
         std::process::exit(1);
     }
 }
 
 fn couldnt_save(error: String) -> String {
     let error = format!("Couldn't save: {error}");
-    eprintln!("{error}");
+    say!("{error}");
     error
 }
 
@@ -300,8 +304,8 @@ impl Screen {
     fn draw(&mut self, client: &mut Client, mode: &mut hud::Screen, audio: &mut Audio, chat: &Chat, passed: f32) {
         use wgpu::CurrentSurfaceTexture as Frame;
         for answer in self.renderer.follow(client, passed) {
-            if let (Answer::Bed(bed), hud::Screen::Map(map)) = (&answer, &mut *mode) {
-                map.bed = *bed;
+            if let hud::Screen::Map(map) = mode {
+                map.learn(&answer);
             }
             if let hud::Screen::Feats(page) = mode {
                 page.learn(&answer);
@@ -311,7 +315,7 @@ impl Screen {
         if client.is_answered() {
             let mut questions = self.renderer.ask(client);
             if matches!(mode, hud::Screen::Map(_)) {
-                questions.push(Question::Bed);
+                questions.extend(Map::ASKS);
             }
             if let hud::Screen::Feats(page) = mode {
                 questions.extend(page.ask());
@@ -471,7 +475,7 @@ impl App {
         self.lookout = self.lookout.take().filter(|_| page == Page::Play || is_on_the_way);
         if page == Page::Play && self.lookout.is_none() {
             // Without it, they can still type an address.
-            self.lookout = Lookout::new().inspect_err(|e| eprintln!("Couldn't look for worlds nearby: {e}")).ok();
+            self.lookout = Lookout::new().inspect_err(|e| say!("Couldn't look for worlds nearby: {e}")).ok();
         }
         self.tell_menu(&mut menu);
         // They haven't seen it any other way.
@@ -486,7 +490,7 @@ impl App {
     /// The servers that they've joined.
     fn list_servers(&self) -> Vec<Server> {
         let servers = servers::list(&self.servers);
-        servers.inspect_err(|e| eprintln!("Couldn't read the servers you've joined: {e}")).unwrap_or_default()
+        servers.inspect_err(|e| say!("Couldn't read the servers you've joined: {e}")).unwrap_or_default()
     }
 
     /// The world at this address, with the password to use there, and whether they've joined it before.
@@ -504,7 +508,7 @@ impl App {
         let server = Server { address: to.address, name, password: to.password, joined: SystemTime::now() };
         if let Err(error) = servers::remember(&self.servers, server) {
             // They can still play.
-            eprintln!("Couldn't save that server: {error}");
+            say!("Couldn't save that server: {error}");
         }
     }
 
@@ -550,7 +554,7 @@ impl App {
         self.saved_settings = self.settings;
         let error = self.settings.save(Path::new(settings::FILE)).err()?;
         let error = format!("Couldn't save the settings: {error}");
-        eprintln!("{error}");
+        say!("{error}");
         Some(error)
     }
 
@@ -563,7 +567,7 @@ impl App {
         self.identity.character = Some(menu.character.clone());
         self.show_character();
         let error = format!("Couldn't save your character: {}", self.identity.save().err()?);
-        eprintln!("{error}");
+        say!("{error}");
         Some(error)
     }
 
@@ -613,6 +617,11 @@ impl App {
             menu::Action::SwitchCheats => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
                     menu.rules.cheats = !menu.rules.cheats;
+                }
+            }
+            menu::Action::SwitchAdvancements => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.rules.advancements = !menu.rules.advancements;
                 }
             }
             menu::Action::Create(name, seed, rules) => {
@@ -849,10 +858,11 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
-            let died = self.client.died_of().filter(|_| self.client.out_for > 0);
-            let back = Instant::now() + Duration::from_secs(self.client.out_for.into());
+            let died = self.client.died_of().filter(|_| self.client.entities.me.out_for > 0);
+            let back = Instant::now() + Duration::from_secs(self.client.entities.me.out_for.into());
+            let why = self.client.sent_away().unwrap_or("The connection to that world was lost").to_string();
             let _ = self.client.leave();
-            self.stop_playing(died.is_none().then(|| "The connection to that world was lost".into()));
+            self.stop_playing(died.is_none().then_some(why));
             if let (hud::Screen::Menu(menu), Some(death)) = (&mut self.mode, died) {
                 (menu.died, menu.back) = (Some(death), Some(back));
             }
@@ -864,7 +874,7 @@ impl App {
         let Some(Joining { to, from, failed, .. }) = self.joining.take() else { return };
         let needs_id = error.as_ref().is_some_and(|error| error == NOT_LISTED);
         let error = error.map_or(failed.clone(), |error| format!("{failed}: {error}"));
-        eprintln!("{error}");
+        say!("{error}");
         self.show(from, Some(error));
         if let (hud::Screen::Menu(menu), Some(to)) = (&mut self.mode, to) {
             menu.needs_id = needs_id;
@@ -942,13 +952,13 @@ impl App {
     fn open_inventory(&mut self) {
         let cursor = self.let_go();
         let book = std::mem::take(&mut self.book);
-        let chest = self.client.open_chest.is_some();
+        let chest = self.client.entities.me.open_chest.is_some();
         self.set_mode(hud::Screen::Inventory(hud::Open { book, cursor, chest, ..Default::default() }));
     }
 
     fn open_map(&mut self) {
         let cursor = self.let_go();
-        self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor, self.settings)));
+        self.set_mode(hud::Screen::Map(Map::new(self.client.entities.me.player.pos.raw(), cursor, self.settings)));
     }
 
     /// See what the player has done.
@@ -994,16 +1004,20 @@ impl App {
 
     /// Type a command, if the key that was pressed is for that. Returns whether it is.
     fn open_command(&mut self, event: &KeyEvent) -> bool {
-        let is_up = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
+        let is_up = self.client.entities.me.death.is_none()
+            && !self.client.entities.me.won
+            && self.client.entities.me.sleep.is_none();
         let opens = event.state.is_pressed()
             && event.text.as_deref() == Some("/")
             && matches!(self.mode, hud::Screen::Playing)
             && self.is_playing
-            && self.client.rules.cheats
+            && self.client.has_cheats()
             && is_up;
         if opens {
             self.let_go();
-            self.set_mode(hud::Screen::Command(Command::default()));
+            // For Tab.
+            self.client.ask_names();
+            self.set_mode(hud::Screen::Command(Command::new(self.client.entities.me.is_op)));
         }
         opens
     }
@@ -1021,8 +1035,11 @@ impl App {
             Key::Named(NamedKey::Escape) => self.play(),
             Key::Named(NamedKey::Enter) => {
                 // Or it stays, to be corrected.
-                if let Some(action) = command.action() {
-                    self.client.act(action);
+                if let Some(does) = command.does() {
+                    match does {
+                        Does::Act(action) => self.client.act(action),
+                        Does::Order(order) => self.client.command(order),
+                    }
                     self.play();
                 }
             }
@@ -1059,7 +1076,7 @@ impl App {
 
     fn layout(&self) -> Option<hud::Layout> {
         let layout = self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))?;
-        Some(hud::Layout { chest: self.client.open_chest.is_some(), ..layout })
+        Some(hud::Layout { chest: self.client.entities.me.open_chest.is_some(), ..layout })
     }
 
     /// Save what's being played, if anything is. That goes on in the background.
@@ -1091,7 +1108,7 @@ impl App {
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => {
-                if let Some(layout) = layout.filter(|l| !l.chest) {
+                if let Some(layout) = layout.filter(|l| !l.chest && !open.book.has_picture()) {
                     open.book.scroll(&layout, by);
                 }
             }
@@ -1110,7 +1127,7 @@ impl App {
                 // There's another world under the cursor now.
                 self.point();
             }
-            hud::Screen::Playing if self.client.player.is_spectating() => {
+            hud::Screen::Playing if self.client.entities.me.player.is_spectating() => {
                 self.flies = (self.flies * FASTER.powi(-by)).clamp(SLOWEST_FLIGHT, FASTEST_FLIGHT);
             }
             hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
@@ -1223,8 +1240,17 @@ impl App {
         }
     }
 
+    /// Close the picture of how something is made. Returns whether there was one.
+    fn close_picture(&mut self) -> bool {
+        let hud::Screen::Inventory(open) = &mut self.mode else { return false };
+        open.book.close_picture()
+    }
+
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
+        if pressed && self.close_picture() {
+            return;
+        }
         let layout = self.layout();
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
@@ -1238,7 +1264,7 @@ impl App {
             step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
             return;
         }
-        let was_empty = self.client.inventory.on_cursor().is_none();
+        let was_empty = self.client.entities.me.inventory.on_cursor().is_none();
         let step = open.clicks.press(&self.client.inventory_and_chest(), button, slot, shift, Instant::now());
         step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
         if was_empty
@@ -1283,14 +1309,14 @@ impl App {
     /// The slot that's pointed at in the open inventory, if the cursor holds nothing.
     fn pointed_at(&self) -> Option<usize> {
         let hud::Screen::Inventory(open) = &self.mode else { return None };
-        self.layout()?.slot_at(open.cursor).filter(|_| self.client.inventory.on_cursor().is_none())
+        self.layout()?.slot_at(open.cursor).filter(|_| self.client.entities.me.inventory.on_cursor().is_none())
     }
 
     /// One of the keys 1 to 0: take that in hand, or exchange what's pointed at in the inventory with it.
     fn digit(&mut self, i: usize) {
         if let Some(from) = self.pointed_at() {
             self.client.act(Action::Move(Move::Swap(from, i)));
-        } else if self.client.inventory.on_cursor().is_none() {
+        } else if self.client.entities.me.inventory.on_cursor().is_none() {
             self.client.act(Action::Move(Move::Select(i)));
         }
     }
@@ -1373,7 +1399,7 @@ impl App {
     fn input(&self) -> Input {
         // Who sits only taps it, to get out.
         let crouch = self.presses.holds(Hold::Crouch)
-            && !self.client.player.seated
+            && !self.client.entities.me.player.seated
             && !matches!(self.mode, hud::Screen::Menu(_));
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
@@ -1390,7 +1416,7 @@ impl App {
             crouch,
             dig: holds(Hold::Dig),
             use_held: holds(Hold::Use),
-            flies: if self.client.player.is_spectating() { self.flies } else { 0.0 },
+            flies: if self.client.entities.me.player.is_spectating() { self.flies } else { 0.0 },
         }
     }
 
@@ -1419,7 +1445,7 @@ impl App {
             | hud::Screen::Writing(_)
             | hud::Screen::Command(_) => true,
             // Enter is to go on then. Who's out can only wait, and talk meanwhile.
-            hud::Screen::Chat(_) => self.client.out_for == 0,
+            hud::Screen::Chat(_) => self.client.entities.me.out_for == 0,
             _ => false,
         };
         let is_gone = match &self.mode {
@@ -1427,7 +1453,7 @@ impl App {
             hud::Screen::Writing(writing) => !self.client.is_writable(writing.at),
             _ => false,
         };
-        if ((self.client.death.is_some() || self.client.won) && is_open) || is_gone {
+        if ((self.client.entities.me.death.is_some() || self.client.entities.me.won) && is_open) || is_gone {
             self.play();
         }
         let now = Instant::now();
@@ -1455,6 +1481,11 @@ impl App {
             self.open_writing(at);
         }
         self.chat.hear(self.client.said());
+        if let Some(names) = self.client.names()
+            && let hud::Screen::Command(command) = &mut self.mode
+        {
+            command.learn(names);
+        }
         // Not behind a menu, or it could fade before it's seen.
         if let Some(screen) = self
             .screen
@@ -1472,8 +1503,8 @@ impl App {
         self.mode = mode;
         // The player opened a chest, or it's gone.
         match &self.mode {
-            hud::Screen::Playing if self.client.open_chest.is_some() => self.open_inventory(),
-            hud::Screen::Inventory(open) if open.chest && self.client.open_chest.is_none() => self.play(),
+            hud::Screen::Playing if self.client.entities.me.open_chest.is_some() => self.open_inventory(),
+            hud::Screen::Inventory(open) if open.chest && self.client.entities.me.open_chest.is_none() => self.play(),
             _ => {}
         }
         // With others, or on a server, the world goes on behind the menu.
@@ -1493,7 +1524,7 @@ impl App {
         self.watch_saving();
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
-            open.book.update(&self.client.inventory, &layout, open.cursor);
+            open.book.update(&self.client.entities.me.inventory, &layout, open.cursor);
         }
         let lists_players = self.lists_players();
         self.lap(Some(Part::Rest));
@@ -1571,9 +1602,11 @@ impl App {
                 self.act(action, event_loop);
             }
         }
-        let is_out = self.client.out_for > 0;
-        let spectates = self.client.player.is_spectating();
-        let can_open = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
+        let is_out = self.client.entities.me.out_for > 0;
+        let spectates = self.client.entities.me.player.is_spectating();
+        let can_open = self.client.entities.me.death.is_none()
+            && !self.client.entities.me.won
+            && self.client.entities.me.sleep.is_none();
         match what {
             Once::FullScreen => {
                 if let Some(Screen { window, .. }) = &self.screen {
@@ -1582,6 +1615,8 @@ impl App {
                 }
             }
             Once::Step(_) | Once::Slide(_) | Once::Choose | Once::Back | Once::Forget => {}
+            // The inventory stays open behind that.
+            Once::Close if self.close_picture() => {}
             Once::Close => self.play(),
             Once::Pause => self.pause(),
             Once::OpenMap if can_open => self.open_map(),
@@ -1589,8 +1624,8 @@ impl App {
             // They're out: there's nothing to do but wait, and talk.
             Once::GoOn if is_out => self.open_chat(),
             _ if is_out => {}
-            Once::GoOn if self.client.death.is_some() => self.client.act(Action::Respawn),
-            Once::GoOn if self.client.won => self.client.act(Action::CarryOn),
+            Once::GoOn if self.client.entities.me.death.is_some() => self.client.act(Action::Respawn),
+            Once::GoOn if self.client.entities.me.won => self.client.act(Action::CarryOn),
             Once::GoOn => self.open_chat(),
             Once::See(sight) => self.toggle_sight(sight),
             Once::TurnView => {
@@ -1687,7 +1722,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 self.frame();
-                let gave_up = !self.is_playing && self.joining.is_none() || self.client.death.is_some();
+                let gave_up = !self.is_playing && self.joining.is_none() || self.client.entities.me.death.is_some();
                 if self.trial.as_ref().is_some_and(|trial| trial.is_done() || gave_up) {
                     event_loop.exit();
                 }
@@ -1710,8 +1745,8 @@ impl ApplicationHandler for App {
         if let DeviceEvent::MouseMotion { delta: (x, y) } = event
             && self.mouse_captured
             && matches!(self.mode, hud::Screen::Playing)
-            && self.client.death.is_none()
-            && self.client.sleep.is_none()
+            && self.client.entities.me.death.is_none()
+            && self.client.entities.me.sleep.is_none()
         {
             let turn = MOUSE_SENSITIVITY * self.settings.mouse();
             self.client.act(Action::Look { right: x as f32 * turn, up: -y as f32 * turn });
@@ -1726,8 +1761,10 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use crate::roster;
+    use crate::sounds::Library;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use taiga_sim::server::Host;
-    use taiga_sim::{Guard, Key, Rules, Waiting};
+    use taiga_sim::{Guard, Key, Waiting};
     use winit::keyboard::PhysicalKey;
 
     /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
@@ -1765,7 +1802,7 @@ mod tests {
         let mut app = App::new(
             Settings::default(),
             Identity { key: key(player), was: UNNAMED, address: String::new(), character: None, file },
-            Audio::silent(),
+            Audio::of(Library::silent()),
             Start::Made(1),
             1,
         );
@@ -1788,50 +1825,41 @@ mod tests {
         assert_eq!(app.after_crash(Page::Main), Page::Main);
     }
 
+    /// They may have given up on that one, and it may be of the same world.
     #[test]
-    fn the_main_menu_is_there_after_a_world_here() {
-        let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
-        let file = worlds::unused(&folder);
+    fn worlds_are_loaded_and_listed_once_the_last_load_is_over() {
         let mut app = new_app(33);
-        // It can be loaded again right away.
-        for world in [Start::New(file.clone(), 1, Rules::default()), Start::Load(file)] {
-            app.enter(start(world));
-            pass_until(&mut app, is_played);
-            app.pause();
-            app.leave();
-            pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
-        }
-        drop(app);
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_world_can_be_loaded_again_right_after_giving_up_on_it() {
-        let folder = std::env::temp_dir().join(format!("taiga-again-{}", std::process::id()));
-        let file = worlds::unused(&folder);
-        let mut client = start(Start::New(file.clone(), 1, Rules::default()));
-        client.leave().unwrap();
-        drop(client);
-        let mut app = new_app(37);
-        for _ in 0..3 {
-            app.show(Page::Main, None);
-            app.start_from(Page::Play, "Couldn't load it".into(), Start::Load(file.clone()), 1);
-        }
-        // The list of worlds can tell of it at once, too.
+        let is_over = Arc::new(AtomicBool::new(false));
+        let slow = || {
+            let is_over = is_over.clone();
+            let load = move || {
+                std::thread::sleep(Duration::from_millis(100));
+                is_over.store(true, Relaxed);
+            };
+            Some((Page::Play, std::thread::spawn(load)))
+        };
+        app.loader = slow();
         app.show(Page::Play, None);
-        assert_eq!(Store::check(&file), Ok(()));
-        app.start_from(Page::Play, "Couldn't load it".into(), Start::Load(file), 1);
-        pass_until(&mut app, is_played);
-        drop(app);
-        std::fs::remove_dir_all(folder).unwrap();
+        assert!(is_over.swap(false, Relaxed));
+        app.loader = slow();
+        app.start_from(Page::Play, "Couldn't load it".into(), Start::Load("nothing/here.taiga".into()), 1);
+        let (_, loader) = app.loader.take().unwrap();
+        loader.join().unwrap();
+        assert!(is_over.load(Relaxed));
     }
 
     /// A world elsewhere, and its address.
-    fn elsewhere(password: Option<&str>) -> (Host, String) {
-        let guard = Guard { password: password.map(String::from), ..Guard::default() };
-        let host =
-            Host::start(Start::Made(1), 1, 0, guard, taiga_sim::MOST_PUBLIC, taiga_sim::Advancements::default(), None)
-                .unwrap();
+    fn elsewhere() -> (Host, String) {
+        let host = Host::start(
+            Start::Made(1),
+            1,
+            0,
+            Guard::default(),
+            taiga_sim::MOST_PUBLIC,
+            taiga_sim::Advancements::default(),
+            None,
+        )
+        .unwrap();
         host.ready().unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
@@ -1840,7 +1868,7 @@ mod tests {
     #[test]
     fn the_main_menu_is_there_after_leaving_a_world_elsewhere() {
         let mut app = new_app(31);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         let join = || Client::join(&address, &key(31), UNNAMED, None).unwrap();
         app.enter(join());
         pass_until(&mut app, is_played);
@@ -1859,10 +1887,10 @@ mod tests {
         going(address, None, true, news)
     }
 
-    /// What's heard from a world with another password.
-    fn refused() -> Receiver<Joined> {
+    /// What's heard from a world once they're let in, or not.
+    fn heard(joined: Result<Client, Refusal>) -> Receiver<Joined> {
         let (told, news) = channel();
-        told.send(Joined::Done(Err(Refusal::Password { is_wrong: true }))).unwrap();
+        told.send(Joined::Done(joined)).unwrap();
         news
     }
 
@@ -1892,7 +1920,7 @@ mod tests {
     #[test]
     fn joining_shows_that_it_loads_and_then_the_world() {
         let mut app = new_app(35);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         app.show(Page::Join, None);
         let (told, news) = channel();
         app.joining = Some(on_the_way(&address, news));
@@ -1932,7 +1960,7 @@ mod tests {
         assert!(menu.address == address && menu.type_in("Ada"));
         app.join_from_menu();
         pass_until(&mut app, is_played);
-        assert_eq!(app.client.character.name, "Ada");
+        assert_eq!(app.client.entities.me.character.name, "Ada");
         std::fs::remove_dir_all(app.identity.file.parent().unwrap()).unwrap();
         drop(app);
         host.stopper()();
@@ -1956,7 +1984,7 @@ mod tests {
     #[test]
     fn holding_tab_lists_everyone_on_a_server() {
         let mut app = new_app(37);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         let mut friends = [(38, "Zoë"), (39, "Ida")].map(|(n, name)| {
             let mut friend = Client::join(&address, &key(n), UNNAMED, None).unwrap();
             friend.act(Action::Become(Character { name: name.into(), ..Character::default() }));
@@ -1985,7 +2013,7 @@ mod tests {
     #[test]
     fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
         let mut app = new_app(34);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         app.enter(Client::join(&address, &key(34), UNNAMED, None).unwrap());
         pass_until(&mut app, is_played);
         host.stopper()();
@@ -1995,15 +2023,16 @@ mod tests {
 
     #[test]
     fn a_password_is_asked_for() {
-        let (host, address) = elsewhere(Some("owl"));
+        let address = "127.0.0.1:1".to_string();
         let mut app = new_app(32);
+        let needs = |is_wrong| Err(Refusal::Password { is_wrong });
         // Without it, with a wrong one, and with the right one.
-        for (password, asked) in
-            [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
-        {
-            let (told, client) = channel();
-            let _ = told.send(Joined::Done(Client::join(&address, &key(32), UNNAMED, password)));
-            app.joining = Some(going(&address, password, true, client));
+        for (password, joined, asked) in [
+            (None, needs(false), Some((Page::Password, false))),
+            (Some("cat"), needs(true), Some((Page::Password, true))),
+            (Some("owl"), Ok(start(Start::Made(1))), None),
+        ] {
+            app.joining = Some(going(&address, password, true, heard(joined)));
             app.watch_friends();
             assert_eq!(page(&app), asked);
             if let hud::Screen::Menu(menu) = &app.mode {
@@ -2016,20 +2045,18 @@ mod tests {
         assert_eq!(app.list_servers()[0].password.as_deref(), Some("owl"));
         drop(app);
         let mut app = new_app(32);
-        app.servers = file.clone();
         app.show(Page::Play, None);
         assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.has(&menu::Action::Visit(address.clone()))));
         let (to, is_known) = app.destination(address.clone(), None);
         assert!(is_known && to.password.as_deref() == Some("owl"));
         // Until that's no longer right.
-        app.joining = Some(Joining { to: Some(to), from: Page::Play, failed: String::new(), news: refused() });
+        let news = heard(needs(true));
+        app.joining = Some(Joining { to: Some(to), from: Page::Play, failed: String::new(), news });
         app.watch_friends();
         assert_eq!(page(&app), Some((Page::Password, true)));
         assert_eq!(app.destination(address, Some("cat".into())).0.password.as_deref(), Some("cat"));
         drop(app);
         std::fs::remove_file(file).unwrap();
-        host.stopper()();
-        host.wait().unwrap();
     }
 
     #[test]

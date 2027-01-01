@@ -1,7 +1,9 @@
 //! What each block and each item weighs. The weight of planks is 1. Whether a block stays up has nothing to do with that: see
 //! `reach`.
 
+use crate::about::Amount;
 use crate::block::Table;
+use crate::pots::WATER_WEIGHS;
 use crate::{Block, Item, RECIPES};
 use std::sync::LazyLock;
 
@@ -34,7 +36,7 @@ impl Block {
     fn is_made(self) -> bool {
         use Block::*;
         let is_built = self.is_thatch() || self.is_stairs() || self.is_slab() || self.is_fence();
-        let opens = self.is_door() || self.trapdoor().is_some();
+        let opens = self.is_door() || self.trapdoor().is_some() || self.forge_door().is_some();
         let works = self.turner().is_some() || self.engine().is_some() || self.has_slots() || self.is_beehive();
         let other = matches!(
             self.in_spruce(),
@@ -44,12 +46,16 @@ impl Block {
                 | Cast
                 | Retort
                 | Pot
+                | PotOfWater
                 | Mill
                 | Window
                 | Crate
                 | Chest
                 | StoneChest
+                | IronBoundChest
+                | OldChest
                 | StoneCrate
+                | IronBoundCrate
                 | Bellows
                 | Rack
                 | OpenGate
@@ -64,7 +70,7 @@ impl Block {
         match self {
             _ if !self.holds() => 0.0,
             _ if self.is_stone() || self.is_spring() || self.is_ore() => 2.6,
-            StoneBricks => 2.6,
+            StoneBricks | CrackedStoneBricks => 2.6,
             ClayBricks => 1.8,
             RockSalt => 2.2,
             CoalSeam => 1.3,
@@ -78,7 +84,8 @@ impl Block {
             _ if self.is_thin_log() => 2.0,
             _ if self.is_log() => 4.0,
             _ if self.is_leaves() => 0.05,
-            Glass => 0.5,
+            Glass | PaleLantern => 0.5,
+            _ if let Some((_, count)) = self.ingots() => INGOT * f32::from(count),
             // All of what an engine weighs is in the block with its axle.
             EnginePart => 0.1,
             // Dirt, sand and clay, and what grows on them.
@@ -87,74 +94,55 @@ impl Block {
     }
 }
 
-const INGOT: f32 = 0.2;
+pub(crate) const INGOT: f32 = 0.2;
 
 /// What wood, stone and reeds are cut up into, rather than put together from. They have weights of their own, which
-/// everything that's made of them adds up from.
+/// everything that's made of them adds up from. So does salted food, which weighs no more than before: the salt draws out
+/// water.
 fn is_material(item: Item) -> bool {
-    matches!(item, Item::Stick | Item::Rock | Item::Fiber) || matches!(item, Item::Block(block) if block.is_planks())
+    matches!(item, Item::Stick | Item::Rock | Item::Fiber)
+        || matches!(item, Item::Meat(..) | Item::SaltedMushroom | Item::Sauerkraut)
+        || matches!(item, Item::Block(block) if block.is_planks())
 }
 
 impl Item {
     /// The weight of one: that of its parts, if it has any.
     pub fn weight(self) -> f32 {
-        if let Some(weight) = self.parts_weigh() {
-            return weight;
-        }
-        match self {
-            // However it's put.
-            Item::Block(block) if block.as_carried() != block => Item::Block(block.as_carried()).weight(),
-            // Firing it changes nothing.
-            Item::Block(Block::Pot) => Item::UnfiredPot.weight(),
-            Item::Block(block) => match (block.own_weight(), block.snow()) {
-                (_, Some((layers, _))) => f32::from(layers) * LAYER,
-                // Small plants and the like.
-                (0.0, None) => 0.05,
-                (weight, None) => weight,
-            },
-            Item::Rock => 0.3,
-            // Half of a block.
-            Item::Coal => 0.65,
-            // As a nugget makes an ingot.
-            Item::Nugget(_) | Item::Ingot(_) => INGOT,
-            Item::Fur | Item::Wool | Item::Fat | Item::Bone | Item::Reeds => 0.1,
-            Item::Meat(meat, cure) => meat.weight(cure),
-            Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
-            Item::Dough | Item::Honey | Item::Cheese => 0.05,
-            Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
-            Item::Cabbage | Item::Sauerkraut => 0.1,
-            Item::Turnip | Item::RoastTurnip => 0.05,
-            Item::Stick | Item::Charcoal => 0.05,
-            Item::Berries(_)
-            | Item::Mushroom
-            | Item::SmokedMushroom
-            | Item::SaltedMushroom
-            | Item::Grain
-            | Item::Cone => 0.02,
-            Item::Flour => 0.02,
-            Item::Egg | Item::RoastEgg | Item::Wax => 0.02,
-            Item::DragonEgg | Item::RoastDragonEgg => 3.0,
-            Item::Feather
-            | Item::DriedMushroom
-            | Item::DriedBerries(_)
-            | Item::Flax
-            | Item::TurnipSeeds
-            | Item::CabbageSeeds
-            | Item::FlaxSeeds
-            | Item::DriedGrain
-            | Item::Fiber
-            | Item::BirchBark => 0.01,
-            // `parts_weigh` knows the rest.
-            _ => unreachable!("{self:?} isn't made of anything, and has no weight"),
+        match self.about().weight {
+            Amount::Of(weight) => weight,
+            Amount::OfParts => parts_weigh(self).expect("it has a recipe"),
         }
     }
+}
 
-    /// The weight of what it's made of, if it's put together from other things.
-    fn parts_weigh(self) -> Option<f32> {
-        let recipe = RECIPES.iter().find(|r| r.makes.0 == self && !is_material(self))?;
-        let parts: f32 = recipe.needs.iter().map(|(need, n)| need.items()[0].weight() * *n as f32).sum();
-        Some(parts / recipe.makes.1 as f32)
+/// The weight of a block as an item, worked out anew. `Item::about` keeps it.
+pub(crate) fn weigh_block(block: Block) -> f32 {
+    if let Some(weight) = parts_weigh(Item::Block(block)) {
+        return weight;
     }
+    match block {
+        // However it's put.
+        _ if block.as_carried() != block => weigh_block(block.as_carried()),
+        // As much as an ingot, which makes a spear too.
+        Block::DragonTooth => INGOT,
+        // Firing it changes nothing.
+        Block::Pot => Item::UnfiredPot.weight(),
+        Block::PotOfWater => Item::UnfiredPot.weight() + WATER_WEIGHS,
+        _ => match (block.own_weight(), block.snow()) {
+            (_, Some((layers, _))) => f32::from(layers) * LAYER,
+            // Small plants and the like.
+            (0.0, None) => 0.05,
+            (weight, None) => weight,
+        },
+    }
+}
+
+/// The weight of what it's made of, if it's put together from other things.
+fn parts_weigh(item: Item) -> Option<f32> {
+    let recipe = RECIPES.iter().find(|r| r.makes.0 == item && !is_material(item))?;
+    let weigh = |part: Item| if let Item::Block(block) = part { weigh_block(block) } else { part.weight() };
+    let parts: f32 = recipe.needs.iter().map(|(need, n)| weigh(need.items()[0]) * *n as f32).sum();
+    Some(parts / recipe.makes.1 as f32)
 }
 
 #[cfg(test)]

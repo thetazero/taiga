@@ -3,6 +3,10 @@
 use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
 
+/// How much hay a grown clover gives each time that it's cut. If that's once a day, it's still more fodder than from any other
+/// crop, even cabbage in the best soil: `sim` tests that.
+const CLOVER_HAY: u32 = 18;
+
 /// How many blocks there are of each crop that's sown: its stages, and frozen.
 pub const STATES: usize = 5;
 
@@ -154,7 +158,43 @@ impl Block {
     }
 
     pub fn is_frozen_soil(self) -> bool {
-        matches!(self, Block::FrozenSoil | Block::FrozenDarkSoil)
+        use Block::*;
+        matches!(self, FrozenSoil | FrozenDarkSoil | FrozenFertileSoil | FrozenFertileDarkSoil)
+    }
+
+    /// Whether it's tilled soil that a bone was used on.
+    pub fn is_fertilized(self) -> bool {
+        use Block::*;
+        matches!(self, FertileSoil | FertileDarkSoil | FrozenFertileSoil | FrozenFertileDarkSoil)
+    }
+
+    /// Tilled soil once it's frozen, or thawed. Anything else stays what it is.
+    pub fn frozen_soil(self, is_frozen: bool) -> Self {
+        use Block::*;
+        const PAIRS: [[Block; 2]; 4] = [
+            [Soil, FrozenSoil],
+            [DarkSoil, FrozenDarkSoil],
+            [FertileSoil, FrozenFertileSoil],
+            [FertileDarkSoil, FrozenFertileDarkSoil],
+        ];
+        self.of_pair(&PAIRS, is_frozen)
+    }
+
+    /// Tilled soil with a bone in it, or without. Anything else stays what it is.
+    pub fn fertilized(self, is_fertilized: bool) -> Self {
+        use Block::*;
+        const PAIRS: [[Block; 2]; 4] = [
+            [Soil, FertileSoil],
+            [DarkSoil, FertileDarkSoil],
+            [FrozenSoil, FrozenFertileSoil],
+            [FrozenDarkSoil, FrozenFertileDarkSoil],
+        ];
+        self.of_pair(&PAIRS, is_fertilized)
+    }
+
+    /// The first or second of the pair that it's in.
+    fn of_pair(self, pairs: &[[Block; 2]], second: bool) -> Self {
+        pairs.iter().find(|pair| pair.contains(&self)).map_or(self, |pair| pair[usize::from(second)])
     }
 
     /// Which berries grow on it, and what it's like, if it's a bush.
@@ -167,6 +207,20 @@ impl Block {
         self.bush().is_some()
     }
 
+    pub fn is_clover(self) -> bool {
+        matches!(self, Block::SmallClover | Block::Clover)
+    }
+
+    /// Whether it stays when it's picked, eaten or frozen, and bears again: a bush, or clover.
+    pub fn regrows(self) -> bool {
+        self.is_bush() || self.is_clover()
+    }
+
+    /// Whether it's such a plant, and there's something on it.
+    pub fn is_ripe_again(self) -> bool {
+        self.is_ripe_bush() || self == Block::Clover
+    }
+
     /// Whether it's a bush or a shrub that's so thick that its leaves are seen from above, too.
     pub fn is_leafy(self) -> bool {
         self == Block::Shrub || matches!(self.bush(), Some((_, Bush::Bare | Bush::Ripe)))
@@ -176,7 +230,7 @@ impl Block {
         self.bush().is_some_and(|b| b.1 == Bush::Ripe)
     }
 
-    /// What it gives when it's harvested, or dug up before that, if it's a crop or a bush.
+    /// What it gives when it's harvested, or dug up before that, if it's a crop, a bush or clover.
     pub fn harvest(self) -> Option<Vec<(Item, u32)>> {
         if let Some((berry, bush)) = self.bush() {
             return Some(vec![match bush {
@@ -185,7 +239,33 @@ impl Block {
                 _ => (Item::Block(berry.bush(Bush::Young)), 1),
             }]);
         }
+        match self {
+            Block::SmallClover => return Some(vec![(Item::Block(self), 1)]),
+            Block::Clover => return Some(vec![(Item::Fiber, CLOVER_HAY)]),
+            _ => {}
+        }
         let sown = self.crop()?;
         Some(if self.is_ripe_crop() { sown.harvest() } else { vec![(sown.seed(), 1)] })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tilled_soil_freezes_and_is_fertilized_each_on_its_own() {
+        for &block in Block::ALL {
+            for is_so in [false, true] {
+                let (frozen, fertile) = (block.frozen_soil(is_so), block.fertilized(is_so));
+                if block.is_tilled() {
+                    assert_eq!((frozen.is_frozen_soil(), frozen.is_fertilized()), (is_so, block.is_fertilized()));
+                    assert_eq!((fertile.is_frozen_soil(), fertile.is_fertilized()), (block.is_frozen_soil(), is_so));
+                    assert_eq!([frozen.earth(), fertile.earth()], [block.earth(); 2], "{block:?}");
+                } else {
+                    assert_eq!([frozen, fertile], [block; 2]);
+                }
+            }
+        }
     }
 }

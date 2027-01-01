@@ -6,7 +6,7 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::players::PlayerId;
 use crate::songs::Song;
-use crate::{Block, Item, Point, Sim, TICK, World};
+use crate::{Block, Item, Point, Setting, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -160,9 +160,18 @@ impl Material {
             Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Mill | Block::Cast => {
                 Material::Stone
             }
-            Block::Pot | Block::Retort | Block::StoneChest | Block::StoneCrate => Material::Stone,
-            // It rings, if not quite like that.
-            _ if block.in_engine() => Material::Stone,
+            Block::Pot
+            | Block::PotOfWater
+            | Block::PaleLantern
+            | Block::Retort
+            | Block::StoneChest
+            | Block::IronBoundChest
+            | Block::OldChest
+            | Block::StoneCrate
+            | Block::IronBoundCrate => Material::Stone,
+            _ if block.forge_door().is_some() => Material::Stone,
+            // They ring, if not quite like that.
+            _ if block.ingots().is_some() || block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
             _ if block.is_thatch() => Material::Grass,
             _ if block.is_planks() || block.is_shingles() => Material::Wood,
@@ -184,9 +193,7 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_antlers() => {
-                Material::Wood
-            }
+            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_trophy() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             // As soft.
@@ -200,7 +207,7 @@ impl Material {
     fn under(world: &World, body: &Body) -> Option<Self> {
         let (pos, half) = (body.pos, body.width / 2.0);
         let corners = [-half, half].into_iter().flat_map(|x| [-half, half].map(|z| pos + Vec3::new(x, 0.0, z)));
-        let is_held = |&pos: &Point| Body { pos, width: 0.0, ..*body }.free_distance(world, 1, -0.1) > -0.1;
+        let is_held = |&pos: &Point| Body { pos, width: 0.0, ..*body }.free_distance(&world.chunks, 1, -0.1) > -0.1;
         // Nothing does in water.
         Self::underfoot(world, std::iter::once(pos).chain(corners).find(is_held).unwrap_or(pos))
     }
@@ -272,7 +279,7 @@ impl World {
     }
 }
 
-impl Sim {
+impl Setting {
     pub(crate) fn make_noise(&mut self, sound: Sound, at: impl Into<Point>) {
         let at = at.into();
         self.make_noise_as_loud(sound, at, 1.0);
@@ -286,65 +293,83 @@ impl Sim {
     pub(crate) fn audible(&self) -> impl Iterator<Item = &Noise> {
         self.late_noises.iter().chain(&self.noises)
     }
+}
 
+impl Sim {
     /// Use a tool or weapon, which may be the last time.
     pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
-        let before = self.inventory.count(tool);
-        self.inventory.wear(tool, uses);
-        if self.inventory.count(tool) < before {
-            self.make_noise(Sound::Snap, self.player.eye(1.0));
+        let before = self.entities.me.inventory.count(tool);
+        self.entities.me.inventory.wear(tool, uses);
+        if self.entities.me.inventory.count(tool) < before {
+            self.around.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
         }
     }
+}
 
+impl Setting {
     pub(crate) fn block_noise(&mut self, sound: impl Fn(Material) -> Sound, block: Block, p: IVec3) {
         if let Some(material) = Material::of(block) {
             self.make_noise(sound(material), p.as_vec3() + 0.5);
         }
     }
+}
 
+impl Sim {
     /// After the player has moved.
     pub(crate) fn hear_steps(&mut self) {
-        let (falling, running) = (self.falling, self.player.runs(&self.doing));
-        if self.player.seated {
+        let (falling, running) = (self.entities.me.falling, self.entities.me.player.runs(&self.entities.me.doing));
+        if self.entities.me.player.seated {
             return;
         }
-        let at = self.player.pos;
-        let was_in_water = self.heat.here.in_water;
-        let in_water = self.player.in_water(&self.world);
+        let at = self.entities.me.player.pos;
+        let was_in_water = self.entities.me.here.in_water;
+        let in_water = self.entities.me.player.in_water(&self.world);
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);
         }
-        // Its rungs are heard like steps.
-        let climbing = self.player.hangs(&self.world);
-        if !self.player.on_ground && !in_water && !climbing {
+        // Its rungs are heard like steps, and so are picks.
+        let climbing = self.entities.me.player.hangs(&self.world);
+        if !self.entities.me.player.on_ground && !in_water && !climbing {
             return;
         }
-        let aboard = (self.player.aboard || climbing).then_some(Material::Wood);
-        let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.player.body())) else { return };
+        let face =
+            self.entities.me.player.face(&self.world).filter(|_| climbing && self.entities.me.player.is_on_face());
+        let rock =
+            face.and_then(|on| Material::of(self.world.at(self.entities.me.player.held_face(&self.world, on)?)?));
+        let aboard = rock.or_else(|| (self.entities.me.player.aboard || climbing).then_some(Material::Wood));
+        let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.entities.me.player.body())) else {
+            return;
+        };
         if falling > HEARD_FALL && !in_water && !climbing {
-            self.stride = 0.0;
+            self.entities.me.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);
         }
         // Not how far a boat took them.
-        let moved = match self.player.aboard {
-            true => self.player.velocity * TICK,
-            false => at - self.player.previous_pos,
+        let moved = match self.entities.me.player.aboard {
+            true => self.entities.me.player.velocity * TICK,
+            false => at - self.entities.me.player.previous_pos,
         };
-        let moved = if climbing { moved.y.abs() } else { moved.with_y(0.0).length() };
+        let moved = if rock.is_some() {
+            moved.length()
+        } else if climbing {
+            moved.y.abs()
+        } else {
+            moved.with_y(0.0).length()
+        };
         // Standing still, the next step starts anew, half of the way along.
         if moved < 0.3 * TICK {
-            self.stride = 0.5 * STRIDE;
+            self.entities.me.stride = 0.5 * STRIDE;
             return;
         }
-        self.stride += moved;
+        self.entities.me.stride += moved;
         let stride = match running {
             // They swish.
-            _ if self.player.is_gliding(&self.world) => SKI_STRIDE,
+            _ if self.entities.me.player.is_gliding(&self.world) => SKI_STRIDE,
             true => RUN_STRIDE,
             false => STRIDE,
         };
-        if self.stride >= stride {
-            self.stride = 0.0;
+        if self.entities.me.stride >= stride {
+            self.entities.me.stride = 0.0;
             self.make_noise(Sound::Step(material), at);
         }
     }

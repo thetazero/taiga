@@ -1,7 +1,6 @@
-//! Signs: they stand on the ground, turned any way, or hang flat on a wall, and anyone can write on them. What they say is
+//! Signs: they stand on the ground, facing one of 4 ways, or hang flat on a wall, and anyone can write on them. What they say is
 //! in `Sim::signs`.
 
-use crate::block::WAYS;
 use crate::character::fits_name;
 use crate::hands::REACH;
 use crate::{Block, Player, Sim, Target};
@@ -62,17 +61,16 @@ impl Player {
 impl Sim {
     /// The sign there would be if one is placed: flat on the wall that's looked at, or else on the ground, facing the player.
     pub(crate) fn placed_sign(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let on = target.pos - pos;
-        if WAYS.contains(&on) && self.world.at(target.pos).is_some_and(Block::holds_ladder) {
-            return Some((pos, held.sign_on(on)));
-        }
-        let stands = self.world.at(pos - IVec3::Y).is_some_and(Block::is_level);
-        stands.then(|| (pos, held.sign_turned(self.player.sign_turn())))
+        let sign = match self.put_on(target, pos)? {
+            IVec3::NEG_Y => held.sign_turned(self.entities.me.player.sign_turn()),
+            wall => held.sign_on(wall),
+        };
+        Some((pos, sign))
     }
 
     /// The sign that's looked at, if the button that uses things would write on it.
     pub fn sign_to_write(&self) -> Option<IVec3> {
-        let is_free = self.is_up() && self.sleep.is_none() && !self.hands.takes_aim();
+        let is_free = self.is_up() && self.entities.me.sleep.is_none() && !self.entities.me.hands.takes_aim();
         self.clicked_sign().filter(|&p| is_free && self.is_writable(p))
     }
 
@@ -80,7 +78,7 @@ impl Sim {
     pub fn is_writable(&self, p: IVec3) -> bool {
         self.is_up()
             && self.world.at(p).is_some_and(Block::is_sign)
-            && self.player.pos.distance(p.as_vec3() + 0.5) <= WRITES
+            && self.entities.me.player.pos.distance(p.as_vec3() + 0.5) <= WRITES
     }
 
     /// Have a sign say that from now on, or nothing.
@@ -96,7 +94,7 @@ impl Sim {
 
     /// What signs said that are gone is forgotten.
     pub(crate) fn tick_signs(&mut self) {
-        self.signs.retain(|p, _| self.world.at(*p).is_none_or(Block::is_sign));
+        self.around.signs.retain(|p, _| self.around.world.at(*p).is_none_or(Block::is_sign));
     }
 }
 
@@ -126,13 +124,13 @@ mod tests {
             (0..4).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
         }
-        sim.player = Player::at(p.as_vec3() + Vec3::new(0.5, 0.0, 2.5));
-        sim.inventory.add(Item::Block(Block::LarchSign), 2);
+        sim.entities.me.player = Player::at(p.as_vec3() + Vec3::new(0.5, 0.0, 2.5));
+        sim.entities.me.inventory.add(Item::Block(Block::LarchSign), 2);
         (sim, p)
     }
 
     fn click(sim: &mut Sim, at: Vec3) {
-        sim.player.look_at(at);
+        sim.entities.me.player.look_at(at);
         sim.use_hands(&Input { use_held: true, ..Input::default() });
         sim.use_hands(&Input::default());
     }
@@ -141,26 +139,26 @@ mod tests {
     fn one_is_put_up_written_on_and_forgotten_when_it_comes_down() {
         let (mut sim, p) = builder();
         let bottom = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-        sim.player.look_at(bottom);
+        sim.entities.me.player.look_at(bottom);
         assert_eq!(sim.sign_to_write(), None);
         click(&mut sim, bottom);
         assert_eq!(sim.world.at(p), Some(Block::LarchSign));
         assert!(sim.is_writable(p));
         // A click on it is for writing, whatever is in hand.
-        sim.player.look_at(bottom + Vec3::Y * 0.7);
+        sim.entities.me.player.look_at(bottom + Vec3::Y * 0.7);
         assert_eq!(sim.sign_to_write(), Some(p));
         click(&mut sim, bottom + Vec3::Y * 0.7);
-        assert_eq!(sim.inventory.count(Item::Block(Block::LarchSign)), 1);
+        assert_eq!(sim.entities.me.inventory.count(Item::Block(Block::LarchSign)), 1);
         sim.act(&Action::Write(p, "Home".into()));
         assert_eq!(sim.signs.get(&p).map(String::as_str), Some("Home"));
         let saved = made::load(&sim.save(), 1).unwrap();
         assert_eq!((&saved.signs, saved.world.at(p)), (&sim.signs, Some(Block::LarchSign)));
         // From too far away, nobody can.
-        sim.player.pos += Vec3::Z * 20.0;
+        sim.entities.me.player.pos += Vec3::Z * 20.0;
         sim.act(&Action::Write(p, "Away".into()));
         assert_eq!(sim.signs.get(&p).map(String::as_str), Some("Home"));
         // Without what it stands on, it falls.
-        sim.break_block(p - IVec3::Y, Block::Stone);
+        sim.turn().break_block(p - IVec3::Y, Block::Stone);
         sim.tick_signs();
         assert!(sim.world.at(p) == Some(Block::Air) && sim.signs.is_empty());
     }
@@ -174,10 +172,10 @@ mod tests {
         assert!(sim.world.has_water(p));
         sim.tick_signs();
         assert_eq!(sim.signs.len(), 1);
-        sim.break_block(p - IVec3::Y, Block::Stone);
+        sim.turn().break_block(p - IVec3::Y, Block::Stone);
         sim.drop_broken();
         assert_eq!(sim.world.at(p), Some(Block::Water));
-        let signs = sim.drops.iter().filter(|drop| drop.item == Item::Block(Block::LarchSign));
+        let signs = sim.entities.drops.iter().filter(|drop| drop.item == Item::Block(Block::LarchSign));
         assert_eq!(signs.map(|drop| drop.batch.count).sum::<u32>(), 1);
     }
 
@@ -191,6 +189,6 @@ mod tests {
         sim.world.set(wall, Block::Air);
         sim.tick_ladders();
         assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
-        assert!(sim.drops.iter().any(|drop| drop.item == Item::Block(Block::LarchSign)));
+        assert!(sim.entities.drops.iter().any(|drop| drop.item == Item::Block(Block::LarchSign)));
     }
 }

@@ -4,10 +4,10 @@ use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::food::Batch;
 use crate::heading;
-use crate::players::PlayerId;
+use crate::players::{Person, PlayerId};
 use crate::species::Food;
 use crate::stats::Stat;
-use crate::{CHEST_FROM, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, World};
+use crate::{CHEST_FROM, Entity, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, Turn, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -46,11 +46,8 @@ const HOOKED: f32 = 0.2;
 /// The line of a rod that's been cast, with a float on it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
-    /// Where the float is.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    velocity: Vec3,
+    /// The float.
+    pub entity: Entity,
     /// The bait, or the fish that was caught.
     pub on: Option<(Item, Batch)>,
     pub caught: bool,
@@ -83,11 +80,9 @@ impl Sound {
     }
 }
 
-impl Line {
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
-    }
+is_entity!(Line);
 
+impl Line {
     /// Where the bait is, if it's in water.
     fn bait(&self, world: &World) -> Option<(Item, Point)> {
         let (item, _) = self.on.filter(|_| self.floats && self.pulled.is_none())?;
@@ -105,7 +100,7 @@ impl Line {
         let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
         let to = at - middle;
         // A current may carry the bait along.
-        let drift = (self.pos - self.previous_pos).with_y(0.0) / TICK;
+        let drift = self.moved().with_y(0.0) / TICK;
         if fish.bites.is_some() {
             return Some(to * 3.0 + drift);
         }
@@ -295,43 +290,54 @@ impl Inventory {
 }
 
 impl Sim {
+    /// Whether they have a line out, with the rod still in hand. The server takes the line in once it isn't, which a client hears
+    /// of a bit later.
+    pub(crate) fn is_fishing(&self) -> bool {
+        self.entities.me.line.is_some() && self.entities.me.inventory.held() == Some(Item::FishingRod)
+    }
+
     /// Cast the rod that's in hand, with one of the bait on it, if there's any.
     pub(crate) fn cast(&mut self) {
-        let on = self.inventory.take_one_bait(self.inventory.selected());
-        let (eye, look) = (self.player.eye(1.0), self.player.look_direction());
-        self.line = Some(Line {
-            pos: eye,
-            previous_pos: eye,
-            velocity: look * SPEED + Vec3::Y * LOB * look.with_y(0.0).length(),
+        let selected = self.entities.me.inventory.selected();
+        let on = self.entities.me.inventory.take_one_bait(selected);
+        let (eye, look) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
+        self.entities.me.line = Some(Line {
+            entity: Entity { velocity: look * SPEED + Vec3::Y * LOB * look.with_y(0.0).length(), ..Entity::at(eye) },
             on,
             caught: false,
             floats: false,
             bitten: None,
             pulled: None,
         });
-        self.hands.swing = Some(0.0);
+        self.entities.me.hands.swing = Some(0.0);
         self.make_noise(Sound::Throw, eye);
     }
+}
 
+impl Turn<'_> {
     /// Have a fish that isn't scared go for the player's bait, or bite. Returns which way it swims then.
     pub(crate) fn tempt(&mut self, fish: &mut Animal, middle: Point) -> Option<Vec3> {
-        self.line.as_mut()?.tempt(&self.world, self.id, fish, middle)
+        let id = self.entities.me.id;
+        self.entities.me.line.as_mut()?.tempt(&self.around.world, id, fish, middle)
     }
+}
 
+impl Sim {
     /// Pull out the line, with the fish that's biting, if one is.
     pub(crate) fn pull_line(&mut self) {
-        let Some(line) = self.line.as_mut().filter(|line| line.pulled.is_none()) else { return };
+        let Person { id, line, stats, .. } = &mut *self.entities.me;
+        let Some(line) = line.as_mut().filter(|line| line.pulled.is_none()) else { return };
         line.pulled = Some((line.pos, 0.0));
         let (at, floats) = (line.pos, line.floats);
         if line.bitten.take().is_some()
-            && let Some(i) = self.animals.all.iter().position(|a| a.bites == Some(self.id) && !a.is_dead())
+            && let Some(i) = self.entities.animals.iter().position(|a| a.bites == Some(*id) && !a.is_dead())
         {
             // It took the bait, and hangs there instead.
-            self.animals.all[i].health = 0.0;
-            self.stats.add_of(Stat::Caught, self.animals.all[i].kind.name(), 1.0);
+            self.entities.animals[i].health = 0.0;
+            stats.add_of(Stat::Caught, self.entities.animals[i].kind.name(), 1.0);
             (line.on, line.caught) = (None, true);
         }
-        self.hands.swing = Some(0.0);
+        self.entities.me.hands.swing = Some(0.0);
         if floats {
             self.make_noise(Sound::Plop, at);
         }
@@ -339,26 +345,32 @@ impl Sim {
 
     /// Have the line back, with what's on it. Bait goes back on the rod.
     pub(crate) fn take_in_line(&mut self) {
-        let Some(line) = self.line.take() else { return };
-        self.inventory.take_off_line(&line);
+        let Some(line) = self.entities.me.line.take() else { return };
+        self.entities.me.inventory.take_off_line(&line);
         if line.caught {
             // The fish falls at their feet.
-            let catch = self.animals.all.iter_mut().filter(|a| a.bites == Some(self.id) && a.is_dead());
+            let catch =
+                self.entities.animals.iter_mut().filter(|a| a.bites == Some(self.entities.me.id) && a.is_dead());
             catch.for_each(|fish| fish.bites = None);
             self.wear_tool(Item::FishingRod, 1);
         }
     }
+}
 
+impl Turn<'_> {
     /// Whether it's a fish on a line that's being pulled in.
     pub(crate) fn hangs(&self, animal: &Animal) -> bool {
-        let who = animal.bites.and_then(|id| self.someone(id));
+        let who = animal.bites.and_then(|id| self.entities.me.someone(id));
         who.and_then(|who| who.line).is_some_and(|line| line.caught)
     }
+}
 
+impl Sim {
     pub(crate) fn tick_fishing(&mut self) {
-        let eye = self.player.eye(1.0);
-        let holds_rod = self.inventory.held() == Some(Item::FishingRod) && self.sleep.is_none();
-        let Some(line) = &mut self.line else { return };
+        let eye = self.entities.me.player.eye(1.0);
+        let holds_rod = self.entities.me.inventory.held() == Some(Item::FishingRod) && self.entities.me.sleep.is_none();
+        let id = self.entities.me.id;
+        let Some(line) = &mut self.entities.me.line else { return };
         line.hold_still();
         if !holds_rod || line.pos.distance(eye) > LENGTH {
             return self.take_in_line();
@@ -372,18 +384,19 @@ impl Sim {
             let hand = eye + Vec3::NEG_Y * 0.5;
             line.pos = from.lerp(hand, along) + Vec3::Y * 4.0 * along * (1.0 - along);
             if line.caught {
-                let catch = self.animals.all.iter_mut().filter(|a| a.bites == Some(self.id) && a.is_dead());
+                let catch = self.entities.animals.iter_mut().filter(|a| a.bites == Some(id) && a.is_dead());
                 for fish in catch {
-                    (fish.previous_pos, fish.velocity) = (fish.pos, Vec3::ZERO);
+                    fish.hold_still();
+                    fish.velocity = Vec3::ZERO;
                     fish.pos = line.pos + Vec3::NEG_Y * (HOOKED + fish.size().1);
                 }
             }
             return;
         }
-        let fell_in = line.step(&self.world, eye);
+        let fell_in = line.step(&self.around.world, eye);
         let at = line.pos;
         // It may have let go, or been speared.
-        let biter = self.animals.all.iter_mut().find(|a| a.bites == Some(self.id) && !a.is_dead());
+        let biter = self.entities.animals.iter_mut().find(|a| a.bites == Some(id) && !a.is_dead());
         if biter.is_none() || !line.floats {
             line.bitten = None;
         }
@@ -410,7 +423,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Berry, Block, Cure, Meat, Piece};
+    use crate::{Berry, Block, Cure, DAY, Keeps, Meat, Piece};
 
     const BERRIES: Item = Item::Berries(Berry::Blueberry);
 
@@ -442,7 +455,9 @@ mod tests {
 
     #[test]
     fn bait_goes_bad_on_the_rod() {
-        let (mut inventory, keeps) = (with_bait(), BERRIES.keeps().unwrap());
+        let mut inventory = with_bait();
+        let Some(Keeps::Days(days)) = BERRIES.keeps() else { panic!("berries go bad") };
+        let keeps = days * DAY as f32;
         inventory.spoil(15.0, keeps * 0.5);
         assert!((0.4..0.6).contains(&inventory.bait(0).unwrap().1.rot));
         inventory.spoil(15.0, keeps);
@@ -486,8 +501,7 @@ mod tests {
             world.set_soaked(p, Block::Slab, Some(fill));
             let pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.5, 0.5));
             let (on, bitten, pulled) = (None, None, None);
-            let mut line =
-                Line { pos, previous_pos: pos, velocity: Vec3::ZERO, on, caught: false, floats: false, bitten, pulled };
+            let mut line = Line { entity: Entity::at(pos), on, caught: false, floats: false, bitten, pulled };
             let plops = (0..200).filter(|_| line.step(&world, pos)).count();
             assert_eq!((plops, line.floats), (usize::from(floats), floats));
             let up = line.pos.y - p.y as f32;

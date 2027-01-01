@@ -95,7 +95,7 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, spider: &Ani
     let half = spider.size().1 / 2.0;
     let dead_for = if spider.is_dead() { (spider.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     let curled = (dead_for / CURLS).min(1.0);
-    let middle = spider.previous_pos.lerp(spider.pos, t).raw() + Vec3::Y * half;
+    let middle = spider.drawn_at(t).raw() + Vec3::Y * half;
     // How far its middle is from what it holds on to: less along a wall, as it's wider than high.
     let off = up.abs().dot(spider.off_wall());
     // A dead one lies on its back.
@@ -128,7 +128,7 @@ fn mix(from: f32, to: f32, share: f32) -> f32 {
 
 /// A web on its way: a clump of threads that comes apart.
 pub fn paint_web(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, web: &Bolt, t: f32) {
-    let pos = web.previous_pos.lerp(web.pos, t).raw();
+    let pos = web.drawn_at(t).raw();
     let lit = Lit { shade: 1.0, level: lights.at(pos) };
     let spins = ((sim.time + f64::from(TICK * t)) % 1000.0) as f32 * 7.0;
     let way = Quat::from_rotation_arc(Vec3::NEG_Z, web.velocity.normalize_or(Vec3::NEG_Z));

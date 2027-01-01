@@ -2,7 +2,7 @@
 //! once something may have changed.
 
 use crate::animals::Animal;
-use crate::body::cells_between;
+use crate::body::{Like, cells_between, like};
 use crate::{ChunkPos, Point, World};
 use glam::{IVec3, Vec3};
 
@@ -24,12 +24,7 @@ struct Still {
     size: (f32, f32),
     /// The only chunk that matters to it, and what that was like.
     chunk: ChunkPos,
-    like: (u64, u64),
-}
-
-/// A chunk's blocks and the snow around them are the same as long as this is.
-fn like(world: &World, pos: ChunkPos) -> Option<(u64, u64)> {
-    Some((world.chunk(pos)?.stamp(), world.stirred.get(&pos).copied().unwrap_or(0)))
+    like: Like,
 }
 
 impl Rest {
@@ -56,14 +51,14 @@ impl Still {
         if cells_between(low, high).any(|p| world.is_wet_at(p)) {
             return None;
         }
-        let like = like(world, chunk)?;
+        let like = like(&world.chunks, chunk)?;
         Some(Self { pos: animal.pos, velocity: animal.velocity, size: animal.size(), chunk, like })
     }
 
     fn is_same(&self, world: &World, animal: &Animal) -> bool {
         animal.on_ground
             && (self.pos, self.velocity, self.size) == (animal.pos, animal.velocity, animal.size())
-            && like(world, self.chunk) == Some(self.like)
+            && like(&world.chunks, self.chunk) == Some(self.like)
     }
 }
 

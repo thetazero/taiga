@@ -2,7 +2,7 @@
 
 pub mod houses;
 
-use super::{FIRE_HEAT, Heat, Warm};
+use super::{FIRE_HEAT, Heat, Here, Room, Warm};
 use crate::bellows::BLOWN;
 use crate::climate::YEAR;
 use crate::{Block, DAY, Point, Weather, World};
@@ -49,6 +49,7 @@ struct Site {
     world: World,
     weather: Weather,
     heat: Heat,
+    here: Here,
     /// The corner of the air inside.
     corner: IVec3,
     size: IVec3,
@@ -97,15 +98,32 @@ impl Site {
             .filter(dark)
             .min_by(|a, b| off(a).total_cmp(&off(b)))
             .expect("a year has hours");
-        let mut site =
-            Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new(), burns: 1.0, embers: None };
+        let mut site = Self {
+            world,
+            weather,
+            heat: Heat::default(),
+            here: Here::default(),
+            corner,
+            size,
+            fires: Vec::new(),
+            burns: 1.0,
+            embers: None,
+        };
         // What's around has to be simulated before it can be cooled.
-        site.heat.blocks.cover(&site.world, &[], &built, &[], &[], &site.weather);
+        site.heat.with_heated(&mut site.world, |heat, world| {
+            heat.blocks.cover(&mut heat.heated.blocks, world, &[], &built, &[], &[], &site.weather);
+        });
         site.pass(1, 0.0);
         for p in built {
-            site.heat.chill(p, site.weather.outdoors(p.as_vec3()));
+            site.chill(p, p);
         }
         site
+    }
+
+    /// Make a block as cold as it is outdoors in another place.
+    fn chill(&mut self, p: IVec3, by: IVec3) {
+        let outdoors = self.weather.outdoors(by.as_vec3());
+        self.heat.with_heated(&mut self.world, |heat, _| heat.chill(p, outdoors));
     }
 
     /// Where someone's head would be.
@@ -116,7 +134,7 @@ impl Site {
     fn pass(&mut self, seconds: u32, heat: f32) {
         let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false, waits: false };
         for _ in 0..seconds {
-            let air = self.fires.first().map_or(0.0, |&fire| self.heat.temperature(&self.world, &self.weather, fire));
+            let air = self.fires.first().map_or(0.0, |&fire| self.world.temperature(&self.weather, fire));
             let burns = FIRE_HEAT * self.burns;
             let embers = self.embers.map_or_else(|| settled(burns, air), |was| after(was, burns, air, 1.0));
             self.embers = Some(embers).filter(|_| !self.fires.is_empty());
@@ -126,19 +144,25 @@ impl Site {
                 Warm { pos, heat, flame, smoke: self.burns, in_burrow: false, waits: false }
             });
             let warm: Vec<_> = fires.chain([inside]).collect();
-            self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), &warm, &self.weather, 1.0);
             let head = self.inside();
+            self.heat.with_heated(&mut self.world, |heat, world| {
+                heat.tick(world, &[head], std::iter::empty(), &warm, &self.weather, 1.0);
+            });
             let feet = head.as_vec3() + glam::Vec3::new(0.5, -1.0, 0.5);
-            self.heat.feel(&self.world, feet.into(), head, &self.weather);
+            self.heat.feel(&mut self.here, &self.world, feet.into(), head, &self.weather);
         }
     }
 
+    fn room(&self) -> &Room {
+        self.here.place.and_then(|i| self.world.rooms().get(i)).expect("it's a room")
+    }
+
     fn temperature(&self) -> f32 {
-        self.heat.room().expect("it's a room").temperature
+        self.room().temperature
     }
 
     fn air(&self) -> usize {
-        self.heat.room().expect("it's a room").cells.len()
+        self.room().cells.len()
     }
 
     /// Fires in a row, with a hole for smoke above the first.
@@ -234,11 +258,11 @@ fn walls(out: &mut String) {
             heat = f32::max(heat + off, 0.0);
             site.pass(1, (heat + 100.0 * off).max(0.0));
         }
-        let outdoors = site.heat.here.outdoors;
+        let outdoors = site.here.outdoors;
         let warm = site.temperature() - outdoors;
         let middle = site.corner + IVec3::new(-1, 3, 3);
         let m = material(layers[0]).expect("it holds heat");
-        let surface = site.heat.blocks.at(middle).expect("it's simulated");
+        let surface = site.world.chunks.heated.blocks.at(middle).expect("it's simulated");
         let through = passes(m.resistance(), AIR_RESISTANCE) * (site.temperature() - surface) / warm;
         let mut halved = 0;
         while site.temperature() - outdoors > warm / 2.0 {
@@ -294,7 +318,7 @@ fn forges(out: &mut String) {
         for (x, y, z) in [(1, 1, 1), (2, 1, 1), (3, 1, 1), (2, 2, 1), (2, 2, 2), (3, 2, 3), (9, 4, 6)] {
             let mut site = Site::new(IVec3::new(x, y, z), &[Block::Clay], &[Block::Clay]);
             site.world.set(site.corner - IVec3::X, Block::Bellows);
-            site.heat.chill(site.corner - IVec3::X, site.weather.outdoors(site.corner.as_vec3()));
+            site.chill(site.corner - IVec3::X, site.corner);
             let cast = site.corner - IVec3::Z;
             site.world.set(cast, Block::Cast);
             site.burns = if pumped { BLOWN } else { 1.0 };
@@ -309,7 +333,7 @@ fn forges(out: &mut String) {
             for time in TIMES {
                 site.pass(time - passed, 0.0);
                 passed = time;
-                let cast = site.heat.temperature(&site.world, &site.weather, cast);
+                let cast = site.world.temperature(&site.weather, cast);
                 let _ = write!(out, " {}, {}°C |", site.temperature().round() as i32, cast.round() as i32);
             }
             *out += "\n";

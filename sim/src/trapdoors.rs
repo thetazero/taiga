@@ -31,11 +31,12 @@ mod tests {
         world.prepare(0, 0);
         let bottom = IVec3::Y * (GROUND - 3);
         for y in 0..3 {
-            world.set(bottom + IVec3::Y * y, Block::Ladder.hung_on(IVec3::NEG_Z));
+            world.set(bottom + IVec3::Y * y, Block::Ladder.put_to(IVec3::NEG_Z));
         }
         world.set(bottom + IVec3::Y * 3, lid);
         let start = Point::from(bottom.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        let mut player = Player { pos: start, ..Player::at(start) };
+        let mut player = Player::at(start);
+        player.pos = start;
         (0..240).for_each(|_| player.tick(&world, &Input { walk: Vec2::Y, ..Default::default() }));
         (player.pos - start).y
     }

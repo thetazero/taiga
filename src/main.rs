@@ -63,6 +63,7 @@ mod servers;
 mod settings;
 mod shader;
 mod shelter;
+mod shield;
 mod sight;
 mod signs;
 mod sky;
@@ -80,13 +81,15 @@ mod turning;
 mod walker;
 mod workers;
 
+use taiga_say::say;
+
 const SEED: u32 = 1;
 
 const USAGE: &str = "\
 usage: taiga
        taiga play FILE.taiga
        (opens that world right away)
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--walk SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--out-for SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--perspective behind|facing] [--time FRAMES] [--frames COUNT,SPEED] [--unnoticed true] [--missed-card USED,FASTER] [--hud play|inventory|map|feats|stats|naming|writing|command|chat|said|pause|menu|character|new|hardcore|cheats|named|taken|crashed|release|servers|join|copied|unlisted|version|full|players|starting|loading|opening|opens|returning|kicked|out|called|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--map-at X,Z] [--map-torus YAW,PITCH,DISTANCE] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--friends-waypoints X,Z,SIGN,NAME;...] [--public-waypoints COUNT] [--hide-waypoints yours|others] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--animals-named NAME,...] [--animals-saddled true] [--animals-ridden player|friends] [--friends X[@Y],Z,YAW,PITCH,stand|walk|jump|crouch|creep|dig|use[,ITEM...];...] [--characters NAME[,SKIN,HAIR,HAIR COLOR,BEARD,SHIRT,TROUSERS];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--moment HOUR] [--weather clear|cloudy|overcast|drizzle|rain|light snow|snow|storm|blizzard] [--conjure WEATHER] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--walk SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--out-for SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--perspective behind|facing] [--time FRAMES] [--frames COUNT,SPEED] [--unnoticed true] [--missed-card USED,FASTER] [--hud play|inventory|map|feats|stats|only-stats|naming|writing|command|ops|teleport|chat|said|pause|menu|character|new|hardcore|cheats|named|taken|crashed|release|servers|join|copied|unlisted|version|full|players|starting|loading|opening|opens|returning|kicked|out|called|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--how ITEM] [--only-makeable true] [--cursor X,Y] [--map-at X,Z] [--map-torus YAW,PITCH,DISTANCE] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--friends-waypoints X,Z,SIGN,NAME;...] [--public-waypoints COUNT] [--hide-waypoints yours|others] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--animals-named NAME,...] [--animals-owned FRIEND] [--animals-saddled true] [--animals-ridden player|friends] [--friends X[@Y],Z,YAW,PITCH,stand|walk|jump|crouch|creep|dig|use[,ITEM...];...] [--characters NAME[,SKIN,HAIR,HAIR COLOR,BEARD,SHIRT,TROUSERS];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--moment HOUR] [--weather clear|cloudy|overcast|drizzle|rain|light snow|snow|storm|blizzard] [--conjure WEATHER] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER [NAME]
        (writes every sound to a file)
@@ -186,7 +189,7 @@ fn main() {
     {
         print!("{}", taiga_sim::species::report::table());
         if let Err(error) = ecology::draw(file) {
-            eprintln!("couldn't draw {file}: {error}");
+            say!("couldn't draw {file}: {error}");
             std::process::exit(1);
         }
         return;
@@ -201,7 +204,7 @@ fn main() {
         && let Some(result) = edit::run(&args[1..])
     {
         if let Err(error) = result {
-            eprintln!("{error}");
+            say!("{error}");
             std::process::exit(1);
         }
         return;
@@ -219,7 +222,7 @@ fn main() {
         Some(mut options) => screenshot::take(&mut options),
         None => {
             let more = [donut::USAGE, scout::USAGE, edit::USAGE, depths::USAGE].join("\n       ");
-            eprintln!("{USAGE}\n       {more}");
+            say!("{USAGE}\n       {more}");
             std::process::exit(2);
         }
     }

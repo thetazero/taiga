@@ -1,4 +1,4 @@
-//! Saplings, and what trees and bushes grow on and through.
+//! Saplings, and what trees, bushes and clover grow on and through.
 
 use crate::Block;
 
@@ -8,12 +8,23 @@ impl Block {
         matches!(self, SpruceSapling | BirchSapling | PineSapling | LarchSapling)
     }
 
-    /// Whether it can only be planted where there's enough soil for its roots.
-    pub fn has_to_root(self) -> bool {
-        self.is_sapling() || self.is_bush()
+    /// What soil a sapling grows well on, in words. How well each really does is in `worldgen/src/soil.rs`, which tests this.
+    pub fn likes(self) -> Option<&'static str> {
+        Some(match self {
+            Block::SpruceSapling => "likes deep dirt or dark earth",
+            Block::BirchSapling => "likes dark earth",
+            Block::PineSapling => "likes dry sand or dirt",
+            Block::LarchSapling => "likes damp dirt or dark earth",
+            _ => return None,
+        })
     }
 
-    /// Whether trees and bushes grow on it.
+    /// Whether it can only be planted where there's enough soil for its roots.
+    pub fn has_to_root(self) -> bool {
+        self.is_sapling() || self.regrows()
+    }
+
+    /// Whether trees, bushes and clover grow on it.
     pub fn is_soil(self) -> bool {
         use Block::*;
         self.earth().is_some() || matches!(self, BogMoss | Peat)

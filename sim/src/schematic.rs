@@ -154,6 +154,7 @@ impl Sim {
         let all = self.state();
         let mut sleds = part.keep_loose(all.sleds, |s| &mut s.pos);
         sleds.iter_mut().for_each(|s| (s.pulled, s.puller, s.ridden) = (false, 0, false));
+        sleds.iter_mut().for_each(|s| s.team.clear());
         let mut boats = part.keep_loose(all.boats, |b| &mut b.pos);
         boats.iter_mut().for_each(|b| (b.dragged_by_bow, b.rower) = (None, None));
         let mut animals = all.animals;
@@ -249,6 +250,7 @@ impl Sim {
 
     /// `is_put` is whether the block there is.
     fn put_things(&mut self, from: Self, spot: &Spot, is_put: impl Fn(IVec3) -> bool) {
+        let Self { entities, around: from } = from;
         let to = |p: IVec3| is_put(p).then(|| spot.cell(p));
         self.fires.extend(from.fires.into_iter().filter_map(|(p, fuel)| Some((to(p)?, fuel))));
         self.torches.extend(from.torches.into_iter().filter_map(|(p, torch)| Some((to(p)?, torch))));
@@ -273,29 +275,40 @@ impl Sim {
             self.animals.ecology.nests.push(Nest { mother: 0, pos, place: Some(p), shown: false, ..nest });
         }
 
-        for drop in from.drops {
+        for drop in entities.drops {
             let mut new = Drop::at(drop.item, drop.batch, spot.place(drop.pos));
             new.worn = drop.worn;
-            self.drops.push(new);
+            self.entities.drops.push(new);
         }
-        for sled in from.sleds {
-            let Sled { crates, kind, links, motor, .. } = sled;
-            self.sleds.push(Sled { crates, kind, links, motor, ..Sled::at(spot.place(sled.pos), spot.yaw(sled.yaw)) });
+        for sled in entities.sleds {
+            let Sled { entity, crates, seat, kind, links, motor, .. } = sled;
+            self.entities.sleds.push(Sled {
+                crates,
+                seat,
+                kind,
+                links,
+                motor,
+                ..Sled::at(spot.place(entity.pos), spot.yaw(entity.yaw))
+            });
         }
-        for boat in from.boats {
-            let Boat { sections, water, .. } = boat;
-            self.boats.push(Boat { sections, water, ..Boat::at(spot.place(boat.pos), spot.yaw(boat.yaw)) });
+        for boat in entities.boats {
+            let Boat { entity, sections, water, .. } = boat;
+            self.entities.boats.push(Boat {
+                sections,
+                water,
+                ..Boat::at(spot.place(entity.pos), spot.yaw(entity.yaw))
+            });
         }
-        for animal in from.animals.all {
+        for animal in entities.animals {
             let mut new = Animal::at(animal.kind, spot.place(animal.pos));
             (new.food, new.health, new.yaw) = (animal.food, animal.health, spot.yaw(animal.yaw));
             // What its young know it by may be another's here.
             new.life = Life { id: 0, mother: 0, ..animal.life };
             if let Some(name) = from.names.get(&animal.life.id) {
-                self.names.insert(self.animals.ecology.name(&mut new.life), name.clone());
+                self.around.names.insert(self.around.animals.ecology.name(&mut new.life), name.clone());
             }
             new.bed = animal.bed.and_then(to);
-            self.animals.all.push(new);
+            self.entities.animals.push(new);
         }
         self.keep_loaded();
     }
@@ -309,8 +322,7 @@ impl Sim {
         to: Vec3,
         look: Option<(f32, f32)>,
     ) -> Result<(), String> {
-        let me = from.as_person();
-        let was = [&me].into_iter().chain(&from.others).chain(&from.away).find(|p| p.id == id);
+        let was = from.entities.me.all().chain(&from.away).find(|p| p.id == id);
         let was = was.ok_or("they never played there")?;
         let cell = to.floor().as_ivec3();
         self.world.prepare(cell.x, cell.z);
@@ -318,14 +330,15 @@ impl Sim {
         let (yaw, pitch) = look.unwrap_or((was.player.yaw, was.player.pitch));
         person.player.look(yaw, pitch);
         (person.vitals, person.inventory) = (was.vitals, was.inventory.clone());
+        person.player.health = was.player.health;
         (person.winters, person.won, person.death, person.died_at) = (was.winters, was.won, was.death, was.died_at);
         person.killer = was.killer.clone();
         // Or they'd earn it all again.
         (person.stats, person.earned, person.times_died) = (was.stats.clone(), was.earned.clone(), was.times_died);
-        if self.id == id {
-            self.trade(&mut person);
+        if self.entities.me.id == id {
+            *self.entities.me = person;
         } else {
-            self.others.retain(|p| p.id != id);
+            self.entities.me.remove(id);
             self.away.retain(|p| p.id != id);
             self.away.push(person);
         }
@@ -341,9 +354,8 @@ impl Sim {
         let head = IVec3::new(settle(head.x), head.y, settle(head.z));
         // One that was there before isn't this one.
         self.lose_beds();
-        let mine = (self.id == id).then_some(&mut self.bed);
-        let theirs = self.others.iter_mut().chain(&mut self.away).filter(|p| p.id == id).map(|p| &mut p.bed);
-        *mine.into_iter().chain(theirs).next().ok_or("they never played here")? = Some(head);
+        let person = self.entities.me.all_mut().chain(&mut self.around.away).find(|p| p.id == id);
+        person.ok_or("they never played here")?.bed = Some(head);
         Ok(())
     }
 }
@@ -363,7 +375,7 @@ mod tests {
     /// A world with a furnished hut on its land, and the corner of that.
     fn furnished() -> (Sim, IVec3) {
         let mut sim = made::sim(1, 2);
-        let spawn = sim.player.pos.floor().as_ivec3();
+        let spawn = sim.entities.me.player.pos.floor().as_ivec3();
         let floor = IVec3::new(spawn.x, sim.world.land.ground(spawn.x, spawn.z), spawn.z);
         for x in 0..6 {
             for z in 0..5 {
@@ -384,7 +396,7 @@ mod tests {
         put(1, 1, 3, Block::Rack);
         put(2, 1, 3, Block::Crate);
         put(3, 1, 3, Block::LitCampfire);
-        put(4, 1, 3, Block::BirchShelf.shelf_on(IVec3::Z));
+        put(4, 1, 3, Block::BirchShelf.put_to(IVec3::Z));
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
@@ -406,17 +418,17 @@ mod tests {
             sim.crates.insert(floor + IVec3::new(x, 1, 3), stored);
         }
         assert!(sim.lay_on_table(floor + IVec3::new(4, 1, 3), 1, Item::Rock, Batch { rot: 0.0, count: 1 }, 0));
-        sim.bed = Some(floor + IVec3::new(2, 1, 1));
-        sim.drops.push(Drop::at(
+        sim.entities.me.bed = Some(floor + IVec3::new(2, 1, 1));
+        sim.entities.drops.push(Drop::at(
             Item::Stick,
             Batch { rot: 0.0, count: 3 },
             floor.as_vec3() + Vec3::new(3.25, 1.0, 2.5),
         ));
         let mut goose = Animal::at(crate::animals::Kind::Goose, floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
         goose.life.tame = true;
-        sim.animals.all.push(goose);
-        sim.give_name(sim.animals.all.len() - 1, "Ada");
-        sim.player = Player::at(floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
+        sim.entities.animals.push(goose);
+        sim.give_name(sim.entities.animals.len() - 1, "Ada");
+        sim.entities.me.player = Player::at(floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
         (sim, floor)
     }
 
@@ -430,11 +442,11 @@ mod tests {
         let hut = reread(&old.export(floor, floor + HUT - 1));
         for turns in 0..4 {
             let mut new = made::sim(7, 2);
-            let corner = IVec3::new(new.player.pos.floor().x as i32 + 9, made::GROUND + 20, 3);
+            let corner = IVec3::new(new.entities.me.player.pos.floor().x as i32 + 9, made::GROUND + 20, 3);
             assert!(new.paste(&hut, corner, turns, &[]).unwrap().is_empty());
             let spot = Spot { corner, turns, size: HUT };
             let to = |x, y, z| spot.cell(IVec3::new(x, y, z));
-            new.give_bed(new.id, to(1, 1, 1)).unwrap();
+            new.give_bed(new.entities.me.id, to(1, 1, 1)).unwrap();
             let new = made::load(&new.save(), 2).unwrap();
             let at = |x, y, z| new.world.known_block(to(x, y, z)).unwrap();
 
@@ -444,13 +456,13 @@ mod tests {
             let log = if turns % 2 == 0 { Block::SpruceLogX } else { Block::SpruceLogZ };
             assert_eq!((at(0, 1, 0), at(3, 4, 2), at(3, 0, 2)), (log, Block::Planks, Block::Planks));
             assert_eq!((at(5, 1, 2), at(5, 2, 2)), (Block::Door, Block::DoorTop));
-            assert!(new.bed.is_some_and(|bed| same(bed, to(2, 1, 1))));
+            assert!(new.entities.me.bed.is_some_and(|bed| same(bed, to(2, 1, 1))));
             assert_eq!((at(1, 1, 3), at(2, 1, 3)), (Block::Rack, Block::Crate));
             for x in 1..3 {
                 assert_eq!(new.crates[&to(x, 1, 3)], old.crates[&(floor + IVec3::new(x, 1, 3))]);
             }
             let way = spin(IVec3::Z, turns);
-            assert_eq!(at(4, 1, 3), Block::BirchShelf.shelf_on(way));
+            assert_eq!(at(4, 1, 3), Block::BirchShelf.put_to(way));
             assert_eq!(new.tables[&to(4, 1, 3)], old.tables[&(floor + IVec3::new(4, 1, 3))]);
             assert_eq!(new.engines[&to(1, 5, 1)], Engine::new(way, 70.0));
             assert_eq!((at(3, 1, 3), new.fires[&to(3, 1, 3)]), (Block::LitCampfire, 500.0));
@@ -460,7 +472,7 @@ mod tests {
             let grown = crate::crops::grown(crate::Sown::Barley, 700.0, 0.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, grown));
             assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(crate::Bush::Bare));
-            assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
+            assert!(same(new.entities.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
         }
     }
 
@@ -542,24 +554,24 @@ mod tests {
     #[test]
     fn players_come_with_what_they_have() {
         let mut old = made::sim(1, 1);
-        old.id = PlayerId(1);
-        old.inventory.add(Item::Hatchet, 1);
+        old.entities.me.id = PlayerId(1);
+        old.entities.me.inventory.add(Item::Hatchet, 1);
         let mut guest = Person::new(PlayerId(2), Vec3::ZERO);
         guest.inventory.add(Item::Spear, 1);
-        guest.vitals.health = 20.0;
+        guest.player.health = 20.0;
         guest.stats.add(crate::Stat::Walked, 5.0);
         guest.earned.insert("Ahoy".into());
         old.away.push(guest);
         let mut new = made::sim(7, 1);
-        new.id = PlayerId(1);
+        new.entities.me.id = PlayerId(1);
         let to = Vec3::from(new.world.prepare(3, 3).raw());
         for _ in 0..2 {
             [1, 2].into_iter().for_each(|id| new.bring_player(&old, PlayerId(id), to, None).unwrap());
         }
         assert!(new.bring_player(&old, PlayerId(3), to, None).is_err());
         let new = made::load(&new.save(), 1).unwrap();
-        assert_eq!((new.id, new.inventory.count(Item::Hatchet)), (PlayerId(1), 1));
-        let away: Vec<_> = new.away.iter().map(|p| (p.id.0, p.inventory.count(Item::Spear), p.vitals.health)).collect();
+        assert_eq!((new.entities.me.id, new.entities.me.inventory.count(Item::Hatchet)), (PlayerId(1), 1));
+        let away: Vec<_> = new.away.iter().map(|p| (p.id.0, p.inventory.count(Item::Spear), p.player.health)).collect();
         assert_eq!(away, [(2, 1, 20.0)]);
         assert!(new.away[0].player.pos.distance(to) < 0.1);
         assert_eq!(new.away[0].stats.total(crate::Stat::Walked, None), 5.0);

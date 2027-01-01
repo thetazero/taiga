@@ -3,15 +3,14 @@
 
 use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
 use crate::body::{cells_between, columns_between};
-use crate::ecology::would_hunt;
 use crate::heading::{self, ahead};
 use crate::noise::Random;
 use crate::paths::Aim;
-use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
-use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, Flat, Land, Point, Setting, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec3};
+use taiga_chunks::lookup::Lookup;
 pub(crate) use taiga_chunks::terrain::DEPTH;
 
 /// How near another is for them to keep together, in blocks, and how near is near enough.
@@ -32,6 +31,8 @@ const DEEPER: f32 = 0.2;
 const FINDS_DEEPER: i32 = 5;
 /// How fast it wriggles to water over land, in blocks per second.
 const WRIGGLES: f32 = 1.0;
+/// How fast it gets back under the surface, in blocks per second.
+const SINKS: f32 = 0.5;
 /// How strong a current it holds out against, of how fast it cruises.
 const HOLDS: f32 = 2.0;
 /// Seconds that a noise scares it for.
@@ -77,7 +78,7 @@ enum FishDoes {
     GoesDeeper(Vec3),
     Sleeps,
     /// Which one, and where it is.
-    Hunts(usize, Point),
+    Hunts(u32, Point),
     SwimsOn,
 }
 
@@ -113,6 +114,24 @@ impl World {
             // As when the water falls.
             shallow: top as f32 + fill - bottom < SHALLOW,
         }
+    }
+
+    /// Whether there's water in all cells from the lowest to the highest.
+    fn is_all_wet(&self, (lo, hi): (IVec3, IVec3)) -> bool {
+        let blocks = Lookup::new(&self.chunks);
+        cells_between(lo, hi).all(|p| blocks.at(p).is_some_and(Block::is_water))
+    }
+
+    /// Whether nothing firm is in any of those cells.
+    fn is_all_open(&self, (lo, hi): (IVec3, IVec3)) -> bool {
+        cells_between(lo, hi).all(|p| self.at(p).is_some() && !self.is_firm(p))
+    }
+
+    /// Whether what's in those cells can be partly or all out of the water, as where that drops: it falls into water that's
+    /// at least so deep.
+    fn is_open_over_water(&self, (lo, hi): (IVec3, IVec3), deep: f32) -> bool {
+        let is_deep = |(x, z)| self.depth_from(IVec3::new(x, hi.y, z)) >= deep;
+        self.is_all_open((lo, hi)) && columns_between(lo, hi).all(is_deep)
     }
 
     /// Whether a salmon can leap out of the water this way, and back into it.
@@ -166,57 +185,51 @@ impl World {
 }
 
 impl Animal {
-    fn is_all_wet(&self, world: &World, pos: Point) -> bool {
-        let body = crate::body::Body { pos, ..self.body() };
-        let (lo, hi) = body.cells();
-        let mut cells = cells_between(lo, hi);
-        cells.all(|p| world.at(p).is_some_and(Block::is_water))
-    }
-
     /// Whether it's all in water there, also if that's around what isn't solid, as ladders that go on down.
     fn has_room_in_water(&self, world: &World, pos: Point) -> bool {
         let (lo, hi) = crate::body::Body { pos, ..self.body() }.cells();
         cells_between(lo, hi).all(|p| world.has_water(p) && !world.at(p).is_some_and(Block::is_solid))
     }
 
-    fn is_in_the_open(&self, world: &World, pos: Point) -> bool {
-        let (lo, hi) = crate::body::Body { pos, ..self.body() }.cells();
-        cells_between(lo, hi).all(|p| world.at(p).is_some() && !world.is_firm(p))
-    }
-
-    /// Whether it can be partly or all out of the water there, as where that drops: it falls into deep enough water.
-    fn can_go_over(&self, world: &World, pos: Point) -> bool {
-        let (lo, hi) = crate::body::Body { pos, ..self.body() }.cells();
-        let is_deep = |(x, z)| world.depth_from(IVec3::new(x, hi.y, z)) >= self.size().1 / 2.0;
-        self.is_in_the_open(world, pos) && columns_between(lo, hi).all(is_deep)
+    /// Whether it can be partly or all out of the water where it is.
+    fn can_go_over(&self, world: &World) -> bool {
+        world.is_open_over_water(self.body().cells(), self.size().1 / 2.0)
     }
 
     /// Swim for a tick. Returns whether something was in its way sideways.
     pub(crate) fn swim(&mut self, world: &World, wanted: Vec3) -> bool {
         self.goes_on = Some(GoesOn::Swims(wanted));
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.since_hit += TICK;
         // Also after a leap, or a fall.
         self.airborne = 0.0;
+        // How big it is takes a while to work out, so that's done once.
+        let mut body = self.body();
+        let to_middle = Vec3::Y * self.size().1 / 2.0;
         // It swims against the current, unless that's too strong.
-        let current = world.current(self.middle());
+        let current = world.current(self.pos + to_middle);
         let strength = wanted.length().max(self.kind.cruises() * HOLDS);
         let through = (wanted - current).clamp_length_max(strength);
-        self.velocity += (current + through - self.velocity) * eases(4.0);
+        self.entity.velocity += (current + through - self.entity.velocity) * eases(4.0);
         self.walked += (self.velocity - current).length() * TICK;
         let mut blocked = false;
+        let mut cells = body.cells();
+        let mut is_wet = world.is_all_wet(cells);
         // If it's partly in something, like ice that just formed, it gets out of that.
-        let stuck = !self.is_in_the_open(world, self.pos);
+        let stuck = !is_wet && !world.is_all_open(cells);
         for axis in [1, 0, 2] {
-            let mut to = self.pos;
-            to.go(axis, self.velocity[axis] * TICK);
-            let middle = to + Vec3::Y * self.size().1 / 2.0;
+            body.pos = self.pos;
+            body.pos.go(axis, self.velocity[axis] * TICK);
+            let middle = body.pos + to_middle;
             let sinks = axis == 1 && self.velocity.y < 0.0;
             let covered = sinks || world.is_in_water(middle);
-            let swims = covered && (self.is_all_wet(world, to) || (stuck && world.is_wet(middle)));
+            // In most ticks, it stays in the same cells.
+            let to = body.cells();
+            let gets_wet = if to == cells { is_wet } else { world.is_all_wet(to) };
+            let swims = covered && (gets_wet || (stuck && world.is_wet(middle)));
             // Or a current would hold it against the edge.
-            if swims || ((axis != 1 || sinks) && self.can_go_over(world, to)) {
-                self.pos = to;
+            if swims || ((axis != 1 || sinks) && world.is_open_over_water(to, to_middle.y)) {
+                (self.pos, cells, is_wet) = (body.pos, to, gets_wet);
             } else {
                 self.velocity[axis] = 0.0;
                 blocked |= axis != 1;
@@ -230,20 +243,20 @@ impl Animal {
 
     /// Go on leaping, for a tick. Returns whether it got out of the water or back in.
     fn leap(&mut self, world: &World, time: f32) -> bool {
-        self.previous_pos = self.pos;
+        self.hold_still();
         self.since_hit += TICK;
         let was_wet = world.is_wet(self.middle());
         if was_wet {
             let wanted = ahead(self.heading) * LEAP.0 + Vec3::Y * LEAP.1;
-            self.velocity += (wanted - self.velocity) * eases(12.0);
+            self.entity.velocity += (wanted - self.entity.velocity) * eases(12.0);
         } else {
             self.airborne += TICK;
-            self.velocity.y -= GRAVITY * TICK;
+            self.fall(TICK, 50.0);
         }
         let mut blocked = false;
         for axis in [1, 0, 2] {
             let moving = self.velocity[axis] * TICK;
-            let free = self.body().free_distance(world, axis, moving);
+            let free = self.body().free_distance(&world.chunks, axis, moving);
             self.pos.go(axis, free);
             if free != moving {
                 self.velocity[axis] = 0.0;
@@ -266,7 +279,7 @@ pub(crate) fn hunts_fish(animal: &Animal) -> bool {
     animal.kind.swims() && !animal.asleep && !animal.is_young() && hunts()
 }
 
-impl Sim {
+impl Turn<'_> {
     /// `others` is what fish there are, `hunters` is those of them that `hunts_fish`, and `prey` is what pike hunt. Returns
     /// which of those it bit, if it did.
     pub(crate) fn tick_fish(
@@ -276,12 +289,12 @@ impl Sim {
         others: &[Creature],
         hunters: &[Creature],
         prey: &[Creature],
-    ) -> Option<usize> {
+    ) -> Option<u32> {
         let world = &self.world;
         let middle = fish.pos + Vec3::Y * fish.size().1 / 2.0;
         let Some(block) = world.at(middle.floor().as_ivec3()) else {
             // Where it isn't loaded yet, it waits.
-            fish.previous_pos = fish.pos;
+            fish.hold_still();
             return None;
         };
         if let Some(time) = fish.leap {
@@ -304,6 +317,16 @@ impl Sim {
                 fish.previous_pos = under;
             } else {
                 fish.asleep = false;
+                // Its middle is just over the surface, as where that drops. It would float there like those on land.
+                if !world.is_in_water(middle) && world.is_in_water(fish.pos) && fish.can_go_over(world) {
+                    // It can't sink on the bed of what's hardly deep enough, nor with a side over an edge.
+                    let is_shallow = world.depth_from(cell) < SHALLOW;
+                    let deeper = if is_shallow { world.way_deeper(cell) } else { None };
+                    let to_middle = (cell.as_vec3() + 0.5 - middle).with_y(0.0).clamp_length_max(1.0);
+                    let way = deeper.unwrap_or(to_middle);
+                    fish.swim(world, way * WRIGGLES + Vec3::NEG_Y * SINKS);
+                    return None;
+                }
                 let way = if world.depth_from(cell) < fish.size().1 / 2.0 {
                     fish.health -= fish.life.health(fish.kind) * fish.since_it_decided() / GASPS;
                     world.way_deeper(cell).unwrap_or(Vec3::ZERO)
@@ -317,7 +340,7 @@ impl Sim {
         }
         let beside = |p: &Creature| p.pos.with_y(middle.y.clamp(p.pos.y, p.pos.y + 1.8));
         let players = players.iter().map(|p| Creature { pos: beside(p), ..*p });
-        let hunts_it = |c: &Creature| c.kind.is_some_and(|k| k.preys_on(fish.kind, &fish.life).is_some());
+        let hunts_it = |c: &Creature| c.kind.is_some_and(|k| fish.kind.is_hunted_by(k));
         let hunters = hunters.iter().filter(|h| hunts_it(h)).copied();
         let far = |c: &Creature| c.pos.distance(fish.pos);
         let noticed = players.chain(hunters).filter(|c| fish.fears(c));
@@ -327,19 +350,22 @@ impl Sim {
         }
         fish.fear -= fish.since_it_decided();
         let scared = fish.fear > 0.0;
-        let hunts = !fish.is_young() && would_hunt(fish.kind, fish.food, self.time);
+        let hunts = !fish.is_young() && fish.would_hunt(self.time);
         fish.asleep = !scared && !hunts && fish.is_tired(self.hour());
 
         // Until the bait is gone, or it's scared.
-        let holds = |id: &PlayerId| self.someone(*id).and_then(|p| p.line).is_some_and(|line| line.bitten.is_some());
+        let holds = |id: &PlayerId| {
+            self.entities.me.someone(*id).and_then(|p| p.line).is_some_and(|line| line.bitten.is_some())
+        };
         fish.bites = fish.bites.filter(|id| !scared && holds(id));
-        let mut lines: Vec<_> = self.everyone().filter(|p| p.line.is_some()).map(|p| p.id).collect();
+        let mut lines: Vec<_> = self.entities.me.everyone().filter(|p| p.line.is_some()).map(|p| p.id).collect();
         lines.retain(|id| !scared && !fish.asleep && fish.bites.is_none_or(|by| by == *id));
         let wanted = lines.into_iter().find_map(|id| self.as_player(id, |sim| sim.tempt(fish, middle)).flatten());
         let water = self.world.water_around(middle, fish.size().1);
         let does = self.fish_does(fish, &water, wanted, (scared, hunts), prey);
         let world = &self.world;
-        let up_to = |y: f32, most: f32| Vec3::Y * (y - fish.pos.y).clamp(-most, most);
+        let from = fish.pos.y;
+        let up_to = |y: f32, most: f32| Vec3::Y * (y - from).clamp(-most, most);
         match does {
             FishDoes::TakesBait(wanted) => {
                 fish.swim(world, wanted);
@@ -367,7 +393,9 @@ impl Sim {
         }
         None
     }
+}
 
+impl Setting {
     /// Have a fish hear what was loud just now, which is only there for a tick.
     pub(crate) fn startle(&self, fish: &mut Animal) {
         let (middle, hears) = (fish.middle(), fish.hears());
@@ -379,7 +407,9 @@ impl Sim {
             fish.fear = fish.fear.max(STARTLED);
         }
     }
+}
 
+impl Turn<'_> {
     /// What matters the most to a fish now. `bait` is how it would go for some.
     fn fish_does(
         &self,
@@ -406,13 +436,15 @@ impl Sim {
             let reach = fish.notices_most();
             let near = |p: &Creature| p.seen_at.distance(water.middle) < reach && self.world.is_wet(p.seen_at);
             let prey: Vec<_> = prey.iter().copied().filter(near).collect();
-            if let Some((i, at)) = self.prey_in_reach(fish, &prey, f32::INFINITY) {
+            if let Some((i, at)) = self.prey_in_reach(fish, &prey) {
                 return FishDoes::Hunts(i, at);
             }
         }
         FishDoes::SwimsOn
     }
+}
 
+impl Setting {
     /// With others of its kind, or away from what it fears. Salmon leap.
     fn swim_on(&mut self, fish: &mut Animal, water: &Water, scared: bool, others: &[Creature]) {
         let Water { middle, lowest, highest, .. } = *water;
@@ -442,7 +474,7 @@ impl Sim {
             fish.until_turn = random.between(0.5, 1.5);
         } else if fish.until_turn <= 0.0 {
             let distance = |p: &Point| p.distance(fish.pos);
-            let is_like_it = |c: &&Creature| c.kind == Some(fish.kind) && c.who != Who::Animal(fish.tag);
+            let is_like_it = |c: &&Creature| c.kind == Some(fish.kind) && c.who != Who::Animal(fish.id);
             let school = others.iter().filter(|c| is_like_it(c) && fish.kind != Kind::Pike).map(|c| c.pos);
             let near = school.filter(|p| (CLOSE..SCHOOL).contains(&distance(p)));
             let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
@@ -485,16 +517,16 @@ mod tests {
         }
         let mut fish = Animal::at(Kind::Perch, middle.as_vec3() + 0.5);
         (fish.fear, fish.flees_from) = (2.0, middle.as_vec3().into());
-        sim.animals.all = vec![fish];
+        sim.entities.animals = vec![fish].into();
         let (mut decided, mut stood) = (0, 0);
         for _ in 0..60 {
             sim.ticks += 1;
             sim.tick_animals();
-            let fish = &sim.animals.all[0];
+            let fish = &sim.entities.animals[0];
             decided += u32::from(fish.went_on() == 0);
             stood += u32::from(fish.pos == fish.previous_pos);
         }
-        let left = sim.animals.all[0].fear;
+        let left = sim.entities.animals[0].fear;
         assert!((left - 1.0).abs() < 2.5 * TICK, "it's afraid for {left} s more");
         assert!(decided <= 22 && stood < 10, "it decided {decided} times, and stood in {stood} ticks");
     }
@@ -523,13 +555,13 @@ mod tests {
         }
         let over = Point::from(edge.as_vec3() + Vec3::new(0.1, 0.2, 0.5));
         let fish = Animal::at(Kind::Perch, over);
-        assert!(!fish.is_all_wet(&world, over) && fish.can_go_over(&world, over));
+        assert!(!world.is_all_wet(fish.body().cells()) && fish.can_go_over(&world));
         // Not onto land, nor into it.
         for (y, block) in [(-1, Block::Stone), (0, Block::Stone)] {
             let p = edge + IVec3::Y * y;
             let was = world.at(p).unwrap();
             world.set(p, block);
-            assert!(!fish.can_go_over(&world, over), "{y}");
+            assert!(!fish.can_go_over(&world), "{y}");
             world.set(p, was);
         }
     }
@@ -556,6 +588,50 @@ mod tests {
     }
 
     #[test]
+    fn a_fish_with_its_middle_over_the_surface_gets_back_under_it() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.world.prepare(0, 0);
+        let surface = IVec3::Y * (made::GROUND + 20);
+        for (x, y, z) in (-6..=6i32).flat_map(|x| (-4..=0).flat_map(move |y| (-6..=6i32).map(move |z| (x, y, z)))) {
+            let is_edge = x.abs() == 6 || z.abs() == 6 || y == -4;
+            sim.world.set(surface + IVec3::new(x, y, z), if is_edge { Block::Stone } else { Block::Water });
+            if !is_edge && y == 0 {
+                sim.world.set_fill(surface + IVec3::new(x, y, z), Some(5));
+            }
+        }
+        let mut fish = Animal::at(Kind::Perch, surface.as_vec3() + 0.5);
+        fish.pos.y = surface.y as f32 + 0.3125 - fish.size().1 / 2.0 + 0.02;
+        assert!(!sim.world.is_in_water(fish.middle()));
+        for _ in 0..60 {
+            sim.turn().tick_fish(&mut fish, &[], &[], &[], &[]);
+        }
+        assert!(sim.world.is_in_water(fish.middle()), "{}", fish.pos);
+    }
+
+    #[test]
+    fn a_pike_on_the_bed_of_water_that_barely_holds_it_gets_to_deeper_water() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.world.prepare(0, 0);
+        let bed = IVec3::Y * (made::GROUND + 20);
+        for (x, y, z) in (-6..=6i32).flat_map(|x| (-3..=0).flat_map(move |y| (-6..=6i32).map(move |z| (x, y, z)))) {
+            let is_rock = x.abs() == 6 || z.abs() == 6 || y == -3 || x < 2 && y < 0;
+            let p = bed + IVec3::new(x, y, z);
+            sim.world.set(p, if is_rock { Block::Stone } else { Block::Water });
+            if !is_rock && y == 0 {
+                sim.world.set_fill(p, Some(4));
+            }
+        }
+        let mut pike = Animal::at(Kind::Pike, bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        assert!(pike.size().1 == 0.5 && !sim.world.is_in_water(pike.middle()));
+        for _ in 0..240 {
+            sim.turn().tick_fish(&mut pike, &[], &[], &[], &[]);
+        }
+        assert!(sim.world.is_in_water(pike.middle()), "{}", pike.pos);
+    }
+
+    #[test]
     fn fish_do_not_stay_in_the_water_around_a_slab() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
@@ -565,12 +641,12 @@ mod tests {
         let fish = Animal::at(Kind::Perch, p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
         assert!(sim.world.is_in_water(fish.pos + Vec3::Y * fish.size().1 / 2.0));
         let health = fish.health;
-        sim.animals.all = vec![fish];
+        sim.entities.animals = vec![fish].into();
         for _ in 0..60 {
             sim.ticks += 1;
             sim.tick_animals();
         }
-        assert!(sim.animals.all.iter().all(|fish| fish.health < health));
+        assert!(sim.entities.animals.iter().all(|fish| fish.health < health));
     }
 
     #[test]
@@ -591,7 +667,7 @@ mod tests {
                 (0..thick).for_each(|y| sim.world.freeze(p + IVec3::new(x, -y, z), Block::ThickIce));
             }
             assert!(sim.world.ice_in(p).is_some());
-            sim.tick_fish(&mut fish, &[], &[], &[], &[]);
+            sim.turn().tick_fish(&mut fish, &[], &[], &[], &[]);
             assert!(
                 fish.pos.y < (p.y + 1 - thick) as f32 && sim.world.has_water(fish.pos.floor().as_ivec3()),
                 "{below:?}, {thick}: {}",
@@ -641,7 +717,7 @@ mod tests {
             // It was on its way elsewhere, and doesn't come by as it turns around.
             (fish.heading, fish.until_turn) = (heading::yaw(Vec3::NEG_X), 100.0);
             let gets_there = (0..6 * 60).any(|_| {
-                sim.tick_fish(&mut fish, &[], &[], &[], &[]);
+                sim.turn().tick_fish(&mut fish, &[], &[], &[], &[]);
                 fish.pos.x - 2 > 0.0 && sim.world.is_wet(fish.middle())
             });
             assert!(gets_there && !fish.is_dead(), "{left:?}: {}", fish.pos);

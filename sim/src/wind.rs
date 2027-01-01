@@ -2,7 +2,6 @@
 
 use crate::chunk::{SIZE, all_columns};
 use crate::hash::HashMap;
-use crate::heat::is_indoors;
 use crate::noise::{noise, place_hash01};
 use crate::places::Places;
 use crate::shape::Hung;
@@ -131,7 +130,7 @@ impl Moved {
         // What's around them may have changed.
         for (&p, door) in self.doors.iter_mut().filter(|(p, _)| is_here(p)) {
             let out = hung(world, p, world.at(p).unwrap_or_default()).out;
-            door.exposed = [out, -out].into_iter().any(|side| !is_indoors(world, p + side));
+            door.exposed = [out, -out].into_iter().any(|side| !world.chunks.is_indoors(p + side));
         }
     }
 }
@@ -198,7 +197,7 @@ impl Sim {
         let mut noises = Vec::new();
         for (&p, door) in &mut moved.doors {
             let push = if door.exposed { self.push(p, blowing(p)) } else { Vec3::ZERO };
-            if let Some(hit) = door.tick(&self.world, p, push, self.someone_overlaps(p)) {
+            if let Some(hit) = door.tick(&self.world, p, push, self.entities.me.someone_overlaps(p)) {
                 let loud = (hit / LOUD).sqrt().min(1.0);
                 noises.push((Sound::Knock, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5), loud));
             }
@@ -237,7 +236,7 @@ impl Sim {
     }
 
     fn drifted_after(&self, seconds: f64) -> Drifted {
-        let at = self.player.pos.raw();
+        let at = self.entities.me.player.pos.raw();
         let goes = self.weather().at(at).goes();
         Drifted {
             air: self.drifted.air + goes.as_dvec2() * seconds,

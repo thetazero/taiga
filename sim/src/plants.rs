@@ -51,14 +51,14 @@ const HARDIER: f32 = 0.8;
 
 /// What comes up by itself. It's warm enough for about 12 days a year where the player starts, and most of it is gone after
 /// each winter.
-pub(crate) const GRASS: Needs = needs(8.0 / 3.0, HARDY, Light::Sky(0.0, 0.5));
+pub(crate) const GRASS: Needs = needs(16.0 / 9.0, HARDY, Light::Sky(0.0, 0.5));
 pub(crate) const MUSHROOMS: Needs = needs(6.0, HARDY, Light::Shade);
 /// And shrubs and sedge. They stand for years.
 pub(crate) const REEDS: Needs = needs(12.0, HARDY, Light::Sky(0.0, 0.25));
 /// As fast as they grow back in caves far away.
 pub(crate) const FUNGI: Needs = needs(crate::regions::GROWS_BACK_BELOW, HARDY, Light::Dark);
 /// How long it takes to spread by a block. Far away, it counts as grass, so it has to be as quick as that.
-pub(crate) const MOSS: Needs = needs(2.0, HARDY, Light::Shade);
+pub(crate) const MOSS: Needs = needs(4.0 / 3.0, HARDY, Light::Shade);
 /// What comes back on what stays.
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
 /// How bushes come up.
@@ -71,6 +71,9 @@ pub(crate) const BUSH_SICKENS: f32 = 6.0;
 pub(crate) const BUSH_DIES: f32 = 12.0;
 pub(crate) const BUSH_ROTS: f32 = 6.0;
 pub(crate) const BUSH_RECOVERS: f32 = 4.0;
+/// How clover comes up, much faster than bushes, and how long it takes to be grown, also once it's cut.
+pub(crate) const CLOVER: Needs = needs(2.0, HARDY, Light::Sky(0.0, 0.5));
+pub(crate) const CLOVER_GROWS: f32 = 0.75;
 pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade);
 /// As fast as they grow back far away.
 pub(crate) const CONES: Needs = needs(crate::regions::GROWS_BACK, HARDY, Light::Shade);
@@ -79,6 +82,8 @@ pub(crate) const TREE: Needs = needs(taiga_chunks::growing::TREE_DAYS, HARDY, Li
 pub(crate) const TURNIP: Needs = crop(1.5);
 pub(crate) const BARLEY: Needs = crop(2.0);
 pub(crate) const CABBAGE: Needs = crop(2.5);
+/// How much faster crops grow where a bone was used on the soil.
+pub(crate) const FERTILIZED: f32 = 1.5;
 
 const fn crop(days: f32) -> Needs {
     needs(days, 0.0, Light::Sky(0.0, 0.75))
@@ -101,7 +106,12 @@ impl Needs {
         self.where_warmer(warmth(p.as_vec3().into()))
     }
 
-    /// The same, by how much warmer it usually is there than where the player starts.
+    /// The same, for a crop in soil that's fertilized, or isn't.
+    pub fn fertilized(&self, is_fertilized: bool) -> Needs {
+        Needs { days: self.days / if is_fertilized { FERTILIZED } else { 1.0 }, ..*self }
+    }
+
+    /// What it needs, by how much warmer it usually is there than where the player starts.
     fn where_warmer(&self, warmer: f32) -> Needs {
         let is_wild = self.stops == HARDY;
         Needs { stops: self.stops + if is_wild { HARDIER * warmer.min(0.0) } else { 0.0 }, ..*self }
@@ -206,7 +216,8 @@ impl World {
         self.is_under(p, |b| !b.lets_daylight_by())
     }
 
-    fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
+    /// Whether there's such a block anywhere over a cell.
+    pub(crate) fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
         let column = self.chunk(ChunkPos::of_block(p.x, p.z)).map(|chunk| chunk.under_sky(p.x, p.z));
         let from = (p.y + 1).clamp(0, HEIGHT) as usize;
         column.is_some_and(|column| column.iter().skip(from).any(|&b| is_it(b)))

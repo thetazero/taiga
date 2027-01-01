@@ -7,7 +7,7 @@ use crate::Sim;
 impl Sim {
     /// Load and evict chunks around the players, and tell of it.
     pub(crate) fn stream(&mut self) {
-        self.world.stream(&self.centers());
+        self.around.world.stream(&self.centers());
         self.tell_of_chunks();
     }
 
@@ -42,7 +42,6 @@ pub(crate) fn generated_for_a_test(seed: u32, pos: crate::ChunkPos) -> crate::Ch
 mod tests {
     use super::*;
     use crate::hash::HashSet;
-    use crate::heat::Ground;
     use crate::places::PlaceSet;
     use crate::{Block, ChunkPos, Land, World, made};
     use glam::IVec3;
@@ -127,7 +126,7 @@ mod tests {
         let other = Arc::new(Land::new(1));
         assert_ne!(other.top(8, 8), sim.world.land.top(8, 8));
         let save = sim.save().reread().unwrap();
-        let mut world = Sim::load_on(&save, 1, Some(other)).unwrap().world;
+        let mut world = Sim::load_on(&save, 1, Some(other)).unwrap().around.world;
         for to in [HERE, AWAY, HERE] {
             go(&mut world, to);
             for (pos, chunk) in &before {
@@ -213,7 +212,8 @@ mod tests {
             ("caught up", world.caught_up.contains(&pos)),
             ("unslid", world.unslid.contains(&pos)),
             ("windswept", world.windswept.contains_key(&pos)),
-            ("ground", world.grounds.contains_key(&pos)),
+            ("ground", world.chunks.grounds.contains_key(&pos)),
+            ("ground until", world.ground_until.contains_key(&pos)),
             ("soils", world.soils.contains_key(&pos)),
             ("grown", world.grown.contains_key(&pos)),
             ("animal beds", world.animal_beds.iter().any(is_in)),
@@ -222,10 +222,10 @@ mod tests {
             ("forage", forage.grows_in(pos)),
         ];
         let of_saved = [
-            ("buried", world.buried.contains_key(&pos)),
-            ("fills", world.fills.contains_key(&pos)),
+            ("buried", world.chunks.buried.contains_key(&pos)),
+            ("fills", world.chunks.fills.contains_key(&pos)),
             ("snowed", world.snowed.contains_key(&pos)),
-            ("waters", world.waters.contains_key(&pos)),
+            ("waters", world.chunks.waters.contains_key(&pos)),
             ("stripped", forage.stripped.contains_key(&pos)),
             ("tended", world.tended.contains_key(&pos)),
         ];
@@ -244,13 +244,14 @@ mod tests {
         }
         world.windswept.insert(pos, PlaceSet::default());
         world.grown.insert(pos, 0.0);
-        world.grounds.insert(pos, Ground::default());
+        world.chunks.grounds.insert(pos, Vec::new());
+        world.ground_until.insert(pos, 0.0);
         world.soils.insert(pos, Default::default());
         world.forage.stripped.or_default(pos).insert(p);
-        world.buried.or_default(pos);
-        world.fills.or_default(pos);
+        world.chunks.buried.or_default(pos);
+        world.chunks.fills.or_default(pos);
         world.snowed.insert(pos, 0.0);
-        world.waters.or_default(pos);
+        world.chunks.waters.or_default(pos);
         world.tended.insert(pos, 0);
     }
 
@@ -260,7 +261,7 @@ mod tests {
         go(&mut world, HERE);
         know_all(&mut world, HERE);
         let [of_loaded, of_saved] = known_of(&world, HERE);
-        assert_eq!((of_loaded.len(), of_saved.len()), (9, 6), "{of_loaded:?} {of_saved:?}");
+        assert_eq!((of_loaded.len(), of_saved.len()), (10, 6), "{of_loaded:?} {of_saved:?}");
         go(&mut world, AWAY);
         assert_eq!(known_of(&world, HERE), [vec![], of_saved]);
         // What's in it is found again.
@@ -274,7 +275,7 @@ mod tests {
         let mut world = made::world(1, 1);
         go(&mut world, HERE);
         let other = ChunkPos::new(-20, 0);
-        world.buried.or_default(other);
+        world.chunks.buried.or_default(other);
         world.chunks.note(other);
         assert_eq!(known_of(&world, other), [vec![], vec!["buried"]]);
         go(&mut world, ChunkPos::new(1, 0));

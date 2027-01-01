@@ -61,7 +61,7 @@ impl Heavy for Sled {
 
     fn footing(&self, world: &World) -> Footing {
         if !self.kind.has_wheels() || world.on_rails(self.pos).is_none() {
-            return Footing::Under(vec![self.body()]);
+            return Footing::Under(self.bodies().collect());
         }
         // Long ones are on two of them.
         let on = if self.kind.couples() { self.wheels(world).to_vec() } else { vec![self.pos] };
@@ -138,7 +138,9 @@ impl Load {
             Footing::Under(bodies) => {
                 let mut on = Vec::new();
                 for body in &bodies {
-                    on.extend(body.rests_on(world).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))));
+                    on.extend(
+                        body.rests_on(&world.chunks).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))),
+                    );
                 }
                 on
             }
@@ -181,13 +183,16 @@ impl Kind {
     /// player does.
     fn weight(self) -> f32 {
         match self {
-            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.02,
             Kind::Bat => 0.002,
             Kind::Jay => 0.01,
-            Kind::Rat | Kind::Chipmunk | Kind::Squirrel => 0.03,
-            Kind::Perch => 0.05,
-            Kind::Grouse | Kind::Owl => 0.1,
-            Kind::Hare | Kind::Goose | Kind::Salamander => 0.4,
+            Kind::Chipmunk => 0.03,
+            Kind::Rat => 0.07,
+            Kind::Owl => 0.1,
+            Kind::Squirrel | Kind::Perch => 0.12,
+            Kind::Grouse => 0.2,
+            Kind::Hare => 0.5,
+            Kind::Goose | Kind::Salamander => 0.4,
             Kind::Eagle => 0.5,
             Kind::Salmon => 0.7,
             Kind::Pike | Kind::Beetle => 0.8,
@@ -211,7 +216,7 @@ impl Kind {
 
 impl Animal {
     /// Its weight, by how big it is, with the log in its mouth.
-    fn weight(&self) -> f32 {
+    pub(crate) fn weight(&self) -> f32 {
         let log = self.carries.map_or(0.0, |log| Item::Block(log).weight());
         self.kind.weight() * self.life.size(self.kind).powi(3) * self.formed() + log
     }
@@ -263,9 +268,9 @@ impl Sim {
     /// All that's so heavy that ice or rails may break under it. There are thousands of animals, and hardly any are.
     fn each_heavy(&self, mut each: impl FnMut(&dyn Heavy)) {
         self.those_up().for_each(|p| each(&p));
-        self.sleds.iter().for_each(|s| each(s));
-        self.boats.iter().for_each(|b| each(b));
-        let animals = self.animals.all.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
+        self.entities.sleds.iter().for_each(|s| each(s));
+        self.entities.boats.iter().for_each(|b| each(b));
+        let animals = self.entities.animals.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
         let riders: Vec<_> = self.those_up().filter_map(|p| Some((p.player.rides?, p.heaviness()))).collect();
         animals.for_each(|a| match riders.iter().find(|r| r.0 == a.life.id) {
             Some(&(_, weight)) => each(&Ridden(a, weight)),
@@ -420,7 +425,7 @@ mod tests {
     fn all_on(block: Block, animals: Vec<Animal>) -> Sim {
         let mut sim = made::sim(1, 2);
         sim.world = world_with(&[([0, 0, 0], block)]);
-        sim.animals.all = animals;
+        sim.entities.animals = animals.into();
         sim
     }
 
@@ -476,7 +481,7 @@ mod tests {
             sim.world = world_with(&column);
             let bear = Animal::at(Kind::Bear, BASE.as_vec3() + Vec3::new(0.9, up, 0.5));
             assert_eq!(parts(&sim.world, &bear).len(), 1, "it's on {blocks:?}");
-            sim.animals.all = vec![bear];
+            sim.entities.animals = vec![bear].into();
             // The player is down on the ground.
             assert_eq!(sim.loads_that_strain().len(), usize::from(strains), "{blocks:?}");
         }

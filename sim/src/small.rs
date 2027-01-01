@@ -45,13 +45,17 @@ impl Sim {
     pub(crate) fn drop_broken(&mut self) {
         for (p, block) in std::mem::take(&mut self.world.broken) {
             // More combs than it looks like.
-            let combs = if block.is_hive() { self.break_hive(p) } else { None };
+            let combs = if block.is_hive() { self.turn().break_hive(p) } else { None };
             if block.is_small_bed() {
                 self.lose_eggs(p);
             }
+            if block.is_ripe_crop() {
+                self.use_up_bone(p);
+            }
             let given = combs.map_or_else(|| all_drops(block, p, self.ticks), |combs| out_of_combs(combs).into());
+            let given = self.with_its_eggs(p, block, given);
             for (item, count) in given {
-                self.drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
+                self.turn().drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
             }
         }
     }
@@ -91,6 +95,19 @@ mod tests {
     }
 
     #[test]
+    fn a_ripe_crop_that_is_washed_away_uses_up_the_bone_too() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        for (crop, left) in [(Block::Barley3, Block::FertileSoil), (Block::RipeBarley, Block::Soil)] {
+            sim.world.set(p - IVec3::Y, Block::FertileSoil);
+            sim.world.set(p, crop);
+            sim.world.set(p, Block::Water);
+            sim.drop_broken();
+            assert_eq!(sim.world.at(p - IVec3::Y), Some(left), "{crop:?}");
+        }
+    }
+
+    #[test]
     fn what_needs_a_floor_does_not_stay_over_open_water() {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
@@ -105,6 +122,21 @@ mod tests {
     }
 
     #[test]
+    fn what_stands_on_deep_snow_comes_down_when_that_melts() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        for block in [Block::DragonTooth, Block::Rug, Block::Sign] {
+            world.set(p - IVec3::Y, Block::Stone);
+            world.set(p, Block::Snow);
+            world.set(p + IVec3::Y, block);
+            world.pile(p, -1);
+            assert_eq!([p, p + IVec3::Y].map(|p| world.at(p)), [Some(Block::Snow7), Some(Block::Air)]);
+            assert_eq!(std::mem::take(&mut world.broken), [(p + IVec3::Y, block)]);
+        }
+    }
+
+    #[test]
     fn what_broke_lies_there_as_items() {
         let mut sim = made::sim(1, 1);
         let p = IVec3::Y * (made::GROUND + 20);
@@ -113,8 +145,8 @@ mod tests {
         sim.drop_broken();
         let bush = Block::BlueberryBush.harvest().expect("it's a bush")[0].0;
         for item in [Item::Nugget(Metal::Copper), bush, Item::Block(Block::Campfire)] {
-            assert_eq!(sim.drops.iter().filter(|d| d.item == item).count(), 1, "{item:?}");
+            assert_eq!(sim.entities.drops.iter().filter(|d| d.item == item).count(), 1, "{item:?}");
         }
-        assert!(sim.drops.len() > 3, "the berries too");
+        assert!(sim.entities.drops.len() > 3, "the berries too");
     }
 }

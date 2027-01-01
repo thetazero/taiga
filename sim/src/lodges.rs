@@ -1,26 +1,28 @@
 //! Beavers' lodges: heaps of sticks and mud in the water, with a dry room that's only reached from underwater. Around
-//! them are the stumps of trees that they felled, and in front, underwater, a pile of branches to eat in winter.
+//! them are the stumps of trees that they felled, and in front, underwater, a pile of branches to eat when they find too little.
 //!
 //! Beavers only do anything on loaded land. Elsewhere they're numbers, and lodges and trees stay as they are. As land
 //! loads, all is as if they had lived there meanwhile. The land decides where lodges go: a square of it has one place for
-//! one at most, and if beavers live there as it loads, there's a lodge that looks long lived in. Piles are as big as they'd
-//! be by then, and `World::fell_shares` fells the trees that they ate.
+//! one at most, and if beavers live there as it loads, there's a lodge that looks long lived in. `World::fell_shares` fells
+//! the trees that they ate.
 //!
 //! Those that settle near such a place on loaded land build one there: they fell trees, carry the logs there one by one, and
 //! it grows with each.
 //!
-//! What's on a pile is the branches that are in the world. While its land isn't loaded, those stay as they were left, and
-//! what became of them since is worked out once it is again.
+//! What's on a pile is the blocks of branches that are in the world: a log adds one, and a meal takes one. While its land
+//! isn't loaded, they're part of the number that beavers of its region banked, and what's still in the world there counts for
+//! nothing: see `regions::bank`. Real beavers near the edge of loaded land, whose lodge isn't there yet, eat from that number.
+//! Those without a lodge have neither.
 
-use crate::animals::{Animal, Doing, Kind, TURNS_UP};
+use crate::animals::{Animal, Doing, Kind, RESTLESS, TURNS_UP};
 use crate::block::is_work;
 use crate::body::GAP;
 use crate::burrows::toward;
 use crate::chunk::{SIZE, in_chunk};
-use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::digging::Dug;
 use crate::drops::Drop;
-use crate::ecology::{DAYS, UNSEEN};
+use crate::eating::eat_from_bank;
+use crate::ecology::HUNGRY;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -28,9 +30,14 @@ use crate::noise::{hash01, place_hash, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::players::Crowd;
 use crate::ranks::Sorts;
+use crate::regions::bank::{BRANCHES_FEED, STORES};
 use crate::senses::Creature;
 use crate::torus::settle_chunk;
-use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish, heading};
+use crate::turn::AllOthers;
+use crate::{
+    Block, Boat, ChunkPos, DAY, FLAT_SIDES, Flat, Item, Land, Players, Point, Setting, Sim, Sled, Sound, TICK, Turn,
+    World, fish, heading,
+};
 use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -54,25 +61,12 @@ const FROM_WATER: i32 = 12;
 const BOTHERS: f32 = 40.0;
 /// How many trees they like there have to be around a new lodge.
 const ENOUGH_TREES: usize = 6;
-/// How many blocks of branches a beaver stores for the winter, which is enough if its lodge is as cold as outdoors; how
-/// many a log makes, how many a tree that nobody sees them fell does, the twigs they gather in a step, and how many kcal
-/// are in one.
-const STORES: f32 = 2.3;
-const LOG_GIVES: f32 = 0.75;
-const TREE_GIVES: f32 = TREE_LOGS as f32 * LOG_GIVES;
-/// How likely they fell one in a step while nobody sees it, if they need more branches.
-const FELLS_ONE: f32 = 0.1;
-/// How many blocks of branches that makes in a day.
-const STOCKS: f32 = FELLS_ONE * TREE_GIVES / DAYS;
-const TWIGS: f32 = 0.03;
-/// How many logs a tree is that nobody sees them fell, and how many blocks of a lodge they make of one, with mud and sticks:
-/// all of it takes about 13 logs, which even a lake with
-/// few trees has.
-const TREE_LOGS: usize = 8;
+/// How many blocks of a lodge beavers make of a log, with mud and sticks: all of it takes about 13 logs, which even a lake
+/// with few trees has. And how many they build in a day while nobody sees it.
 const LOG_BUILDS: usize = 16;
+const BUILT_IN_A_DAY: f64 = 410.0;
 /// How close to a block that they add nothing that moves may be, in blocks.
 const BUILDS_FROM: f32 = 2.0;
-const BRANCHES_FEED: f32 = 14600.0;
 /// The most blocks that a pile is.
 const BIGGEST_PILE: usize = 14;
 /// How far out the way into a lodge starts.
@@ -80,9 +74,7 @@ const OUTSIDE: i32 = 6;
 /// How fast beavers swim through it, and when they're scared.
 const SWIMS: f32 = 1.8;
 const DARTS: f32 = 4.0;
-/// And how fast they move with a log.
-const CARRIES: f32 = 1.5;
-/// Seconds that they stay by the pile, and in between, in winter: the least and the most.
+/// Seconds that they stay by the pile to eat, and in between: the least and the most.
 const EATS: f32 = 5.0;
 const RESTS: (f32, f32) = (40.0, 120.0);
 /// How far from the middle of a tree they gnaw at it, in blocks, and seconds between two.
@@ -104,9 +96,6 @@ pub struct Lodge {
     pub middle: IVec3,
     /// Which way its entrance is.
     pub out: IVec3,
-    /// How much of the top block of its pile is eaten. More than that, or less than none, is yet to go from the world, or to
-    /// get there: see `World::lay`.
-    pub(crate) eaten: f32,
     /// Whether it's yet to be built, or only partly. Until then, nobody can be in it, and it has no pile.
     pub unfinished: bool,
     /// Whether its water is gone, so that nobody lives here.
@@ -117,7 +106,7 @@ pub struct Lodge {
     trees: Vec<IVec3>,
     /// The cells of the pile, in the order it grows.
     stack: Vec<IVec3>,
-    /// When its land was last loaded, if it isn't now.
+    /// When its land was last loaded, if it isn't now. Then the region has what's on its pile.
     pub(crate) left: Option<f64>,
 }
 
@@ -185,42 +174,20 @@ fn trees_around_by(land: &Land, middle: IVec3, only_liked: bool, known: &mut Kno
     trees.into_iter().map(|t| t.1).collect()
 }
 
-/// How many blocks of branches so many beavers usually have at a time of year, if there's room for so many.
-fn usual_pile(time: f64, residents: usize, room: usize) -> f32 {
-    let full = (residents as f32 * STORES).min(room as f32);
-    let day = time.rem_euclid(YEAR);
-    match season(time) {
-        Season::Autumn => full * ((day - AUTUMN) / (WINTER - AUTUMN)) as f32,
-        Season::Winter => full * ((SPRING - day) / (SPRING - WINTER)) as f32,
-        _ => 0.0,
-    }
-}
-
-/// What a pile became while its land wasn't loaded, from one time to another: so many beavers added to it and ate from it as
-/// they usually do. If there was less than usual, they made up for it in autumn, as fast as they do. What's left after a
-/// winter rots.
-fn caught_up(pile: f32, (from, to): (f64, f64), residents: usize, room: usize) -> f32 {
-    let usual = |time| usual_pile(time, residents, room);
-    let year = from.div_euclid(YEAR) * YEAR;
-    if year != to.div_euclid(YEAR) * YEAR {
-        return usual(to);
-    }
-    // The part of autumn that passed.
-    let (began, ended) = (from.max(year + AUTUMN), to.min(year + WINTER));
-    let (mut pile, mut from) = (pile, from);
-    if began < ended {
-        let brought = STOCKS * ((ended - began) / DAY) as f32;
-        (pile, from) = (pile.max(usual(ended).min(pile + brought)), ended);
-    }
-    (pile + usual(to) - usual(from)).clamp(0.0, room as f32)
-}
-
-/// How many blocks of a lodge they build from one time to another while nobody sees it: none in winter.
+/// How many blocks of a lodge they build from one time to another while nobody sees it.
 fn builds((from, to): (f64, f64)) -> usize {
-    let winters =
-        |time: f64| time.div_euclid(YEAR) * (SPRING - WINTER) + (time.rem_euclid(YEAR).clamp(WINTER, SPRING) - WINTER);
-    let days = ((to - from) - (winters(to) - winters(from))).max(0.0) / DAY;
-    (days * f64::from(FELLS_ONE / DAYS) * (TREE_LOGS * LOG_BUILDS) as f64) as usize
+    ((to - from).max(0.0) / DAY * BUILT_IN_A_DAY) as usize
+}
+
+/// How many blocks so many beavers want on a pile with room for so many.
+fn full_pile(beavers: usize, room: usize) -> usize {
+    ((beavers as f32 * STORES).ceil() as usize).min(room)
+}
+
+/// Whether a beaver that's this full eats a block of branches: once there's room for all of it, so that none is wasted. That
+/// takes days without finding enough.
+fn eats_from_pile(food: f32) -> bool {
+    food + Kind::Beaver.filled_by(BRANCHES_FEED) <= 1.0
 }
 
 impl Lodge {
@@ -228,7 +195,6 @@ impl Lodge {
         Self {
             middle,
             out,
-            eaten: 0.0,
             unfinished: false,
             dry: false,
             residents: 0,
@@ -324,22 +290,14 @@ impl Lodge {
             .filter(|tree| !tree.species.is_giant() && world.stands(tree))
     }
 
-    /// Whether its land is loaded.
+    /// Whether all that it's made of is loaded right now, and its pile.
+    fn is_loaded(&self, world: &World) -> bool {
+        self.chunks().all(|pos| world.chunks.is_loaded(&pos)) && self.stack.iter().all(|p| world.at(*p).is_some())
+    }
+
+    /// Whether its land is loaded, and so what's on its pile is in the world.
     fn is_here(&self) -> bool {
         self.left.is_none()
-    }
-
-    /// Whether they need logs, with so many blocks of branches stored: to build it, unless there's ice, or for its pile.
-    fn needs_logs(&self, stored: f32, time: f64) -> bool {
-        if self.unfinished { season(time) != Season::Winter } else { self.lacks_branches(stored, time) }
-    }
-
-    /// Whether they need more branches than so many blocks before winter.
-    pub(crate) fn lacks_branches(&self, stored: f32, time: f64) -> bool {
-        let day = time.rem_euclid(YEAR);
-        (AUTUMN - DAY..WINTER).contains(&day)
-            && self.residents > 0
-            && stored < (self.residents as f32 * STORES).min(self.stack.len() as f32)
     }
 
     /// The chunks that those are in that it's made of.
@@ -470,8 +428,6 @@ pub struct Lodges {
     pub all: Vec<Lodge>,
     /// The squares whose land is loaded.
     squares: HashSet<Square>,
-    /// Where all animals are, by their `tag`, while some build one: each of them is on its own as it's its turn.
-    others: Vec<(u32, Flat)>,
     /// Those of them where it's yet to be seen whether there's a lodge.
     unseen: VecDeque<Square>,
     /// The places for one in the others, where there's none.
@@ -492,6 +448,13 @@ impl Lodges {
         !lodge.dry && lodge.is_home(pos) && self.home(pos).is_none_or(|i| self.all[i].middle == lodge.middle)
     }
 
+    /// Whether it's known of all land that a beaver here could live on whether there's a lodge.
+    fn is_known_around(&self, at: Flat) -> bool {
+        let (middle, reach) = (IVec2::new(at.x.floor() as i32, at.z.floor() as i32), HOME as i32);
+        let corners = [-reach, reach].into_iter().flat_map(|x| [-reach, reach].map(|z| middle + IVec2::new(x, z)));
+        corners.map(|p| square_of(ChunkPos::of_block(p.x, p.y))).all(|square| self.squares.contains(&square))
+    }
+
     /// Whether there may be a new lodge: beavers live in no other so close, nor in one in the same square.
     fn is_apart(&self, new: &Lodge) -> bool {
         self.all.iter().all(|l| l.dry || !l.is_home(new.xz()) && l.square() != new.square())
@@ -505,24 +468,6 @@ impl Lodges {
         {
             lodge.look_at_water(land);
         }
-    }
-
-    /// A beaver brought a log to a lodge's pile. If that isn't loaded, it's part of what they did meanwhile, and so it is for
-    /// one that they build: near players, it's put there at once.
-    pub(crate) fn store_log(&mut self, i: usize) {
-        let lodge = &mut self.all[i];
-        if lodge.is_here() && !lodge.unfinished {
-            lodge.eaten -= LOG_GIVES;
-        }
-    }
-
-    /// One eats as much as it wants of so many blocks, or of a pile that isn't loaded: `caught_up` takes that off. Returns
-    /// how much it got, in kcal.
-    pub(crate) fn eat(&mut self, i: usize, wanted: f32, stored: Option<f32>) -> f32 {
-        let Some(stored) = stored else { return wanted };
-        let eats = wanted.min(stored * BRANCHES_FEED);
-        self.all[i].eaten += eats / BRANCHES_FEED;
-        eats
     }
 }
 
@@ -569,9 +514,9 @@ impl World {
             chunk.set(x, above.y, z, Block::Air);
             above.y += 1;
         }
-        self.unsurveyed.insert(pos);
+        self.chunks.survey_later(pos);
         self.chunks.note_change(pos, here, block);
-        self.tread(p, here, block);
+        self.footing.block_changed(&self.chunks, p, here, block);
         self.log_change(p, here.lit_differently(block));
         self.touch_water(p, Some(here), block);
     }
@@ -653,32 +598,54 @@ impl World {
         let trees: Vec<_> = lodge.standing(self).filter(|t| is_unseen(t.foot(), players)).take(count).collect();
         trees.iter().for_each(|tree| self.fell(tree));
         lodge.residents = residents;
-        self.lay(lodge, usual_pile(self.time, residents, lodge.stack.len()));
         true
     }
 
-    /// How many blocks of branches are stored in a lodge, if its land is loaded.
-    pub(crate) fn stored(&self, lodge: &Lodge) -> Option<f32> {
-        let mut blocks = 0;
-        for &p in lodge.stack.iter().filter(|_| lodge.is_here()) {
-            blocks += usize::from(self.at(p)? == Block::Branches);
-        }
-        lodge.is_here().then(|| (blocks as f32 - lodge.eaten).clamp(0.0, lodge.stack.len() as f32))
+    /// How many blocks of branches are on a lodge's pile. Its land may just have unloaded, but if that was noticed, its region
+    /// has them.
+    pub(crate) fn on_pile(&self, lodge: &Lodge) -> usize {
+        let block = |p: IVec3| self.at(p).or_else(|| Some(self.chunks.blocks(&ChunkPos::of_block(p.x, p.z))?.at(p)));
+        let is_there = |p: &&IVec3| block(**p) == Some(Block::Branches);
+        if lodge.is_here() { lodge.stack.iter().filter(is_there).count() } else { 0 }
     }
 
-    /// Have so many blocks of branches be on its pile, from the bottom up, but for where something else is.
-    fn lay(&mut self, lodge: &mut Lodge, stored: f32) {
-        let (blocks, mut laid) = (stored.ceil() as usize, 0);
-        for &p in &lodge.stack {
-            let Some(here) = self.at(p).filter(|&b| takes_branches(b)) else { continue };
-            let wanted = if laid < blocks { Block::Branches } else { Block::Water };
-            if (here == Block::Branches) != (laid < blocks) {
-                self.rework(p, wanted);
+    /// Where branches can be on a pile, from the bottom up, or are already.
+    fn room_for_pile(&self, lodge: &Lodge) -> Vec<IVec3> {
+        lodge.stack.iter().copied().filter(|&p| self.at(p).is_some_and(takes_branches)).collect()
+    }
+
+    /// Have so many blocks of branches be on a pile.
+    fn lay(&mut self, lodge: &Lodge, blocks: usize) {
+        for (i, p) in self.room_for_pile(lodge).into_iter().enumerate() {
+            let block = if i < blocks { Block::Branches } else { Block::Water };
+            if (self.at(p) == Some(Block::Branches)) != (i < blocks) {
+                self.rework(p, block);
             }
-            laid += usize::from(laid < blocks);
         }
-        // What there's no room for is lost.
-        lodge.eaten = (laid as f32 - stored).max(0.0);
+    }
+
+    /// Beavers put a block on a pile. Returns whether there was room.
+    fn add_to_pile(&mut self, lodge: &Lodge) -> bool {
+        let free = self.room_for_pile(lodge).into_iter().find(|&p| self.at(p) != Some(Block::Branches));
+        free.is_some_and(|p| {
+            self.rework(p, Block::Branches);
+            true
+        })
+    }
+
+    /// Or take one off it. Returns whether there was one.
+    pub(crate) fn take_from_pile(&mut self, lodge: &Lodge) -> bool {
+        let last = lodge.stack.iter().rev().find(|p| self.at(**p) == Some(Block::Branches)).copied();
+        last.is_some_and(|p| {
+            self.rework(p, Block::Water);
+            true
+        })
+    }
+
+    /// Whether beavers need logs: to build their lodge, or for its pile.
+    fn needs_logs(&self, lodge: &Lodge) -> bool {
+        lodge.is_here()
+            && (lodge.unfinished || self.on_pile(lodge) < full_pile(lodge.residents, self.room_for_pile(lodge).len()))
     }
 
     /// The logs near a lodge that a beaver would gnaw through, in a tree or in a house: the lowest of those on top of
@@ -719,7 +686,7 @@ impl World {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// A beaver breaks the ice in a cell, if there is any. Returns whether there's none left: what carries something takes
     /// it a while.
     fn break_through(&mut self, animal: &mut Animal, p: IVec3) -> bool {
@@ -733,11 +700,23 @@ impl Sim {
             _ => true,
         }
     }
+}
 
+/// Where all of these are, along x and z.
+fn crowd<'a>(players: &Players, animals: impl Iterator<Item = &'a Animal>, boats: &[Boat], sleds: &[Sled]) -> Crowd {
+    let mut all = players.whereabouts();
+    all.0.extend(animals.map(|a| a.pos.xz()));
+    // They're long.
+    all.0.extend(boats.iter().flat_map(|b| (0..b.len()).map(|i| b.place(b.room_at(i, 0)).xz())));
+    all.0.extend(sleds.iter().map(|s| s.pos.xz()));
+    all
+}
+
+impl Sim {
     /// Beavers keep their ways in and out open.
     fn keep_open(&mut self) {
         let lodges = &self.animals.ecology.lodges;
-        let beavers = self.animals.living().filter(|a| a.kind.has_lodge());
+        let beavers = self.entities.living().filter(|a| a.kind.has_lodge());
         let lived_in: HashSet<_> =
             beavers.filter_map(|a| lodges.home(a.pos.xz())).filter(|&i| !lodges.all[i].unfinished).collect();
         let holes: Vec<_> = lived_in.into_iter().flat_map(|i| lodges.all[i].holes()).collect();
@@ -747,28 +726,29 @@ impl Sim {
             }
         }
     }
+}
 
+impl Setting {
     /// The lodge that a beaver brings logs to: the one that it felled a tree for, or picked one up for, or else its home.
     fn works_on(&self, animal: &Animal) -> Option<usize> {
         let lodges = &self.animals.ecology.lodges;
         let same = |l: &Lodge| !l.dry && Some(l.middle) == animal.works_on;
         lodges.all.iter().position(same).or_else(|| lodges.home(animal.pos.xz()))
     }
+}
 
-    /// How many beavers live in a lodge, or would in a new one: also those that are yet to have room.
+impl Sim {
+    /// How many beavers live in a lodge, or would in a new one.
     fn beavers_by(&self, lodge: &Lodge) -> usize {
         let lodges = &self.animals.ecology.lodges;
-        let living = self.animals.living().filter(|a| a.kind.has_lodge()).map(|a| a.pos.xz());
-        living
-            .chain(self.populations.waiting_for_room(Kind::Beaver))
-            .filter(|at| lodges.could_live_in(lodge, *at))
-            .count()
+        self.beavers().filter(|at| lodges.could_live_in(lodge, *at)).count()
     }
 
     /// See whether there's a lodge in the next square whose land was loaded.
     pub(crate) fn look_at_squares(&mut self) {
         // It's to be known how many live there.
-        if !self.animals.are_aside()
+        if !self.entities.are_aside()
+            && !self.populations.are_yet_to_come()
             && let Some(square) = self.animals.ecology.lodges.unseen.pop_front()
         {
             self.look_at_square(square);
@@ -786,8 +766,13 @@ impl Sim {
             self.world.prepare(pos.x * SIZE, pos.z * SIZE);
         }
         let at = Point::from(place.as_vec3());
-        self.animals.all = (0..count).map(|_| Animal::at(Kind::Beaver, at)).collect();
+        self.entities.animals = (0..count).map(|_| Animal::at(Kind::Beaver, at)).collect();
         self.look_at_square(square);
+        // No numbers have it.
+        for lodge in &self.around.animals.ecology.lodges.all {
+            let blocks = full_pile(lodge.residents, self.world.room_for_pile(lodge).len());
+            self.around.world.lay(lodge, blocks);
+        }
     }
 
     /// There's a lodge if beavers live where the place for one is, unless there's one near, or a player is or has been. If
@@ -796,22 +781,90 @@ impl Sim {
         let Some(mut lodge) = place_in(&self.world.land, square) else { return };
         let at = lodge.xz();
         let residents = self.beavers_by(&lodge);
-        let players = self.whereabouts();
-        let mut left = self.boats.iter().map(|b| b.pos.xz()).chain(self.sleds.iter().map(|s| s.pos.xz()));
+        let players = self.entities.me.whereabouts();
+        let mut left =
+            self.entities.boats.iter().map(|b| b.pos.xz()).chain(self.entities.sleds.iter().map(|s| s.pos.xz()));
         let is_free = players.distance(at) >= TURNS_UP
             && left.all(|p| p.distance(at) >= CLEAR)
             && self.animals.ecology.lodges.is_apart(&lodge);
         let lived_in = residents > 0 && is_free && self.world.build_lodge(&mut lodge, residents, &players);
         let lodges = &mut self.animals.ecology.lodges;
-        if lived_in { lodges.all.push(lodge) } else { lodges.places.push(lodge) }
+        if !lived_in {
+            lodges.places.push(lodge);
+            return;
+        }
+        lodges.all.push(lodge);
+        self.take_share(self.animals.ecology.lodges.all.len() - 1);
+    }
+
+    /// The land of a lodge just loaded: its beavers' share of what's banked in the region is on its pile from now on, in whole
+    /// blocks, and nothing else is. If there are no numbers, it's as it was left.
+    fn take_share(&mut self, i: usize) {
+        let lodges = &self.animals.ecology.lodges;
+        let lodge = &lodges.all[i];
+        let Some(regions) = &self.populations.regions() else { return };
+        let Some(region) = regions.bank_at(lodge.xz()) else { return };
+        // Those with another pile have had their share.
+        let has_pile = |l: &Lodge| l.is_here() && !l.unfinished;
+        let shares = |at: &Flat| {
+            let home = lodges.home(*at);
+            home != Some(i) && !home.is_some_and(|i| has_pile(&lodges.all[i])) && regions.bank_at(*at) == Some(region)
+        };
+        let others = self.beavers().filter(shares).count();
+        let (beavers, room) = (lodge.residents, self.world.room_for_pile(lodge).len());
+        let blocks = self.populations.regions_mut().map_or(0, |r| r.take_from_bank(region, beavers, others, room));
+        self.around.world.lay(&self.around.animals.ecology.lodges.all[i], blocks);
+    }
+
+    /// The land of a lodge isn't loaded anymore: what's on its pile goes to its region's bank.
+    fn give_back(&mut self, i: usize) {
+        let lodge = &mut self.around.animals.ecology.lodges.all[i];
+        let blocks = self.around.world.on_pile(lodge);
+        lodge.left = Some(self.around.time);
+        self.bank_blocks(i, blocks);
+    }
+}
+
+impl Setting {
+    /// So many blocks go to the bank of a lodge's region.
+    fn bank_blocks(&mut self, i: usize, blocks: usize) {
+        let at = self.animals.ecology.lodges.all[i].xz();
+        if let Some(regions) = self.populations.regions_mut()
+            && let Some(region) = regions.bank_at(at)
+        {
+            regions.add_to_bank(region, blocks);
+        }
+    }
+}
+
+impl Sim {
+    /// A beaver with a log for a lodge leaves loaded land. Nobody sees the log get there.
+    pub(crate) fn bank_log(&mut self, i: usize) {
+        let lodge = &self.around.animals.ecology.lodges.all[i];
+        if !lodge.unfinished && !(lodge.is_here() && self.around.world.add_to_pile(lodge)) {
+            self.bank_blocks(i, 1);
+        }
+    }
+
+    /// The blocks on all piles that are loaded, by region.
+    pub(crate) fn piles(&self) -> Vec<(usize, usize)> {
+        let Some(regions) = self.populations.regions() else { return Vec::new() };
+        let lodges = self.animals.ecology.lodges.all.iter().filter(|l| l.is_here());
+        lodges.filter_map(|l| Some((regions.bank_at(l.xz())?, self.world.on_pile(l)))).collect()
+    }
+
+    /// Where all beavers are that are real, also those that are yet to have room.
+    fn beavers(&self) -> impl Iterator<Item = Flat> {
+        let living = self.entities.living().filter(|a| a.kind.has_lodge()).map(|a| a.pos.xz());
+        living.chain(self.populations.waiting_for_room(Kind::Beaver))
     }
 
     /// Grown beavers without a lodge begin to build one if there's a place for it near them, unless they're on their way
     /// elsewhere.
     fn begin_lodges(&mut self) {
-        let lodges = &mut self.animals.ecology.lodges;
+        let lodges = &mut self.around.animals.ecology.lodges;
         let is_homeless = |a: &&Animal| a.kind.has_lodge() && !a.is_dead() && !a.is_young() && a.bound.is_none();
-        for beaver in self.animals.all.iter().filter(is_homeless) {
+        for beaver in self.entities.animals.iter().filter(is_homeless) {
             let at = beaver.pos.xz();
             if lodges.home(at).is_some() {
                 continue;
@@ -820,8 +873,8 @@ impl Sim {
             if let Some(i) = lodges.places.iter().position(near) {
                 // If something is in the way, it's looked at again once its land is.
                 let mut lodge = lodges.places.swap_remove(i);
-                lodge.look_at_water(&self.world.land);
-                if !lodge.dry && self.world.has_room_for(&lodge) {
+                lodge.look_at_water(&self.around.world.land);
+                if !lodge.dry && self.around.world.has_room_for(&lodge) {
                     (lodge.unfinished, lodge.residents) = (true, 1);
                     lodges.all.push(lodge);
                 }
@@ -831,21 +884,9 @@ impl Sim {
 
     /// All that moves about, which nothing is to be built into.
     fn those_around(&self) -> Crowd {
-        let mut all = self.whereabouts();
         // Those that doze are aside while everyone sleeps.
-        all.0.extend(self.animals.all.iter().chain(&self.animals.aside).map(|a| a.pos.xz()));
-        // They're long.
-        let sections = self.boats.iter().flat_map(|b| (0..b.len()).map(|i| b.place(b.room_at(i, 0)).xz()));
-        all.0.extend(sections);
-        all.0.extend(self.sleds.iter().map(|s| s.pos.xz()));
-        all
-    }
-
-    /// Before animals have their turns: where all of them are, if any build a lodge.
-    pub(crate) fn note_who_is_by_lodges(&mut self) {
-        let builds = self.animals.ecology.lodges.all.iter().any(|l| l.unfinished && l.is_here());
-        let all = self.animals.all.iter().filter(|_| builds).map(|a| (a.tag(), a.pos.xz()));
-        self.animals.ecology.lodges.others = all.collect();
+        let animals = self.entities.animals.iter().chain(&self.entities.aside);
+        crowd(&self.entities.me, animals, &self.entities.boats, &self.entities.sleds)
     }
 
     /// Find out which squares have their land loaded by now.
@@ -865,78 +906,40 @@ impl Sim {
     /// The land of a lodge was loaded again: how much of it is built, and what's on its pile by now.
     fn come_back_to(&mut self, i: usize, left: f64) {
         // Nobody lives there anymore if it's dry by now.
-        self.animals.ecology.lodges.all[i].look_around(&self.world.land);
+        self.around.animals.ecology.lodges.all[i].look_around(&self.around.world.land);
         let residents = self.beavers_by(&self.animals.ecology.lodges.all[i]);
         let around = self.those_around();
-        let lodge = &mut self.animals.ecology.lodges.all[i];
+        let lodge = &mut self.around.animals.ecology.lodges.all[i];
         (lodge.left, lodge.residents) = (None, residents);
         // Not from nothing, if there's no wood.
-        if lodge.unfinished && residents > 0 && lodge.standing(&self.world).next().is_some() {
-            self.world.raise(lodge, builds((left, self.time)), &around);
+        if lodge.unfinished && residents > 0 && lodge.standing(&self.around.world).next().is_some() {
+            self.around.world.raise(lodge, builds((left, self.around.time)), &around);
         }
-        if lodge.unfinished {
-            return;
-        }
-        if let Some(stored) = self.world.stored(lodge) {
-            let stored = caught_up(stored, (left, self.time), residents, lodge.stack.len());
-            self.world.lay(lodge, stored);
-        }
-    }
-
-    /// Let a step of `ecology` pass for piles: those who need more branches get some, and what's left over from winter rots.
-    pub(crate) fn tend_piles(&mut self) {
-        let players = self.whereabouts();
-        for i in 0..self.animals.ecology.lodges.all.len() {
-            let lodge = &mut self.animals.ecology.lodges.all[i];
-            let Some(stored) = self.world.stored(lodge) else { continue };
-            if !lodge.unfinished && !(DAY..=SPRING + DAY).contains(&self.time.rem_euclid(YEAR)) {
-                lodge.eaten += stored;
-            } else if lodge.residents > 0 && lodge.needs_logs(stored, self.time) {
-                self.stock(i, &players);
-            }
-        }
-    }
-
-    /// If no player sees them, they get some of a tree nearby. Where none are left, they gather twigs.
-    fn stock(&mut self, i: usize, players: &Crowd) {
-        let around = if self.animals.ecology.lodges.all[i].unfinished { self.those_around() } else { Crowd::default() };
-        let ecology = &mut self.animals.ecology;
-        let lodge = &mut ecology.lodges.all[i];
-        let tree = lodge.standing(&self.world).next();
-        match tree {
-            None if lodge.unfinished => {}
-            None => lodge.eaten -= TWIGS,
-            Some(_) if players.distance(lodge.xz()) <= UNSEEN || ecology.random.next() > FELLS_ONE => {}
-            Some(tree) => {
-                self.world.fell(&tree);
-                if lodge.unfinished {
-                    self.world.raise(lodge, TREE_LOGS * LOG_BUILDS, &around);
-                } else {
-                    lodge.eaten -= TREE_GIVES;
-                }
-            }
+        if !lodge.unfinished {
+            self.take_share(i);
         }
     }
 
     /// See to the lodges on loaded land.
     pub(crate) fn tick_lodges(&mut self) {
         // Those that doze aren't known while they're aside.
-        let is_aside = self.animals.are_aside();
+        let is_known = !self.entities.are_aside() && !self.populations.are_yet_to_come();
         for i in 0..self.animals.ecology.lodges.all.len() {
-            let lodge = &mut self.animals.ecology.lodges.all[i];
-            match (self.world.has_land_around(lodge.middle.xz(), REACHES), lodge.left) {
-                (true, Some(left)) if !is_aside => self.come_back_to(i, left),
-                (false, None) => lodge.left = Some(self.time),
+            let lodge = &self.animals.ecology.lodges.all[i];
+            match lodge.left {
+                Some(left) if is_known && self.world.has_land_around(lodge.middle.xz(), REACHES) => {
+                    self.come_back_to(i, left);
+                }
+                // As long as its own land is there, beavers can get to it.
+                None if !lodge.is_loaded(&self.world) => self.give_back(i),
                 _ => {}
-            }
-            let lodge = &mut self.animals.ecology.lodges.all[i];
-            if let Some(stored) = self.world.stored(lodge).filter(|_| !lodge.unfinished) {
-                self.world.lay(lodge, stored);
             }
         }
         self.keep_open();
     }
+}
 
+impl Setting {
     /// Whether a lodge is built, and nothing is in the way into it, but for ice, which they break.
     fn is_open(&self, lodge: &Lodge) -> bool {
         let clear = |p: IVec3| self.world.at(p).is_some_and(|b| !b.is_solid() || b.is_ice());
@@ -946,18 +949,30 @@ impl Sim {
             && clear(lodge.middle + lodge.out)
     }
 
-    /// Where a beaver that's come near a player is, if it's in its lodge: which it is if it's asleep, and in winter.
+    /// Whether it lives in a lodge that it can get into.
+    pub(crate) fn has_open_lodge(&self, animal: &Animal) -> bool {
+        let lodges = &self.animals.ecology.lodges;
+        let home = if animal.kind.has_lodge() { lodges.home(animal.pos.xz()) } else { None };
+        home.is_some_and(|i| self.is_open(&lodges.all[i]))
+    }
+}
+
+impl Sim {
+    /// Where a beaver that's come near a player is, if it's in its lodge: which it is if it's asleep, or it's too cold out.
     pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Point)> {
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[lodges.home(animal.pos.xz())?];
-        let in_bed = self.season() == Season::Winter || animal.kind.sleeps(self.hour(), animal.habit);
+        let is_cold = self.weather().outdoors(animal.pos) < animal.stands_cold();
+        let in_bed = is_cold || animal.kind.sleeps(self.hour(), animal.habit);
         let den = Den { lodge: lodge.middle, far: 0.0, to_pile: false, wait: RESTS.1 * animal.habit };
         (in_bed && self.is_open(lodge)).then(|| (den, lodge.way(animal.habit, false)[0]))
     }
+}
 
+impl Turn<'_> {
     /// What a beaver does that's in its lodge. Returns whether it is.
     fn tick_den(&mut self, animal: &mut Animal) -> bool {
-        let lodges = &self.animals.ecology.lodges.all;
+        let lodges = &self.around.animals.ecology.lodges.all;
         // It may have been loaded there.
         if animal.den.is_none()
             && let Some(lodge) = lodges.iter().find(|l| !l.dry && animal.pos.distance(l.middle.as_vec3()) < 8.0)
@@ -978,8 +993,8 @@ impl Sim {
             return false;
         };
         let lodge = &lodges[home];
-        let winter = self.season() == Season::Winter;
         let tired = animal.kind.sleeps(self.hour(), animal.habit);
+        let hungry = self.wants_from_pile(animal, lodge);
         let scared = animal.fear > 0.0;
         let (way, to_surface) = (lodge.way(animal.habit, den.to_pile), lodge.way(animal.habit, false));
         let out = lodge.out;
@@ -992,8 +1007,8 @@ impl Sim {
         let [inner, outer] = lodge.holes().map(|p| self.world.ice_in(p).is_some_and(Block::is_ice));
         let is_inside = den.far < length(&way[..3]) - 0.5;
         let iced = outer || (inner && is_inside);
-        let wants_pile = scared || brings || iced || (winter && !tired && den.wait <= 0.0);
-        let leaves = !winter && !tired && !scared && !brings && animal.fear < -3.0;
+        let wants_pile = scared || brings || iced || (hungry && den.wait <= 0.0);
+        let leaves = !hungry && !tired && !animal.waits_for_warmth() && !scared && !brings && animal.fear < -3.0;
         // Where the two ways part, it can take the other.
         if den.far <= shared && (wants_pile || leaves) {
             den.to_pile = wants_pile;
@@ -1005,6 +1020,9 @@ impl Sim {
         };
         if den.to_pile && den.far >= end - 0.05 && den.wait < -EATS - end / SWIMS && !scared {
             // It's been long enough. It goes back.
+            if hungry {
+                animal.eats(self.around.world.eat_branches(lodge));
+            }
             den.wait = RESTS.0 + (RESTS.1 - RESTS.0) * hash01(self.ticks, animal.pos.x.raw() as i32, 0);
         }
         let way = if den.to_pile { way } else { to_surface };
@@ -1017,7 +1035,7 @@ impl Sim {
         }
         let pos = along(&way, den.far);
         let moved = pos - animal.pos;
-        animal.previous_pos = animal.pos;
+        animal.hold_still();
         (animal.pos, animal.velocity) = (pos, Vec3::ZERO);
         animal.since_hit += TICK;
         animal.walked += moved.length();
@@ -1045,6 +1063,7 @@ impl Sim {
         if hidden {
             animal.fear -= animal.since_it_decided();
         }
+        self.eat_from_afar(animal);
         if self.tick_den(animal) {
             animal.felling = None;
             return;
@@ -1061,7 +1080,32 @@ impl Sim {
             animal.works_on = animal.works_on.filter(|_| animal.brings_log());
         }
     }
+}
 
+impl Setting {
+    /// The region whose bank a real beaver at a place eats from: near the edge of loaded land, what's on the pile of its lodge
+    /// is still part of that, or it isn't known yet whether there's a lodge.
+    fn bank_from_afar(&self, at: Flat) -> Option<usize> {
+        let lodges = &self.animals.ecology.lodges;
+        let is_far = match lodges.home(at) {
+            Some(i) => !lodges.all[i].is_here() && !lodges.all[i].unfinished,
+            None => !lodges.is_known_around(at),
+        };
+        self.populations.regions().filter(|_| is_far)?.bank_at(at)
+    }
+
+    /// If it's hungry, it eats what it would from a pile.
+    fn eat_from_afar(&mut self, animal: &mut Animal) {
+        if eats_from_pile(animal.food)
+            && let Some(region) = self.bank_from_afar(animal.pos.xz())
+            && let Some(regions) = self.populations.regions_mut()
+        {
+            animal.eats(eat_from_bank(regions, region));
+        }
+    }
+}
+
+impl Turn<'_> {
     /// An animal lets go of the log or the cone that it carries, if it does.
     pub(crate) fn drop_log(&mut self, animal: &mut Animal) {
         if let Some(log) = animal.carries.take() {
@@ -1072,19 +1116,33 @@ impl Sim {
 
     /// Or puts it on the pile, where it is, or on the lodge that it builds. If there's no room there yet, it keeps it.
     fn store_log(&mut self, animal: &mut Animal, i: usize) {
-        let mut around = self.those_around();
-        let others = self.animals.ecology.lodges.others.iter().filter(|(tag, _)| *tag != animal.tag());
-        around.0.extend(others.map(|(_, at)| *at));
-        let lodge = &mut self.animals.ecology.lodges.all[i];
-        if animal.carries.is_none() || lodge.unfinished && !self.world.raise(lodge, LOG_BUILDS, &around) {
+        let AllOthers { me, animals, aside, boats, sleds, .. } = &self.entities;
+        let around = crowd(me, animals.iter().chain(*aside), boats, sleds);
+        let lodge = &mut self.around.animals.ecology.lodges.all[i];
+        let was_unfinished = lodge.unfinished;
+        if animal.carries.is_none() || was_unfinished && !self.around.world.raise(lodge, LOG_BUILDS, &around) {
             return;
         }
+        if !was_unfinished && !lodge.is_here() {
+            self.bank_blocks(i, 1);
+        } else if !was_unfinished && !self.around.world.add_to_pile(lodge) {
+            // It got full meanwhile.
+            self.drop_log(animal);
+        }
         if let Some(log) = animal.carries.take() {
-            self.animals.ecology.lodges.store_log(i);
             self.block_noise(Sound::Place, log, animal.pos.floor().as_ivec3());
         }
     }
+}
 
+impl Setting {
+    /// Whether a beaver found so little that it eats from the pile of its lodge, and there's any.
+    fn wants_from_pile(&self, animal: &Animal, lodge: &Lodge) -> bool {
+        !lodge.unfinished && eats_from_pile(animal.food) && self.world.on_pile(lodge) > 0
+    }
+}
+
+impl Turn<'_> {
     /// Get to its lodge, if it should, or to the pile with a log: how it moves.
     pub(crate) fn go_home(&mut self, animal: &mut Animal) -> Option<Vec3> {
         let i = match animal.brings_log() {
@@ -1097,10 +1155,10 @@ impl Sim {
         let swims = self.world.is_swimming(animal.pos);
         let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
-        let winter = self.season() == Season::Winter && animal.fear <= 0.0;
+        let stays = animal.fear <= 0.0 && (animal.waits_for_warmth() || self.wants_from_pile(animal, lodge));
         let brings = animal.carries.is_some() && animal.fear <= 0.0 && animal.keeps_log <= 0.0;
         let open = self.is_open(lodge);
-        if !(brings || (open && (flees || tired || winter))) {
+        if !(brings || (open && (flees || tired || stays))) {
             return None;
         }
         if to.length() < 0.9 && (animal.pos.y - surface.y as f32).abs() < 2.5 {
@@ -1123,8 +1181,7 @@ impl Sim {
         }
         let speed = match () {
             _ if flees => animal.speed(),
-            _ if brings => CARRIES,
-            _ => 2.0,
+            _ => animal.heads_on(&self.world),
         };
         let goals = || paths::columns([surface], 2, 2);
         if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
@@ -1136,13 +1193,16 @@ impl Sim {
     /// Fell a tree for the pile, if it should, but for those `taken` by other beavers: how it moves.
     pub(crate) fn fell_for(&mut self, animal: &mut Animal, taken: &[IVec3]) -> Option<Vec3> {
         let i = self.works_on(animal)?;
-        // The young don't.
-        let fears = animal.is_young() || animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
+        // The young don't, nor those that have yet to eat themselves.
+        let cannot = animal.is_young()
+            || animal.food < HUNGRY
+            || animal.fear > 0.0
+            || animal.kind.sleeps(self.hour(), animal.habit);
         let lodge = &self.animals.ecology.lodges.all[i];
         let middle = lodge.middle;
-        let lacks = self.world.stored(lodge).is_some_and(|stored| lodge.needs_logs(stored, self.time));
+        let lacks = self.world.needs_logs(lodge);
         // It brings what it has first.
-        if fears || animal.carries.is_some() || !lacks {
+        if cannot || animal.carries.is_some() || !lacks {
             animal.felling = None;
             return None;
         }
@@ -1170,7 +1230,7 @@ impl Sim {
                 animal.felling = None;
                 return None;
             }
-            return Some(animal.walk(&self.world, 1.5));
+            return Some(animal.walk(&self.world, animal.heads_on(&self.world)));
         }
         let Some(log) = self.world.at(tree).filter(|b| b.is_log()) else {
             animal.felling = None;
@@ -1194,30 +1254,30 @@ impl Sim {
         let is_log = |d: &Drop| matches!(d.item, Item::Block(b) if b.is_log());
         let wanted = |d: &Drop| is_log(d) && d.is_at_rest() && d.pos.xz().distance(middle) <= (FELLS + 8) as f32;
         let near = |d: &Drop| takes(animal.pos, d.pos, 0.0);
-        if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
+        if let Some(n) = self.entities.drops.iter().position(|d| wanted(d) && near(d)) {
             // It takes a moment.
             if self.ticks % PICKS_UP > animal.went_on() {
                 return Some(Vec3::ZERO);
             }
-            self.drops[n].batch.count -= 1;
-            let at = self.drops[n].cell();
-            if let Item::Block(log) = self.drops[n].item {
+            self.entities.drops[n].batch.count -= 1;
+            let at = self.entities.drops[n].cell();
+            if let Item::Block(log) = self.entities.drops[n].item {
                 self.block_noise(Sound::Dig, log, at);
                 animal.carries = Some(log);
             }
-            if self.drops[n].batch.count == 0 {
-                self.drops.remove(n);
+            if self.entities.drops[n].batch.count == 0 {
+                self.entities.drops.remove(n);
             }
             return Some(Vec3::ZERO);
         }
-        if !self.drops.iter().any(wanted) {
+        if !self.entities.drops.iter().any(wanted) {
             return None;
         }
-        let goals = || self.drops.iter().filter(|d| wanted(d)).flat_map(|d| takes_from(d.pos)).collect();
+        let goals = || self.entities.drops.iter().filter(|d| wanted(d)).flat_map(|d| takes_from(d.pos)).collect();
         if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
-        Some(animal.walk(&self.world, 1.5))
+        Some(animal.walk(&self.world, animal.heads_on(&self.world)))
     }
 }
 
@@ -1242,6 +1302,11 @@ impl Kind {
 }
 
 impl Animal {
+    /// Whether it's too cold out for one with a lodge, unless it has to look for food.
+    fn waits_for_warmth(&self) -> bool {
+        self.keeps_in && self.food > RESTLESS
+    }
+
     /// Whether it's on its way to the pile of its lodge with a log. Squirrels carry cones.
     pub(crate) fn brings_log(&self) -> bool {
         self.kind.has_lodge() && self.carries.is_some()
@@ -1251,7 +1316,9 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::climate::{SPRING, WINTER};
     use crate::made;
+    use crate::regions::GOOD_LAND;
     use glam::Vec2;
 
     #[test]
@@ -1274,6 +1341,31 @@ mod tests {
         assert!(carries(Kind::Beaver, Block::BirchLog) && !carries(Kind::Squirrel, Block::Cones1));
     }
 
+    impl Sim {
+        /// For a report: how many beavers live by a lodge that's done, by one that they build, near a place for one, where it
+        /// isn't known yet as too little land around is loaded, and where there's no place, how full they are on average, and how many blocks are on piles, of so many that they want.
+        pub(crate) fn about_beavers(&self) -> String {
+            let lodges = &self.animals.ecology.lodges;
+            let mut live = [0; 5];
+            for at in self.beavers() {
+                let by_place = lodges.places.iter().any(|l| l.is_home(at) && lodges.is_apart(l));
+                let home = lodges.home(at).map(|i| usize::from(lodges.all[i].unfinished));
+                let is_known = lodges.is_known_around(at);
+                live[home.unwrap_or(if by_place { 2 } else { 3 + usize::from(is_known) })] += 1;
+            }
+            let food: Vec<_> = self.entities.living().filter(|a| a.kind.has_lodge()).map(|a| a.food).collect();
+            let done = lodges.all.iter().filter(|l| l.is_here() && !l.unfinished);
+            let piles =
+                done.map(|l| (self.world.on_pile(l), full_pile(l.residents, self.world.room_for_pile(l).len())));
+            let (blocks, full) = piles.fold((0, 0), |all, pile| (all.0 + pile.0, all.1 + pile.1));
+            let [done, building, could, unknown, nowhere] = live;
+            let fed = food.iter().sum::<f32>() / food.len().max(1) as f32;
+            format!(
+                "lodge={done} building={building} could={could} unknown={unknown} nowhere={nowhere} fed={fed:.2} pile={blocks}/{full}"
+            )
+        }
+    }
+
     /// On the shore of a lake.
     fn shore() -> Flat {
         Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0).into()
@@ -1294,7 +1386,7 @@ mod tests {
     /// So many beavers live where the place for a lodge is.
     fn beavers(sim: &mut Sim, count: usize) {
         let at = place_in(&sim.world.land, square_of(chunk_at(shore()))).expect("there's a place").xz();
-        sim.animals.all = (0..count).map(|_| Animal::at(Kind::Beaver, at.with_y(65.0))).collect();
+        sim.entities.animals = (0..count).map(|_| Animal::at(Kind::Beaver, at.with_y(65.0))).collect();
     }
 
     /// The land around the lake is loaded at some time, with the player far off and so many beavers.
@@ -1305,6 +1397,14 @@ mod tests {
         load(&mut sim, SQUARE_REACHES);
         beavers(&mut sim, count);
         settle(&mut sim);
+        sim
+    }
+
+    /// A lodge at the lake with so many beavers, and only the land around it that it needs.
+    fn lived_in(day: f64, count: usize) -> Sim {
+        let mut sim = made::sim(1, 3);
+        sim.time = day * DAY;
+        sim.settle_beavers(shore().floor().as_ivec2(), count);
         sim
     }
 
@@ -1326,13 +1426,39 @@ mod tests {
         lodge.stack.iter().filter(|p| sim.world.at(**p) == Some(Block::Branches)).count()
     }
 
-    fn stored(sim: &Sim) -> f32 {
-        sim.world.stored(&sim.animals.ecology.lodges.all[0]).expect("its land is loaded")
+    /// The land around a lake in a world with numbers, where all of a region's bank is this many blocks, and so many beavers
+    /// live by the lodge.
+    fn lake_with_bank(count: usize, bank: usize) -> (Sim, usize) {
+        let mut sim = lake(1.5, 0);
+        sim.around.populations.set(GOOD_LAND.clone(), &sim.around.world.chunks);
+        beavers(&mut sim, count);
+        let at = sim.animals.ecology.lodges.places[0].xz();
+        let regions = sim.populations.regions_mut().unwrap();
+        let region = regions.bank_at(at).expect("there's land by it");
+        regions.empty_bank(region);
+        regions.add_to_bank(region, bank);
+        // As if the land loads now.
+        sim.animals.ecology.lodges.squares.clear();
+        sim.animals.ecology.lodges.places.clear();
+        settle(&mut sim);
+        assert_eq!(lodges(&mut sim).len(), 1);
+        (sim, region)
+    }
+
+    fn banked(sim: &Sim, region: usize) -> f32 {
+        sim.populations.regions().unwrap().banked(region)
+    }
+
+    /// The land of the lodge unloads, and once `meanwhile` happened, it's loaded again.
+    fn go_and_come_back(sim: &mut Sim, meanwhile: impl Fn(&mut Sim)) {
+        sim.give_back(0);
+        meanwhile(sim);
+        sim.tick_lodges();
     }
 
     #[test]
     fn beavers_that_become_real_have_a_lodge_as_if_they_had_long_lived_there() {
-        let mut sim = lake(12.5, 0);
+        let mut sim = lake(1.5, 0);
         assert!(lodges(&mut sim).is_empty(), "nobody lives there");
         beavers(&mut sim, 3);
         // As if the land loads again: what was known of it went with it, or they'd build one.
@@ -1340,11 +1466,14 @@ mod tests {
         sim.animals.ecology.lodges.places.clear();
         settle(&mut sim);
         let [lodge] = &sim.animals.ecology.lodges.all[..] else { panic!("they share one") };
-        let (middle, pile) = (lodge.middle, stored(&sim).ceil() as usize);
+        let middle = lodge.middle;
         let stumps = lodge.trees.iter().filter(|p| sim.world.at(**p) == Some(Block::Stump)).count();
         assert!(sim.is_open(lodge) && sim.world.at(middle + IVec3::Y * 2) == Some(Block::Lodge));
+        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| middle + IVec3::new(x, 0, z)));
+        assert!(around.flat_map(|p| [p, p + IVec3::Y]).all(|p| sim.world.at(p) == Some(Block::Air)), "it's dry inside");
+        assert!(lodge.tunnel().iter().all(|p| sim.world.at(*p) == Some(Block::Water)), "they come in from underwater");
         assert_eq!(lodge.residents, 3, "they fell trees right away if they need to");
-        assert!(stumps >= 3 && pile > 0 && branches(&sim) == pile, "{stumps} stumps, {pile} branches");
+        assert!(stumps >= 3, "{stumps} stumps");
     }
 
     #[test]
@@ -1384,16 +1513,16 @@ mod tests {
         let mut sim = lake(1.5, 0);
         beavers(&mut sim, 1);
         // Not where it builds.
-        sim.animals.all[0].pos += Vec3::X * 12.0;
+        sim.entities.animals[0].pos += Vec3::X * 12.0;
         sim.find_squares();
         sim
     }
 
     /// A beaver gets to the lodge with a log. Returns whether there was room for it.
     fn bring_log(sim: &mut Sim) -> bool {
-        let mut beaver = sim.animals.all[0].clone();
+        let mut beaver = sim.entities.animals[0].clone();
         beaver.carries = Some(Block::BirchLog);
-        sim.store_log(&mut beaver, 0);
+        sim.turn().store_log(&mut beaver, 0);
         beaver.carries.is_none()
     }
 
@@ -1415,6 +1544,33 @@ mod tests {
     }
 
     #[test]
+    fn a_beaver_swims_to_the_lodge_that_it_builds_with_its_log() {
+        let mut sim = begun();
+        sim.entities.animals.clear();
+        let lodge = &sim.animals.ecology.lodges.all[0];
+        let from = lodge.surface() + lodge.out * 6;
+        let mut beaver = Animal::at(Kind::Beaver, sim.world.place_to_float(Flat::from(from.as_vec3().xz())).unwrap());
+        beaver.carries = Some(Block::BirchLog);
+        let brings_it = (0..30 * 60).any(|_| {
+            sim.ticks += 1;
+            sim.turn().tick_beaver(&mut beaver, &[], &[]);
+            beaver.carries.is_none()
+        });
+        assert!(brings_it && built(&sim) > 0 && sim.entities.drops.is_empty(), "it's at {}", beaver.pos);
+    }
+
+    #[test]
+    fn a_saved_lodge_and_the_log_that_a_beaver_brings_are_still_there() {
+        let mut sim = lived_in(1.5, 1);
+        sim.entities.animals[0].carries = Some(Block::BirchLog);
+        let again = made::load(&sim.save(), 1).unwrap();
+        let [lodge] = &again.animals.ecology.lodges.all[..] else { panic!("there's one") };
+        let before = &lodges(&mut sim)[0];
+        assert_eq!((lodge.middle, lodge.out, lodge.unfinished), (before.middle, before.out, false));
+        assert!(again.entities.animals.iter().any(|a| a.carries == Some(Block::BirchLog)));
+    }
+
+    #[test]
     fn a_lodge_goes_on_while_its_land_is_not_loaded() {
         for (days, done) in [(0.1, false), (4.0, true)] {
             let mut sim = begun();
@@ -1431,22 +1587,14 @@ mod tests {
         let middle = lodges(&mut sim)[0].middle;
         let planks = middle + IVec3::Y * 2;
         sim.world.set(planks, Block::Planks);
-        sim.player.pos = Point::from(middle.as_vec3() + 0.5);
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + 0.5);
         assert!((0..100).any(|_| !bring_log(&mut sim)), "it keeps its log if somebody is there");
         assert!(built(&sim) > 0 && lodges(&mut sim)[0].unfinished);
-        sim.player.pos += Vec3::X * 20.0;
+        sim.entities.me.player.pos += Vec3::X * 20.0;
         while lodges(&mut sim)[0].unfinished {
             assert!(bring_log(&mut sim));
         }
         assert!(!lodges(&mut sim)[0].unfinished && sim.world.at(planks) == Some(Block::Planks));
-    }
-
-    #[test]
-    fn nothing_is_built_in_winter_while_nobody_sees_it() {
-        assert_eq!(builds((WINTER, SPRING)), 0);
-        assert_eq!(builds((WINTER - DAY, SPRING + DAY)), builds((0.0, 2.0 * DAY)));
-        assert_eq!(builds((SPRING - DAY, YEAR + DAY)), builds((SPRING, YEAR + DAY)));
-        assert!(builds((0.0, DAY)) > 0);
     }
 
     #[test]
@@ -1465,9 +1613,9 @@ mod tests {
     #[test]
     fn animals_that_doze_are_still_in_the_way() {
         let mut sim = begun();
-        let by = sim.animals.all[0].pos.xz();
+        let by = sim.entities.animals[0].pos.xz();
         assert!(sim.those_around().distance(by) < 1.0);
-        sim.animals.aside = std::mem::take(&mut sim.animals.all);
+        sim.entities.aside = sim.entities.animals.split_off(0);
         assert!(sim.those_around().distance(by) < 1.0);
     }
 
@@ -1480,23 +1628,26 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_built_into_other_animals() {
-        let mut sim = begun();
-        beavers(&mut sim, 2);
-        let by = sim.animals.all[1].pos.xz();
-        sim.animals.all.iter_mut().zip(1..).for_each(|(a, tag)| a.tag = tag);
-        sim.note_who_is_by_lodges();
-        // As in a turn of the first.
-        let mut beaver = sim.animals.all[0].clone();
-        sim.animals.all.clear();
-        for _ in 0..100 {
-            beaver.carries = Some(Block::BirchLog);
-            sim.store_log(&mut beaver, 0);
+    fn nothing_is_built_into_other_animals_even_if_they_doze() {
+        for dozes in [false, true] {
+            let mut sim = begun();
+            beavers(&mut sim, 2);
+            let by = sim.entities.animals[1].pos.xz();
+            if dozes {
+                let other = sim.entities.animals.remove(1);
+                sim.entities.aside.push(other);
+            }
+            for _ in 0..100 {
+                let (beaver, mut turn) = sim.turn_of(0);
+                beaver.carries = Some(Block::BirchLog);
+                turn.store_log(beaver, 0);
+            }
+            assert!(sim.entities.animals[0].carries.is_some() && built(&sim) > 0);
+            let is_by = |p: IVec3| Flat::from(p.as_vec3().xz() + 0.5).distance(by) < BUILDS_FROM;
+            let blocks = sim.animals.ecology.lodges.all[0].blocks(&sim.world.land);
+            let is_built = |p: IVec3, block| block == Block::Lodge && sim.world.at(p) == Some(block);
+            assert!(!blocks.iter().any(|&(p, block)| is_by(p) && is_built(p, block)), "dozes: {dozes}");
         }
-        assert!(beaver.carries.is_some() && built(&sim) > 0);
-        let is_by = |p: IVec3| Flat::from(p.as_vec3().xz() + 0.5).distance(by) < BUILDS_FROM;
-        let blocks = sim.animals.ecology.lodges.all[0].blocks(&sim.world.land);
-        assert!(!blocks.iter().any(|&(p, block)| is_by(p) && block == Block::Lodge && sim.world.at(p) == Some(block)));
     }
 
     #[test]
@@ -1526,14 +1677,6 @@ mod tests {
         assert_eq!(sim.works_on(&beaver), Some(1), "it lives in the one that's done");
         beaver.works_on = Some(new);
         assert_eq!(sim.works_on(&beaver), Some(0));
-    }
-
-    #[test]
-    fn a_lodge_is_built_in_all_seasons_but_winter() {
-        let mut lodge = Lodge::new(IVec3::ZERO, IVec3::X);
-        assert!(!lodge.needs_logs(0.0, DAY));
-        lodge.unfinished = true;
-        assert!(lodge.needs_logs(0.0, DAY) && !lodge.needs_logs(0.0, WINTER + DAY));
     }
 
     #[test]
@@ -1571,71 +1714,8 @@ mod tests {
     }
 
     #[test]
-    fn what_is_eaten_or_brought_goes_from_the_world_or_gets_there() {
-        let mut sim = lake(12.5, 1);
-        let before = stored(&sim);
-        let feed = |sim: &mut Sim, blocks: f32| {
-            let there = Some(stored(sim));
-            let got = sim.animals.ecology.lodges.eat(0, blocks * BRANCHES_FEED, there);
-            sim.tick_lodges();
-            assert_eq!(branches(sim), stored(sim).ceil() as usize);
-            got / BRANCHES_FEED
-        };
-        assert!((feed(&mut sim, 0.5) - 0.5).abs() < 1e-4 && (before - stored(&sim) - 0.5).abs() < 1e-4);
-        sim.animals.ecology.lodges.store_log(0);
-        sim.tick_lodges();
-        assert!((stored(&sim) - before + 0.5 - LOG_GIVES).abs() < 1e-4);
-        assert!(feed(&mut sim, 100.0) < 100.0 && branches(&sim) == 0, "there's no more than that");
-        // While it isn't loaded, `caught_up` does that.
-        let lodges = &mut sim.animals.ecology.lodges;
-        lodges.all[0].left = Some(0.0);
-        lodges.store_log(0);
-        assert!(lodges.eat(0, 9.0, None) == 9.0 && lodges.all[0].eaten == 0.0);
-    }
-
-    #[test]
-    fn a_pile_is_as_big_as_if_they_had_been_there_once_its_land_is_loaded_again() {
-        let day = |day: f64| day * DAY;
-        let after = |pile, from, to, residents| caught_up(pile, (day(from), day(to)), residents, BIGGEST_PILE);
-        let (autumn, winter) = (AUTUMN / DAY, WINTER / DAY);
-        let full = 2.0 * STORES;
-        assert_eq!(after(0.0, 1.0, winter, 2), full);
-        assert_eq!(after(1.0, autumn, autumn, 2), 1.0, "it's as it was left");
-        assert_eq!(after(1.0, autumn, winter, 0), 1.0, "nobody added to it");
-        let (early, late) = (after(full, winter, winter + 1.0, 2), after(full, winter, winter + 3.0, 2));
-        assert!(full > early && early > late && late > 0.0, "{early} {late}");
-        // A player took all of it in autumn.
-        assert_eq!(after(0.0, winter - 1.0, winter, 2), full);
-        assert!((0.1..1.0).contains(&after(0.0, winter - 0.03, winter, 2)), "there was hardly time to make up for it");
-        assert_eq!(after(0.0, winter - 1.0, winter + 1.0, 2), early);
-        assert_eq!(after(0.0, winter, winter + 1.0, 2), 0.0, "not in winter");
-        let year = YEAR / DAY;
-        assert_eq!(after(full, winter, year + 2.0, 2), 0.0, "it rots");
-        assert_eq!(after(0.0, winter, year + winter, 2), full, "a year passed");
-        assert_eq!(after(0.0, 1.0, winter, 100), BIGGEST_PILE as f32);
-    }
-
-    #[test]
-    fn nothing_happens_to_a_lodge_until_its_land_is_loaded_again() {
-        let mut sim = lake(12.5, 3);
-        let middle = lodges(&mut sim)[0].middle;
-        let (pos, before) = (ChunkPos::of_block(middle.x, middle.z), branches(&sim));
-        sim.world.fall_behind(pos);
-        sim.tick_lodges();
-        // It's summer.
-        sim.time += 13.0 * DAY;
-        sim.world.time = sim.time;
-        sim.tend_piles();
-        sim.tick_lodges();
-        assert!(before > 0 && branches(&sim) == before);
-        sim.world.catch_up(&[pos]);
-        sim.tick_lodges();
-        assert_eq!((branches(&sim), lodges(&mut sim).len()), (0, 1));
-    }
-
-    #[test]
     fn beavers_live_where_there_is_water_now() {
-        let mut sim = lake(1.5, 1);
+        let mut sim = lived_in(1.5, 1);
         let land = sim.world.land.clone();
         let pos = lodges(&mut sim)[0].xz();
         let mut known = 0;
@@ -1658,6 +1738,182 @@ mod tests {
     }
 
     #[test]
+    fn a_beaver_eats_from_the_pile_only_once_none_of_a_block_is_wasted() {
+        assert!(!eats_from_pile(1.0) && !eats_from_pile(HUNGRY) && eats_from_pile(RESTLESS));
+    }
+
+    #[test]
+    fn a_log_adds_a_block_to_a_pile_and_a_meal_takes_one() {
+        let mut sim = lived_in(1.5, 1);
+        sim.around.world.lay(&sim.around.animals.ecology.lodges.all[0], 0);
+        let mut beaver = sim.entities.animals[0].clone();
+        beaver.food = RESTLESS;
+        let wants = |sim: &Sim, beaver: &Animal| sim.wants_from_pile(beaver, &sim.animals.ecology.lodges.all[0]);
+        assert!(!wants(&sim, &beaver), "there's none");
+        for pile in 1..=2 {
+            beaver.carries = Some(Block::BirchLog);
+            sim.turn().store_log(&mut beaver, 0);
+            assert_eq!((beaver.carries, branches(&sim)), (None, pile));
+        }
+        assert!(wants(&sim, &beaver));
+        beaver.food = HUNGRY;
+        assert!(!wants(&sim, &beaver));
+        for (pile, eats) in [(1, true), (0, true), (0, false)] {
+            let eaten = sim.around.world.eat_branches(&sim.around.animals.ecology.lodges.all[0]).kcal();
+            assert_eq!((eaten, branches(&sim)), (if eats { BRANCHES_FEED } else { 0.0 }, pile));
+        }
+        // What a full one has no room for isn't lost.
+        sim.around.world.lay(&sim.around.animals.ecology.lodges.all[0], BIGGEST_PILE);
+        let before = branches(&sim);
+        beaver.carries = Some(Block::BirchLog);
+        sim.turn().store_log(&mut beaver, 0);
+        assert_eq!((beaver.carries, branches(&sim), sim.entities.drops.len()), (None, before, 1));
+    }
+
+    /// A beaver that's just come up in front of its lodge goes about until something is so. Returns whether it is.
+    fn goes_about(sim: &mut Sim, beaver: &mut Animal, seconds: u32, is: impl Fn(&Sim, &Animal) -> bool) -> bool {
+        (0..seconds * 60).any(|_| {
+            sim.ticks += 1;
+            sim.turn().tick_beaver(beaver, &[], &[]);
+            is(sim, beaver)
+        })
+    }
+
+    /// A lake with a lodge, and its beaver in front of that.
+    fn at_home(day: f64) -> (Sim, Animal) {
+        let mut sim = lived_in(day, 1);
+        sim.entities.animals.clear();
+        let at = sim.animals.ecology.lodges.all[0].way(0.5, false)[4];
+        (sim, Animal::at(Kind::Beaver, at))
+    }
+
+    #[test]
+    fn beavers_sleep_in_their_lodge_and_come_out() {
+        let (mut sim, mut beaver) = at_home(1.0);
+        let middle = sim.animals.ecology.lodges.all[0].middle.as_vec3();
+        assert!(goes_about(&mut sim, &mut beaver, 60, |_, beaver| beaver.asleep), "it's at {}", beaver.pos);
+        assert!(beaver.pos.distance(middle) < 2.5);
+        // As after loading: a save doesn't have it.
+        beaver.den = None;
+        sim.time = 1.5 * DAY;
+        assert!(goes_about(&mut sim, &mut beaver, 60, |_, beaver| beaver.den.is_none()), "it's at {}", beaver.pos);
+        assert!(beaver.pos.distance(middle) > 2.6);
+    }
+
+    #[test]
+    fn a_hungry_beaver_eats_from_the_pile() {
+        let (mut sim, mut beaver) = at_home(1.5);
+        sim.around.world.lay(&sim.around.animals.ecology.lodges.all[0], 3);
+        beaver.food = 0.3;
+        assert!(goes_about(&mut sim, &mut beaver, 180, |sim, _| branches(sim) < 3), "it's at {}", beaver.pos);
+        assert!(branches(&sim) == 2 && beaver.food > 0.8, "a meal is a block: {}", beaver.food);
+    }
+
+    #[test]
+    fn beavers_gnaw_at_houses_by_the_water() {
+        let mut sim = made::sim(1, 1);
+        let by = shore().floor().as_ivec2();
+        // On the land beside it.
+        let post = sim.world.prepare(by.x + 10, by.y).floor().as_ivec3();
+        sim.clear_trees(post.x, post.z, 6);
+        let gnaws = |sim: &Sim, taken: &[IVec3]| sim.world.logs_to_gnaw(post, taken).contains(&post);
+        assert!(!gnaws(&sim, &[]));
+        (0..3).for_each(|y| sim.world.set(post + IVec3::Y * y, Block::BirchLog));
+        assert!(gnaws(&sim, &[]) && !gnaws(&sim, &[post]), "one is enough for it");
+        assert!(!sim.world.logs_to_gnaw(post, &[]).contains(&(post + IVec3::Y)), "only the lowest");
+    }
+
+    #[test]
+    fn a_killed_beaver_drops_its_log() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        let mut beaver = Animal::at(Kind::Beaver, sim.entities.me.player.pos + Vec3::X * 5.0);
+        (beaver.carries, beaver.health) = (Some(Block::BirchLog), 0.0);
+        sim.entities.animals = vec![beaver].into();
+        sim.tick(&crate::Input::default());
+        assert_eq!(sim.entities.animals[0].carries, None);
+        assert!(sim.entities.drops.iter().any(|d| d.item == Item::Block(Block::BirchLog) && d.batch.count == 1));
+    }
+
+    #[test]
+    fn beavers_need_logs_until_there_are_enough_for_each_or_no_more_room() {
+        assert_eq!([0, 1, 2, 100].map(|beavers| full_pile(beavers, BIGGEST_PILE)), [0, 3, 5, BIGGEST_PILE]);
+        let mut sim = lived_in(1.5, 1);
+        let needs = |sim: &mut Sim, blocks: usize| {
+            let lodge = &sim.around.animals.ecology.lodges.all[0];
+            sim.around.world.lay(lodge, blocks);
+            sim.world.needs_logs(lodge)
+        };
+        assert!(needs(&mut sim, 2) && !needs(&mut sim, 3));
+        // A player put stones where the rest would go.
+        for p in lodges(&mut sim)[0].stack.split_off(2) {
+            sim.world.set(p, Block::Stone);
+        }
+        assert!(needs(&mut sim, 1) && !needs(&mut sim, 2));
+    }
+
+    #[test]
+    fn the_bank_is_on_the_pile_while_its_land_is_loaded() {
+        let (mut sim, region) = lake_with_bank(2, 4);
+        assert_eq!((branches(&sim), banked(&sim, region)), (4, 0.0));
+        let saved = sim.saved_numbers().expect("it has numbers");
+        assert_eq!(saved.regions[region].bank, Some(4.0), "a save has what's on piles");
+        // A player takes one.
+        let first = lodges(&mut sim)[0].stack[0];
+        sim.world.set(first, Block::Water);
+        go_and_come_back(&mut sim, |sim| {
+            assert_eq!((banked(sim, region), sim.world.on_pile(&sim.animals.ecology.lodges.all[0])), (3.0, 0));
+            // They ate most of it.
+            sim.populations.regions_mut().unwrap().empty_bank(region);
+            sim.populations.regions_mut().unwrap().add_to_bank(region, 1);
+        });
+        assert_eq!((branches(&sim), banked(&sim, region)), (1, 0.0));
+        let near = sim.entities.animals[0].pos.xz();
+        go_and_come_back(&mut sim, |sim| {
+            sim.populations.regions_mut().unwrap().add_to_bank(region, 3);
+            // Only one lives by it now. Another is on the same shore, but too far from the lodge.
+            let regions = sim.populations.regions().unwrap();
+            let ways = (0..64).map(|i| Vec2::from_angle(i as f32 / 10.0) * (HOME + 2.0));
+            let at = ways.map(|way| near + way).find(|at| regions.bank_at(*at) == Some(region)).expect("there's one");
+            sim.entities.animals[1] = Animal::at(Kind::Beaver, at.with_y(65.0));
+        });
+        assert_eq!((branches(&sim), banked(&sim, region)), (2, 2.0), "those without a pile leave their share");
+        go_and_come_back(&mut sim, |sim| sim.entities.animals.clear());
+        assert_eq!((branches(&sim), banked(&sim, region)), (0, 4.0), "nobody lives by it anymore");
+    }
+
+    #[test]
+    fn beavers_whose_lodge_isnt_loaded_use_the_bank() {
+        let (mut sim, region) = lake_with_bank(1, 1);
+        let mut beaver = sim.entities.animals[0].clone();
+        let at = beaver.pos.xz();
+        assert_eq!(sim.bank_from_afar(at), None, "it has a pile");
+        // A log that leaves loaded land with its beaver.
+        sim.bank_log(0);
+        assert_eq!((branches(&sim), banked(&sim, region)), (2, 0.0), "its pile is still there");
+        sim.give_back(0);
+        sim.bank_log(0);
+        assert_eq!(banked(&sim, region), 3.0);
+        beaver.carries = Some(Block::BirchLog);
+        sim.turn().store_log(&mut beaver, 0);
+        assert_eq!((beaver.carries, banked(&sim, region)), (None, 4.0));
+        for (food, bank) in [(1.0, 4.0), (0.3, 3.0), (0.3, 2.0), (0.3, 1.0), (0.3, 0.0)] {
+            beaver.food = food;
+            sim.eat_from_afar(&mut beaver);
+            assert_eq!(banked(&sim, region), bank);
+        }
+        assert!(beaver.food > 0.3);
+        beaver.food = 0.3;
+        sim.eat_from_afar(&mut beaver);
+        assert_eq!(beaver.food, 0.3, "there's none left");
+        // Nor do they where it's known that there's no lodge.
+        sim.animals.ecology.lodges.all.clear();
+        assert_eq!(sim.bank_from_afar(at).is_some(), !sim.animals.ecology.lodges.is_known_around(at));
+        sim.animals.ecology.lodges.squares.clear();
+        assert_eq!(sim.bank_from_afar(at), Some(region));
+    }
+
+    #[test]
     fn stores_last_a_beaver_through_a_winter() {
         let days = ((SPRING - WINTER) / DAY) as f32;
         let needs = Kind::Beaver.must_eat() * Kind::Beaver.burns(crate::cold::USUAL_WINTER) * days;
@@ -1670,22 +1926,19 @@ mod tests {
     fn a_block_in_a_pile_takes_nothing_from_what_is_above_it() {
         assert!(takes_branches(Block::Water) && takes_branches(Block::Branches));
         assert!(![Block::Ladder, Block::Sign, Block::OpenDoor, Block::Stone].into_iter().any(takes_branches));
-        let mut sim = lake(1.5, 1);
-        let mut lodge = lodges(&mut sim).remove(0);
+        let mut sim = lived_in(1.5, 1);
+        let lodge = lodges(&mut sim).remove(0);
         assert!(lodge.stack.len() > 4);
         sim.world.set(lodge.stack[1], Block::Stone);
-        sim.world.lay(&mut lodge, 3.0);
         for _ in 0..5 {
-            let stored = sim.world.stored(&lodge).expect("it's loaded");
-            sim.world.lay(&mut lodge, stored);
+            sim.world.lay(&lodge, 3);
         }
-        assert_eq!(sim.world.stored(&lodge), Some(3.0));
-        assert_eq!(sim.world.at(lodge.stack[1]), Some(Block::Stone));
+        assert_eq!((sim.world.on_pile(&lodge), sim.world.at(lodge.stack[1])), (3, Some(Block::Stone)));
     }
 
     #[test]
     fn a_pile_goes_by_the_ground_as_it_is_now() {
-        let mut sim = lake(1.5, 1);
+        let mut sim = lived_in(1.5, 1);
         let land = sim.world.land.clone();
         let mut lodge = lodges(&mut sim).pop().unwrap();
         let first = lodge.stack[0];
@@ -1717,7 +1970,7 @@ mod tests {
     #[test]
     fn snow_lies_on_a_lodge_that_turns_up_in_winter() {
         for (day, snowy) in [(1.5, false), (14.5, true)] {
-            let mut sim = lake(day, 1);
+            let mut sim = lived_in(day, 1);
             let lodge = lodges(&mut sim).remove(0);
             let blocks = lodge.blocks(&sim.world.land);
             let tops = blocks.iter().filter(|(p, b)| {
@@ -1738,8 +1991,8 @@ mod tests {
 
     /// A lodge at a lake in deep winter that nobody lives in anymore, with its way in and out.
     fn in_winter() -> (Sim, [IVec3; 2]) {
-        let mut sim = lake(14.5, 1);
-        sim.animals.all.clear();
+        let mut sim = lived_in(14.5, 1);
+        sim.entities.animals.clear();
         let holes = lodges(&mut sim)[0].holes();
         holes.iter().for_each(|&p| sim.world.freeze(p, Block::Ice));
         (sim, holes)
@@ -1754,17 +2007,17 @@ mod tests {
         // One that isn't near enough to a player to be seen.
         let middle = sim.animals.ecology.lodges.all[0].middle;
         let beaver = Animal::at(Kind::Beaver, Point::from(middle.as_vec3()));
-        sim.animals.all.push(beaver);
+        sim.entities.animals.push(beaver);
         sim.tick_lodges();
         assert_eq!(holes.map(|p| sim.world.at(p)), [Some(Block::Water); 2]);
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
         // At night, as the sun could keep it open.
         sim.time = 14.0 * DAY;
         let weather = sim.weather();
         let chunks: HashSet<_> = holes.into_iter().map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         // Days later.
         for (_, &pos) in (0..150).flat_map(|i| chunks.iter().map(move |pos| (i, pos))) {
-            sim.world.pass_heat(pos, &weather, &sim.heat, 100.0);
+            sim.around.world.pass_heat(pos, &weather, &sim.around.heat, 100.0);
         }
         assert_eq!(frozen(&sim), [true; 2], "they're gone");
     }
@@ -1780,7 +2033,7 @@ mod tests {
             closed.iter().for_each(|&p| sim.world.freeze(p, Block::Ice));
             let ticks = (1..90 * 60).find(|_| {
                 sim.ticks += 1;
-                assert!(sim.tick_den(&mut beaver));
+                assert!(sim.turn().tick_den(&mut beaver));
                 holes.iter().all(|&p| sim.world.at(p) == Some(Block::Water))
             });
             let seconds = ticks.expect("it breaks all of it") as f32 * TICK;
@@ -1799,37 +2052,23 @@ mod tests {
     fn lodges_do_not_turn_up_right_by_a_player() {
         let mut sim = lake(1.5, 1);
         let first = lodges(&mut sim).pop().unwrap();
-        sim.player.pos = first.xz().with_y(66.0);
+        sim.entities.me.player.pos = first.xz().with_y(66.0);
         sim.animals.ecology.lodges.squares.clear();
         settle(&mut sim);
         assert!(lodges(&mut sim).iter().all(|l| l.xz().distance(first.xz()) >= TURNS_UP));
     }
 
     #[test]
-    fn a_player_takes_what_is_on_a_pile() {
-        let mut sim = lake(1.5, 1);
-        let first = lodges(&mut sim)[0].stack[0];
-        for pile in [0.0, 0.75, 1.5] {
-            sim.world.lay(&mut sim.animals.ecology.lodges.all[0], pile);
-            assert_eq!((stored(&sim), branches(&sim)), (pile, pile.ceil() as usize));
-        }
-        sim.world.set(first, Block::Water);
-        sim.tick_lodges();
-        assert_eq!((stored(&sim), sim.world.at(first)), (0.5, Some(Block::Branches)), "the rest sinks");
-    }
-
-    #[test]
     fn a_tree_that_became_a_giant_is_not_felled() {
         for (stage, falls) in [(crate::saplings::Stage::Full, 1), (crate::saplings::Stage::Giant, 0)] {
             let mut sim = made::sim(1, 2);
-            let p = sim.player.pos.floor().as_ivec3();
+            let p = sim.entities.me.player.pos.floor().as_ivec3();
             let ground = p.with_y(sim.world.ground(p.x, p.z).unwrap());
             sim.clear_trees(p.x, p.z, 20);
             assert!(sim.grow_at(ground, Block::LarchSapling, stage));
             let lodge = Lodge {
                 middle: ground,
                 out: IVec3::X,
-                eaten: 0.0,
                 unfinished: false,
                 dry: false,
                 residents: 1,

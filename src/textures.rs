@@ -8,7 +8,7 @@ use taiga_sim::character::{Dye, HairColor, Skin};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Piece, Tool, Vessel};
+use taiga_sim::{Berry, Block, Cure, EggOf, Item, Meat, Metal, Noodles, Piece, Tool, Vessel};
 
 pub const SIZE: usize = 16;
 
@@ -101,6 +101,8 @@ layers! {
     UnhealthyRaspberryBush,
     DeadBush,
     DeadRaspberryBush,
+    SmallClover,
+    Clover,
     Sprout,
     Turnip2,
     Turnip3,
@@ -211,8 +213,10 @@ layers! {
     Hive,
     Comb,
     Molten,
+    PaleGlow,
     ClayBricks,
     StoneBricks,
+    CrackedStoneBricks,
     Glass,
     DarkEarth,
     LushGrassTop,
@@ -220,6 +224,10 @@ layers! {
     DarkSoil,
     FrozenSoil,
     FrozenDarkSoil,
+    FertileSoil,
+    FertileDarkSoil,
+    FrozenFertileSoil,
+    FrozenFertileDarkSoil,
     Sand,
     SandyLichenTop,
     SandyLichenSide,
@@ -227,6 +235,12 @@ layers! {
     Earthenware,
     CastSide,
     RetortSide,
+    /// Smooth, unlike metal that was hammered.
+    CopperIngot,
+    IronIngot,
+    SteelIngot,
+    /// The side of a forge's door that's away from the fire.
+    ForgeDoorFront,
     Wax,
     Tallow,
     PinePlanks,
@@ -344,7 +358,7 @@ use Layer::*;
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
-const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
+const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 4) - 1) as u32;
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 /// `corner` has 11 bits for them, and any GPU for desktops has room for as many.
 const _: () = assert!(LAYER_COUNT <= 1 << 11);
@@ -363,9 +377,9 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 
 /// The boards of planks, shingles, thatch, the cracks in clay and the pieces in coal seams run on from block to block, so
 /// those have a picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore,
-/// for their lumps not to be the same in each, and the fur of rugs.
+/// for their lumps not to be the same in each, the fur of rugs, and stone bricks that are each cracked in their own way.
 const RUN: i32 = 4;
-const RUNNING: [Layer; 16] = [
+const RUNNING: [Layer; 17] = [
     Planks,
     Clay,
     CopperOre,
@@ -382,6 +396,7 @@ const RUNNING: [Layer; 16] = [
     DeadShingles,
     RugFur,
     Thatch,
+    CrackedStoneBricks,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -415,7 +430,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Slate => Slate,
         Block::Limestone => Limestone,
         Block::Gravel => Gravel,
-        Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
+        _ if let Some((ground, _)) = block.dug_out() => return self::layer(ground, up),
+        Block::Dirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
         Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
         Block::Moss => pick(MossTop, MossSide, Dirt),
@@ -430,6 +446,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Clay => Clay,
         Block::ClayBricks => ClayBricks,
         Block::StoneBricks => StoneBricks,
+        Block::CrackedStoneBricks => CrackedStoneBricks,
+        Block::OldChest => DeadPlanks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
         _ if block.in_engine() => Steel,
@@ -471,11 +489,20 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
         _ if block.is_antlers() => Antler,
+        _ if let Some((metal, _)) = block.ingots() => match metal {
+            Metal::Copper => CopperIngot,
+            Metal::Iron => IronIngot,
+            _ => SteelIngot,
+        },
+        // As in its mouth.
+        _ if block.is_tooth() => DragonBelly,
         _ if block.turner().is_some() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => pick(Clay, CastSide, Clay),
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
-        Block::Pot => Earthenware,
+        _ if block.is_pot() => Earthenware,
+        _ if block.forge_door().is_some() => Clay,
+        Block::PaleLantern => Stone,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
         Block::Campfire => Campfire,
@@ -499,6 +526,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::UnhealthyRaspberryBush => UnhealthyRaspberryBush,
         Block::DeadBlueberryBush | Block::DeadLingonberryBush => DeadBush,
         Block::DeadRaspberryBush => DeadRaspberryBush,
+        Block::SmallClover => SmallClover,
+        Block::Clover => Clover,
         Block::Mushroom => Mushroom,
         Block::Shrub => Shrub,
         Block::Sedge => Sedge,
@@ -528,6 +557,10 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::DarkSoil => pick(DarkSoil, DarkEarth, DarkEarth),
         Block::FrozenSoil => pick(FrozenSoil, Dirt, Dirt),
         Block::FrozenDarkSoil => pick(FrozenDarkSoil, DarkEarth, DarkEarth),
+        Block::FertileSoil => pick(FertileSoil, Dirt, Dirt),
+        Block::FertileDarkSoil => pick(FertileDarkSoil, DarkEarth, DarkEarth),
+        Block::FrozenFertileSoil => pick(FrozenFertileSoil, Dirt, Dirt),
+        Block::FrozenFertileDarkSoil => pick(FrozenFertileDarkSoil, DarkEarth, DarkEarth),
         Block::Barley1 => Barley1,
         Block::Barley2 => Barley2,
         Block::Barley3 => Barley3,
@@ -586,7 +619,7 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
     let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam | Block::Rug)
         || block.is_planks()
         || block.is_shingles()
-        || block == Block::Thatch;
+        || matches!(block, Block::Thatch | Block::CrackedStoneBricks);
     let first = layer(block, 0);
     let nth = RUNNING.iter().position(|&running| runs && running as u16 == first)? as i32;
     let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
@@ -629,8 +662,12 @@ pub const EMBERS: u16 = Embers as u16;
 pub const COALS: u16 = Coals as u16;
 /// Metal, which glows too.
 pub const MOLTEN: u16 = Molten as u16;
+/// What shines in pale lanterns.
+pub const PALE_GLOW: u16 = PaleGlow as u16;
 /// Burnt wood.
 pub const CHAR: u16 = Char as u16;
+pub const EARTHENWARE: u16 = Earthenware as u16;
+pub const FORGE_DOOR_FRONT: u16 = ForgeDoorFront as u16;
 
 /// Not a picture: the alpha of each pixel is how far along breaking a block is when it cracks.
 /// It's 1 where it never does.
@@ -776,6 +813,7 @@ pub fn metal(metal: Metal) -> u16 {
 pub fn spear_head(spear: Item) -> u16 {
     match spear {
         Item::Tool(_, metal) => metal_layer(metal) as u16,
+        Item::ToothSpear => DragonBelly as u16,
         _ => Stone as u16,
     }
 }
@@ -784,6 +822,7 @@ pub fn spear_head(spear: Item) -> u16 {
 pub fn icon(item: Item) -> u16 {
     let item = match item {
         Item::Block(block) if !block.is_ladder() && !block.is_planks() => Item::Block(block.in_spruce()),
+        Item::Noodles(_, noodles) => Item::Noodles(EggOf::Goose, noodles),
         _ => item,
     };
     if let Some(i) = ICONS.iter().position(|i| i.0 == item) {
@@ -828,7 +867,7 @@ pub fn icon(item: Item) -> u16 {
             let i = Item::meats().position(|m| m == item).expect("it's one of them");
             return (MEATS_FROM as usize + i) as u16;
         }
-        Item::Tool(..) | Item::Armor(_) | Item::Nugget(_) | Item::Ingot(_) => {
+        Item::Tool(..) | Item::Armor(_) | Item::RimmedShield(_) | Item::Nugget(_) | Item::Ingot(_) => {
             let i = Item::metals().position(|m| m == item).expect("it's one of them");
             return (METALS_FROM as usize + i) as u16;
         }
@@ -853,10 +892,10 @@ pub fn icon(item: Item) -> u16 {
         Item::FurCoat => FurCoatIcon,
         Item::FurTrousers => FurTrousersIcon,
         Item::FurBoots => FurBootsIcon,
-        Item::Egg => Egg,
-        Item::RoastEgg => RoastEgg,
-        Item::DragonEgg => DragonEgg,
-        Item::RoastDragonEgg => RoastDragonEgg,
+        Item::Egg(EggOf::Goose) => Egg,
+        Item::RoastEgg(EggOf::Goose) => RoastEgg,
+        Item::Egg(EggOf::Dragon) => DragonEgg,
+        Item::RoastEgg(EggOf::Dragon) => RoastDragonEgg,
         Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
@@ -904,6 +943,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         DeadRaspberryBush => ["", "  ~  ~  ", " ~ ~ ~ ~", "  ~  ~~ ", "  ~~ ~  ", "   ~~~  ", "   ~~   ", "  ~  ~  "],
         RaspberryBush => ["", "  U  u  ", " uUu Uu ", "  UuUuU ", " uUbuUu ", "uUuUbuUu", " ubUubu ", "  b  b  "],
         RipeRaspberryBush => ["", "  U  u  ", " uJu Uu ", "  UuUjU ", " jUbuJu ", "uUuJbuUj", " ubUubu ", "  b  b  "],
+        // Low and dense, and once it's grown, with small red heads.
+        SmallClover => ["", "", "", "", "", "  G  G  ", " GgGGgG ", "  g  g  "],
+        Clover => ["", "", "", " 4   J  ", " gG4 gG ", "GGgGGgGG", "gGYgGYGg", " gGggGg "],
         Sprout => ["", "", "", "", "", "", " YG GY  ", "  G G   "],
         Turnip2 => ["", "", "", "", " G  G G ", " GGgGGG ", "  gGGg  ", "   aa   "],
         Turnip3 => ["", "", " G   G  ", " GG GGG ", "GGgGgGGG", " gGGGGg ", "  gGGg  ", "  aaaa  "],
@@ -1015,12 +1057,41 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
+    (Item::Egg(EggOf::Songbird), ["", "", "", "   WW   ", "  WSWS  ", "  SWSs  ", "   Ss   ", ""]),
+    (Item::RoastEgg(EggOf::Songbird), ["", "", "", "   tt   ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Jay), ["", "", "   cc   ", "  cGct  ", "  cctG  ", "  Gctt  ", "   tt   ", ""]),
+    (Item::RoastEgg(EggOf::Jay), ["", "", "   tt   ", "  ttth  ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Grouse), ["", "   tt   ", "  tBtt  ", "  tttB  ", " tBttth ", " ttthBh ", "  Bthh  ", ""]),
+    (Item::RoastEgg(EggOf::Grouse), ["", "   tt   ", "  tHtt  ", "  tttH  ", " tHttth ", " ttthHh ", "  Hthh  ", ""]),
+    (Item::Egg(EggOf::Owl), ["", "", "  WWWc  ", " WWWWWc ", " WWWWcc ", " WWWccc ", "  cccc  ", ""]),
+    (Item::RoastEgg(EggOf::Owl), ["", "", "  ttth  ", " tttHth ", " tHtthh ", " ttthhh ", "  hhhh  ", ""]),
+    (
+        Item::Egg(EggOf::Eagle),
+        ["   WW   ", "  WWtc  ", " WWWWWc ", " WtWWtc ", "WWWWWWcc", "WWtWWccc", " WWcctc ", "  cccc  "],
+    ),
+    (
+        Item::RoastEgg(EggOf::Eagle),
+        ["   tt   ", "  tttH  ", " ttHtth ", " tttttH ", "tHttttHh", "tttHtthh", " ttthhh ", "  hhhh  "],
+    ),
+    (Item::Shield, ["BBBBBBBB", "BMMbMMbB", "BMMbMMbB", "BMMBBMbB", "BMMBBMbB", "BMMbMMbB", " BMbMbB ", "  BBBB  "]),
     (
         Item::Block(Block::Antlers),
         ["t t  t t", "ttt  ttt", "tMt  tMt", "ttt  ttt", " tMttMt ", "  MccM  ", "   cc   ", ""],
     ),
+    (
+        Item::Block(Block::DragonTooth),
+        ["     W  ", "    WW  ", "   WW   ", "   WWS  ", "  WWWS  ", "  WWWS  ", "  WWWS  ", "  cccs  "],
+    ),
+    (
+        Item::ToothSpear,
+        ["      WW", "     WWW", "    SWW ", "    bS  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+    ),
     (Item::Saddle, ["", " h    hh", " HhhhHH ", " HHHHHH ", " hHHHHh ", "  HHHH  ", "  h  h  ", "  bb bb "]),
     (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
+    (
+        Item::WeakPotion,
+        ["  bBBb  ", "   WW   ", "   WW   ", "  WWWW  ", " WrrrrW ", " WrRrrW ", " WrrrrW ", "  WWWW  "],
+    ),
     (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
     (
         Item::Berries(Berry::Blueberry),
@@ -1055,6 +1126,27 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::Sauerkraut, ["", "", "", "   cC   ", "  cCcWc ", " CccCcCc", "cCWccCcc", " cCccCc "]),
     (Item::UnfiredPot, ["", "  9999  ", "   88   ", "  8888  ", " 888889 ", " 888889 ", "  8899  ", ""]),
     (Item::Block(Block::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    (
+        Item::Block(Block::PaleLantern),
+        ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
+    ),
+    // Without its lid.
+    (Item::Block(Block::PotOfWater), ["", " H[[[[H ", " HH[[HH ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    // A tangle, the same of every egg.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Raw),
+        ["", "  (( (  ", " ()()(( ", "()(()()(", "(()()(()", " ()(()( ", "  (()(  ", ""],
+    ),
+    // Hung up in a bundle.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Dried),
+        [" )))))) ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " ) ) )  ", ""],
+    ),
+    // Loose and swollen.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Boiled),
+        ["", " ((W((  ", "((()(((W", "()((W)((", "W(()((((", "((((()(W", " (W(((( ", ""],
+    ),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
         Item::Block(Block::Rails),
@@ -1114,6 +1206,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::Shelf),
         ["b      b", "b      b", "MMMMMMMM", "bmmmmmmb", "b      b", "b      b", "MMMMMMMM", "bmmmmmmb"],
     ),
+    (Item::BigSled, ["", "       b", "MMMMMM b", "mmmmmm b", "MMMMMMbb", "mmmmmmb ", "b  b  b ", "BBBBBBB "]),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),
     (Item::TrainCar, ["", "b  b  bb", "BMMBMMBB", "bmmbmmbb", "BMMBMMBB", "++++++++", " +-  +- ", " -+  -+ "]),
@@ -1134,6 +1227,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         [" WWWWWW ", " cTcTcT ", " cccccc ", " Tc  cT ", " cT  Tc ", " Tc  cT ", " cc  cc ", " WW  WW "],
     ),
     (Item::FeltBoots, ["", " TT  TT ", " cc  cc ", " cc  cc ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
+    (Item::MinersHelmet, ["", "", "  AAAA  ", " AA??SS ", " AS??Ss ", " SSSSSs ", "SSSSSSss", ""]),
     (Item::Skis, ["  M   M ", " MB  MB ", " MB  MB ", " MB  MB ", " HH  HH ", " MB  MB ", " MB  MB ", " Mb  Mb "]),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Cone, ["   BM   ", "  BMbM  ", "  MbMB  ", " BbMBbM ", " MBbMbB ", " bMBbMB ", "  bMbB  ", "   bb   "]),
@@ -1295,8 +1389,18 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::Sword, _) => {
             ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
         }
+        // Its long point droops, and its shaft ends in a spike.
+        Item::Tool(Tool::ClimbingPick, _) => {
+            ["  AASS  ", " AS  Ss ", "AS   bSs", "S   bB s", "   bB   ", "  bB    ", " bB     ", "s       "]
+        }
+        Item::Tool(Tool::Scythe, _) => {
+            [" AAAAS  ", "AS  sSSb", "S     bB", "     bB ", "    bB  ", "  bbB   ", "  bB    ", " bB     "]
+        }
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
+        }
+        Item::RimmedShield(_) => {
+            ["AAAAAAAS", "AMMbMMbS", "AMMbMMbS", "SMMASMbS", "SMMSsMbs", "SMMbMMbs", " SMbMbs ", "  SSss  "]
         }
         Item::Ingot(_) => ["", "", "   AAAA ", "  AAAAAs", " AAAAAss", " SSSSSss", " SSSSSs ", ""],
         _ => ["", "", "   AS   ", "  ASSS  ", " SSSASs ", " SsSSSs ", "  sSss  ", ""],
@@ -1316,7 +1420,12 @@ fn metal_colors(metal: Metal) -> [[u8; 3]; 3] {
 }
 
 fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
-    let (Item::Tool(_, metal) | Item::Armor(metal) | Item::Nugget(metal) | Item::Ingot(metal)) = item else {
+    let (Item::Tool(_, metal)
+    | Item::Armor(metal)
+    | Item::RimmedShield(metal)
+    | Item::Nugget(metal)
+    | Item::Ingot(metal)) = item
+    else {
         return [0; 4];
     };
     let letter = metal_sprite(item)[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
@@ -1461,6 +1570,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         // Wet clay.
         b'8' => [142, 98, 80],
         b'9' => [110, 74, 60],
+        // Pale light.
+        b'?' => [186, 216, 250],
         // Steel.
         b'+' => [122, 146, 178],
         b'-' => [74, 92, 118],
@@ -1486,6 +1597,10 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'=' => [212, 188, 144],
         b'~' => [88, 84, 78],
         b'^' => [128, 124, 116],
+        // Noodles, and water in a pot.
+        b'(' => [246, 220, 142],
+        b')' => [214, 176, 94],
+        b'[' => [66, 104, 140],
         _ => return None,
     })
 }
@@ -1956,6 +2071,54 @@ fn thatch(seed: u32, x: i32, y: i32) -> [u8; 3] {
     color.map(|c| (c * light).min(255.0) as u8)
 }
 
+/// Stone bricks over `RUN` blocks each way, lying as whole ones do. Most have a thin crack from a joint into them or
+/// through them, some have lost a corner, and a few are whole.
+fn cracked_bricks(seed: u32, x: i32, y: i32) -> [u8; 3] {
+    const LAST: i32 = 6;
+    let size = SIZE as i32;
+    let [r, g, b, _] = pixel(StoneBricks, x % size, y % size);
+    let shade = |light: f32| [r, g, b].map(|c| (f32::from(c) * light).min(255.0) as u8);
+    // As in `StoneBricks`: which of them it is, and where in that.
+    let (row, down) = (y / 8, y % 8);
+    let along = (x + row % 2 * 5) % (RUN * size);
+    let (nth, across, width) = match along % size {
+        at @ 0..9 => (along / size * 2, at, 8),
+        at => (along / size * 2 + 1, at - 9, 6),
+    };
+    if down > LAST || across == width {
+        return [r, g, b];
+    }
+    let random = |i: u32| hash01(seed + i, nth, row);
+    let kind = random(3);
+    let (is_cracked, is_chipped) = ((0.12..0.85).contains(&kind), kind >= 0.6);
+
+    // The crack starts at the joint above or below, and leans to one side.
+    let from_joint = if random(7) < 0.5 { down } else { LAST - down };
+    let length = if random(8) < 0.7 { LAST + 1 } else { 4 + (random(9) * 2.0) as i32 };
+    let lean = if random(5) < 0.5 { 1 } else { -1 };
+    let start = 1 + (random(4) * (width - 2) as f32) as i32;
+    let crack = (1..=from_joint).fold(start, |at, i| match hash01(seed + 6, nth * 8 + i, row) {
+        step if step < 0.5 => at + lean,
+        step if step > 0.92 => at - lean,
+        _ => at,
+    });
+    let has_crack = is_cracked && from_joint < length && (0..width).contains(&crack);
+
+    // How far it is from the corner that's gone.
+    let from_side = if random(10) < 0.5 { across } else { width - 1 - across };
+    let from_corner = from_side + if random(11) < 0.5 { down } else { LAST - down };
+    let gone = 2 + (random(12) * 3.0) as i32;
+    match from_corner - gone {
+        ..-1 if is_chipped => shade(0.58),
+        -1 if is_chipped => shade(0.7),
+        _ if has_crack && across == crack => shade(0.56),
+        // The edges of what broke catch the light.
+        0 if is_chipped => shade(1.1),
+        _ if has_crack && across == crack + 1 => shade(1.1),
+        _ => [r, g, b],
+    }
+}
+
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let seed = seed_of(format_args!("Layer {layer:?}"));
     let fine = hash01(seed, x, y);
@@ -1984,6 +2147,12 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         d if d > 7.0 => rough(bark, 0.2),
         d if d as i32 % 2 == 0 => rough(wood, 0.06),
         _ => shade(rough(wood, 0.06), 0.84),
+    };
+    // Bits of bone in tilled soil, one or two pixels long.
+    let with_bone = |soil: Layer| {
+        let [r, g, b, _] = pixel(soil, x, y);
+        let is_bit = |x: i32| hash01(seed + 5, x, y) < 0.05;
+        if is_bit(x) || is_bit(x - 1) && hash01(seed + 6, x, y) < 0.5 { rough([222, 216, 200], 0.1) } else { [r, g, b] }
     };
     let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
 
@@ -2085,6 +2254,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 shade([r, g, b], edge * (0.94 + 0.16 * hash01(seed + 3, brick, row)))
             }
         }
+        CrackedStoneBricks => cracked_bricks(seed, x, y),
         // Clear, but for its edges and where it glints.
         Glass => match x.min(y).min(15 - x).min(15 - y) {
             0 => rough([176, 198, 200], 0.04),
@@ -2133,6 +2303,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             f if f < 0.2 => [255, 206, 96],
             f if f < 0.65 => [255, 158, 44],
             _ => [246, 122, 28],
+        },
+        PaleGlow => match fine {
+            f if f < 0.25 => [255, 255, 255],
+            f if f < 0.7 => [228, 240, 255],
+            _ => [196, 222, 250],
         },
         Linen => rough([214, 204, 178], 0.05),
         Wax => rough([226, 190, 112], 0.06),
@@ -2203,6 +2378,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         DarkSoil => shade(rough([46, 34, 28], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
         FrozenSoil => frosted([104, 88, 78]),
         FrozenDarkSoil => frosted([70, 64, 64]),
+        FertileSoil => with_bone(Soil),
+        FertileDarkSoil => with_bone(DarkSoil),
+        FrozenFertileSoil => with_bone(FrozenSoil),
+        FrozenFertileDarkSoil => with_bone(FrozenDarkSoil),
         LushGrassTop => rough([54, 82, 40], 0.22),
         LushGrassSide => over(dark_earth(), LushGrassTop),
         Sand => {
@@ -2393,7 +2572,23 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 _ => rough([158, 94, 52], 0.1),
             }
         }
+        ForgeDoorFront => {
+            // A hatch in a frame, with two slots, and a knob at its edge.
+            let (across, down) = ((x as f32 - 7.5).abs(), (y as f32 - 7.5).abs());
+            let edge = across.max(down);
+            match () {
+                _ if across < 3.0 && (y == 5 || y == 9) => rough([34, 24, 20], 0.1),
+                _ if (11..=12).contains(&x) && (7..=8).contains(&y) => rough([92, 66, 50], 0.05),
+                _ if edge > 7.0 => rough([116, 88, 69], 0.05),
+                _ if edge > 6.0 => rough([148, 116, 93], 0.05),
+                _ if edge > 5.0 => rough([84, 62, 49], 0.05),
+                _ => rough([158, 94, 52], 0.08),
+            }
+        }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
+        CopperIngot => rough(metal_colors(Metal::Copper)[2], 0.05),
+        IronIngot => rough(metal_colors(Metal::Iron)[2], 0.05),
+        SteelIngot => rough(metal_colors(Metal::Steel)[2], 0.05),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),
         Titanium => rough(metal_colors(Metal::Titanium)[1], 0.08),

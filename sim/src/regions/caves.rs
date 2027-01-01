@@ -334,7 +334,16 @@ impl Regions {
         (0..holes.len()).filter(its).map(|nth| holes[nth].floor as f32).sum()
     }
 
-    /// The same for each loaded chunk that it has some in.
+    /// The middle of each chunk of a cave that isn't loaded, and which share of the floor of all those it has.
+    pub(super) fn shares_of_cave(&self, cave: usize) -> Vec<(Flat, f32)> {
+        let out = self.all[cave].spots.iter().filter(|spot| !self.real.contains(&spot.0));
+        let floors: Vec<_> =
+            out.map(|spot| (spot.0, self.hole(*spot).floor as f32)).filter(|(_, f)| *f > 0.0).collect();
+        let all: f32 = floors.iter().map(|(_, floor)| floor).sum();
+        floors.into_iter().map(|(i, floor)| (super::herds::middle(i), floor / all)).collect()
+    }
+
+    /// How much floor it has in each loaded chunk that it has some in.
     fn loaded_floors(&self, cave: usize) -> Vec<(usize, f32)> {
         let mut real: Vec<_> = self.all[cave].spots.iter().map(|s| s.0).filter(|i| self.real.contains(i)).collect();
         real.dedup();
@@ -559,7 +568,8 @@ impl Regions {
             let floors = self.loaded_floors(to);
             for _ in 0..(about + self.random.next()).floor() as usize {
                 if let Some(i) = pick(&floors, self.random.next()) {
-                    self.take(kind, from, (i, to), 1.0, heads);
+                    let place = self.place_from_afar(kind, from);
+                    self.take(kind, from, (i, to), 1.0, &place, heads);
                 }
             }
         }
@@ -679,6 +689,18 @@ mod tests {
             (pos, crate::dark::holes(1, pos, &spans))
         };
         chunks.into_iter().map(holes).collect()
+    }
+
+    #[test]
+    fn those_in_a_cave_are_told_from_square_to_square() {
+        // It goes on from the last chunk of a square into the next one.
+        let world = on_land(&[vec![19, 20, 21]]);
+        let places: Vec<_> = world.places_of(BAT).collect();
+        assert_eq!(
+            places.iter().map(|place| place.0).collect::<Vec<_>>(),
+            [19, 20, 21].map(super::super::herds::middle)
+        );
+        assert!(places.iter().all(|(_, count)| (count - 100.0 / 3.0).abs() < 0.01), "{places:?}");
     }
 
     #[test]
@@ -1056,9 +1078,9 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         let here = cave_at(&world, CAVES[0][0]);
         world.all[here].set_count(BEETLE, 30.0);
-        let came = world.load(chunk(CAVES[0][0]), |_| true).len() as f32;
+        let came = world.load(chunk(CAVES[0][0]), |_| true).iter().map(|head| head.makes).sum::<f32>();
         assert!((5.0..15.0).contains(&came), "{came}");
-        assert_eq!(world.all[here].count(BEETLE), 30.0 - came);
+        assert!((world.all[here].count(BEETLE) + came - 30.0).abs() < 0.01);
         // Only what's in the other part gets eaten there.
         world.eaten(chunk(CAVES[0][1]), Food::Gnats, 1e9);
         assert_eq!(world.left(chunk(CAVES[0][1]), Food::Gnats), Some(0.0));

@@ -45,7 +45,9 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Cast | Block::Retort => (0.15, 12.0),
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         _ if block.turner().is_some() || block.in_engine() => return None,
-        Block::Stump | Block::Branches | Block::Pot | Block::PineRoots | Block::LarchRoots => return None,
+        Block::Stump | Block::Branches | Block::PineRoots | Block::LarchRoots => return None,
+        Block::Pot | Block::PaleLantern => return None,
+        _ if block.ingots().is_some() => return None,
         _ if block.is_beehive() || block.is_chair() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),
         _ if block.is_stairs() => return find_material(block.whole()),
@@ -57,6 +59,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_planks() || block.is_shingles() => (0.22, 100.0),
         Block::Door | Block::DoorTop | Block::Flap | Block::Bellows => (0.22, 100.0),
         _ if block.is_shut_trapdoor() => (0.22, 100.0),
+        _ if block.forge_door().is_some() => return find_material(Block::Clay),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window | Block::Glass => (2.0, 20.0),
         // The best that roofs are built of. If it were better than clay, forges would be made of it.
@@ -65,7 +68,7 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Clay => (0.15, 150.0),
         // They hold as much heat as stone, but keep it in better.
         Block::ClayBricks => (0.4, 250.0),
-        Block::StoneBricks => (0.8, 250.0),
+        Block::StoneBricks | Block::CrackedStoneBricks => (0.8, 250.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),
@@ -117,6 +120,7 @@ pub fn under_snow(snow: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::WAYS;
 
     #[test]
     fn every_wood_keeps_heat_in_as_well() {
@@ -128,9 +132,19 @@ mod tests {
     fn only_what_is_of_clay_keeps_heat_in_better_than_thatch() {
         let keeps = |block| material(block).map_or(0.0, Material::resistance);
         let better = Block::ALL.iter().copied().filter(|&b| keeps(b) > keeps(Block::Thatch));
-        assert_eq!(better.collect::<Vec<_>>(), [Block::Clay, Block::Cast, Block::Retort]);
+        assert_eq!(
+            better.collect::<Vec<_>>(),
+            [&[Block::Clay, Block::Cast, Block::Retort][..], &WAYS.map(|way| Block::ForgeDoor.put_to(way))].concat()
+        );
         for (thatch, planks) in [(Block::ThatchStairs, Block::Stairs), (Block::ThatchSlab, Block::Slab)] {
             assert!(keeps(thatch) > 1.3 * keeps(planks), "{thatch:?}");
         }
+    }
+
+    #[test]
+    fn bricks_hold_more_heat_than_planks_and_keep_it_in_better_than_stone() {
+        let [bricks, planks, stone] = [Block::ClayBricks, Block::Planks, Block::Stone].map(|b| material(b).unwrap());
+        assert!(bricks.mass > 2.0 * planks.mass && bricks.mass >= stone.mass);
+        assert!(bricks.resistance() > stone.resistance());
     }
 }

@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread::JoinHandle;
+use taiga_say::say;
 
 /// How many blocks wide the finest cells of the map are.
 pub const CELL: i32 = 4;
@@ -230,7 +231,8 @@ impl Atlas {
         true
     }
 
-    fn has(&self, pos: ChunkPos) -> bool {
+    /// Whether a chunk is on the map.
+    pub fn has(&self, pos: ChunkPos) -> bool {
         let pos = wrap_chunk(pos);
         let (x, z) = (pos.x * ACROSS, pos.z * ACROSS);
         self.sheets.get(&SheetPlace::of(0, x, z)).is_some_and(|(_, sheet)| sheet.at(x, z).is_known())
@@ -282,7 +284,7 @@ impl Old {
         let (to, read) = sync_channel(AHEAD);
         let thread = background::spawn("atlas", move || {
             if let Err(error) = read_all(&shelf, &to) {
-                eprintln!("The map lacks some land: {error}");
+                say!("The map lacks some land: {error}");
             }
         });
         Self { read: Some(read), thread: Some(thread) }

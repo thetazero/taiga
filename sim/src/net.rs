@@ -3,6 +3,7 @@
 use crate::client::Wait;
 use crate::hardcore::Outs;
 use crate::key::{Key, Me, Signed};
+use crate::lists::{Kind, List};
 use crate::nearby::Teller;
 use crate::news::News;
 use crate::opening::{self, Crowd, Lobby};
@@ -10,7 +11,6 @@ use crate::overview::Progress;
 use crate::players::PlayerId;
 use crate::seats::Seats;
 use crate::server::{GIVEN_UP, Heard, Request};
-use crate::whitelist::{Listed, Whitelist};
 use crate::wire::{self, In, Out};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
@@ -41,7 +41,7 @@ const STILL_HERE: Duration = Duration::from_secs(4);
 const HANGS_UP: Duration = Duration::from_secs(3);
 /// How often to look whether anyone wants to come in. It goes on as long as the world is open, also when nobody is in it.
 const LOOKS: Duration = Duration::from_millis(100);
-/// How often to look whether the whitelist has changed.
+/// How often to look whether the whitelist, the ops or the bans have changed.
 const READS: Duration = Duration::from_secs(1);
 /// The most bytes in a message.
 const MOST_ASKED: u32 = 1 << 20;
@@ -124,8 +124,12 @@ fn wrong_version(said: &str, needed: &str, name: &str) -> Option<String> {
 pub struct Guard {
     /// Those who know this.
     pub password: Option<String>,
-    /// Those whose ID is in this file. See `whitelist`.
+    /// Those whose ID is in this file. See `lists`.
     pub whitelist: Option<PathBuf>,
+    /// The same of those who have cheats, and can kick and ban others, and of those who can't join. These files are made if
+    /// they aren't there.
+    pub ops: Option<PathBuf>,
+    pub banned: Option<PathBuf>,
     /// Only so many at once.
     pub most: Option<NonZeroUsize>,
     /// Nobody before this. They can wait for it.
@@ -134,6 +138,9 @@ pub struct Guard {
 
 /// What those hear who aren't on a whitelist.
 pub const NOT_LISTED: &str = "you aren't on its whitelist. Send its owner your ID";
+
+/// What those hear who are banned.
+const BANNED: &str = "you're banned from it";
 
 /// How many letters a password can have.
 pub const LONGEST_PASSWORD: usize = 100;
@@ -279,7 +286,10 @@ pub(crate) struct Door {
     /// What they can reach it by.
     pub address: String,
     /// Who may be in the world, if only some may.
-    pub listed: Option<Listed>,
+    pub listed: Option<List>,
+    /// Its ops, and who's banned, if it has any.
+    pub ops: Option<List>,
+    pub banned: Option<List>,
     /// Who's out for a while. The server says so.
     pub outs: Outs,
     /// Whether the world is ready.
@@ -290,7 +300,7 @@ pub(crate) struct Door {
 
 impl Door {
     /// For a world that's called this, and loaded this far around players. `inside` is who's in it by the
-    /// game it's part of. Whoever's taken off the whitelist has to be kicked by the server, which is told of it.
+    /// game it's part of. Whoever's taken off the whitelist, or banned, has to be kicked by the server, which is told of it.
     /// `starting` is how far the world is with getting ready: until `let_in`, whoever comes is only told that.
     pub fn open(
         port: u16,
@@ -301,8 +311,10 @@ impl Door {
         starting: Arc<Progress>,
         heard: Sender<Heard>,
     ) -> Result<Self, String> {
-        let mut whitelist = guard.whitelist.map(Whitelist::open).transpose()?;
-        let listed = whitelist.as_ref().map(|list| list.listed.clone());
+        let open = |file: Option<PathBuf>, kind| file.map(|file| List::open(file, kind)).transpose();
+        let listed = open(guard.whitelist, Kind::Whitelist)?;
+        let (ops, banned) = (open(guard.ops, Kind::Ops)?, open(guard.banned, Kind::Banned)?);
+        let lists: Vec<_> = [&listed, &ops, &banned].into_iter().flatten().cloned().collect();
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| error.to_string())?;
         listener.set_nonblocking(true).map_err(|error| error.to_string())?;
         let port = listener.local_addr().map_or(port, |a| a.port());
@@ -318,6 +330,7 @@ impl Door {
             inside,
             password: guard.password,
             listed: listed.clone(),
+            banned: banned.clone(),
             seats: Seats::new(guard.most),
             progress: starting,
             ready: ready.clone(),
@@ -332,11 +345,10 @@ impl Door {
                 if let Some(teller) = &mut teller {
                     teller.pass();
                 }
-                if let Some(list) = &mut whitelist
-                    && last_read.elapsed() > READS
-                {
+                if last_read.elapsed() > READS {
                     last_read = Instant::now();
-                    if list.look() {
+                    // All of them, also if the first has changed.
+                    if lists.iter().filter(|list| list.look()).count() > 0 {
                         let _ = heard.send(Heard::Listed);
                     }
                 }
@@ -351,7 +363,7 @@ impl Door {
             }
         };
         let thread = Some(spawn("door", run).map_err(|error| error.to_string())?);
-        Ok(Self { address, listed, outs, ready, closed, thread })
+        Ok(Self { address, listed, ops, banned, outs, ready, closed, thread })
     }
 
     /// The world is ready.
@@ -398,7 +410,8 @@ struct Check {
     load_radius: i32,
     inside: Option<PlayerId>,
     password: Option<String>,
-    listed: Option<Listed>,
+    listed: Option<List>,
+    banned: Option<List>,
     seats: Seats,
     /// How far the world is with getting ready, until it is.
     progress: Arc<Progress>,
@@ -415,6 +428,8 @@ impl Check {
     fn refuses(&self, id: PlayerId) -> Option<String> {
         if self.listed.as_ref().is_some_and(|listed| !listed.has(id)) {
             Some(NOT_LISTED.into())
+        } else if self.banned.as_ref().is_some_and(|banned| banned.has(id)) {
+            Some(BANNED.into())
         } else if Some(id) == self.inside {
             Some("you're in that world already".into())
         } else {
@@ -492,7 +507,7 @@ fn let_in(stream: TcpStream, check: &Check, heard: &Sender<Heard>) -> io::Result
     if !check.wait(id, &proof.name, &mut writer)? {
         return Ok(());
     }
-    // They may have been taken off the whitelist meanwhile. The world only has to be ready now, not while they wait.
+    // They may have been taken off the whitelist or banned meanwhile. The world only has to be ready now, not while they wait.
     if let Some(why) = check.refuses(id).map(Welcome::Refused).or_else(|| check.starting()) {
         return writer.send(&why);
     }
@@ -633,13 +648,13 @@ mod tests {
         let guard = Guard { password: Some("owl".into()), ..Guard::default() };
         let door = Door::open(0, "", 1, None, guard, progress, heard).unwrap();
         let address = format!("127.0.0.1:{}", door.address.rsplit_once(':').unwrap().1);
-        let why =
-            |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), Some(password), "", |_| true).err();
+        let why = |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), password, "", |_| true).err();
         // Those who can't come in anyway hear that first.
-        assert_eq!(why("elk"), Some(Refusal::Password { is_wrong: true }));
-        assert_eq!(why("owl"), Some(Refusal::Gone("it's still starting up (40%). Try again soon".into())));
+        assert_eq!(why(None), Some(Refusal::Password { is_wrong: false }));
+        assert_eq!(why(Some("elk")), Some(Refusal::Password { is_wrong: true }));
+        assert_eq!(why(Some("owl")), Some(Refusal::Gone("it's still starting up (40%). Try again soon".into())));
         door.let_in();
-        assert_eq!(why("owl"), None);
+        assert_eq!(why(Some("owl")), None);
     }
 
     #[test]

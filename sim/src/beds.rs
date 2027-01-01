@@ -21,7 +21,7 @@ use crate::heading;
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, Point, Sim, TICK_RATE, World};
+use crate::{Block, ChunkPos, Point, Setting, Sim, TICK_RATE, Turn, World};
 use glam::{IVec3, Vec3};
 
 /// How far off an animal finds a bed, in blocks.
@@ -31,8 +31,7 @@ const LOOKS: u32 = TICK_RATE as u32;
 /// Ticks between one that expects young and the next looking for a bed for it. `LOOKS` is no multiple of it, or it'd always be
 /// the same ones that can't look for their own in that tick, as this may use up all the looking there is.
 const LOOKS_FOR_YOUNG: u32 = 7;
-/// How fast it walks home, how close to the middle of its bed it lies down, and how close it stays lying, in blocks.
-const WALKS: f32 = 2.0;
+/// How close to the middle of its bed it lies down, and how close it stays lying, in blocks.
 const LIES: f32 = 0.1;
 const STAYS: f32 = 0.3;
 /// Through how much snow over its bed it still gets to that, in blocks.
@@ -94,33 +93,33 @@ impl World {
 impl Sim {
     /// A large bed here, with its other half away from the player, if there's room.
     pub(crate) fn placed_large_bed(&self, p: IVec3) -> Vec<(IVec3, Block)> {
-        let way = self.player.way();
+        let way = self.entities.me.player.way();
         let fits = |p: &IVec3| {
             self.world.at(*p).is_some_and(Block::has_room) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level)
         };
-        let halves = [(p, Block::of_large_bed(way)), (p + way, Block::of_large_bed(-way))];
+        let halves = [(p, Block::LargeBed.put_to(way)), (p + way, Block::LargeBed.put_to(-way))];
         if halves.iter().all(|(p, _)| fits(p)) { halves.into() } else { Vec::new() }
     }
 
     /// Tame animals without a bed look for one, and forget those that are gone.
     pub(crate) fn claim_beds(&mut self) {
-        let due = |a: &Animal| self.ticks.wrapping_add(a.tag).is_multiple_of(LOOKS) && (a.life.tame || a.bed.is_some());
-        let due: Vec<_> = (0..self.animals.all.len()).filter(|&i| due(&self.animals.all[i])).collect();
+        let due = |a: &Animal| self.ticks.wrapping_add(a.id).is_multiple_of(LOOKS) && (a.life.tame || a.bed.is_some());
+        let due: Vec<_> = (0..self.entities.animals.len()).filter(|&i| due(&self.entities.animals[i])).collect();
         for i in due {
-            let animal = &self.animals.all[i];
+            let animal = &self.entities.animals[i];
             let bed = if animal.life.tame && !animal.is_dead() {
                 let has = |p: &IVec3| self.world.has_bed_for(animal.kind, *p);
                 animal.bed.filter(has).or_else(|| self.free_bed(animal))
             } else {
                 None
             };
-            self.animals.all[i].bed = bed;
+            self.entities.animals[i].bed = bed;
         }
     }
 
     /// The nearest bed that fits an animal, that no other has, and that it gets to.
     fn free_bed(&self, animal: &Animal) -> Option<IVec3> {
-        let taken = |p: IVec3| self.animals.living().any(|a| a.life.tame && a.bed.is_some_and(|bed| same(bed, p)));
+        let taken = |p: IVec3| self.entities.living().any(|a| a.life.tame && a.bed.is_some_and(|bed| same(bed, p)));
         let near = |p: IVec3| paths::center(p).distance(animal.pos) < FINDS;
         let fits = |p: &IVec3| near(*p) && self.world.has_bed_for(animal.kind, *p) && !taken(*p);
         let beds = self.world.animal_beds.iter().copied().filter(fits);
@@ -137,13 +136,13 @@ impl Sim {
     /// expected again some other time. It counts as looking, so it has to be the first in a tick that does.
     pub(crate) fn find_bed_for_young(&mut self) {
         // The mother may be one of those aside.
-        if !self.ticks.is_multiple_of(LOOKS_FOR_YOUNG) || self.animals.are_aside() {
+        if !self.ticks.is_multiple_of(LOOKS_FOR_YOUNG) || self.entities.are_aside() {
             return;
         }
         let Some(young) = self.animals.ecology.expected.pop_front() else { return };
         let bed = match young {
             Expected::Of(id) => {
-                let mother = self.animals.living().find(|a| a.life.id == id && a.expects_tame());
+                let mother = self.entities.living().find(|a| a.life.id == id && a.expects_tame());
                 mother.and_then(|mother| self.free_bed(mother))
             }
             Expected::In(nest) => {
@@ -153,12 +152,14 @@ impl Sim {
             }
         };
         let Some(bed) = bed else { return };
-        let Animals { all, ecology, .. } = &mut self.animals;
+        let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         if let Some(new) = ecology.deliver(all, young, bed) {
             self.bear(&new);
         }
     }
+}
 
+impl Setting {
     /// Whether a tame animal that has a bed would be in it now.
     pub(crate) fn is_bedtime(&self, animal: &Animal) -> bool {
         // In harness, it stays with the sled.
@@ -166,7 +167,9 @@ impl Sim {
         let may = has_bed && animal.pull.is_none() && animal.food > RESTLESS;
         may && (self.is_night() || animal.keeps_in || animal.kind.sleeps(self.hour(), animal.habit))
     }
+}
 
+impl Turn<'_> {
     /// Get to its bed and lie down, if it's time to, and it has one that it gets closer to: how it moves.
     pub(crate) fn come_home(&mut self, animal: &mut Animal, others: &[Creature]) -> Option<Vec3> {
         let bed = animal.bed.filter(|_| self.is_bedtime(animal))?;
@@ -198,7 +201,7 @@ impl Sim {
         match self.finds_way(animal, Aim::Home, (Through::Nothing, true), || cells) {
             Some(true) => {
                 animal.asleep = false;
-                Some(animal.walk(&self.world, WALKS))
+                Some(animal.walk(&self.world, animal.heads_on(&self.world)))
             }
             // It can't tell yet.
             None => Some(Vec3::ZERO),
@@ -211,6 +214,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::DAY;
+    use crate::EggOf;
     use crate::nests::{Egg, Nest};
     use crate::{Item, made};
 
@@ -228,7 +232,7 @@ mod tests {
                 sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air })
             });
         }
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
         (sim, middle)
     }
 
@@ -250,7 +254,7 @@ mod tests {
             sim.animals.looks.set(0);
             sim.claim_beds();
         }
-        sim.animals.all.iter().map(|a| a.bed).collect()
+        sim.entities.animals.iter().map(|a| a.bed).collect()
     }
 
     #[test]
@@ -259,9 +263,11 @@ mod tests {
         let [near, far, large] = [2, 5, -4].map(|x| p + IVec3::X * x);
         sim.world.set(near, Block::SmallBed);
         put_large(&mut sim, large);
-        sim.animals.all = vec![tame(Kind::Goose, p), tame(Kind::Goose, p), tame(Kind::Deer, p)];
+        sim.entities.animals = vec![tame(Kind::Goose, p), tame(Kind::Goose, p), tame(Kind::Deer, p)].into();
+        // The first looks first.
+        sim.ticks = LOOKS - 2;
         assert_eq!(claimed(&mut sim), [Some(near), None, Some(large)]);
-        assert_eq!([0, 1, 2].map(|i| sim.animals.all[i].wants_bed()), [false, true, false]);
+        assert_eq!([0, 1, 2].map(|i| sim.entities.animals[i].wants_bed()), [false, true, false]);
         sim.world.set(far, Block::SmallBed);
         assert_eq!(claimed(&mut sim), [Some(near), Some(far), Some(large)]);
         // Its bed is gone, and then there's another.
@@ -270,8 +276,8 @@ mod tests {
         sim.world.set(p, Block::SmallBed);
         assert_eq!(claimed(&mut sim)[..2], [Some(p), Some(far)]);
         // Nobody who's dead or wild keeps one.
-        sim.animals.all[0].life.tame = false;
-        sim.animals.all[2].health = 0.0;
+        sim.entities.animals[0].life.tame = false;
+        sim.entities.animals[2].health = 0.0;
         assert_eq!(claimed(&mut sim), [None, Some(far), None]);
     }
 
@@ -279,7 +285,7 @@ mod tests {
     fn wild_ones_claim_none() {
         let (mut sim, p) = bare(NOON);
         sim.world.set(p + IVec3::X, Block::SmallBed);
-        sim.animals.all = vec![Animal::at(Kind::Goose, paths::center(p))];
+        sim.entities.animals = vec![Animal::at(Kind::Goose, paths::center(p))].into();
         assert_eq!(claimed(&mut sim), [None]);
     }
 
@@ -291,7 +297,7 @@ mod tests {
         for d in (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|d| *d != IVec3::ZERO) {
             (0..3).for_each(|y| sim.world.set(bed + d + IVec3::Y * y, Block::Planks));
         }
-        sim.animals.all = vec![tame(Kind::Goose, p)];
+        sim.entities.animals = vec![tame(Kind::Goose, p)].into();
         assert_eq!(claimed(&mut sim), [None]);
         (0..3).for_each(|y| sim.world.set(bed + IVec3::new(-1, y, 0), Block::Air));
         assert_eq!(claimed(&mut sim), [Some(bed)]);
@@ -318,8 +324,8 @@ mod tests {
         let mut goose = tame(Kind::Goose, p);
         (goose.bed, goose.life.id) = (Some(p), 1);
         let nest = Nest::new(Kind::Goose, 1, paths::center(p).xz());
-        sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::of(true); 2], ..nest }];
-        sim.animals.all = vec![goose];
+        sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::tame(None); 2], ..nest }];
+        sim.entities.animals = vec![goose].into();
         sim.ticks = 0;
         sim.tick_nests();
         (sim, p)
@@ -330,10 +336,10 @@ mod tests {
         let (mut sim, p) = with_eggs();
         assert_eq!(sim.world.at(p), Some(Block::SmallBed2));
         assert_eq!(claimed(&mut sim), [Some(p)], "it's still its bed");
-        let mut goose = sim.animals.all[0].clone();
-        sim.tick_tame_goose(&mut goose, &[]);
+        let mut goose = sim.entities.animals[0].clone();
+        sim.turn().tick_tame_goose(&mut goose, &[]);
         assert!(goose.asleep && goose.in_nest);
-        sim.animals.all = vec![goose];
+        sim.entities.animals = vec![goose].into();
         sim.ticks = 0;
         sim.tick_nests();
         assert!(sim.animals.ecology.nests[0].is_warm(sim.time));
@@ -345,26 +351,26 @@ mod tests {
     #[test]
     fn whoever_gets_a_bed_gets_the_eggs_in_it() {
         let (mut sim, p) = with_eggs();
-        sim.animals.all[0].health = 0.0;
-        sim.animals.all.push(tame(Kind::Goose, p + IVec3::X * 2));
+        sim.entities.animals[0].health = 0.0;
+        sim.entities.animals.push(tame(Kind::Goose, p + IVec3::X * 2));
         assert_eq!(claimed(&mut sim), [None, Some(p)]);
         sim.ticks = 0;
         sim.tick_nests();
-        let new = &sim.animals.all[1];
+        let new = &sim.entities.animals[1];
         assert!(new.life.id > 0 && sim.animals.ecology.nests[0].mother == new.life.id);
         assert!(new.nest.is_some_and(|n| same(n, p)));
     }
 
     /// Let a tame young be expected, and everyone look for a bed for it. Returns the beds that those born since have.
     fn born(sim: &mut Sim, young: Expected) -> Vec<Option<IVec3>> {
-        let before = sim.animals.all.len();
+        let before = sim.entities.animals.len();
         sim.animals.ecology.expected.push_back(young);
         while !sim.animals.ecology.expected.is_empty() {
             sim.ticks += 1;
             sim.animals.looks.set(0);
             sim.find_bed_for_young();
         }
-        sim.animals.all[before..].iter().map(|a| a.bed).collect()
+        sim.entities.animals[before..].iter().map(|a| a.bed).collect()
     }
 
     #[test]
@@ -373,17 +379,17 @@ mod tests {
         let (its, near) = (p - IVec3::X * 4, p + IVec3::X * 4);
         put_large(&mut sim, its);
         let mut deer = tame(Kind::Deer, p);
-        deer.life.id = 1;
-        sim.animals.all = vec![deer];
+        (deer.life.id, deer.life.rested) = (1, Kind::Deer.species().young.every);
+        sim.entities.animals = vec![deer].into();
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "she'll have that one herself");
-        sim.animals.all[0].bed = Some(its);
+        sim.entities.animals[0].bed = Some(its);
         assert_eq!(born(&mut sim, Expected::Of(1)), []);
         sim.world.set(p + IVec3::Z * 3, Block::SmallBed);
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "it doesn't fit");
         put_large(&mut sim, near);
         assert_eq!(born(&mut sim, Expected::Of(1)), [Some(near)]);
-        assert!(sim.animals.all[1].life.tame && sim.animals.all[1].is_young());
-        sim.animals.all[0].food = 0.9;
+        assert!(sim.entities.animals[1].life.tame && sim.entities.animals[1].is_young());
+        (sim.entities.animals[0].food, sim.entities.animals[0].life.rested) = (0.9, Kind::Deer.species().young.every);
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "the first one has it");
     }
 
@@ -393,8 +399,8 @@ mod tests {
         let [its, near] = [2, 4].map(|x| p + IVec3::X * x);
         sim.world.set(its, Block::SmallBed);
         let mut hare = tame(Kind::Hare, p);
-        hare.life.id = 1;
-        sim.animals.all = vec![hare];
+        (hare.life.id, hare.life.rested) = (1, Kind::Hare.species().young.every);
+        sim.entities.animals = vec![hare].into();
         assert_eq!(claimed(&mut sim), [Some(its)]);
         assert_eq!(born(&mut sim, Expected::Of(1)), []);
         sim.world.set(near, Block::SmallBed2);
@@ -409,7 +415,7 @@ mod tests {
         sim.world.set(p, Block::SmallBed);
         let mut hare = tame(Kind::Hare, p);
         (hare.pos, hare.bed, hare.home, hare.keeps_in) = (sim.world.animal_bed(p).1.into(), Some(p), Some(p), true);
-        sim.come_home(&mut hare, &[]);
+        sim.turn().come_home(&mut hare, &[]);
         assert!(hare.asleep);
         assert_eq!(hare.home, None);
     }
@@ -417,12 +423,12 @@ mod tests {
     #[test]
     fn no_young_is_born_while_its_mother_may_be_aside() {
         let (mut sim, p) = bare(NOON);
-        sim.animals.aside = vec![Animal::at(Kind::Deer, paths::center(p))];
+        sim.entities.aside = vec![Animal::at(Kind::Deer, paths::center(p))];
         sim.animals.ecology.expected.push_back(Expected::Of(1));
         sim.ticks = 0;
         sim.find_bed_for_young();
         assert_eq!(sim.animals.ecology.expected.len(), 1);
-        sim.animals.aside.clear();
+        sim.entities.aside.clear();
         sim.find_bed_for_young();
         assert!(sim.animals.ecology.expected.is_empty());
     }
@@ -442,7 +448,7 @@ mod tests {
             let nest = &mut sim.animals.ecology.nests[0];
             (nest.place, nest.pos, nest.shown) = (Some(elsewhere), paths::center(elsewhere).xz(), false);
             nest.eggs = vec![Egg { tame: true, ..Egg::warmed(warmed) }; 2];
-            (sim.animals.all[0].bed, sim.animals.all[0].life.tame) = (has_bed.then_some(bed), tame);
+            (sim.entities.animals[0].bed, sim.entities.animals[0].life.tame) = (has_bed.then_some(bed), tame);
             // Nor does she take them back.
             for _ in 0..2 {
                 sim.ticks = 0;
@@ -450,7 +456,7 @@ mod tests {
             }
             let nest = &sim.animals.ecology.nests[0];
             assert_eq!((nest.mother == 1, nest.eggs.len()), (stays, 2), "{warmed} {has_bed} {tame}");
-            assert_eq!(sim.animals.all[0].nest.is_some(), stays, "{warmed} {has_bed} {tame}");
+            assert_eq!(sim.entities.animals[0].nest.is_some(), stays, "{warmed} {has_bed} {tame}");
         }
     }
 
@@ -484,8 +490,8 @@ mod tests {
         let (mut sim, p) = with_eggs();
         sim.world.loosen(p);
         sim.drop_broken();
-        let lying = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
-        assert_eq!([Item::Block(Block::SmallBed), Item::Egg].map(lying), [1, 2]);
+        let lying = |item| sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+        assert_eq!([Item::Block(Block::SmallBed), Item::Egg(EggOf::Goose)].map(lying), [1, 2]);
         // Not in another that's put there at once.
         sim.world.set(p, Block::SmallBed);
         sim.tick_nests();

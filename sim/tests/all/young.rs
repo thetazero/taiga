@@ -4,10 +4,32 @@ use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim};
 
-const YOUNG: Life =
-    Life { age: 1.0, id: 0, mother: 7, tame: false, milk: 0.0, shorn: 0.0, saddled: false, hearts: 0.0 };
-const MOTHER: Life =
-    Life { age: 40.0, id: 7, mother: 0, tame: false, milk: 0.0, shorn: 0.0, saddled: false, hearts: 0.0 };
+const YOUNG: Life = Life {
+    age: 1.0,
+    id: 0,
+    mother: 7,
+    tame: false,
+    owner: None,
+    milk: 0.0,
+    shorn: 0.0,
+    saddled: false,
+    hearts: 0.0,
+    rested: 0.0,
+    stunted: 0.0,
+};
+const MOTHER: Life = Life {
+    age: 40.0,
+    id: 7,
+    mother: 0,
+    tame: false,
+    owner: None,
+    milk: 0.0,
+    shorn: 0.0,
+    saddled: false,
+    hearts: 0.0,
+    rested: 0.0,
+    stunted: 0.0,
+};
 
 /// A wide floor at this hour, with the player up on a pillar if they're `away`.
 fn flat(hour: f64, away: bool) -> (Sim, Point) {
@@ -15,7 +37,7 @@ fn flat(hour: f64, away: bool) -> (Sim, Point) {
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = hour / 24.0 * DAY;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
         for y in -4..30 {
             let block = if y < 0 { Block::Stone } else { Block::Air };
@@ -25,19 +47,19 @@ fn flat(hour: f64, away: bool) -> (Sim, Point) {
     if away {
         (0..24).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Stone));
     }
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, if away { 24.001 } else { 0.001 }, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, if away { 24.001 } else { 0.001 }, 0.5));
     (sim, Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
 }
 
 fn add(sim: &mut Sim, kind: Kind, pos: Point, life: Life) {
     let mut animal = Animal::at(kind, pos);
     (animal.life, animal.health, animal.food) = (life, life.health(kind), 0.6);
-    sim.animals.all.push(animal);
+    sim.entities.animals.push(animal);
 }
 
 fn wait(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+        (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
         sim.tick(&Input::default());
     }
 }
@@ -51,13 +73,13 @@ fn the_young_follow_their_mother() {
         add(&mut sim, kind, middle + Vec3::X * 12.0, MOTHER);
         add(&mut sim, kind, Point::from(middle - Vec3::new(8.0, 0.0, 8.0).into()), YOUNG);
         // Or a squirrel goes up a tree for cones once it's with her.
-        sim.animals.all[1].food = 1.0;
+        sim.entities.animals[1].food = 1.0;
         // A wolf's mother would leave.
         for _ in 0..40 {
-            sim.animals.all[0].pos = middle + Vec3::X * 12.0;
+            sim.entities.animals[0].pos = middle + Vec3::X * 12.0;
             wait(&mut sim, 0.5);
         }
-        let far = sim.animals.all[1].pos.distance(middle + Vec3::X * 12.0);
+        let far = sim.entities.animals[1].pos.distance(middle + Vec3::X * 12.0);
         assert!(far < 8.0, "{kind:?} {far}");
     }
 }
@@ -67,9 +89,9 @@ fn the_young_of_wolves_and_bears_do_not_attack() {
     for kind in [Kind::Wolf, Kind::Bear] {
         let (mut sim, middle) = flat(23.0, false);
         add(&mut sim, kind, middle + Vec3::X * 3.0, YOUNG);
-        sim.animals.all[0].food = 0.3;
+        sim.entities.animals[0].food = 0.3;
         wait(&mut sim, 20.0);
-        assert_eq!(sim.vitals.health, 100.0, "{kind:?}");
+        assert_eq!(sim.entities.me.player.health, 100.0, "{kind:?}");
     }
 }
 
@@ -80,7 +102,7 @@ fn the_young_are_saved() {
     add(&mut sim, Kind::Deer, middle + Vec3::X * 7.0, YOUNG);
     let save = sim.save();
     let loaded = common::load(&save, 3).unwrap();
-    let lives: Vec<_> = loaded.animals.all.iter().map(|a| a.life).collect();
+    let lives: Vec<_> = loaded.entities.animals.iter().map(|a| a.life).collect();
     assert_eq!(lives, [MOTHER, YOUNG]);
 }
 
@@ -91,9 +113,9 @@ fn the_young_do_not_twitch() {
     add(&mut sim, Kind::Deer, middle + Vec3::X * 8.0, Life { id: 2, age: 0.0, mother: 1, ..Life::default() });
     let mut turned = 0.0;
     for _ in 0..40 * 60 {
-        let before = sim.animals.all[1].yaw;
+        let before = sim.entities.animals[1].yaw;
         wait(&mut sim, 1.0 / 60.0);
-        turned += (sim.animals.all[1].yaw - before).abs();
+        turned += (sim.entities.animals[1].yaw - before).abs();
     }
     assert!(turned < 60.0, "{turned}");
 }

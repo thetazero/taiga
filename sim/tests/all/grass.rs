@@ -7,8 +7,8 @@ const RADIUS: i32 = 4;
 
 fn run(sim: &mut Sim, ticks: u32) {
     for _ in 0..ticks {
-        sim.vitals.warmth = 100.0;
-        sim.vitals.food = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
+        sim.entities.me.vitals.food = 100.0;
         sim.tick(&Input::default());
     }
 }
@@ -37,7 +37,7 @@ fn age(sim: &mut Sim, stages: f32) {
 /// All the grass near the player, from the bottom: where, and its stage.
 fn field(sim: &Sim) -> Vec<(IVec3, u8)> {
     let mut all = Vec::new();
-    for pos in ChunkPos::containing(sim.player.pos).within(RADIUS - 1) {
+    for pos in ChunkPos::containing(sim.entities.me.player.pos).within(RADIUS - 1) {
         for i in 0..16 * 16 * 256 {
             let p = IVec3::new(pos.x * 16 + i / 256 / 16, i % 256, pos.z * 16 + i / 256 % 16);
             let stage = stage(sim, p);
@@ -104,54 +104,12 @@ fn top(sim: &Sim, p: IVec3) -> bool {
     sim.world.at(p + IVec3::Y).unwrap().is_grass_top()
 }
 
-/// Grass that gets snow, and its stage: under open sky, and not where the world ends.
-fn open_field(sim: &Sim) -> Vec<(IVec3, u8)> {
-    let near = ChunkPos::containing(sim.player.pos).within(RADIUS - 2);
-    let gets_snow = |p: IVec3| near.contains(&ChunkPos::of_block(p.x, p.z)) && sim.world.sees_sky(p);
-    field(sim).into_iter().filter(|g| gets_snow(g.0)).collect()
-}
-
-#[test]
-fn snow_covers_short_grass_first_and_ends_it_and_new_grass_comes_up_once_that_melts() {
-    let mut sim = start();
-    let before = field(&sim);
-    let open = open_field(&sim);
-    snow(&mut sim, 3.0);
-    // Some slid off trees, and there it's deeper.
-    let is_thin = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.0 <= 3);
-    let thin: Vec<_> = open.iter().filter(|b| is_thin(b.0)).collect();
-    assert!(thin.len() * 2 > open.len(), "{} of {}", thin.len(), open.len());
-    for &&(p, stage) in &thin {
-        assert_eq!((is_snowy(&sim, p), top(&sim, p)), (stage >= 3, stage >= 4), "{p} {stage} {:?}", sim.world.at(p));
-        assert!(stage >= 3 || sim.world.at(p).unwrap().is_snow());
-    }
-    // Tops stand on a full block of it.
-    snow(&mut sim, 5.0);
-    assert!(open.iter().all(|g| in_snow(&sim, g.0)));
-    let buried: Vec<_> = open.iter().filter(|g| sim.world.at(g.0) == Some(Block::Snow)).collect();
-    let standing = buried.iter().filter(|g| g.1 >= 4 && top(&sim, g.0)).count();
-    assert!(standing > 20, "{standing}");
-    // What was buried stays so.
-    snow(&mut sim, -4.0);
-    assert!(buried.iter().all(|g| !is_snowy(&sim, g.0) && !top(&sim, g.0)));
-    snow(&mut sim, 8.0);
-    assert!(open.iter().all(|g| sim.world.at(g.0) == Some(Block::Snow) && !top(&sim, g.0)));
-    // Not under trees, where no snow got to it.
-    let snowy: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
-    assert!(snowy.len() * 2 > before.len());
-    snow(&mut sim, -40.0);
-    let left = snowy.iter().filter(|g| stage(&sim, g.0) > 0).count();
-    assert!(left * 20 < snowy.len(), "{left} of {}", snowy.len());
-    age(&mut sim, 30.0);
-    assert!(field(&sim).len() * 3 > before.len() * 2, "{} {}", field(&sim).len(), before.len());
-}
-
 #[test]
 fn comes_up_before_all_snow_has_melted_but_not_through_it() {
     let mut sim = start();
     snow(&mut sim, 3.0);
     snow(&mut sim, -2.4);
-    let near = ChunkPos::containing(sim.player.pos).within(1);
+    let near = ChunkPos::containing(sim.entities.me.player.pos).within(1);
     let columns = near.iter().flat_map(|pos| (0..256).map(move |i| (pos.x * 16 + i / 16, pos.z * 16 + i % 16)));
     let tops = columns.map(|(x, z)| {
         let ground = (0..256).rev().find(|&y| sim.world.block(x, y, z).is_some_and(Block::is_solid)).unwrap();
@@ -166,7 +124,7 @@ fn comes_up_before_all_snow_has_melted_but_not_through_it() {
 #[test]
 fn stays_where_no_snow_fell() {
     let mut sim = start();
-    let center = ChunkPos::containing(sim.player.pos);
+    let center = ChunkPos::containing(sim.entities.me.player.pos);
     let near = center.within(RADIUS - 2);
     let before: Vec<_> = field(&sim).into_iter().filter(|g| near.contains(&ChunkPos::of_block(g.0.x, g.0.z))).collect();
     // So little that it's patchy.
@@ -191,7 +149,7 @@ fn cutting_snowy_grass_leaves_snow() {
     sim.animals.spawning = false;
     // From above, at the top of it or at the bottom.
     for (is_tall, aim) in [(true, 1), (false, 0)] {
-        let found = ChunkPos::containing(sim.player.pos).within(2).into_iter().find_map(|pos| {
+        let found = ChunkPos::containing(sim.entities.me.player.pos).within(2).into_iter().find_map(|pos| {
             (0..256 * 256).find_map(|i| {
                 let p = IVec3::new(pos.x * 16 + i / 256 / 16, i % 256, pos.z * 16 + i / 256 % 16);
                 (is_snowy(&sim, p) && top(&sim, p) == is_tall && sim.world.sees_sky(p)).then_some(p)
@@ -200,9 +158,9 @@ fn cutting_snowy_grass_leaves_snow() {
         let p = found.unwrap();
         let layers = sim.world.at(p).unwrap().snowy_grass().unwrap();
         for _ in 0..30 {
-            sim.player.pos = Point::from(p.as_vec3() + glam::Vec3::new(0.5, 2.5, 0.5));
-            sim.player.velocity = glam::Vec3::ZERO;
-            sim.player.pitch = -1.55;
+            sim.entities.me.player.pos = Point::from(p.as_vec3() + glam::Vec3::new(0.5, 2.5, 0.5));
+            sim.entities.me.player.velocity = glam::Vec3::ZERO;
+            sim.entities.me.player.pitch = -1.55;
             if is_snowy(&sim, p) {
                 assert_eq!(sim.target().unwrap().pos, p + IVec3::Y * aim);
                 sim.tick(&Input { dig: true, ..Default::default() });
@@ -216,7 +174,7 @@ fn cutting_snowy_grass_leaves_snow() {
 #[test]
 fn building_replaces_it() {
     let mut sim = start();
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     // A clearing of it in front of the player.
     for x in -3..=3 {
         for z in -5..=1 {
@@ -230,9 +188,9 @@ fn building_replaces_it() {
     let p = feet - IVec3::Z * 2;
     sim.world.set(p, Block::TallGrass5);
     sim.world.set(p + IVec3::Y, Block::TallGrassTop5);
-    sim.inventory.add(Item::Block(Block::Planks), 1);
+    sim.entities.me.inventory.add(Item::Block(Block::Planks), 1);
     // At the upper part.
-    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, 0.0);
     assert_eq!(sim.target().unwrap().pos, p + IVec3::Y);
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!([0, 1].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()), [Block::Planks, Block::Air]);

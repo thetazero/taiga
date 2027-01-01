@@ -7,6 +7,7 @@ use crate::sleds;
 use crate::textures;
 use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
+use taiga_sim::shape::GAUGE;
 use taiga_sim::sleds::{BENCH, CAR_AXLE, CAR_FRAME};
 use taiga_sim::trains::{CHIMNEY, ENGINE, GEAR, Motor};
 use taiga_sim::{Block, Metal};
@@ -16,7 +17,7 @@ const TURNS: f32 = 10.0;
 const WHEEL: f32 = GEAR / TURNS;
 const AXLE: f32 = WHEEL + 0.01;
 /// How far to the sides the wheels are, the rod that joins them, and the one that turns them.
-const WHEELS: f32 = 0.31;
+const WHEELS: f32 = GAUGE / 2.0;
 const JOINS: f32 = 0.42;
 const DRIVES: f32 = 0.5;
 /// How far from the middle of a wheel the rods hold it, and how long the one that turns it is.
@@ -32,7 +33,7 @@ const BOILER_BACK: f32 = 0.56;
 const CAB: f32 = 0.62;
 const CAB_WIDE: f32 = 0.88;
 const WALLS: f32 = 1.5;
-const ROOF: f32 = 2.74;
+const ROOF: f32 = 2.7;
 
 struct Builder<'a, P> {
     out: &'a mut Vec<Vertex>,
@@ -67,7 +68,7 @@ impl<P: Fn(Vec3) -> Vec3> Builder<'_, P> {
 
     /// Embers, which are as bright in the dark.
     fn glow(&mut self, min: [f32; 3], max: [f32; 3]) {
-        let lit = Lit { shade: 1.0, level: Level { sky: 0.0, fire: 1.0 } };
+        let lit = Lit { shade: 1.0, level: Level::FIRE };
         add_box(self.out, min.into(), max.into(), textures::EMBERS, lit, &self.place);
     }
 
@@ -265,7 +266,7 @@ fn boiler<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, fuel: f32) {
 mod tests {
     use super::*;
     use crate::flicker;
-    use taiga_sim::trains::HIGHEST;
+    use taiga_sim::rails::RAIL;
 
     fn built(motor: Option<Motor>, angle: f32) -> Vec<Vertex> {
         let mut out = Vec::new();
@@ -287,7 +288,7 @@ mod tests {
                 let out = built(motor, 0.1 + i as f32 * 0.8);
                 assert_eq!(flicker::find(&out, vec![]), [], "{i}");
                 for p in out.iter().map(|v| Vec3::from(v.pos)) {
-                    assert!(p.x.abs() <= 1.0 && p.y > 0.0 && p.y < HIGHEST + 0.06 && p.z.abs() < 2.0, "{p}");
+                    assert!(p.x.abs() <= 1.0 && p.y > 0.0 && p.y + RAIL < 2.995 && p.z.abs() < 2.0, "{p}");
                 }
             }
         }

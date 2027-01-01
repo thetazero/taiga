@@ -1,20 +1,19 @@
 //! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
 //! can be carried, but it's harder the more it is.
 
-use crate::animals::Kind;
 use crate::{Inventory, Sim};
 
+/// How much people can carry and pull: twice this is twice the weight for the same trouble, in all that a load does to them.
+/// Animals are as many times as strong as they are.
+pub(crate) const CARRIES: f32 = 1.5;
 /// What's carried without noticing. The weight of planks is 1.
-const LIGHT: f32 = 12.0;
+const LIGHT: f32 = 12.0 * CARRIES;
 /// How much more than that halves the player's speed.
-const HALVES_SPEED: f32 = 60.0;
-/// How many times what a person can pull a grown deer does, and a moose.
-const DEER_PULLS: f32 = 5.0;
-const MOOSE_PULLS: f32 = 12.5;
+const HALVES_SPEED: f32 = 60.0 * CARRIES;
 /// How much more makes walking take as much more food as living does.
-const HUNGER: f32 = 40.0;
+const HUNGER: f32 = 40.0 * CARRIES;
 /// How much more makes them sink another layer into snow, and the most layers that does: no more than what's walked up.
-const SINKS: f32 = 20.0;
+const SINKS: f32 = 20.0 * CARRIES;
 const DEEPEST: u8 = 4;
 
 impl Inventory {
@@ -38,7 +37,7 @@ impl Inventory {
 impl Sim {
     /// How much of the player's speed what they carry and pull takes, 0 to 1.
     pub fn slows(&self) -> f32 {
-        1.0 - speed(self.inventory.load() + self.player.pull)
+        1.0 - speed(self.entities.me.inventory.load() + self.entities.me.player.pull)
     }
 }
 
@@ -52,9 +51,9 @@ pub(crate) fn speed(load: f32) -> f32 {
     1.0 / (1.0 + load / HALVES_SPEED)
 }
 
-/// The same of an animal's that pulls something this heavy.
-pub(crate) fn hauling_speed(kind: Kind, pull: f32) -> f32 {
-    speed(pull / if kind == Kind::Moose { MOOSE_PULLS } else { DEER_PULLS })
+/// The same of an animal's that pulls something this heavy, and is as many times as strong as a person.
+pub(crate) fn hauling_speed(strength: f32, pull: f32) -> f32 {
+    speed(pull / strength)
 }
 
 /// How much food walking with a load takes, compared to just living.
@@ -71,12 +70,6 @@ pub(crate) fn sinks(load: f32) -> u8 {
 mod tests {
     use super::*;
     use crate::{Block, Item};
-
-    #[test]
-    fn a_moose_hauls_what_a_deer_hardly_can() {
-        let [deer, moose] = [Kind::Deer, Kind::Moose].map(|kind| [20.0, 200.0].map(|pull| hauling_speed(kind, pull)));
-        assert!(moose[0] >= deer[0] && moose[1] > 1.3 * deer[1], "{moose:?} {deer:?}");
-    }
 
     /// Of someone who carries this many logs.
     fn load(logs: u32) -> f32 {

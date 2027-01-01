@@ -7,7 +7,7 @@
 use crate::background;
 use crate::climate::YEAR;
 use crate::generate::WATER_LEVEL;
-use crate::heat::{Water, snow_on_ice};
+use crate::heat::{Warms, Water, snow_on_ice};
 use crate::ranks::Sorts;
 use crate::skies::Skies;
 use crate::snow::{MAX_COVER, PAST_STEP, SETTLE_RATE, rate, settled};
@@ -58,7 +58,7 @@ impl Spot {
         }
         let here = column.at(WATER_LEVEL as f32);
         for ((water, snow), depth) in self.waters.iter_mut().zip(DEPTHS) {
-            water.pass(here.temperature, here.sun, depth, *snow, seconds);
+            water.pass(here.temperature, here.sun, true, depth, 1.0, *snow, seconds);
             *snow = snow_on_ice(water, *snow, 1.0 - SETTLE_RATE * seconds, rate(&here) * seconds);
         }
     }
@@ -82,7 +82,8 @@ impl Spot {
     }
 
     fn of_numbers(all: [f32; NUMBERS]) -> Self {
-        let water = |i: usize| (Water { top: all[i], bottom: all[i + 1], ice: all[i + 2], warm: 0.0 }, all[i + 3]);
+        let water =
+            |i: usize| (Water { top: all[i], bottom: all[i + 1], ice: all[i + 2], ..Water::default() }, all[i + 3]);
         Self { snow: [all[0], all[1], all[2], all[3]], waters: [water(4), water(8), water(12)] }
     }
 }

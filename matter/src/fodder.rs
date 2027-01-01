@@ -10,7 +10,7 @@ impl Block {
 
     /// What grows on the ground that animals eat, besides tall grass.
     pub fn is_browsed(self) -> bool {
-        self.is_ripe_bush()
+        self.is_ripe_again()
             || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
             || self.cones().is_some()
     }
@@ -29,7 +29,7 @@ impl Block {
 /// The kinds of plants that animals eat.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plant {
-    /// And reeds.
+    /// And reeds and clover.
     Grass,
     Berries,
     /// And lichen.
@@ -41,12 +41,15 @@ pub enum Plant {
     Fungi,
     /// On trees, and in the hoards of squirrels.
     Cones,
+    /// What a player sowed.
+    Crops,
 }
 
-/// How many kinds there are.
+/// How many kinds the land grows.
 pub const PLANTS: usize = 7;
 
 impl Plant {
+    /// Those that the land grows.
     pub const ALL: [Plant; PLANTS] =
         [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms, Plant::Fungi, Plant::Cones];
 
@@ -59,6 +62,7 @@ impl Plant {
             Block::Mushroom => Plant::Mushrooms,
             Block::CaveFungus => Plant::Fungi,
             _ if block.cone_count().is_some() => Plant::Cones,
+            _ if block.is_crop() => Plant::Crops,
             _ => Plant::Grass,
         }
     }

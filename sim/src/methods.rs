@@ -1,10 +1,12 @@
-//! What's made in the world rather than by hand: what goes in, where, and what comes out, for the recipe book. It all
-//! follows from the rules by which that happens, so there's nothing to keep up to date here.
+//! What's made in the world rather than by hand: what goes in, where, and what comes out, for the recipe book. All of
+//! that follows from the rules by which it happens. Only `Method::how`, which tells players what to do, has to be kept up to
+//! date with them.
 
+use crate::charcoal::CHARS_AT;
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::item::{BURNT, Kinds};
 use crate::wool::PIECES;
-use crate::{Block, Cure, Group, Item, Metal, Need};
+use crate::{Block, Group, Item, Metal, Need};
 use std::sync::LazyLock;
 
 /// Where or how something is made.
@@ -13,13 +15,13 @@ pub enum Way {
     Mill,
     Water,
     Fire,
-    /// Nowhere in particular: it's the salt in hand that's used, on food that's carried.
-    Salt,
+    /// In a pot of water over a fire.
+    Boiling,
     /// On a rack.
     Drying,
     /// On a rack over a fire.
     Smoke,
-    /// In a retort or a cast, in the wall of a closed forge with bellows.
+    /// In a retort or a cast, in the wall of a closed forge with bellows: see `FORGE`.
     Retort,
     Cast,
     /// From a tame deer with young.
@@ -28,12 +30,16 @@ pub enum Way {
     Sheep,
 }
 
+/// How to build one. Its edges matter: without them, all of its sides are out in the cold.
+const FORGE: &str =
+    "Build a cube of clay, 3 blocks wide, around a campfire. In the middle of its sides go bellows, a forge door and";
+
 impl Way {
     pub const ALL: [Self; 10] = [
         Way::Mill,
         Way::Water,
         Way::Fire,
-        Way::Salt,
+        Way::Boiling,
         Way::Drying,
         Way::Smoke,
         Way::Retort,
@@ -47,19 +53,18 @@ impl Way {
         let one = |gives| Made { count: 1, with: None, gives: vec![(gives, 1)] };
         match self {
             Way::Mill => item.is_grain().then(|| one(Item::Flour)),
+            Way::Water if item == Item::Block(Block::Pot) => Some(one(Item::Block(Block::PotOfWater))),
             Way::Water => (item == Item::Flour).then(|| Made { count: FLOUR_PER_DOUGH, ..one(Item::Dough) }),
             Way::Fire if let Some((kind, false)) = item.torch() => Some(one(kind.item(true))),
             Way::Fire if item == Item::Flour => {
                 let snow = Some((Item::Block(Block::Snow1), 1));
                 Some(Made { count: FLOUR_PER_DOUGH, with: snow, ..one(Item::Dough) })
             }
-            // What's preserved can be roasted too, but nobody would look for that.
-            Way::Fire if matches!(item, Item::Meat(_, cure) if cure != Cure::Raw) => None,
             Way::Fire => {
                 let roast = (item.roasted()?, item.roasts_into());
                 Some(Made { gives: [roast].into_iter().chain(item.emptied().map(|e| (e, 1))).collect(), ..one(item) })
             }
-            Way::Salt => item.salted().map(|salted| Made { with: Some((Item::Salt, 1)), ..one(salted) }),
+            Way::Boiling => item.boiled().map(one),
             Way::Drying => item.dried().map(one),
             Way::Smoke => item.smoked().map(one),
             Way::Retort => item.chars_into().map(|n| Made { gives: vec![(Item::Charcoal, n)], ..one(item) }),
@@ -95,6 +100,58 @@ impl Method {
     /// What it's for.
     pub fn makes(&self) -> (Item, u32) {
         self.gives[0]
+    }
+
+    /// All that make the same in the same way, this one too: of thin logs, say, and not only of thick ones.
+    pub fn alike(&self) -> impl Iterator<Item = &'static Method> {
+        METHODS.iter().filter(|other| (other.way, other.makes().0) == (self.way, self.makes().0))
+    }
+
+    /// What to do, for players.
+    pub fn how(&self) -> String {
+        let made = self.makes().0;
+        match self.way {
+            Way::Mill => "Right-click a hand mill with grain. If an axle turns the mill, leave the grain in it.".into(),
+            Way::Water if made == Item::Block(Block::PotOfWater) => {
+                "Right-click water with a pot in hand. Or put the pot down, and right-click it with snow in hand.".into()
+            }
+            Way::Water => "Right-click water with flour in hand.".into(),
+            Way::Fire if made.torch().is_some() => {
+                "Right-click a burning campfire with it, or a torch or candle that's lit.".into()
+            }
+            Way::Fire if made == Item::Dough => {
+                "Right-click a burning campfire with flour in hand. It melts the snow that you carry.".into()
+            }
+            Way::Fire => "Right-click a burning campfire with it.".into(),
+            Way::Boiling => {
+                "Put a pot of water on a burning campfire, and right-click it with the food. It's done once the water boils."
+                    .into()
+            }
+            Way::Drying => "Hang it on a rack for half a day. Under a roof, it also dries while it rains.".into(),
+            Way::Smoke => {
+                "Hang it on a rack over a burning campfire. The thicker the smoke, the sooner it's done.".into()
+            }
+            Way::Retort => format!(
+                "{FORGE} a retort. Put logs in the retort, light the fire, shut the door, and pump the bellows until it's \
+                 {CHARS_AT}°C."
+            ),
+            Way::Cast => {
+                let melts_at = match made {
+                    Item::Ingot(metal) => metal.melts_at().unwrap_or_default(),
+                    _ => 0.0,
+                };
+                // It's too hot for one who pumps by hand.
+                let blow = match made {
+                    Item::Ingot(Metal::Steel) => "let a fast axle drive the bellows",
+                    _ => "pump the bellows",
+                };
+                format!(
+                    "{FORGE} a cast. Fill the cast, light the fire, shut the door, and {blow} until it's {melts_at}°C."
+                )
+            }
+            Way::Deer => "Right-click a tame deer with it. She gives milk while she's fed and has young.".into(),
+            Way::Sheep => "Right-click a tame, grown sheep with shears. Its wool grows back while it's fed.".into(),
+        }
     }
 }
 
@@ -143,10 +200,10 @@ fn any(items: Vec<Item>) -> Need {
 fn group(item: Item) -> Group {
     match item {
         _ if item.torch().is_some() => Group::Tools,
-        Item::Block(Block::Pot) => Group::Home,
+        Item::Block(Block::Pot | Block::PotOfWater) => Group::Home,
         Item::Block(_) => Group::Building,
         Item::Rawhide | Item::Leather | Item::Wool => Group::Clothes,
-        _ if item.keeps().is_some() => Group::Food,
+        _ if item.is_food() => Group::Food,
         _ => Group::Tools,
     }
 }
@@ -179,6 +236,22 @@ mod tests {
     fn any_log_makes_charcoal() {
         let makes: Vec<_> = of(Item::Charcoal).iter().map(|m| (m.needs[0].0.name(), m.makes().1)).collect();
         assert_eq!(makes, [("any thick log", 2), ("any thin log", 1)]);
+    }
+
+    #[test]
+    fn what_is_made_the_same_way_of_something_else_is_alike() {
+        let alike = |item| of(item)[0].alike().map(|m| m.needs[0].0.name()).collect::<Vec<_>>();
+        assert_eq!(alike(Item::Charcoal), ["any thick log", "any thin log"]);
+        // At water, and in a fire.
+        assert_eq!((of(Item::Dough).len(), alike(Item::Dough).len()), (2, 1));
+    }
+
+    #[test]
+    fn what_to_do_says_how_hot_it_has_to_get() {
+        let how = |item| of(item)[0].how();
+        assert!(how(Item::Charcoal).ends_with("pump the bellows until it's 400°C."));
+        assert!(how(Item::Ingot(Metal::Copper)).ends_with("pump the bellows until it's 1085°C."));
+        assert!(how(Item::Ingot(Metal::Steel)).ends_with("let a fast axle drive the bellows until it's 1600°C."));
     }
 
     #[test]

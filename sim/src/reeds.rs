@@ -31,7 +31,8 @@ mod tests {
             sim.world.set(p - IVec3::Y, Block::Mud);
             sim.world.set(p, Block::Reeds);
             assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
-            let given = sim.gather(cut, sim.world.at(cut).unwrap());
+            let reeds = sim.world.at(cut).unwrap();
+            let given = sim.turn().gather(cut, reeds);
             assert!(given.iter().any(|(item, batch)| *item == Item::Reeds && batch.count > 0));
             assert_eq!(here(&sim), [Block::Air; 2]);
         }

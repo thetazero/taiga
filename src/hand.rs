@@ -11,7 +11,7 @@ use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::torches::TorchKind;
-use taiga_sim::{Item, Point, Sim};
+use taiga_sim::{Item, OFF_HAND, Point, Sim};
 
 /// Where the hand and the elbow are, as seen from the eye: right, up and back, in blocks.
 const HAND: Vec3 = Vec3::new(0.64, -0.47, -0.95);
@@ -38,6 +38,12 @@ const MOUTH: Vec3 = Vec3::new(0.06, -0.42, -0.68);
 const BITE: Vec3 = Vec3::new(-0.01, 0.035, 0.03);
 const TO_MOUTH: (f32, f32) = (30.0, 20.0);
 
+/// How far a shield is turned aside at rest, in degrees, and how far the hand is moved then, or it'd hide much of the view. And
+/// where the hand is with one that's held up.
+const SHIELD_ASIDE: f32 = -105.0;
+const SHIELD_DOWN: Vec3 = Vec3::new(0.08, -0.16, 0.0);
+const GUARDS: Vec3 = Vec3::new(0.24, -0.48, -0.85);
+
 /// Which way a fishing rod points.
 const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
 
@@ -47,8 +53,13 @@ const CLIMBS_UP: f32 = 1.9;
 const CLIMBS_AWAY: f32 = 0.6;
 /// How far from the middle of the ladder they are, in blocks, which is less than others see, or they'd be out of view.
 const CLIMBS_APART: f32 = 0.13;
-/// How far up and down from the middle of the view they get at most, for each block away.
+/// The same three with picks, which take more room, and stick out over the hands.
+const PICKS_UP: f32 = 1.7;
+const PICKS_AWAY: f32 = 0.85;
+const PICKS_APART: f32 = 0.11;
+/// How far up and down from the middle of the view they get at most, and aside, for each block away.
 const IN_VIEW: f32 = 0.6;
+const IN_VIEW_ASIDE: f32 = 0.6;
 /// Where an empty off-hand comes up from, next to where it would hold something.
 const DOWN: Vec3 = Vec3::new(0.0, -0.7, 0.0);
 /// How far hands that hold something go on a ladder, next to empty ones.
@@ -68,21 +79,26 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     let eye = sim.eye(t);
     let lit = Lit::someone(sim, lights, eye.raw());
     // How wide the sleeve is, and what it's of.
-    let sleeve = match figure::worn(&sim.inventory, 1) {
+    let sleeve = match figure::worn(&sim.entities.me.inventory, 1) {
         Some(WARM_FUR) => (0.096, WARM_FUR),
         Some(WOOLEN) => (0.092, WOOLEN),
         Some(TANNED) => (0.088, TANNED),
         Some(worn) => (0.082, worn),
-        None => (0.078, textures::cloth(sim.character.shirt)),
+        None => (0.078, textures::cloth(sim.entities.me.character.shirt)),
     };
     // It may have been the last piece.
     let eats = |off_hand: bool, item: Option<Item>| {
-        let is_it = sim.hands.eats_from_off_hand == off_hand && item.is_none_or(|item| item.food().is_some());
-        if is_it { (sim.hands.at_mouth(t), sim.hands.chew(t)) } else { (0.0, 0.0) }
+        let is_it = sim.entities.me.hands.eats_from_off_hand == off_hand && item.is_none_or(Item::is_eaten);
+        if is_it { (sim.entities.me.hands.at_mouth(t), sim.entities.me.hands.chew(t)) } else { (0.0, 0.0) }
     };
-    let off_hand = sim.inventory.off_hand();
+    let off_hand = sim.entities.me.inventory.off_hand();
     let eaten = eats(true, off_hand);
     let climbs = grip(sim, true, wider, t);
+    // It's the one in the main hand that's held up, if there's one in each.
+    let guards = |off_hand: bool| {
+        let is_it = sim.entities.me.inventory.shield().is_some_and(|(slot, _)| (slot == OFF_HAND) == off_hand);
+        if is_it { sim.entities.me.hands.guard(t) } else { 0.0 }
+    };
     if off_hand.is_some() || eaten.0 > 0.0 || climbs.is_some() {
         let (sways, rests) = (sways(sim, true, t), if off_hand.is_some() { Vec3::ZERO } else { DOWN });
         paint_arm(
@@ -90,7 +106,14 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
             off_hand,
             sleeve,
             lit,
-            Moves { swing: sim.hands.off_hand_swing(t), eats: eaten, climbs, sways: sways + rests, ..Moves::default() },
+            Moves {
+                swing: sim.entities.me.hands.off_hand_swing(t),
+                eats: eaten,
+                climbs,
+                sways: sways + rests,
+                guards: guards(true),
+                ..Moves::default()
+            },
         );
         // It's a mirror image, so the corners of faces go around the other way.
         for face in out.chunks_exact_mut(4) {
@@ -98,49 +121,64 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
             face.iter_mut().for_each(|vertex| vertex.pos[0] *= -1.0);
         }
     }
-    let held = sim.inventory.held();
-    let aim = if held == Some(Item::Bow) { sim.hands.draw(t) } else { sim.hands.aim(t) };
+    let held = sim.entities.me.inventory.held();
+    let aim = if held == Some(Item::Bow) { sim.entities.me.hands.draw(t) } else { sim.entities.me.hands.aim(t) };
     let (climbs, sways) = (grip(sim, false, wider, t), sways(sim, false, t));
-    let moves = Moves { swing: sim.hands.swing(t), aim, eats: eats(false, held), climbs, sways };
+    let moves = Moves {
+        swing: sim.entities.me.hands.swing(t),
+        aim,
+        eats: eats(false, held),
+        guards: guards(false),
+        climbs,
+        sways,
+    };
     paint_arm(&mut out, held, sleeve, lit, moves);
     out
 }
 
-/// Where an empty hand holds on to a ladder, in front of the rung that's seen there, and how far it does, 0 to 1. The left
-/// one is a mirror image. Those who look away from the ladder don't see it.
+/// Where an empty hand holds on to a ladder, in front of the rung that's seen there, or one with a pick to a face, and how
+/// far it does, 0 to 1. The left one is a mirror image. Those who look away from what they climb don't see it.
 fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
-    let holds = if is_left { sim.inventory.off_hand() } else { sim.inventory.held() };
-    let hold = sim.player.hold.as_ref().filter(|_| holds.is_none())?;
-    let faces = (climbing::yaw(hold) - sim.player.facing(t)).cos();
+    let holds = if is_left { sim.entities.me.inventory.off_hand() } else { sim.entities.me.inventory.held() };
+    let hold = sim.entities.me.player.hold.as_ref().filter(|hold| holds.is_none() || hold.picks)?;
+    let faces = (climbing::yaw(hold) - sim.entities.me.player.facing(t)).cos();
     let firm = climbing::smooth(hold.firm) * climbing::smooth(((faces - 0.2) / 0.4).clamp(0.0, 1.0));
-    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
+    let feet = sim.entities.me.player.drawn_at(t).raw();
     // How far off the ladder it is can't be seen, and this close by it would swing far aside.
-    let (up, _) = climbing::hand(hold, feet, CLIMBS_UP, is_left);
+    let (up, away, apart) =
+        if hold.picks { (PICKS_UP, PICKS_AWAY, PICKS_APART) } else { (CLIMBS_UP, CLIMBS_AWAY, CLIMBS_APART) };
+    let (up, _) = climbing::hand(hold, feet, yet(sim, t), up, is_left);
     let (on, side) = (hold.on.as_vec3(), if is_left { -1.0 } else { 1.0 });
-    let at = hold.top + on.cross(Vec3::Y) * side * CLIMBS_APART + on * -climbing::HAND_OUT;
-    let seen = from_eye(sim, at.with_y(feet + up) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
-    (firm > 0.0).then(|| (in_view(seen), firm))
+    let at = climbing::ahead(hold, feet) + on.cross(Vec3::Y) * side * apart + on * -climbing::HAND_OUT;
+    let seen = from_eye(sim, Point::from(at.with_y(feet.y + up)) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
+    (firm > 0.0).then(|| (in_view(seen, away), firm))
 }
 
-/// Where to draw a hand that's seen there. In the middle of the view it's right there, only farther away, and it doesn't
-/// get out of that at the top or the bottom.
-fn in_view(seen: Vec3) -> Vec3 {
+/// Where to draw a hand that's seen there. In the middle of the view it's right there, only at least so far `away`, and it doesn't
+/// get out of that.
+fn in_view(seen: Vec3, away: f32) -> Vec3 {
     let ahead = (-seen.z).max(0.05);
-    let way = Vec3::new(seen.x / ahead, IN_VIEW * (seen.y / ahead / IN_VIEW).tanh(), -1.0);
-    way * CLIMBS_AWAY.max(ahead)
+    let aside = (seen.x / ahead).clamp(-IN_VIEW_ASIDE, IN_VIEW_ASIDE);
+    let way = Vec3::new(aside, IN_VIEW * (seen.y / ahead / IN_VIEW).tanh(), -1.0);
+    way * away.max(ahead)
+}
+
+/// How far the player is yet to get from where they're drawn, in this tick.
+fn yet(sim: &Sim, t: f32) -> Vec3 {
+    sim.entities.me.player.moved() * (1.0 - t)
 }
 
 /// How far a hand that holds something is moved as its owner climbs. The left one is a mirror image.
 fn sways(sim: &Sim, is_left: bool, t: f32) -> Vec3 {
-    let Some(hold) = &sim.player.hold else { return Vec3::ZERO };
-    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
-    let (under, off) = climbing::goes(feet, !is_left);
+    let Some(hold) = &sim.entities.me.player.hold else { return Vec3::ZERO };
+    let at = sim.entities.me.player.drawn_at(t).raw();
+    let (under, off) = climbing::goes(climbing::climbed(hold, at, yet(sim, t)), !is_left);
     Vec3::new(0.0, 0.25 - under, off) * SWAYS * climbing::smooth(hold.firm)
 }
 
 /// Whether the player is up, with a body whose hands they see.
 pub fn are_seen(sim: &Sim) -> bool {
-    sim.sleep.is_none() && sim.death.is_none() && !sim.player.is_spectating()
+    sim.entities.me.sleep.is_none() && sim.entities.me.death.is_none() && !sim.entities.me.player.is_spectating()
 }
 
 /// The tips of the burning torches and candles in the player's hands, as seen from the eye.
@@ -152,11 +190,11 @@ pub fn torch_tips(sim: &Sim, t: f32) -> Vec<(Vec3, TorchKind)> {
     let mut tips = Vec::new();
     if are_seen(sim) {
         let burning = |item: Option<Item>| item.and_then(Item::torch).filter(|torch| torch.1).map(|torch| torch.0);
-        if let Some(kind) = burning(sim.inventory.off_hand()) {
+        if let Some(kind) = burning(sim.entities.me.inventory.off_hand()) {
             tips.push(((tip(kind, 0.0) + sways(sim, true, t)) * Vec3::new(-1.0, 1.0, 1.0), kind));
         }
-        if let Some(kind) = burning(sim.inventory.held()) {
-            tips.push((tip(kind, sim.hands.swing(t)) + sways(sim, false, t), kind));
+        if let Some(kind) = burning(sim.entities.me.inventory.held()) {
+            tips.push((tip(kind, sim.entities.me.hands.swing(t)) + sways(sim, false, t), kind));
         }
     }
     tips
@@ -182,7 +220,7 @@ fn view(sim: &Sim, t: f32) -> Mat3 {
 
 /// The tip of the fishing rod in the player's hand, as seen from the eye.
 pub fn rod_tip(sim: &Sim, t: f32) -> Vec3 {
-    let (hand, turn) = swung(sim.hands.swing(t));
+    let (hand, turn) = swung(sim.entities.me.hands.swing(t));
     hand + turn * rod_pose() * Vec3::Y * fishing::TIP + sways(sim, false, t)
 }
 
@@ -212,6 +250,8 @@ struct Moves {
     aim: f32,
     /// How far it's raised to the mouth, and how far that bites.
     eats: (f32, f32),
+    /// How far it holds up a shield.
+    guards: f32,
     /// Where it holds on to a ladder, as seen from the eye, and how far it does.
     climbs: Option<(Vec3, f32)>,
     /// How far it's moved, in blocks.
@@ -220,7 +260,7 @@ struct Moves {
 
 /// The right arm, in a sleeve this wide and of this, and what's in its hand.
 fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit: Lit, moves: Moves) {
-    let Moves { swing, aim, eats: (at_mouth, bite), climbs, sways } = moves;
+    let Moves { swing, aim, eats: (at_mouth, bite), guards, climbs, sways } = moves;
     let (hand, turn) = swung(swing);
     // Slowly at first and at last.
     let at_mouth = climbing::smooth(at_mouth);
@@ -232,7 +272,9 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     let hand = if spear.is_some() { HAND + STAB.normalize() * STAB_REACH * stab } else { hand };
     let raised = (aim / BOW_RAISED).min(1.0);
     let hand = hand + if held == Some(Item::Bow) { SHOOTS * raised } else { RAISED * aim };
-    let hand = hand + sways;
+    let guards = climbing::smooth(guards);
+    let hand = if held.is_some_and(Item::is_shield) { hand + SHIELD_DOWN } else { hand };
+    let hand = hand.lerp(GUARDS, guards) + sways;
     // It lets go to hit something.
     let busy = at_mouth.max(struck(swing));
     let hand = climbs.map_or(hand, |(at, firm)| hand.lerp(at, firm * (1.0 - busy)));
@@ -251,7 +293,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     add_box(out, min, max, FUR[0], lit, |p| hand + arm * p);
 
     for vertex in &mut out[start..] {
-        vertex.level[3] = thermal::MITTEN;
+        vertex.set_heat(thermal::MITTEN);
     }
 
     let Some(held) = held.map(Held::of) else { return };
@@ -266,6 +308,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
             let pose = rotate_y(angles.z) * rotate_x(angles.y) * Mat3::from_rotation_z(angles.x.to_radians());
             Pose::turned(turn * pose)
         }
+        Held::Shield(_) => Pose::turned(turn * rotate_y(SHIELD_ASIDE * (1.0 - guards))),
         Held::Rod => Pose::turned(turn * rod_pose()),
         Held::Thick(model) => {
             let scale = 0.26 / model.longest;
@@ -300,7 +343,7 @@ mod tests {
     #[test]
     fn what_is_held_is_by_the_eye_past_the_seam() {
         let mut sim = taiga_sim::made::sim(1, 1);
-        sim.player.look(0.7, -0.3);
+        sim.entities.me.player.look(0.7, -0.3);
         for x in [0.0, 20_000.0, -40_000.0] {
             let eye = Point::from(Vec3::new(x, 70.0, 20_000.0));
             assert!(in_world(&sim, eye, Vec3::new(0.3, -0.2, -1.0), 1.0, 1.0).distance(eye.raw()) < 1.2, "{x}");
@@ -310,11 +353,12 @@ mod tests {
     #[test]
     fn climbing_hands_stay_in_view() {
         for seen in [Vec3::new(0.1, 0.3, -0.2), Vec3::new(0.1, -0.5, -0.2), Vec3::new(0.1, 0.3, 0.1)] {
-            let at = in_view(seen);
+            let at = in_view(seen, CLIMBS_AWAY);
+            assert!((at.x / at.z).abs() <= IN_VIEW_ASIDE + 1e-4, "{seen}: {at}");
             assert!((at.y / at.z).abs() <= IN_VIEW && at.y * seen.y > 0.0 && at.z <= -CLIMBS_AWAY, "{seen}: {at}");
         }
         // On the rung that's seen there.
-        let (seen, at) = (Vec3::new(0.1, 0.02, -0.2), in_view(Vec3::new(0.1, 0.02, -0.2)));
+        let (seen, at) = (Vec3::new(0.1, 0.02, -0.2), in_view(Vec3::new(0.1, 0.02, -0.2), CLIMBS_AWAY));
         assert!((at / at.z - seen / seen.z).length() < 0.01, "{at}");
     }
 

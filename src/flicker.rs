@@ -35,7 +35,13 @@ impl Solid {
         Self(min, [Vec3::X * size.x, Vec3::Y * size.y, Vec3::Z * size.z])
     }
 
-    /// If that's what these are the sides of, as `add_box` makes them.
+    /// The one that begins with the first of these, as `add_box` makes them, and how many are its sides: all, or all but the one
+    /// that's in snow.
+    fn first_of(faces: &[Face]) -> Option<(Self, usize)> {
+        [6, 5].into_iter().find_map(|sides| Some((Self::of(faces.get(..sides)?)?, sides)))
+    }
+
+    /// If that's what these are the sides of.
     fn of(faces: &[Face]) -> Option<Self> {
         let mut sides: Vec<Vec3> = Vec::new();
         for face in faces {
@@ -50,7 +56,17 @@ impl Solid {
         if a.cross(b).dot(c).abs() < 1e-10 || [a.dot(b), b.dot(c), c.dot(a)].iter().any(|d| d.abs() > 4e-3) {
             return None;
         }
-        let middle = faces.iter().flatten().sum::<Vec3>() / (4 * faces.len()) as f32;
+        // One of the sides may be missing.
+        let mut corners: Vec<Vec3> = Vec::new();
+        for &p in faces.iter().flatten() {
+            if !corners.iter().any(|c| c.distance(p) < 1e-4) {
+                corners.push(p);
+            }
+        }
+        if corners.len() != 8 {
+            return None;
+        }
+        let middle = corners.iter().sum::<Vec3>() / 8.0;
         let half = (a + b + c) / 2.0;
         // All of its corners are there.
         let radius = half.length();
@@ -101,10 +117,10 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
     let faces: Vec<Face> = vertices.chunks_exact(4).map(|f| [0, 1, 2, 3].map(|i| f[i].pos.into())).collect();
     let normals: Vec<_> = faces.iter().map(normal).collect();
     let mut i = 0;
-    while i + 6 <= faces.len() {
-        let solid = Solid::of(&faces[i..i + 6]);
-        i += if solid.is_some() { 6 } else { 1 };
-        solids.extend(solid);
+    while i < faces.len() {
+        let solid = Solid::first_of(&faces[i..]);
+        i += solid.as_ref().map_or(1, |(_, sides)| *sides);
+        solids.extend(solid.map(|(solid, _)| solid));
     }
     let bounds: Vec<_> = faces.iter().map(bounds).collect();
     let mut by_x: Vec<_> = (0..faces.len()).collect();
@@ -164,6 +180,20 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
         }
     }
     found
+}
+
+/// Where whole boxes go into each other, rather than meet at their sides: the corners of what they share. Not for what's turned.
+pub fn overlaps(vertices: &[Vertex]) -> Vec<(Vec3, Vec3)> {
+    let faces: Vec<Face> = vertices.chunks_exact(4).map(|f| [0, 1, 2, 3].map(|i| f[i].pos.into())).collect();
+    let (mut boxes, mut i) = (Vec::new(), 0);
+    while i < faces.len() {
+        let found = Solid::first_of(&faces[i..]);
+        i += found.as_ref().map_or(1, |(_, sides)| *sides);
+        boxes.extend(found.map(|(solid, _)| solid.bounds()).map(|(low, high)| (low + GAP, high - GAP)));
+    }
+    let pairs = boxes.iter().enumerate().flat_map(|(i, a)| boxes[i + 1..].iter().map(move |b| (a, b)));
+    let shared = pairs.map(|(a, b)| (a.0.max(b.0), a.1.min(b.1)));
+    shared.filter(|(low, high)| (*high - *low).min_element() > GAP).collect()
 }
 
 /// The same, for what's never seen from below.

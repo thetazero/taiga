@@ -7,7 +7,7 @@ use crate::dragons::FLIES;
 use crate::dragons::{Strike, reach};
 use crate::eating::eat_prey;
 use crate::lairs::Lair;
-use crate::{Point, Sim, Sound, TICK, World, eases};
+use crate::{Point, Setting, Sound, TICK, World, eases};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -57,7 +57,7 @@ impl Grip {
 pub struct Kill {
     pub grip: Grip,
     /// Which animal it is.
-    pub(crate) tag: u32,
+    pub(crate) id: u32,
     /// Where its middle is.
     pub(crate) at: Point,
     /// For how many seconds it has been after it, or ate.
@@ -66,12 +66,12 @@ pub struct Kill {
 
 impl Kill {
     pub(crate) fn of(prey: &Animal) -> Self {
-        Self { grip: Grip::Lies, tag: prey.tag, at: prey.middle(), time: 0.0 }
+        Self { grip: Grip::Lies, id: prey.id, at: prey.middle(), time: 0.0 }
     }
 
     /// As it's told to clients: only what's seen.
     pub fn seen(grip: Grip) -> Self {
-        Self { grip, tag: 0, at: Point::from(Vec3::ZERO), time: 0.0 }
+        Self { grip, id: 0, at: Point::from(Vec3::ZERO), time: 0.0 }
     }
 
     fn now(&mut self, grip: Grip) {
@@ -119,7 +119,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// Fetch what it killed, get home with it, and eat it there.
     pub(crate) fn bring_home(&mut self, dragon: &mut Animal, lair: &Lair, mut kill: Kill) {
         dragon.asleep = false;
@@ -132,9 +132,9 @@ impl Sim {
                     dragon.kill = None;
                     return;
                 }
-                self.world.soar(dragon, kill.at, FLIES);
+                self.soar(dragon, kill.at, FLIES);
             }
-            Grip::Held if !dragon.is_at(lair.middle()) => self.world.soar(dragon, lair.middle(), FLIES),
+            Grip::Held if !dragon.is_at(lair.middle()) => self.soar(dragon, lair.middle(), FLIES),
             Grip::Held => {
                 dragon.step(&self.world, Vec3::ZERO, false);
                 if dragon.on_ground {
@@ -145,12 +145,14 @@ impl Sim {
         }
         dragon.kill = Some(kill);
     }
+}
 
+impl Setting {
     /// Have what dragons killed be where they have it, after all animals moved, and let them eat.
     pub(crate) fn tend_kills(&mut self, all: &mut [Animal]) {
         for i in 0..all.len() {
             let Some(mut kill) = all[i].kill else { continue };
-            let carcass = all.iter().position(|a| a.tag == kill.tag && a.is_dead() && !a.eaten);
+            let carcass = all.iter().position(|a| a.id == kill.id && a.is_dead() && !a.eaten);
             let Some(j) = carcass.filter(|_| !all[i].is_dead()) else {
                 // Someone else took it, or it's dead itself.
                 all[i].kill = None;
@@ -163,7 +165,7 @@ impl Sim {
                 Grip::Lies => {}
                 Grip::Held => {
                     // It comes along at once, and gets into its claws from where it lay bit by bit.
-                    let along = carcass.previous_pos + (dragon.pos - dragon.previous_pos);
+                    let along = carcass.previous_pos + dragon.moved();
                     carcass.pos = along + (dragon.in_claws(carcass) - along) * eases(8.0);
                     (carcass.velocity, carcass.airborne) = (Vec3::ZERO, 0.0);
                 }
@@ -187,7 +189,7 @@ impl Sim {
                 let (eater, pos) = ((dragon.kind, dragon.life), carcass.pos);
                 let eaten = eat_prey(carcass);
                 // Its young get some too.
-                share_catch(all, (eater.0, &eater.1), eaten, pos);
+                share_catch(all.iter_mut(), (eater.0, &eater.1), eaten, pos);
             }
         }
     }
@@ -196,6 +198,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Sim;
     use crate::animals::Kind;
     use crate::young::Life;
     use crate::{Player, World};
@@ -225,14 +228,48 @@ mod tests {
     }
 
     #[test]
+    fn it_carries_what_it_killed_home_and_eats_it_there() {
+        let mut sim = crate::made::sim(1, 2);
+        crate::made::settle(&mut sim);
+        let home = sim.entities.me.player.pos;
+        let mut dragon = Animal::at(Kind::IceDragon, home);
+        (dragon.life, dragon.food, dragon.id) = (Life::aged(100.0), 0.5, 1);
+        let mut deer = Animal::at(Kind::Deer, home + Vec3::X * 20.0);
+        (deer.health, deer.id) = (0.0, 2);
+        dragon.kill = Some(Kill::of(&deer));
+        let lair = Lair { at: home.floor().as_ivec3(), age: 0.0 };
+        let mut all = [dragon, deer];
+        let mut high = 0.0f32;
+        let ate = (0..(60.0 / TICK) as u32).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            all.iter_mut().for_each(|a| a.hold_still());
+            let kill = all[0].kill.expect("it still has it");
+            sim.bring_home(&mut all[0], &lair, kill);
+            sim.tend_kills(&mut all);
+            let [dragon, deer] = &all;
+            if dragon.has_in_grip(Grip::Held) {
+                assert!(deer.pos.distance(dragon.pos) < 4.0, "it isn't in its claws");
+                high = high.max(deer.pos.y - home.y);
+            }
+            assert!(deer.cut == 0.0 || dragon.is_at(home), "it eats on the way");
+            deer.eaten
+        });
+        let [dragon, deer] = &all;
+        assert!(ate && dragon.food > 0.55 && dragon.kill.is_none(), "{}", dragon.food);
+        assert!(high > 1.0, "it didn't fly with it");
+        assert!(deer.pos.distance(home) < 6.0, "it isn't eaten at home");
+    }
+
+    #[test]
     fn its_young_get_some() {
         let mut sim = Sim::empty(World::new(1, 2), Player::at(Vec3::ZERO));
         let mut mother = Animal::at(Kind::IceDragon, Vec3::ZERO);
-        (mother.life, mother.food, mother.tag) = (Life { id: 1, ..Life::aged(50.0) }, 0.9, 1);
+        (mother.life, mother.food, mother.id) = (Life { id: 1, ..Life::aged(50.0) }, 0.9, 1);
         let mut young = Animal::at(Kind::IceDragon, Vec3::X * 5.0);
-        (young.life, young.food, young.tag) = (Life { age: 1.0, mother: 1, ..Life::default() }, 0.3, 2);
+        (young.life, young.food, young.id) = (Life { age: 1.0, mother: 1, ..Life::default() }, 0.3, 2);
         let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
-        (deer.health, deer.cut, deer.tag) = (0.0, 0.9999, 3);
+        (deer.health, deer.cut, deer.id) = (0.0, 0.9999, 3);
         mother.kill = Some(Kill { grip: Grip::Eaten, ..Kill::of(&deer) });
         let mut all = [mother, young, deer];
         sim.tend_kills(&mut all);

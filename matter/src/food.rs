@@ -1,12 +1,14 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Hung up it dries, and smoke preserves it. Also what
 //! becomes of other things that lie somewhere: ore in a cast, wood in a pot, and grain in a mill.
 
+use crate::about::Keeps;
 use crate::charcoal::{CHARS_AT, RETORT_HOLDS};
+use crate::pots::{BOILS, POT_HOLDS};
 use crate::ranks::Sorts;
-use crate::{Berry, Block, Cure, DAY, Item, Metal, Vessel};
+use crate::{Block, Cure, DAY, Item, Metal, Noodles, Vessel};
 use serde::{Deserialize, Serialize};
 
-/// At this temperature, food lasts as long as `Item::keeps`.
+/// At this temperature, food lasts as long as `Item::keeps` says.
 pub const WARM: f32 = 15.0;
 /// The weight of what fits in a wooden crate: see `Block::capacity`. That of planks is 1.
 pub const CRATE_HOLDS: f32 = 40.0;
@@ -14,6 +16,8 @@ pub const CRATE_HOLDS: f32 = 40.0;
 pub const CHEST_HOLDS: f32 = 10.0;
 /// How much more fits in a crate or a chest of stone, as a factor.
 pub const STONE_HOLDS: f32 = 1.2;
+/// The same, of an iron-bound one.
+pub const IRON_BOUND_HOLDS: f32 = 1.5;
 /// How much hangs on a rack.
 pub const RACK_HOLDS: u32 = 10;
 /// How much is taken from one at a time, and what part of it once the button is held, if that's more.
@@ -40,41 +44,22 @@ fn spoiling(temperature: f32) -> f32 {
 }
 
 impl Item {
-    /// How long it keeps where it's warm, in seconds, if it's food.
-    pub fn keeps(self) -> Option<f32> {
-        let days = match self {
-            Item::Meat(_, Cure::Raw) | Item::Mushroom | Item::Dough | Item::Milk(_) => 1.0,
-            // As sour as they are, they keep for long.
-            Item::Berries(Berry::Lingonberry) => 6.0,
-            Item::Turnip => 10.0,
-            Item::Cabbage => 5.0,
-            Item::RoastTurnip => 2.0,
-            Item::Berries(_) | Item::RoastEgg | Item::RoastDragonEgg | Item::Meat(_, Cure::Roast) => 2.0,
-            Item::Egg | Item::DragonEgg => 3.0,
-            Item::Grain | Item::Flour => 6.0,
-            Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 12.0,
-            Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries(_) => 12.0,
-            // Longer than a year.
-            Item::DriedGrain | Item::Flatbread | Item::Honey => 30.0,
-            // Longer than a winter.
-            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut | Item::Cheese | Item::Cone => 15.0,
-            _ => return None,
-        };
-        Some(days * DAY as f32)
-    }
-
     /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't
     /// go bad. Crates hold anything.
     pub fn can_hang(self) -> bool {
-        let is_loose = matches!(self, Item::Flour | Item::Dough | Item::Honey | Item::Milk(_) | Item::Sauerkraut);
-        let is_food = self.keeps().is_some() && !is_loose;
+        let is_food = self.is_food() && !self.is_loose();
         is_food || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
+    }
+
+    /// Whether it's food that's only held together by what it's in.
+    pub(crate) fn is_loose(self) -> bool {
+        matches!(self, Item::Flour | Item::Dough | Item::Honey | Item::Milk(_) | Item::Sauerkraut)
     }
 
     /// What it becomes in smoke, if that changes it.
     pub fn smoked(self) -> Option<Self> {
         match self {
-            Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Smoked)),
+            Item::Meat(meat, Cure::Raw | Cure::Salted) => Some(Item::Meat(meat, Cure::Smoked)),
             Item::Mushroom => Some(Item::SmokedMushroom),
             Item::Rawhide => Some(Item::Leather),
             _ => None,
@@ -84,30 +69,31 @@ impl Item {
     /// What it becomes when it's hung up for long enough, if that changes it.
     pub fn dried(self) -> Option<Self> {
         match self {
-            Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Dried)),
+            Item::Meat(meat, Cure::Raw | Cure::Salted) => Some(Item::Meat(meat, Cure::Dried)),
             Item::Mushroom => Some(Item::DriedMushroom),
             Item::Berries(berry) => Some(Item::DriedBerries(berry)),
             Item::Grain => Some(Item::DriedGrain),
             Item::Hide => Some(Item::Rawhide),
+            Item::Noodles(of, Noodles::Raw) => Some(Item::Noodles(of, Noodles::Dried)),
             _ => None,
         }
     }
 
-    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, pots are fired, and clay, stone
-    /// and gravel become what's to build with.
+    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, pots are fired, clay, stone
+    /// and gravel become what's to build with, and stone bricks crack.
     pub fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
-            Item::Egg => Some(Item::RoastEgg),
-            Item::DragonEgg => Some(Item::RoastDragonEgg),
+            Item::Egg(of) => Some(Item::RoastEgg(of)),
             Item::Turnip => Some(Item::RoastTurnip),
             Item::Milk(_) => Some(Item::Cheese),
             Item::UnfiredPot => Some(Vessel::Pot.empty()),
             Item::Block(Block::Clay) => Some(Item::Block(Block::ClayBricks)),
             Item::Block(stone) if stone.is_stone() => Some(Item::Block(Block::StoneBricks)),
+            Item::Block(Block::StoneBricks) => Some(Item::Block(Block::CrackedStoneBricks)),
             Item::Block(Block::Gravel) => Some(Item::Block(Block::Glass)),
-            Item::Meat(_, Cure::Roast) => None,
-            Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),
+            // Drying or smoking it is final: it already feeds more than roast.
+            Item::Meat(meat, Cure::Raw | Cure::Salted) => Some(Item::Meat(meat, Cure::Roast)),
             _ => None,
         }
     }
@@ -122,7 +108,7 @@ impl Item {
         matches!(self, Item::Grain | Item::DriedGrain)
     }
 
-    /// What it becomes when it's salted, if it can be.
+    /// What it becomes when it's salted, if it can be. It's crafted: see `RECIPES`.
     pub fn salted(self) -> Option<Self> {
         match self {
             Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Salted)),
@@ -140,6 +126,7 @@ impl Item {
             Some(Block::Cast) => self.melts_into().is_some() || self == Item::Charcoal,
             Some(Block::Retort) => self.chars_into().is_some(),
             Some(Block::Mill) => self.is_grain() && is_driven,
+            Some(Block::PotOfWater) => self.is_boilable(),
             _ => true,
         }
     }
@@ -167,8 +154,13 @@ impl Batch {
 
     /// Let it lie for a while.
     pub fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
-        if let Some(keeps) = item.keeps() {
-            self.rot = (self.rot + spoiling(temperature) * dt / keeps).min(1.0);
+        match item.keeps() {
+            Some(Keeps::Days(days)) => {
+                self.rot = (self.rot + spoiling(temperature) * dt / (days * DAY as f32)).min(1.0);
+            }
+            // In older worlds, honey went bad.
+            Some(Keeps::Forever) => self.rot = 0.0,
+            None => {}
         }
     }
 }
@@ -264,7 +256,7 @@ pub struct Stored {
     pub ground: f32,
     /// How it hung when last seen, if it's on a rack.
     pub hung: Option<Hung>,
-    /// How warm it is itself, if it's in a cast or a pot.
+    /// How warm it is itself, if it's in a cast, a retort or a pot.
     pub temperature: f32,
     /// Whether it's molten from ore and hasn't cooled since. It has to before it can be melted again, into something else.
     pub from_ore: bool,
@@ -298,6 +290,8 @@ pub struct Around {
     pub open: bool,
     /// Whether it's under water.
     pub flooded: bool,
+    /// How warm the water is, if it's in a pot of that.
+    pub water: Option<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -382,6 +376,7 @@ impl Stored {
             Some(Block::Cast) => CAST_HOLDS,
             Some(Block::Retort) => RETORT_HOLDS,
             Some(Block::Mill) => MILL_HOLDS,
+            Some(Block::PotOfWater) => POT_HOLDS,
             _ => {
                 let holds = block.map_or(CRATE_HOLDS, Block::capacity);
                 // Not one less for rounding.
@@ -432,22 +427,34 @@ impl Stored {
         if around.block == Some(Block::Rack) && !around.flooded {
             self.smoke(around.smoke, dt);
         }
+        if let Some(water) = around.water {
+            self.boil(water);
+        }
         if let Some(block) = around.block {
             if block.heats_through() {
                 self.heat(block, around.temperature);
             }
-            let hung = if around.open { Hung::InTheOpen } else { Hung::UnderRoof };
+            // A fire keeps what hangs in its smoke as dry as a roof does.
+            let hung = if around.open && around.smoke == 0.0 { Hung::InTheOpen } else { Hung::UnderRoof };
             self.hung = (block == Block::Rack && !around.flooded).then_some(hung);
         }
         match self.hung {
             Some(Hung::InTheOpen) if around.rain > 0.0 => {
                 // Hides only stay wet.
-                if self.item.keeps().is_some() {
+                if self.item.is_food() {
                     self.pile.rain_on(around.rain, dt);
                 }
             }
             Some(_) => self.dry(dt),
             None => {}
+        }
+    }
+
+    /// Leave it in water that's this warm. It's no fresher for it.
+    fn boil(&mut self, water: f32) {
+        self.temperature = water;
+        if let Some(boiled) = self.item.boiled().filter(|_| water >= BOILS) {
+            self.item = boiled;
         }
     }
 
@@ -474,7 +481,7 @@ impl Stored {
         metal.melts_at().is_some_and(|t| self.temperature >= t).then_some(metal)
     }
 
-    /// What it's becoming in a cast or a retort, and how close to hot enough it is, 0 to 1. It's nothing while there isn't
+    /// What it's becoming in a cast, a retort or a pot of water, and how close to hot enough it is, 0 to 1. It's nothing while there isn't
     /// enough charcoal with it, or until it has cooled from being ore.
     pub fn heating(&self, block: Block) -> Option<(Item, f32)> {
         let (becomes, at) = match block {
@@ -482,6 +489,7 @@ impl Stored {
                 let metal = self.item.melts_into()?;
                 (Item::Ingot(metal), metal.melts_at()?)
             }
+            Block::PotOfWater => (self.item.boiled()?, BOILS),
             Block::Retort => (Item::Charcoal, self.item.chars_into().map(|_| CHARS_AT)?),
             _ => return None,
         };
@@ -508,11 +516,18 @@ impl Stored {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Meat, Piece};
+    use crate::{Berry, Meat, Piece};
 
     /// On a rack under a roof, where it freezes.
-    const HUNG: Around =
-        Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false, flooded: false };
+    const HUNG: Around = Around {
+        block: Some(Block::Rack),
+        temperature: -5.0,
+        smoke: 0.0,
+        rain: 0.0,
+        open: false,
+        flooded: false,
+        water: None,
+    };
     const CRATE: Around = Around { block: Some(Block::Crate), ..HUNG };
     const RAW: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
@@ -557,7 +572,9 @@ mod tests {
                 let done = left(item, around, DRYING + 2.0);
                 assert_eq!((done.item, done.dried, done.pile.rotten()), (dried, 0.0, 0));
             }
-            assert!(item.keeps().is_none() || dried.keeps() > item.keeps().map(|k| k * 1.9), "{item:?}");
+            if let Some(Keeps::Days(days)) = item.keeps() {
+                assert!(dried.keeps() > Some(Keeps::Days(days * 1.9)), "{item:?}");
+            }
         }
     }
 
@@ -571,6 +588,18 @@ mod tests {
         let hide = left(Item::Hide, rain, DRYING + 2.0);
         assert_eq!((hide.item, hide.dried, hide.pile.rotten()), (Item::Hide, 0.0, 0));
         assert_eq!(left(Item::Hide, Around { rain: 0.0, ..rain }, DRYING + 2.0).item, Item::Rawhide);
+    }
+
+    #[test]
+    fn a_fire_keeps_what_hangs_in_its_smoke_dry_in_the_rain() {
+        let around = Around { rain: 1.0, open: true, smoke: 0.5, ..HUNG };
+        assert_eq!(left(Item::Hide, around, DRYING + 2.0).item, Item::Rawhide);
+        let grain = left(Item::Grain, around, RUINING + 2.0);
+        assert!(grain.pile.rotten() == 0 && grain.dried > 0.0);
+        // Also once nobody's near.
+        let mut away = grain;
+        away.leave(Around { block: None, smoke: 0.0, ..around }, RUINING + 2.0);
+        assert_eq!(away.pile.rotten(), 0);
     }
 
     #[test]
@@ -590,6 +619,17 @@ mod tests {
     #[test]
     fn only_water_that_gets_to_it_makes_what_is_stored_as_cold() {
         assert!(floods_from(Block::Pot) > 0.1 && floods_from(Block::Rack) > floods_from(Block::Pot));
+    }
+
+    #[test]
+    fn what_is_in_a_pot_cooks_once_the_water_boils() {
+        let pot = |water| Around { block: Some(Block::PotOfWater), water: Some(water), ..HUNG };
+        let warm = left(RAW, pot(BOILS / 2.0), 100.0);
+        let roast = Item::Meat(Meat::Game(Piece::Medium), Cure::Roast);
+        assert_eq!((warm.item, warm.heating(Block::PotOfWater)), (RAW, Some((roast, 0.5))));
+        assert_eq!(left(RAW, pot(BOILS), 1.0).item, roast);
+        let dried = Item::Meat(Meat::Game(Piece::Medium), Cure::Dried);
+        assert_eq!(left(dried, pot(BOILS), 100.0).item, dried);
     }
 
     #[test]
@@ -678,9 +718,38 @@ mod tests {
     }
 
     #[test]
+    fn salted_meat_is_made_into_the_same_as_raw_and_ages_less_meanwhile() {
+        for meat in Meat::ALL {
+            let [raw, salted] = [Cure::Raw, Cure::Salted].map(|cure| Item::Meat(meat, cure));
+            assert_eq!([salted.roasted(), salted.dried(), salted.smoked()], [raw.roasted(), raw.dried(), raw.smoked()]);
+        }
+        let salted = RAW.salted().expect("it can be");
+        let around = Around { temperature: WARM, ..HUNG };
+        let [raw, salted] = [RAW, salted].map(|item| left(item, around, DRYING + 2.0));
+        assert_eq!(raw.item, salted.item);
+        assert!(raw.pile.rot() > 0.4 && salted.pile.rot() < 0.1, "{raw:?} {salted:?}");
+    }
+
+    #[test]
     fn any_meat_can_be_salted() {
         for meat in Meat::ALL {
             assert_eq!(Item::Meat(meat, Cure::Raw).salted(), Some(Item::Meat(meat, Cure::Salted)));
+        }
+    }
+
+    #[test]
+    fn food_keeps_in_the_cold_and_rots_where_its_warm() {
+        let rotten = |temperature: f32| left(RAW, Around { temperature, ..CRATE }, DAY as f32 + 2.0).pile.rotten();
+        assert_eq!((rotten(-5.0), rotten(WARM)), (0, 5));
+    }
+
+    #[test]
+    fn honey_never_goes_bad() {
+        // It had been going bad in older worlds.
+        for rot in [0.0, 0.5, 1.0] {
+            let mut honey = Batch { rot, count: 1 };
+            honey.spoil(Item::Honey, 30.0, 1000.0 * DAY as f32);
+            assert_eq!(honey.rot, 0.0);
         }
     }
 }

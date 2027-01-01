@@ -1,7 +1,7 @@
 //! The snow and rain in the air. The GPU places every flake and drop by itself, from its number: all it's told each frame
 //! is how far they've fallen, how many there are, and what's over the ground around the eye.
 
-use crate::light::Lights;
+use crate::light::{Level, Lights};
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec2, Vec3, Vec4};
 use taiga_sim::chunk::{HEIGHT, in_chunk};
 use taiga_sim::climate::under_clouds;
@@ -60,7 +60,7 @@ pub struct Precipitation {
     /// Where `ground` starts along x and z.
     pub corner: IVec2,
     /// For each column: the y of what rain and snow land on, whether drops splash there, how high in its cell that is, and
-    /// how much firelight there is over it. Empty if nothing falls.
+    /// how bright lamps are over it, with their color, as in `Level::lamps`, next to whether drops splash. Empty if nothing falls.
     pub ground: Vec<[u8; 4]>,
 }
 
@@ -68,7 +68,7 @@ impl Precipitation {
     pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, t: f32, is_covered: bool) -> Self {
         let (time, drifted) = (sim.time + f64::from(t * TICK), sim.drifted(t).air);
         // Over the clouds, what falls under them is still seen.
-        let here = sim.weather().at(under_clouds(sim.player.pos.raw()));
+        let here = sim.weather().at(under_clouds(sim.entities.me.player.pos.raw()));
         let strengths = [here.snowfall, here.storm, here.severity, here.rain, here.rain];
         // Seen from below the water, they'd be as clear as if there were none in between.
         let count = |i: usize| if is_covered { 0 } else { (KINDS[i].count * strengths[i]) as u32 };
@@ -110,7 +110,7 @@ fn fallen(kind: &Kind, time: f64, drifted: DVec2, eye: Vec3) -> [Vec4; PACES] {
 }
 
 fn ground(sim: &Sim, lights: &Lights, corner: IVec2) -> Vec<[u8; 4]> {
-    let is_lit = !sim.fires.is_empty();
+    let is_lit = !sim.fires.is_empty() || lights.has_pale();
     let columns = (0..GROUND as i32).flat_map(|z| (0..GROUND as i32).map(move |x| corner + IVec2::new(x, z)));
     let column = |at: IVec2| {
         let Some(chunk) = sim.world.chunk(ChunkPos::of_block(at.x, at.y)) else { return [0; 4] };
@@ -129,8 +129,9 @@ fn ground(sim: &Sim, lights: &Lights, corner: IVec2) -> Vec<[u8; 4]> {
         };
         let high = if y > 255 { IS_HIGH } else { 0 };
         let splashes = if block.is_leaves() { 0 } else { IS_WET };
-        let fire = if is_lit { lights.at(p.as_vec3() + Vec3::new(0.5, 1.5, 0.5)).fire } else { 0.0 };
-        [y as u8, high | splashes, (height * 255.0) as u8, (fire * 255.0) as u8]
+        let level = if is_lit { lights.at(p.as_vec3() + Vec3::new(0.5, 1.5, 0.5)) } else { Level::DARK };
+        let [lamps, hue] = level.lamps();
+        [y as u8, high | splashes | hue << 4, (height * 255.0) as u8, lamps]
     };
     columns.map(column).collect()
 }
