@@ -3429,20 +3429,14 @@ impl Sim {
     pub(crate) fn tick_populations(&mut self) {
         let crowd = self.entities.me.whereabouts();
         if self.animals.ecology.is_due(self.time) && !self.entities.are_aside() {
-            let up = self.entities.me.positions_up();
-            let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
-            // Eating changes these while the others look at them.
-            let (world, populations) =
-                (RefCell::new(&mut self.around.world), RefCell::new(&mut self.around.populations));
-            let is_loaded =
-                |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
-            let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
-            let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
-                world.borrow().place_for_nest(kind, at, others, &up, crate::nests::Keeps::Away, random)
-            };
-            let around = Around { is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place };
-            let born = ecology.advance(all, &around, self.around.time);
-            self.waste_away();
+            let now = self.time;
+            self.around.animals.ecology.begin(&self.entities.animals, now);
+            let mut born = Vec::new();
+            while let Some(time) = self.animals.ecology.next_step(now) {
+                self.with_ecology(|ecology, all, around| ecology.live(all, around, time));
+                self.waste_away();
+                born.extend(self.with_ecology(|ecology, all, around| ecology.multiply(all, around, time)));
+            }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
             // It's long done by now, unless time was changed.
@@ -3459,6 +3453,21 @@ impl Sim {
             self.plan_hunts(Job::Dragons.seconds());
         }
         self.look_at_squares();
+    }
+
+    /// Do something with the ecology, all animals, and what's around them.
+    fn with_ecology<T>(&mut self, what: impl FnOnce(&mut Ecology, &mut [Animal], &Around) -> T) -> T {
+        let up = self.entities.me.positions_up();
+        let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
+        // Eating changes these while the others look at them.
+        let (world, populations) = (RefCell::new(&mut self.around.world), RefCell::new(&mut self.around.populations));
+        let is_loaded =
+            |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
+        let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
+        let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
+            world.borrow().place_for_nest(kind, at, others, &up, crate::nests::Keeps::Away, random)
+        };
+        what(ecology, all, &Around { is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place })
     }
 
     /// Those die that starved, or are too old.
