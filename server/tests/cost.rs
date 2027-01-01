@@ -345,7 +345,17 @@ fn time_to_join() {
     while near.iter().any(|pos| clients[1].world.chunk(*pos).is_none()) {
         play(&mut clients, 0.1, false);
     }
-    println!("in after {waited:.1?}, all there after {:.1?}, {}", start.elapsed(), server.ticks());
+    println!("in after {waited:.1?}, all near them there after {:.1?}, {}", start.elapsed(), server.ticks());
+    let along = || (-FAR_VIEW..=FAR_VIEW).step_by(64);
+    let far = along().flat_map(|x| along().map(move |z| (x, z))).filter(|(x, z)| x * x + z * z < FAR_VIEW * FAR_VIEW);
+    let here = clients[1].player.pos.floor().as_ivec3();
+    let far: Vec<_> = far.map(|(x, z)| (here.x + x, here.z + z)).collect();
+    let is_there = |client: &Client| far.iter().filter(|(x, z)| client.world.land.seen(*x, *z).is_some()).count();
+    while is_there(&clients[1]) < far.len() * 99 / 100 {
+        assert!(start.elapsed().as_secs() < 90, "only {} of {} are there", is_there(&clients[1]), far.len());
+        play(&mut clients, 0.2, false);
+    }
+    println!("the horizon after {:.1?}, {}, {:.0?} MB", start.elapsed(), server.ticks(), server.memory());
     drop(server);
     let _ = std::fs::remove_dir_all(folder);
 }

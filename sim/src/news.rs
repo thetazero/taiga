@@ -501,11 +501,18 @@ impl Teller {
     /// Tell the client of the player whose turn it is. `noises` is what's been heard since the last time, and `most` is how
     /// many chunks it can be told of that it doesn't have yet.
     pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize) -> News {
-        self.tell_with(sim, noises, most, None)
+        self.tell_with(sim, noises, (most, most), None)
     }
 
-    /// The same, with what's known of the animals elsewhere, if the client is.
-    pub(crate) fn tell_with(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize, roll: Option<&Roll>) -> News {
+    /// The same, with what's known of the animals elsewhere, if the client is. The second of `most` is in the time of how many
+    /// chunks it can be told what land looks like from afar.
+    pub(crate) fn tell_with(
+        &mut self,
+        sim: &Sim,
+        noises: Vec<Noise>,
+        (most, far): (usize, usize),
+        roll: Option<&Roll>,
+    ) -> News {
         // Those on sleds are told of with them.
         let chest = sim.open_chest.and_then(|open| match open {
             OpenChest::At(p) => Some((p, sim.chests.get(&p)?.clone())),
@@ -524,7 +531,7 @@ impl Teller {
             &mut self.land,
             chunks.iter().map(|chunk| chunk.pos),
             here,
-            most.saturating_mul(SUMMARIES),
+            far.saturating_mul(SUMMARIES),
         );
         News {
             heard: 0,

@@ -46,6 +46,9 @@ const TRICKLE: u64 = 12;
 /// The same while they load, when there's nothing else to wait for it, and how much news can be on its way then.
 const LOADS: usize = 32;
 const LOADS_AHEAD: u64 = 8;
+/// Who's no more behind than this can take in a lot, so they're told what land looks like from afar as fast as while they load.
+/// Or whoever just joined would see no horizon for a minute.
+const KEEPS_UP: u64 = 20;
 /// Steps that are there before they're needed make up for others that come late. If there were some to spare for this many
 /// ticks, from here or from afar, they're taken too. More than so many are never left.
 const SPARE_TICKS: (u32, u32) = (8, 45);
@@ -516,6 +519,19 @@ fn name_of(sim: &Sim, player: PlayerId) -> String {
     sim.someone(player).map_or_else(String::new, |someone| called(someone.character).into())
 }
 
+/// How many chunks to tell a friend of at once, and in the time of how many what land looks like from afar: in the news with this
+/// number, when they've yet to take in so much.
+fn at_once(loading: bool, told: u64, unseen: u64) -> (usize, usize) {
+    let chunks = if loading {
+        LOADS
+    } else if told > 1 && unseen > BUSY {
+        usize::from(told.is_multiple_of(TRICKLE))
+    } else {
+        CHUNKS
+    };
+    (chunks, if unseen <= KEEPS_UP { LOADS } else { chunks })
+}
+
 /// What a server knows of a client.
 struct Connection {
     client: ClientId,
@@ -652,10 +668,8 @@ impl Connection {
         let loading = self.load(sim);
         self.told += 1;
         let most = match self.client {
-            HERE => usize::MAX,
-            _ if self.loading => LOADS,
-            _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
-            _ => CHUNKS,
+            HERE => (usize::MAX, usize::MAX),
+            _ => at_once(self.loading, self.told, self.unseen()),
         };
         let noises = noises.iter().filter(|noise| noise.foretold != Some(self.player)).copied().collect();
         let mut news = self.teller.tell_with(sim, noises, most, (self.client != HERE).then_some(roll));
@@ -1312,6 +1326,15 @@ mod tests {
         // Someone else still loads, and then gives up.
         assert_eq!(logged("Zoë left.", 0, false), "Zoë left. Playing now: 0.");
         assert_eq!(logged("", 0, true), "The world waits until someone's there.");
+    }
+
+    #[test]
+    fn who_keeps_up_soon_sees_the_horizon_and_who_does_not_is_told_less() {
+        assert_eq!(at_once(true, 5, 5), (LOADS, LOADS));
+        // They just got in.
+        assert_eq!(at_once(false, 20, 3), (CHUNKS, LOADS));
+        assert_eq!(at_once(false, 100, BUSY), (CHUNKS, CHUNKS));
+        assert_eq!([TRICKLE * 9, TRICKLE * 9 + 1].map(|told| at_once(false, told, BUSY + 1)), [(1, 1), (0, 0)]);
     }
 
     #[test]

@@ -1272,7 +1272,7 @@ mod tests {
         let mut roll = Roll::default();
         let mut tell = |sim: &Sim| {
             roll.update(&sim.animals.all, sim.ticks);
-            teller.tell_with(sim, Vec::new(), usize::MAX, Some(&roll)).write(&mut known).len()
+            teller.tell_with(sim, Vec::new(), (usize::MAX, usize::MAX), Some(&roll)).write(&mut known).len()
         };
         let first = tell(&sim);
         sim.tick(&Input::default());
