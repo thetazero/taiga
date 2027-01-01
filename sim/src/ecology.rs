@@ -41,7 +41,8 @@ pub(crate) const HUNTS_FROM: f32 = 0.5;
 /// Once it caught something, it goes on until it has this much, or those that live on small prey would never be fat enough
 /// to have young.
 pub(crate) const PECKISH: f32 = 0.85;
-/// With less than this, it also hunts what it can't finish, and no longer heals.
+/// With less than this, it also hunts what it can't finish, and no longer heals. Players are told that a tame one of any
+/// kind is starving.
 const FAMISHED: f32 = 0.25;
 /// Animals that don't hunt only heal with more food in them than this. With less, they're glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
@@ -180,6 +181,12 @@ impl Animal {
         } else {
             (self.food <= 0.0).then_some(Hazard::Hunger)
         }
+    }
+
+    /// Whether players have to be told now that it's starving: once, until it has had more to eat.
+    pub(crate) fn starts_starving(&mut self) -> bool {
+        let starves = self.life.tame && !self.is_dead() && self.food < FAMISHED;
+        !std::mem::replace(&mut self.told_starving, starves) && starves
     }
 }
 

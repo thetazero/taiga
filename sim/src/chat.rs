@@ -68,6 +68,11 @@ pub(crate) fn animal_died(name: Option<&str>, kind: Kind, death: Death, killer: 
     died(name, death, killer)
 }
 
+/// What everyone is told when a tame animal, which may have a name, will soon starve.
+pub(crate) fn animal_starves(name: Option<&str>, kind: Kind) -> String {
+    name.map_or_else(|| format!("A tame {} is starving.", kind.name()), |name| format!("{name} is starving."))
+}
+
 /// What others are told, from what that one is `told`.
 fn someone_died(name: &str, told: &str) -> String {
     let Some(what) = told.strip_prefix("You ") else { return told.replace("you", name) };

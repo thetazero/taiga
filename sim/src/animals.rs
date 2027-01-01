@@ -9,6 +9,7 @@ use crate::body::{
 };
 use crate::burrows::{Burrows, toward};
 use crate::cave_life;
+use crate::chat::animal_starves;
 use crate::climate::{Season, season};
 use crate::damage::{Actor, Harm};
 use crate::death::Death;
@@ -476,6 +477,9 @@ pub struct Animal {
     /// What it was wounded to death by, and what the player who did that is called, until others are told.
     #[serde(skip)]
     pub(crate) died_of: Option<(Death, Option<String>)>,
+    /// Whether players were told that it's starving, since it last had enough in it.
+    #[serde(skip)]
+    pub(crate) told_starving: bool,
     /// How warm it feels where it is: see `cold`.
     #[serde(skip)]
     pub(crate) feels: f32,
@@ -3435,6 +3439,7 @@ impl Sim {
             while let Some(time) = self.animals.ecology.next_step(now) {
                 self.with_ecology(|ecology, all, around| ecology.live(all, around, time));
                 self.waste_away();
+                self.tell_who_starves();
                 born.extend(self.with_ecology(|ecology, all, around| ecology.multiply(all, around, time)));
             }
             born.iter().for_each(|new| self.bear(new));
@@ -3476,6 +3481,16 @@ impl Sim {
             let (animal, mut turn) = self.turn_of(i);
             if let Some(hazard) = animal.wastes_away() {
                 turn.drain(hazard, animal, animal.health);
+            }
+        }
+    }
+
+    /// Everyone is told of tame ones that start starving, while there's still time to feed them.
+    pub(crate) fn tell_who_starves(&mut self) {
+        for animal in &mut self.entities.animals {
+            if animal.starts_starving() {
+                let name = self.around.names.get(&animal.life.id).map(String::as_str);
+                self.around.to_say.push(animal_starves(name, animal.kind));
             }
         }
     }
