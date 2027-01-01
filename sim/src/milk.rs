@@ -71,7 +71,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::young::Life;
-    use crate::{DAY, Inventory};
+    use crate::{DAY, Inventory, Keeps};
     use glam::Vec3;
 
     #[test]
@@ -95,7 +95,7 @@ mod tests {
         inventory.add(full, 2);
         inventory.spoil(15.0, 1.1 * DAY as f32);
         assert_eq!([full, Item::Rotten, empty].map(|item| inventory.count(item)), [0, 0, 2]);
-        assert!(Item::Cheese.keeps() > Some(10.0 * DAY as f32), "longer than a winter");
+        assert!(Item::Cheese.keeps() > Some(Keeps::Days(10.0)), "longer than a winter");
     }
 
     /// How much milk a deer has after a day, and how much less food.

@@ -47,7 +47,7 @@ impl Item {
 
     /// Whether it can be put in a pot of water: food that wouldn't dissolve in it.
     pub fn is_boilable(self) -> bool {
-        self.keeps().is_some() && !self.is_loose()
+        self.is_food() && !self.is_loose()
     }
 }
 

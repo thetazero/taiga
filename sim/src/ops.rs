@@ -1,0 +1,317 @@
+//! What's typed after a slash to move, kill, kick or ban players, or to make them ops. Whoever has cheats can do the first two,
+//! and only ops the rest. Ops and bans are in files: see `lists`.
+
+use crate::damage::Damage;
+use crate::players::Person;
+use crate::{Player, PlayerId, Point, Sim, Whereabouts, vitals};
+use serde::{Deserialize, Serialize};
+
+/// How long what's after a command can be, in bytes. Two IDs fit, and all that can be typed.
+const LONGEST: usize = 200;
+/// How many of those with the same name are told apart at once.
+const MOST_ALIKE: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Order {
+    Teleport,
+    Kill,
+    Kick,
+    Ban,
+    Unban,
+    Op,
+    Deop,
+}
+
+impl Order {
+    pub const ALL: [Self; 7] = [Self::Teleport, Self::Kill, Self::Kick, Self::Ban, Self::Unban, Self::Op, Self::Deop];
+
+    /// What's typed for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Teleport => "tp",
+            Self::Kill => "kill",
+            Self::Kick => "kick",
+            Self::Ban => "ban",
+            Self::Unban => "unban",
+            Self::Op => "op",
+            Self::Deop => "deop",
+        }
+    }
+
+    /// Whether cheats alone aren't enough for it.
+    pub fn is_for_ops(self) -> bool {
+        !matches!(self, Self::Teleport | Self::Kill)
+    }
+}
+
+/// An order, and the names or IDs that came after it.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Command {
+    pub order: Order,
+    pub who: String,
+}
+
+/// The names that can come after commands, for whoever types one.
+#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
+pub struct Names {
+    /// Of everyone who ever played here.
+    pub known: Vec<String>,
+    /// Of those who are here.
+    pub here: Vec<String>,
+    /// Only ops are told of these.
+    pub ops: Vec<String>,
+    pub banned: Vec<String>,
+}
+
+/// Someone whom a command may be about.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Known {
+    pub id: PlayerId,
+    pub name: String,
+    pub is_here: bool,
+    pub is_dead: bool,
+}
+
+impl Known {
+    /// Someone of whom only that is known.
+    pub fn listed(id: PlayerId, name: String) -> Self {
+        Self { id, name, is_here: false, is_dead: false }
+    }
+}
+
+impl From<Whereabouts> for Known {
+    fn from(Whereabouts { id, name, is_here, is_dead, .. }: Whereabouts) -> Self {
+        Self { id, name, is_here, is_dead }
+    }
+}
+
+/// Names are the same however many spaces there are, and in small or big letters.
+fn plain(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Whether someone is meant by this name or ID.
+pub fn is_called(who: &str, id: PlayerId, name: &str) -> bool {
+    who.trim().parse() == Ok(id) || plain(name) == plain(who)
+}
+
+/// Those with this name or ID, each once.
+fn found<'a>(who: &str, all: &'a [Known]) -> Vec<&'a Known> {
+    let mut found: Vec<&Known> = Vec::new();
+    for known in all.iter().filter(|known| is_called(who, known.id, &known.name)) {
+        if !found.iter().any(|other| other.id == known.id) {
+            found.push(known);
+        }
+    }
+    found
+}
+
+/// The one with this name or ID. `is_not` is what to say if there's none, after their name, like "isn't here".
+pub(crate) fn one<'a>(who: &str, all: &'a [Known], is_not: &str) -> Result<&'a Known, String> {
+    if who.len() > LONGEST {
+        return Err("That's too long for a name.".into());
+    }
+    match found(who, all)[..] {
+        [] if who.trim().is_empty() => Err("Who? Add their name.".into()),
+        [] => Err(format!("{} {is_not}.", who.trim())),
+        [known] => Ok(known),
+        ref several => {
+            let one = |known: &&Known| format!("{}{}", known.id, if known.is_here { " (online)" } else { "" });
+            let ids: Vec<_> = several.iter().take(MOST_ALIKE).map(one).collect();
+            Err(format!("Several are called {}. Use an ID: {}", who.trim(), ids.join(", ")))
+        }
+    }
+}
+
+/// Whom to move, and to whom: both names, one after the other, or only the latter to move whoever says so. Names may have
+/// spaces in them, so it's found out where the first one ends.
+pub(crate) fn pair<'a>(who: &str, me: PlayerId, all: &'a [Known]) -> Result<(&'a Known, &'a Known), String> {
+    let is_not = "hasn't played here";
+    if who.len() > LONGEST {
+        return one(who, all, is_not).map(|known| (known, known));
+    }
+    let who = who.trim();
+    let gaps = who.char_indices().filter(|(_, c)| c.is_whitespace());
+    let splits = gaps.map(|(at, _)| who.split_at(at)).filter(|(_, to)| !to.starts_with("  "));
+    let splits: Vec<_> = splits.filter(|(who, to)| !found(who, all).is_empty() && !found(to, all).is_empty()).collect();
+    let is_one = !found(who, all).is_empty();
+    match splits[..] {
+        [(who, to)] if !is_one => Ok((one(who, all, is_not)?, one(to, all, is_not)?)),
+        [] => {
+            let to = one(who, all, is_not)?;
+            let me = all.iter().find(|known| known.id == me).ok_or("Only players can go there.")?;
+            Ok((me, to))
+        }
+        _ => Err("That could be several players. Use their IDs.".into()),
+    }
+}
+
+impl Sim {
+    /// Whether the player can cheat: anyone can if the world allows it, and an op always can.
+    pub fn has_cheats(&self) -> bool {
+        self.rules.cheats || self.is_op
+    }
+
+    /// The player is an op from now on, or no longer.
+    pub(crate) fn set_op(&mut self, is_op: bool) {
+        self.is_op = is_op;
+        // They couldn't go back to their body any more.
+        if !self.has_cheats() && self.player.is_spectating() {
+            self.player.spectate();
+            let p = self.player.pos.floor().as_ivec3();
+            self.world.prepare(p.x, p.z);
+        }
+    }
+
+    /// Everyone but those here, who are kept for when they come back.
+    fn gone(&mut self, id: PlayerId) -> Option<&mut Person> {
+        self.away.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Where someone's body is, or was when they left.
+    fn stands_at(&mut self, id: PlayerId) -> Option<Point> {
+        let here = self.as_player(id, |sim| sim.player.stands_at());
+        here.or_else(|| Some(self.gone(id)?.player.stands_at()))
+    }
+
+    /// Put someone where someone else is or was. Nothing is loaded for that: whoever's here arrives there as if they had just
+    /// joined, and others do so once they come back.
+    pub(crate) fn teleport(&mut self, who: PlayerId, to: PlayerId) {
+        let Some(to) = self.stands_at(to) else { return };
+        let is_here = !self.is_empty;
+        let put = self.as_player(who, |sim| {
+            // Of someone who's gone, that's all done.
+            if is_here {
+                let limits = std::mem::take(&mut sim.hands.limits);
+                sim.finish_up();
+                sim.hands.limits = limits;
+            }
+            (sim.player, sim.treks) = (sim.player.moved(to), Default::default());
+            if is_here {
+                sim.arrive();
+                // Until they've been told of all that's around them.
+                sim.arriving = true;
+            }
+        });
+        if put.is_none()
+            && let Some(person) = self.gone(who)
+        {
+            (person.player, person.treks) = (person.player.moved(to), Default::default());
+        }
+    }
+
+    /// The player dies in the next tick, whatever they wear.
+    pub(crate) fn strike_down(&mut self) {
+        if self.player.is_spectating() {
+            self.player.spectate();
+        }
+        // Nothing happens to whoever still looks at the end of the winter.
+        self.carry_on();
+        self.damage_player(Damage::Pure, f32::MAX, vitals::STRUCK_DOWN);
+    }
+}
+
+impl Player {
+    /// The same one, who stands still somewhere else.
+    fn moved(&self, to: Point) -> Self {
+        Self { yaw: self.yaw, pitch: self.pitch, ..Self::at(to) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, Input, made};
+    use glam::Vec3;
+
+    const ME: PlayerId = PlayerId(1);
+    const ZOE: PlayerId = PlayerId(2);
+    const BO: PlayerId = PlayerId(3);
+    const OTHER_BO: PlayerId = PlayerId(4);
+
+    fn known(all: &[(PlayerId, &str)]) -> Vec<Known> {
+        all.iter().map(|(id, name)| Known::listed(*id, (*name).into())).collect()
+    }
+
+    #[test]
+    fn players_are_found_by_name_or_id() {
+        let mut all = known(&[(ZOE, "Zoë"), (BO, "Bo"), (OTHER_BO, "bo")]);
+        let one = |who: &str, all: &[Known]| one(who, all, "isn't here").map(|known| known.id);
+        assert_eq!(one(" ZOË ", &all), Ok(ZOE));
+        assert_eq!(one(&BO.to_string(), &all), Ok(BO));
+        assert_eq!(one("Max", &all), Err("Max isn't here.".into()));
+        all[1].is_here = true;
+        assert_eq!(one("Bo", &all), Err(format!("Several are called Bo. Use an ID: {BO} (online), {OTHER_BO}")));
+        // The same one twice isn't several.
+        assert_eq!(one("Zoë", &known(&[(ZOE, "Zoë"), (ZOE, "zoë")])), Ok(ZOE));
+        assert!(one("", &all).is_err() && one(&"a".repeat(1000), &all).is_err());
+    }
+
+    #[test]
+    fn names_with_spaces_are_told_apart() {
+        let all = known(&[(ME, "Me"), (ZOE, "Zoë K"), (BO, "Bo the 2nd")]);
+        let pair = |who: &str, all: &[Known]| pair(who, ME, all).map(|(who, to)| (who.id, to.id));
+        assert_eq!(pair("zoë k  bo the 2nd", &all), Ok((ZOE, BO)));
+        assert_eq!(pair("Bo the 2nd Zoë K", &all), Ok((BO, ZOE)));
+        assert_eq!(pair("Bo the 2nd", &all), Ok((ME, BO)));
+        assert_eq!(pair(&format!("{ZOE} {BO}"), &all), Ok((ZOE, BO)));
+        assert!(pair("Zoë K Max", &all).is_err() && pair("", &all).is_err());
+        // Is that one, or two of them?
+        assert!(pair("Zoë K", &known(&[(ME, "Zoë"), (ZOE, "Zoë K"), (BO, "K")])).is_err());
+    }
+
+    /// Two who are here, some way from each other.
+    fn two() -> Sim {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.id = ME;
+        sim.join(ZOE);
+        sim.as_player(ZOE, |sim| sim.player = sim.player.moved(sim.player.pos + Vec3::X * 500.0));
+        sim
+    }
+
+    #[test]
+    fn anyone_can_be_moved_to_anyone_also_if_they_left() {
+        for (who_left, to_left) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut sim = two();
+            let to = sim.stands_at(ZOE).unwrap();
+            for (id, left) in [(ZOE, to_left), (ME, who_left)] {
+                if left {
+                    sim.part(id);
+                }
+            }
+            let chunks = sim.world.chunks.count();
+            sim.teleport(ME, ZOE);
+            assert_eq!(sim.world.chunks.count(), chunks, "that would take too long");
+            let far = sim.stands_at(ME).unwrap().distance(to);
+            assert!(far < 0.1, "{far} away, who left: {who_left}, to left: {to_left}");
+            assert!(who_left || !sim.as_player(ME, |sim| sim.is_up()).unwrap(), "it isn't loaded there yet");
+        }
+    }
+
+    #[test]
+    fn whoever_flies_around_is_where_their_body_is() {
+        let mut sim = two();
+        sim.set_op(true);
+        let body = sim.player.pos;
+        sim.act(&Action::Spectate);
+        sim.player.pos += Vec3::Y * 90.0;
+        sim.teleport(ZOE, ME);
+        assert!(sim.stands_at(ZOE).unwrap().distance(body) < 0.1);
+        // They fall back into it once they're no longer an op.
+        sim.set_op(false);
+        assert!(!sim.player.is_spectating() && sim.player.pos == body);
+        sim.act(&Action::Spectate);
+        assert!(!sim.player.is_spectating());
+    }
+
+    #[test]
+    fn whoever_is_struck_down_is_dead_after_a_tick() {
+        let mut sim = made::sim(1, 1);
+        sim.won = true;
+        sim.strike_down();
+        sim.tick(&Input::default());
+        assert_eq!(sim.death, Some(vitals::STRUCK_DOWN));
+        assert_eq!(vitals::death_named(vitals::STRUCK_DOWN), vitals::STRUCK_DOWN);
+    }
+}
