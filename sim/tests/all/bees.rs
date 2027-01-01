@@ -60,7 +60,7 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting_unless_there_is_smoke() {
     // Each comb gives wax too.
     assert_eq!(sim.entities.me.inventory.count(Item::Wax), 2);
     // It's food, which keeps.
-    assert!(Item::Honey.food().is_some() && Item::Honey.keeps() > BERRIES.keeps());
+    assert!(Item::Honey.kcal().is_some() && Item::Honey.keeps() > BERRIES.keeps());
 }
 
 #[test]

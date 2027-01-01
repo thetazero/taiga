@@ -147,6 +147,8 @@ pub(crate) struct Later {
 pub struct Person {
     pub id: PlayerId,
     pub character: Character,
+    /// Whether they're an op of this server: see `ops`. It isn't saved.
+    pub is_op: bool,
     pub player: Player,
     pub vitals: Vitals,
     /// How warm it is where they are, and why.
@@ -213,6 +215,7 @@ impl Person {
         Self {
             id,
             character: Character::default(),
+            is_op: false,
             player: Player::at(pos),
             vitals: Vitals::default(),
             here: Here::default(),
@@ -749,7 +752,7 @@ impl Sim {
     }
 
     /// Have the player be done with everything, before they go.
-    fn finish_up(&mut self) {
+    pub(crate) fn finish_up(&mut self) {
         self.catch_up();
         if self.entities.me.player.is_spectating() {
             self.entities.me.player.spectate();

@@ -202,13 +202,20 @@ impl Sim {
     /// The same by where everyone was so many ticks ago.
     pub(crate) fn victim_seen(&self, ago: u32) -> Option<Victim> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
-        // They'd often look down on what they ride.
-        let spared = [Some(Victim::Player(self.entities.me.id)), self.mount().map(Victim::Animal)];
-        let (who, distance) = self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))?;
+        let (who, distance) = self.first_looked_at(ago)?;
         (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
     }
 
-    /// The same if it's an animal: where it is in `animals.all`.
+    /// The first one that the player's look meets, by where everyone was so many ticks ago, and how far off, whatever is in
+    /// between.
+    pub(crate) fn first_looked_at(&self, ago: u32) -> Option<(Victim, f32)> {
+        // They'd often look down on what they ride.
+        let spared = [Some(Victim::Player(self.entities.me.id)), self.mount().map(Victim::Animal)];
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
+        self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))
+    }
+
+    /// The same as `victim_in_reach` if it's an animal: where it is in `animals.all`.
     pub fn animal_in_reach(&self) -> Option<usize> {
         self.victim_in_reach()?.as_animal()
     }

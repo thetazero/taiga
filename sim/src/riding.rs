@@ -69,7 +69,12 @@ impl Sim {
         self.mount_of(self.entities.me.id)
     }
 
-    /// The same of anyone.
+    /// The animal that the player rides.
+    pub fn ridden(&self) -> Option<&Animal> {
+        self.mount().map(|i| &self.animals.all[i])
+    }
+
+    /// Which of `animals.all` someone rides.
     pub(crate) fn mount_of(&self, who: PlayerId) -> Option<usize> {
         let id = self.someone(who)?.player.rides?;
         self.animals.all.iter().position(|a| a.life.id == id && a.is_rideable())

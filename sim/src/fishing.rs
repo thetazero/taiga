@@ -414,7 +414,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Berry, Block, Cure, Meat, Piece};
+    use crate::{Berry, Block, Cure, DAY, Keeps, Meat, Piece};
 
     const BERRIES: Item = Item::Berries(Berry::Blueberry);
 
@@ -446,7 +446,9 @@ mod tests {
 
     #[test]
     fn bait_goes_bad_on_the_rod() {
-        let (mut inventory, keeps) = (with_bait(), BERRIES.keeps().unwrap());
+        let mut inventory = with_bait();
+        let Some(Keeps::Days(days)) = BERRIES.keeps() else { panic!("berries go bad") };
+        let keeps = days * DAY as f32;
         inventory.spoil(15.0, keeps * 0.5);
         assert!((0.4..0.6).contains(&inventory.bait(0).unwrap().1.rot));
         inventory.spoil(15.0, keeps);

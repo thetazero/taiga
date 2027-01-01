@@ -43,7 +43,7 @@ impl Chest {
 
     /// Some food that's in it.
     pub(crate) fn food(&self) -> Option<Item> {
-        self.items.slots().iter().flatten().map(|s| s.0).find(|item| item.keeps().is_some())
+        self.items.slots().iter().flatten().map(|s| s.0).find(|item| item.is_food())
     }
 
     /// Remove a piece of that.
