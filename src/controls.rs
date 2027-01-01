@@ -122,6 +122,8 @@ pub enum Once {
     OpenMap,
     OpenFeats,
     OpenInventory,
+    /// How to get the item that's pointed at.
+    ShowHow,
     /// Come back, carry on, or say something.
     GoOn,
     See(Sight),
@@ -150,6 +152,7 @@ impl Once {
             (On::Map, Escape | KeyM) | (On::Feats, Escape | KeyP) | (On::Inventory | On::Picture, Escape | KeyE) => {
                 Once::Close
             }
+            (On::Inventory | On::Picture, KeyR) => Once::ShowHow,
             // The rest would be unseen.
             (On::Menu | On::Map | On::Feats | On::Picture, _) => return None,
             (On::Playing, Escape) => Once::Pause,
@@ -160,7 +163,7 @@ impl Once {
             (On::Playing, KeyV) => Once::Spectate,
             (_, KeyT) => Once::See(Sight::Thermal),
             (_, KeyG) => Once::See(Sight::Stress),
-            (_, KeyR) => Once::See(Sight::Flow),
+            (_, KeyC) => Once::See(Sight::Flow),
             (_, F5) => Once::TurnView,
             (_, KeyF) => Once::SwapHands,
             (_, KeyQ) => Once::Throw,
@@ -343,6 +346,10 @@ mod tests {
             (On::Inventory, KeyCode::KeyE, Some(Once::Close)),
             (On::Picture, KeyCode::KeyE, Some(Once::Close)),
             (On::Picture, KeyCode::KeyQ, None),
+            (On::Inventory, KeyCode::KeyR, Some(Once::ShowHow)),
+            (On::Picture, KeyCode::KeyR, Some(Once::ShowHow)),
+            (On::Typing, KeyCode::KeyR, None),
+            (On::Playing, KeyCode::KeyR, None),
             (On::Map, KeyCode::KeyE, None),
             (On::Typing, KeyCode::KeyE, None),
             (On::Inventory, KeyCode::KeyM, None),
