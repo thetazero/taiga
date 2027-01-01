@@ -556,8 +556,7 @@ const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0, scene: LARGE };
 fn steps(method: &Method) -> Vec<Step> {
     let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
     let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
-    let place = Scene::of(method.way).map(|scene| [Step::Arrow, Step::Scene(scene)]);
-    goes_in.chain(place.into_iter().flatten()).chain([Step::Arrow]).chain(comes_out).collect()
+    goes_in.chain([Step::Arrow, Step::Scene(Scene::of(method.way)), Step::Arrow]).chain(comes_out).collect()
 }
 
 /// How much room they take, side by side.

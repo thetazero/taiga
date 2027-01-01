@@ -83,7 +83,7 @@ mod tests {
     use crate::animals::{KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_WOLVES};
     use crate::bees::STUNG;
     use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
-    use crate::vitals::{AGED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
+    use crate::vitals::{AGED, CHOKED, CRUSHED, FELL, FROZE, STARVED, STRUCK_DOWN};
 
     #[test]
     fn others_hear_what_someone_died_of() {
@@ -92,6 +92,7 @@ mod tests {
             (FELL, "Zoë fell to their death."),
             (CRUSHED, "Zoë was crushed."),
             (CHOKED, "Zoë choked on smoke."),
+            (STRUCK_DOWN, "Zoë was struck down."),
             (KILLED_BY_WOLVES, "Wolves killed Zoë."),
             (KILLED_BY_BEAR, "A bear killed Zoë."),
             (KILLED_BY_PLAYER, "Another player killed Zoë."),

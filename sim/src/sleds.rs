@@ -220,7 +220,7 @@ impl Loaded {
 
     /// Some food that's in it.
     pub(crate) fn food(&self) -> Option<Item> {
-        let stored = self.stored.as_ref().map(|s| s.item).filter(|item| item.keeps().is_some());
+        let stored = self.stored.as_ref().map(|s| s.item).filter(|item| item.is_food());
         stored.or_else(|| self.chest.as_ref()?.food())
     }
 }

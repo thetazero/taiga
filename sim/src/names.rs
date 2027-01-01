@@ -3,6 +3,9 @@
 use crate::character::checked_name;
 use crate::{Animal, Sim};
 
+/// From how far off players see how a tame animal is doing that they look at, in blocks.
+const TELLS: f32 = 8.0;
+
 impl Sim {
     /// The tame animal that's looked at, by its `id`, if the button that uses things would name it: when what's in hand
     /// is of no use to it or anything else, and there's no sled to tie to it or to take from it.
@@ -29,6 +32,17 @@ impl Sim {
     /// What an animal is called, if it's anything.
     pub fn name_of(&self, animal: &Animal) -> Option<&str> {
         self.names.get(&animal.life.id).filter(|_| self.can_be_named(animal)).map(String::as_str)
+    }
+
+    /// The tame animal that the player looks at, from a bit farther off than they reach, and also over or between the boards
+    /// of a fence.
+    pub fn tame_looked_at(&self) -> Option<&Animal> {
+        let (who, far) = self.first_looked_at(0)?;
+        let animal = self.entities.animals.by_id(who.as_animal()?)?;
+        let is_seen = far <= TELLS
+            && self.room_toward(self.entities.me.player.eye(1.0), self.entities.me.player.look_direction(), far, 0.0)
+                >= far;
+        (animal.life.tame && is_seen).then_some(animal)
     }
 
     /// Call the animal with this `id` that from now on, or nothing.
@@ -81,6 +95,24 @@ mod tests {
         assert!(sim.names.is_empty(), "it's wild");
         (sim.entities.animals[0].life.tame, sim.entities.animals[0].health) = (true, 0.0);
         assert!(sim.to_name().is_none() && !sim.is_nameable(7));
+    }
+
+    #[test]
+    fn only_a_tame_one_that_is_near_and_in_sight_is_looked_at() {
+        let mut sim = before(Kind::Moose);
+        sim.entities.me.player.pitch = 0.0;
+        let (feet, ahead) = (sim.entities.me.player.pos, sim.entities.me.player.look_direction());
+        let mut looks = |far: f32, tame: bool| {
+            let moose = &mut sim.entities.animals[0];
+            (moose.pos, moose.life.tame) = (feet + ahead * far, tame);
+            sim.tame_looked_at().is_some()
+        };
+        assert!(looks(3.0, true) && looks(7.0, true), "also out of reach");
+        assert!(!looks(3.0, false) && !looks(12.0, true));
+        assert!(looks(5.0, true));
+        let between = (sim.entities.me.player.eye(1.0) + ahead * 2.0).floor().as_ivec3();
+        sim.world.set(between, Block::Planks);
+        assert!(sim.tame_looked_at().is_none(), "it's behind a wall");
     }
 
     #[test]

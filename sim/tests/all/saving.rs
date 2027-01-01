@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -76,6 +77,8 @@ fn chunks_are_only_saved_again_once_they_change() {
 
 const STICKS: u32 = 10;
 const KILLED: &str = "TAIGA_KILLED";
+/// What it says after each step that it saved.
+const SAVED: &str = "saved a step";
 
 /// Where blocks are changed in each step, in as many chunks.
 fn spots() -> impl Iterator<Item = IVec3> {
@@ -106,6 +109,8 @@ fn plays_until_it_is_killed() {
         let block = if step % 2 == 0 { Block::Planks } else { Block::Stone };
         spots().for_each(|p| sim.world.set(p, block));
         store.write(&sim.snapshot(false)).unwrap();
+        // Not with `println!`, which tests keep to themselves.
+        writeln!(std::io::stdout(), "{SAVED}").unwrap();
     }
 }
 
@@ -118,15 +123,20 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "saving::plays_until_it_is_killed", "--ignored"])
             .env(KILLED, &path)
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        // Kept until it's killed: it couldn't say anything more without.
+        let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
         let started = Instant::now();
         while !path.exists() {
             assert!(started.elapsed() < Duration::from_secs(60), "it never saved");
             std::thread::sleep(Duration::from_millis(1));
         }
-        std::thread::sleep(Duration::from_micros(i * 60_000));
+        // After more steps each time, however long they take, and then somewhere in the next ones.
+        let saved = said.by_ref().map(Result::unwrap).filter(|line| line.contains(SAVED)).take(2 * i).count();
+        assert_eq!(saved, 2 * i, "it ended by itself");
+        std::thread::sleep(Duration::from_millis(7 * i as u64));
         child.kill().unwrap();
         child.wait().unwrap();
         let save = Store::load(&path).unwrap();

@@ -8,7 +8,20 @@ use crate::regions::real;
 use crate::young::Life;
 pub use taiga_matter::feeding::*;
 
+/// How many bites an animal eats in a day, whatever its size, where there's enough for whole ones.
+const BITES: f32 = 20.0;
+
 impl Kind {
+    /// How many kcal it eats at most in one bite of what grows: the more it needs in a day, the more.
+    pub(crate) fn bite_of_plants(self) -> f32 {
+        self.must_eat() / BITES
+    }
+
+    /// The same of fodder, all of which it eats: see `filled_by_piece`.
+    pub(crate) fn bite_of_fodder(self) -> f32 {
+        1.0 / (BITES * self.species().endures * self.filled_by_piece(1.0))
+    }
+
     /// How many kcal of food it has to eat in a day, if it catches nothing.
     pub(crate) fn must_eat(self) -> f32 {
         real::needs(self) / (self.species().efficiency * real::gets(self))
@@ -24,11 +37,6 @@ impl Kind {
     /// to them as what they catch.
     pub(crate) fn filled_by_piece(self, kcal: f32) -> f32 {
         if self.species().hunts.is_some() { self.filled_by_catch(kcal) } else { self.filled_by(kcal) / self.uses_up() }
-    }
-
-    /// How much of food with so many kcal one that's this full eats, 0 to 1: a rat leaves most of a big piece.
-    pub(crate) fn eats_of(self, kcal: f32, full: f32) -> f32 {
-        ((1.0 - full) / self.filled_by(kcal)).clamp(0.0, 1.0)
     }
 
     /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
@@ -84,18 +92,10 @@ mod tests {
     use crate::eating::Mouthful;
 
     #[test]
-    fn small_animals_eat_only_some_of_a_big_piece() {
-        let rat = 1.0 / Kind::Rat.filled_by(1.0);
-        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 2000.0);
-        assert!((Kind::Rat.eats_of(rat, 0.5) - 0.5).abs() < 1e-5);
-        assert_eq!([(10.0, 0.0), (rat, 1.0)].map(|(kcal, full)| Kind::Rat.eats_of(kcal, full)), [1.0, 0.0]);
-    }
-
-    #[test]
     fn food_has_as_many_kcal_for_players_as_for_animals() {
         for item in Item::all() {
-            assert!(item.food().is_none_or(|food| food == item.feeds()), "{item:?}");
-            let is_eaten = item.keeps().is_some() || Kind::Deer.likes(item) || item.is_bait();
+            assert!(item.kcal().is_none_or(|food| food == item.feeds()), "{item:?}");
+            let is_eaten = item.is_food() || Kind::Deer.likes(item) || item.is_bait();
             assert!(!is_eaten || item.feeds() > 0.0, "{item:?}");
         }
     }
@@ -114,6 +114,17 @@ mod tests {
     fn small_animals_use_up_fewer_plants_than_big_ones() {
         let uses = [Kind::Beetle, Kind::Rat, Kind::Hare, Kind::Deer, Kind::Bear].map(Kind::uses_up);
         assert!(0.0 < uses[0] && uses.is_sorted() && uses[2] < 0.5 && uses[3] == 1.0, "{uses:?}");
+    }
+
+    #[test]
+    fn as_many_bites_last_any_animal_for_a_day() {
+        for kind in Kind::ALL.into_iter().filter(|k| k.forages()) {
+            let day = 1.0 / kind.species().endures;
+            let bites = [kind.filled_by(kind.bite_of_plants()), kind.filled_by_piece(kind.bite_of_fodder())];
+            assert!(bites.iter().all(|fills| (fills * BITES / day - 1.0).abs() < 1e-3), "{kind:?}: {bites:?}");
+        }
+        let bites = [Kind::Rat, Kind::Hare, Kind::Deer, Kind::Moose].map(Kind::bite_of_plants);
+        assert!(bites.is_sorted() && (bites[3] / bites[2] - 4.0).abs() < 0.1, "{bites:?}");
     }
 
     #[test]

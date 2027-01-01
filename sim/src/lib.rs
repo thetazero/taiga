@@ -75,6 +75,7 @@ pub mod kills;
 pub mod ladders;
 pub mod land;
 mod limits;
+mod lists;
 pub mod litter;
 mod load;
 pub mod lodges;
@@ -89,6 +90,7 @@ pub(crate) mod net;
 mod newcomers;
 pub mod news;
 pub mod opening;
+pub mod ops;
 mod pace;
 mod paths;
 pub mod plants;
@@ -153,7 +155,6 @@ pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod ways;
-mod whitelist;
 mod wild;
 pub mod wind;
 mod wool;
@@ -179,6 +180,7 @@ pub use inventory::{
 };
 pub use key::{Key, Me, keep_secret};
 pub use land::Land;
+pub use lists::{banned_file, ops_file};
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
@@ -226,9 +228,9 @@ pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
     Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, EggOf, FADES, FLAT_SIDES, FUR_CLOTHES,
-    Flat, Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Noodles, Piece,
-    Point, RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash,
-    heading, item, latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
+    Flat, Group, Item, Keeps, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Noodles,
+    Piece, Point, RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk,
+    hash, heading, item, latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
 };
 
 use crate::damage::Damage;

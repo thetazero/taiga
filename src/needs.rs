@@ -1,9 +1,10 @@
 //! What tame animals are called, just above them, and what they're missing, on a sign above that: a picture of hay, or
 //! of meat for a wolf, if one is hungry, and otherwise of the bed that one without any needs. Those on the way to getting tame
-//! have their hearts there instead of a name, and that picture when they're hungry.
+//! have their hearts there instead of a name, and that picture when they're hungry. The tame one that's looked at has bars for
+//! how healthy and how full it is, between its name and its sign.
 
 use crate::animals;
-use crate::hud;
+use crate::hud::{self, Tag};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
@@ -38,7 +39,7 @@ fn need(animal: &Animal) -> Option<Item> {
 }
 
 /// Where things are on the screen. Names are as big there however far off they are, unlike signs.
-pub struct Screen {
+pub struct Screen<'a> {
     eye: Point,
     ahead: Vec3,
     /// Which way is up on it.
@@ -47,16 +48,22 @@ pub struct Screen {
     unit: f32,
     /// How far up it reaches one block ahead, in blocks.
     edge: f32,
+    /// The tame animal that's looked at.
+    looked_at: Option<&'a Animal>,
 }
 
-impl Screen {
+impl<'a> Screen<'a> {
     /// The field of view is in degrees, from top to bottom, and the window in pixels.
-    pub fn new(view: &Viewpoint, field_of_view: f32, window: (u32, u32)) -> Self {
+    pub fn new(view: &Viewpoint, field_of_view: f32, window: (u32, u32), looked_at: Option<&'a Animal>) -> Self {
         let ahead = view.direction;
         let up = ahead.cross(Vec3::Y).cross(ahead).try_normalize().unwrap_or(Vec3::Y);
         let edge = (field_of_view / 2.0).to_radians().tan();
         let unit = 2.0 * edge / hud::Painter::new(window).size.y;
-        Self { eye: view.eye, ahead, up, unit, edge }
+        Self { eye: view.eye, ahead, up, unit, edge, looked_at }
+    }
+
+    fn has_bars(&self, animal: &Animal) -> bool {
+        self.looked_at.is_some_and(|it| std::ptr::eq(it, animal))
     }
 
     /// Over the middle of an animal, as high on the screen as any of it, but for its ears or antlers if there would be no
@@ -68,7 +75,7 @@ impl Screen {
     }
 
     /// The point straight above or below `top` on the screen, and as far off, that's as high there as the highest of these.
-    /// It leaves room for a name and a sign, unless not even `back` does.
+    /// It leaves room for a name, bars and a sign, unless not even `back` does.
     fn clear_of(&self, top: Point, back: Point, points: &[Point]) -> Point {
         let seen = |p: Point| ((p - self.eye).dot(self.up), (p - self.eye).dot(self.ahead).max(NEAREST));
         let steep = |p: Point| {
@@ -77,18 +84,21 @@ impl Screen {
         };
         let (up, far) = seen(top);
         let (above, below) = hud::NAME_REACHES;
-        let room = self.edge - (above + below) * self.unit - 2.0 * (GAP + SIGN.y) / far;
+        let room = self.edge - (above + below + hud::BARS_REACH) * self.unit - (3.0 * GAP + 2.0 * SIGN.y) / far;
         let highest = points.iter().map(|p| steep(*p)).max_by(f32::total_cmp).unwrap_or(up / far);
         top + self.up * (highest.min(room.max(steep(back))) * far - up)
     }
 
-    /// Where the name goes of an animal whose top is here, and the middle of its sign, which is higher if it has a name.
-    fn over(&self, top: Point, is_named: bool) -> (Point, Point) {
+    /// Where the name goes of an animal whose top is here, then its bars, and the middle of its sign: each over what there is
+    /// of those before.
+    fn over(&self, top: Point, is_named: bool, has_bars: bool) -> [Point; 3] {
         let unit = self.unit * (top - self.eye).dot(self.ahead).max(0.0);
         let (above, below) = hud::NAME_REACHES;
         let name = top + self.up * (GAP + below * unit);
-        let under_sign = if is_named { name + self.up * above * unit } else { top };
-        (name, under_sign + self.up * (GAP + SIGN.y))
+        let under_bars = if is_named { name + self.up * above * unit } else { top };
+        let bars = under_bars + self.up * GAP;
+        let under_sign = if has_bars { bars + self.up * hud::BARS_REACH * unit } else { under_bars };
+        [name, bars, under_sign + self.up * (GAP + SIGN.y)]
     }
 }
 
@@ -98,10 +108,11 @@ fn hearts(animal: &Animal) -> Option<(u8, f32)> {
     (life.hearts > 0.0 && !life.tame && !animal.is_dead()).then(|| (animal.kind.hearts(), life.hearts))
 }
 
-/// Whether the eye can see an animal, whatever hides its sign.
-fn is_seen(sim: &Sim, eye: Point, animal: &Animal, t: f32) -> bool {
+/// Whether the eye can see an animal, whatever hides its sign. The one that's looked at is, also over or through a fence.
+fn is_seen(sim: &Sim, screen: &Screen, animal: &Animal, t: f32) -> bool {
     let pos = animal.drawn_at(t);
-    pos.distance(eye) < SEEN && sim.is_clear(eye, pos + Vec3::Y * animal.size().1 * 0.8)
+    let is_clear = || sim.is_clear(screen.eye, pos + Vec3::Y * animal.size().1 * 0.8);
+    screen.has_bars(animal) || pos.distance(screen.eye) < SEEN && is_clear()
 }
 
 /// The middle of a sign, or lower if there's a ceiling over the animal. It's for those whose names aren't shown, as behind
@@ -121,7 +132,7 @@ fn places(sim: &Sim, screen: &Screen, animal: &Animal, t: f32, is_seen: bool) ->
     let high = HEART.len() as f32 * PIXEL;
     let hearts_at = top + screen.up * (GAP + high / 2.0);
     let under_sign = if hearts(animal).is_some() { top + screen.up * (GAP + high) } else { top };
-    let (_, sign_at) = screen.over(under_sign, sim.name_of(animal).is_some());
+    let [.., sign_at] = screen.over(under_sign, sim.name_of(animal).is_some(), screen.has_bars(animal));
     let highest = if need(animal).is_some() { sign_at } else { hearts_at };
     let lower = if is_seen { Vec3::ZERO } else { under_ceiling(sim, animal, highest, t) - highest };
     (hearts_at + lower, sign_at + lower)
@@ -142,17 +153,20 @@ fn is_under(sim: &Sim, animal: &Animal) -> bool {
     sim.entities.me.player.rides == Some(animal.life.id)
 }
 
-/// What tame animals that the eye can see are called, and where that goes, from the eye.
-pub fn names(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, String)> {
-    let eye = screen.eye;
-    let named = sim
-        .entities
-        .animals
-        .iter()
-        .filter(|a| !is_under(sim, a))
-        .filter_map(|animal| Some((animal, sim.name_of(animal)?)));
-    let seen = named.filter(|(animal, _)| is_seen(sim, eye, animal, t));
-    seen.map(|(animal, name)| (screen.over(screen.top(sim, animal, t), true).0 - eye, name.into())).collect()
+/// What tame animals that the eye can see are called, and how the one that's looked at is doing, and where that goes, from
+/// the eye.
+pub fn tags(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, Tag)> {
+    let mut tags = Vec::new();
+    for animal in sim.entities.animals.iter().filter(|a| !is_under(sim, a)) {
+        let (name, has_bars) = (sim.name_of(animal), screen.has_bars(animal));
+        if name.is_none() && !has_bars || !is_seen(sim, screen, animal, t) {
+            continue;
+        }
+        let [name_at, bars_at, _] = screen.over(screen.top(sim, animal, t), name.is_some(), has_bars);
+        tags.extend(name.map(|name| (name_at - screen.eye, Tag::Name(name.into()))));
+        tags.extend(has_bars.then(|| (bars_at - screen.eye, Tag::Bars(hud::condition(animal)))));
+    }
+    tags
 }
 
 /// They face the eye.
@@ -164,7 +178,7 @@ pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex>
         if item.is_none() && hearts.is_none() || pos.distance(screen.eye) >= SEEN || is_under(sim, animal) {
             continue;
         }
-        let is_seen = is_seen(sim, screen.eye, animal, t);
+        let is_seen = is_seen(sim, screen, animal, t);
         let (hearts_at, sign_at) = places(sim, screen, animal, t, is_seen);
         let mut put = |at: Point, wide: f32, paint: &dyn Fn(&mut Vec<Vertex>, Lit, &dyn Fn(Vec3) -> Vec3)| {
             let to = screen.eye - at;
@@ -229,16 +243,18 @@ mod tests {
     fn a_name_is_just_above_an_animal_and_its_sign_above_that() {
         for (far, down) in [(2.0, 0.0), (2.0, 1.2), (10.0, 0.4), (SEEN, 0.0)] {
             let (up, ahead) = (Mat3::from_rotation_x(-down) * Vec3::Y, Mat3::from_rotation_x(-down) * Vec3::NEG_Z);
-            let screen = Screen { eye: Point::ZERO, ahead, up, unit: 0.004, edge: 0.7 };
+            let screen = Screen { eye: Point::ZERO, ahead, up, unit: 0.004, edge: 0.7, looked_at: None };
             let top = Point::ZERO + ahead * far;
-            let (name, sign) = screen.over(top, true);
+            let [name, _, sign] = screen.over(top, true, false);
             let unit = screen.unit * far;
             let bottom = (name - top).dot(up) - hud::NAME_REACHES.1 * unit;
             assert!(bottom > 0.0 && bottom < 0.1, "{far} off, it's {bottom} over it");
             let between = (sign - name).dot(up) - SIGN.y - hud::NAME_REACHES.0 * unit;
             assert!(between > 0.0 && between < 0.1, "{far} off, the sign is {between} over the name");
-            let (_, alone) = screen.over(top, false);
+            let [.., alone] = screen.over(top, false, false);
             assert!((alone - top).dot(up) - SIGN.y < 0.1, "nothing is between");
+            let [name, bars, sign] = screen.over(top, true, true).map(|p| (p - top).dot(up));
+            assert!(bars > name + hud::NAME_REACHES.0 * unit && sign - SIGN.y > bars + hud::BARS_REACH * unit);
         }
     }
 
@@ -252,10 +268,16 @@ mod tests {
                 let turn = Mat3::from_rotation_x(-down);
                 let (up, ahead) = (turn * Vec3::Y, turn * Vec3::NEG_Z);
                 // There's always room on this one.
-                let screen =
-                    Screen { eye: animal.pos + (Vec3::Y * 0.5 - ahead * far), ahead, up, unit: 0.004, edge: 100.0 };
+                let screen = Screen {
+                    eye: animal.pos + (Vec3::Y * 0.5 - ahead * far),
+                    ahead,
+                    up,
+                    unit: 0.004,
+                    edge: 100.0,
+                    looked_at: None,
+                };
                 let height = |p: Point| (p - screen.eye).dot(up) / (p - screen.eye).dot(ahead);
-                let (name, _) = screen.over(screen.top(&sim, &animal, 1.0), true);
+                let [name, ..] = screen.over(screen.top(&sim, &animal, 1.0), true, false);
                 let highest = animals::outline(&sim, &animal, 1.0).1.into_iter().map(height).fold(f32::MIN, f32::max);
                 let over = height(name) - hud::NAME_REACHES.1 * screen.unit - highest;
                 let over = over * (name - screen.eye).dot(ahead);
@@ -271,8 +293,8 @@ mod tests {
             let mut deer = Animal::at(Kind::Deer, Vec3::Y * 100.0);
             (deer.yaw, deer.life.age) = (i as f32 * 1.6, 1000.0);
             let (eye, ahead) = (deer.pos + Vec3::new(0.0, 1.62, far), Vec3::NEG_Z);
-            let screen = Screen { eye, ahead, up: Vec3::Y, unit: 0.0035, edge: 0.7 };
-            let (name, sign) = screen.over(screen.top(&sim, &deer, 1.0), true);
+            let screen = Screen { eye, ahead, up: Vec3::Y, unit: 0.0035, edge: 0.7, looked_at: None };
+            let [name, _, sign] = screen.over(screen.top(&sim, &deer, 1.0), true, true);
             let highest = (sign - eye).y + SIGN.y;
             assert!(highest <= 0.7 * far + 0.01, "{far} off, turned {i} times: {highest}");
             assert!((name - deer.pos).y > deer.size().1, "it isn't over it");
@@ -305,8 +327,9 @@ mod tests {
         // It lowers the hearts of a hungry moose as far as its sign, so that they don't cover each other.
         let mut moose = Animal::at(Kind::Moose, deer.pos);
         (moose.life.hearts, moose.food) = (2.0, 0.6);
-        let screen = Screen { eye, ahead: Vec3::NEG_Z, up: Vec3::Y, unit: 0.0035, edge: 0.7 };
+        let screen = Screen { eye, ahead: Vec3::NEG_Z, up: Vec3::Y, unit: 0.0035, edge: 0.7, looked_at: None };
         let [open, behind_glass] = [true, false].map(|is_seen| places(&sim, &screen, &moose, 1.0, is_seen));
+        assert!(is_seen(&sim, &Screen { looked_at: Some(&moose), ..screen }, &moose, 1.0), "its bars show");
         let apart = |(hearts, sign): (Point, Point)| sign - hearts;
         assert!(behind_glass.1.raw().y + SIGN.y < ceiling.y as f32 && open.1.raw().y + SIGN.y > ceiling.y as f32);
         assert!(apart(open).abs_diff_eq(apart(behind_glass), 0.001) && apart(open).y > SIGN.y, "{}", apart(open));

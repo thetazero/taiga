@@ -163,7 +163,7 @@ impl Drop {
 
     /// Whether it's food that has come to rest.
     pub(crate) fn is_food(&self) -> bool {
-        self.item.keeps().is_some() && self.is_at_rest()
+        self.item.is_food() && self.is_at_rest()
     }
 
     pub(crate) fn cell(&self) -> IVec3 {
@@ -190,7 +190,7 @@ impl Drop {
 
     pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
         self.batch.spoil(self.item, temperature, dt);
-        if self.item.keeps().is_some() && self.batch.rot >= 1.0 {
+        if self.item.is_food() && self.batch.rot >= 1.0 {
             self.item = self.item.gone_bad();
             self.batch.rot = 0.0;
         }
@@ -227,7 +227,7 @@ impl Sim {
         }
         let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
         for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
-            if item.keeps().is_some() {
+            if item.is_food() {
                 for batch in carried.take_food(item, count) {
                     self.turn().drop_item(item, batch, from);
                 }
