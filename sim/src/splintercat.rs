@@ -23,9 +23,10 @@ use glam::{IVec3, Vec3};
 const LEAPS: f32 = 16.0;
 const CLIMBS: f32 = 3.5;
 const TROTS: f32 = 3.2;
-/// How far it gets in a leap past what it leaps at, and past a trunk that it broke, in blocks.
+/// How far it gets in a leap past what it leaps at, and past a trunk that it broke, in blocks: from under the crown, which
+/// comes down.
 const PAST: f32 = 6.0;
-const PAST_TRUNK: f32 = 2.5;
+const PAST_TRUNK: f32 = 5.0;
 /// For how many seconds it crouches before a leap, and how long before that it no longer follows whom it leaps at.
 const CROUCHES: f32 = 1.0;
 const COMMITS: f32 = 0.3;
@@ -479,10 +480,9 @@ mod tests {
             for (y, z) in (0..4).flat_map(|y| (-6..=6).map(move |z| (y, z))) {
                 sim.world.set(top + IVec3::new(2, y, z), wall);
             }
-            // That takes all its force: who is a bit behind them isn't hurt.
             assert_eq!(ticks(&mut sim, 3.0, |sim| is_dazed(sim)), gets_through, "{wall:?}");
             let stands = (0..4).all(|y| sim.world.at(top + IVec3::new(2, y, 0)) == Some(wall));
-            assert_eq!((stands, is_hurt(&sim)), (!gets_through, false), "{wall:?}");
+            assert_eq!((stands, is_hurt(&sim)), (!gets_through, gets_through), "{wall:?}");
         }
     }
 
@@ -528,5 +528,12 @@ mod tests {
         };
         assert!(ticks(&mut sim, 40.0, breaks), "{highest}");
         assert!(highest > 2.5, "{highest}");
+        // The tree doesn't come down on it.
+        let falls = |sim: &mut Sim| {
+            sim.tick_structures();
+            sim.entities.animals[0].health < Kind::Splintercat.health()
+        };
+        assert!(!ticks(&mut sim, 3.0, falls));
+        assert!(sim.entities.drops.iter().any(|d| matches!(d.item(), Item::Block(b) if b.is_log())));
     }
 }

@@ -8,7 +8,7 @@ pub(super) const SPECIES: Species = Species {
         body: [-9.0, 9.0],
         asleep: 9.5,
         out: &[
-            Out { half: 4.6, up: [7.5, 18.5], along: [-17.5, -8.0], asleep: 14.0 },
+            Out { half: 4.6, up: [6.8, 18.5], along: [-17.5, -8.0], asleep: 14.0 },
             Out { half: 1.3, up: [9.0, 17.0], along: [8.0, 12.5], asleep: 12.5 },
         ],
     }),
