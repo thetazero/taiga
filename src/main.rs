@@ -39,6 +39,7 @@ mod gpu_times;
 mod graphics;
 mod hand;
 mod held;
+mod hidebehind;
 mod hud;
 mod keys;
 mod laps;

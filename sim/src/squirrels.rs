@@ -71,11 +71,16 @@ pub(crate) struct Climb {
     minds: f32,
 }
 
+/// The point on the bark of a trunk that's this way from its middle, from there. `half` is half as wide as the trunk.
+pub(crate) fn on_bark(way: Vec3, half: f32) -> Vec3 {
+    way / way.x.abs().max(way.z.abs()) * half
+}
+
 /// Where its middle is on a trunk, from the middle of that, and which way is away from it there. `half` is half as wide as
 /// the trunk, and `off` is how far off its bark it is. It goes around the corners in a curve.
 fn around_trunk(side: f32, half: f32, off: f32) -> (Vec3, Vec3) {
     let way = heading::ahead(side);
-    let bark = way / way.x.abs().max(way.z.abs()) * half;
+    let bark = on_bark(way, half);
     let away = Vec3::new(way.x.powi(5), 0.0, way.z.powi(5)).normalize();
     (bark + away * off, away)
 }

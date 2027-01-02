@@ -64,6 +64,7 @@ pub mod hardcore;
 pub mod hearing;
 pub mod heat;
 mod herding;
+pub mod hidebehind;
 mod hindsight;
 pub mod hitboxes;
 pub mod ice;
