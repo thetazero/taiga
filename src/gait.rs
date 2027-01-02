@@ -4,6 +4,7 @@
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::player::{RUN_SPEED, WALK_SPEED};
+use taiga_sim::sound::HEARD_FALL;
 use taiga_sim::{Input, Sim};
 
 /// How many degrees wider the view is for someone who runs, and how fast it gets there, per second.
@@ -14,8 +15,7 @@ const BOBS: Vec2 = Vec2::new(0.022, 0.035);
 /// How fast steps are seen to begin and end, per second, and how fast the eye follows them, so that it never jumps.
 const STEPS_IN: f32 = 9.0;
 const FOLLOWS: f32 = 90.0;
-/// How fast a fall has to be for the view to sink as it ends, in blocks per second, and the most that counts.
-const SINKS_FROM: f32 = 4.0;
+/// The fastest fall that counts for how far the view sinks as it ends, in blocks per second. One that isn't heard doesn't.
 const SINKS_TO: f32 = 22.0;
 /// How fast it sinks for each block per second of that, and how fast it's back, per second.
 const SINKS: f32 = 0.4;
@@ -69,7 +69,7 @@ fn stepping(along: f32, is_right: bool) -> Vec2 {
 
 /// How fast the view sinks as someone lands who fell this fast.
 fn sinks(falls: f32) -> f32 {
-    if falls < SINKS_FROM { 0.0 } else { falls.min(SINKS_TO) * SINKS }
+    if falls <= HEARD_FALL { 0.0 } else { falls.min(SINKS_TO) * SINKS }
 }
 
 impl Gait {
@@ -79,8 +79,8 @@ impl Gait {
         let on_foot = !player.seated && !player.is_spectating() && crate::hand::are_seen(sim);
         let speed = if on_foot { player.velocity.with_y(0.0).length() } else { 0.0 };
         self.widen(speed, seconds);
-        let walks = on_foot && player.on_ground && !player.skis;
-        self.walk(if walks { speed } else { 0.0 }, player.strides(&sim.world, input), seconds);
+        let speed = if on_foot && !player.on_ground { None } else { Some(if player.skis { 0.0 } else { speed }) };
+        self.walk(speed, player.strides(&sim.world, input), seconds);
         self.fall(on_foot.then_some(player.on_ground), -player.velocity.y, seconds);
     }
 
@@ -88,10 +88,15 @@ impl Gait {
         self.wider += (widened(speed) - self.wider) * eases(WIDENS_IN, seconds);
     }
 
-    /// `stride` is how far apart their steps are heard, so that they're seen then too.
-    fn walk(&mut self, speed: f32, stride: f32, seconds: f32) {
+    /// `stride` is how far apart their steps are heard, so that they're seen then too. They take none in the air, and have no
+    /// `speed` there: how far they've got stays as it is until they land.
+    fn walk(&mut self, speed: Option<f32>, stride: f32, seconds: f32) {
+        let in_air = speed.is_none();
+        let speed = speed.unwrap_or(0.0);
         self.bobs += ((speed / RUN_SPEED).min(1.0).powi(2) - self.bobs) * eases(STEPS_IN, seconds);
-        if speed < 0.3 {
+        if in_air {
+            // Nothing.
+        } else if speed < 0.3 {
             // Half of the way along, where the next one is heard from too.
             self.gone += (0.5 * stride - self.gone) * eases(STEPS_IN, seconds);
         } else {
@@ -107,7 +112,14 @@ impl Gait {
     fn fall(&mut self, stands: Option<bool>, falls: f32, seconds: f32) {
         match stands {
             Some(false) => self.falls = falls.max(0.0),
-            Some(true) => self.rises -= sinks(std::mem::take(&mut self.falls)),
+            Some(true) => {
+                let fell = std::mem::take(&mut self.falls);
+                self.rises -= sinks(fell);
+                if fell > HEARD_FALL {
+                    // That's heard as a step too.
+                    self.gone = 0.0;
+                }
+            }
             None => self.falls = 0.0,
         }
         let steps = (seconds / STEP).ceil().max(1.0);
@@ -154,14 +166,27 @@ mod tests {
         // They stop in the middle, and go on.
         for i in 0..240 {
             let speed = if (100..130).contains(&i) { 0.0 } else { RUN_SPEED };
-            gait.walk(speed, 2.4, FRAME);
+            gait.walk(Some(speed), 2.4, FRAME);
             assert!(gait.eye.distance(before) < 0.025, "{i}: {before} to {}", gait.eye);
             let hands = gait.moved(1.0).hands;
             assert!(hands.truncate().dot(gait.eye) <= 0.0, "they go the other way, like the world");
             before = gait.eye;
         }
-        (0..90).for_each(|_| gait.walk(0.0, 2.4, FRAME));
+        (0..90).for_each(|_| gait.walk(Some(0.0), 2.4, FRAME));
         assert!(gait.eye.length() < 0.001);
+    }
+
+    #[test]
+    fn steps_begin_anew_from_a_landing_that_is_heard() {
+        for (falls, gone) in [(8.0, 0.0), (HEARD_FALL - 1.0, 1.0)] {
+            let mut gait = Gait { gone: 1.0, ..Gait::default() };
+            for _ in 0..30 {
+                gait.walk(None, 2.4, FRAME);
+                gait.fall(Some(false), falls, FRAME);
+            }
+            gait.fall(Some(true), 0.0, FRAME);
+            assert_eq!(gait.gone, gone, "{falls}");
+        }
     }
 
     #[test]
@@ -198,7 +223,7 @@ mod tests {
         let still = seen(&Moved::default());
         let mut gait = Gait::default();
         for i in 0..120 {
-            gait.walk(RUN_SPEED, 2.4, FRAME);
+            gait.walk(Some(RUN_SPEED), 2.4, FRAME);
             let now = seen(&gait.moved(1.0));
             let [post, hand] = [0, 1].map(|n| now[n] - still[n]);
             assert!(post.distance(hand) < 0.001, "{i}: the world by {post}, and hands by {hand}");
@@ -210,7 +235,7 @@ mod tests {
         let mut gait = Gait::default();
         (0..10).for_each(|_| {
             gait.widen(RUN_SPEED, FRAME);
-            gait.walk(RUN_SPEED, 2.4, FRAME);
+            gait.walk(Some(RUN_SPEED), 2.4, FRAME);
         });
         assert!(gait.moved(1.0).wider > 1.0);
         assert_eq!(gait.moved(0.0), Moved::default());
