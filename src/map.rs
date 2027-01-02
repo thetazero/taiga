@@ -16,14 +16,14 @@ use taiga_sim::background;
 use taiga_sim::changes::LogReader;
 use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, Glimpse, Species, TREE_CELL, WATER_LEVEL};
-use taiga_sim::geothermal;
 use taiga_sim::latitude::{NORTH_RING, SOUTH_RING};
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::overview::Progress;
 use taiga_sim::torus::{AROUND, closest, wrap, wrap_cell};
 use taiga_sim::ways::{CHUNKS, Ways};
 use taiga_sim::{
-    Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Player, Sign, Sim, Someone, Theirs, Waypoint, chunk, climate,
+    Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Origin, Player, Sign, Sim, Someone, Theirs, Waypoint, chunk,
+    climate,
 };
 
 mod on_torus;
@@ -1514,7 +1514,7 @@ pub fn draw_geothermal(land: &Land, hot: &[IVec2], width: usize) -> Vec<[u8; 4]>
     let mut pixels = each_pixel(width, |x, z| {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
         let ground = if land.is_wet(p.x, p.y) { Vec3::new(22.0, 34.0, 62.0) } else { Vec3::splat(58.0) };
-        let heat = geothermal::strength(land.seed(), p.x, p.y).sqrt();
+        let heat = land.origin().geothermal(p.x, p.y).sqrt();
         let glow = Vec3::new(225.0, 45.0, 20.0).lerp(Vec3::new(255.0, 215.0, 60.0), heat);
         ground.lerp(glow, (heat * 2.5).min(1.0))
     });
@@ -1534,14 +1534,14 @@ const ARROWS: usize = 25;
 
 /// The weather of the whole world: clouds from thin to thick, with blue where it rains, white where it snows, and red where
 /// it storms, darker the harder. Arrows go the way that the wind does, longer where it's stronger.
-pub fn draw_weather(seed: u32, time: f64, width: usize) -> Vec<[u8; 4]> {
+pub fn draw_weather(origin: Origin, time: f64, width: usize) -> Vec<[u8; 4]> {
     let texel = AROUND as f32 / width as f32;
-    let weather = taiga_sim::Weather::new(seed, time);
+    let weather = taiga_sim::Weather::new(origin.seed, time);
     let place = |x: usize, z: usize| (Vec2::new(x as f32, z as f32) + 0.5) * texel - AROUND as f32 / 2.0;
     let at = |p: Vec2| weather.at(Vec3::new(p.x, WATER_LEVEL as f32, p.y));
     let mut pixels = each_pixel(width, |x, z| {
         let p = place(x, z);
-        let is_wet = generate::glimpse(seed, p.x as i32, p.y as i32).is_wet();
+        let is_wet = origin.glimpse(p.x as i32, p.y as i32).is_wet();
         let ground = if is_wet { Vec3::new(34.0, 52.0, 84.0) } else { Vec3::new(58.0, 70.0, 52.0) };
         let here = at(p);
         ground

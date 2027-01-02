@@ -2,10 +2,9 @@
 
 use crate::screenshot::write;
 use glam::{IVec2, IVec3, Vec3Swizzles};
-use taiga_sim::depths::{self, System};
-use taiga_sim::generate::ground;
+use taiga_sim::Origin;
+use taiga_sim::depths::System;
 use taiga_sim::torus::off;
-use taiga_sim::{areas, caves};
 
 pub const USAGE: &str = "taiga depths FILE.png SEED X Z
        (draws the deep cave system that's nearest to a place, if there's one around: from above, with the deepest in blue, and from the side. Prints where its mouth, its halls and its webs are)";
@@ -30,15 +29,15 @@ const HEIGHTS: [Color; 4] = [[0.17, 0.25, 0.75], [0.13, 0.65, 0.68], [0.65, 0.8,
 /// Returns whether the arguments make sense.
 pub fn run(args: &[String]) -> bool {
     let [command, file, seed, x, z] = args else { return false };
-    let (Ok(seed), Ok(x), Ok(z)) = (seed.parse(), x.parse(), z.parse()) else { return false };
+    let (Ok(origin), Ok(x), Ok(z)) = (seed.parse::<Origin>(), x.parse(), z.parse()) else { return false };
     if command != "depths" {
         return false;
     }
     let at = IVec3::new(x, 0, z);
     let far = |s: &System| off(s.mouth, at).with_y(0).length_squared();
-    let systems = depths::near(seed, x - FAR, z - FAR, 2 * FAR);
+    let systems = origin.depths(x - FAR, z - FAR, 2 * FAR);
     match systems.iter().min_by_key(|s| far(s)) {
-        Some(system) => draw(file, seed, system),
+        Some(system) => draw(file, origin, system),
         None => println!("there's none within {FAR} blocks"),
     }
     true
@@ -51,17 +50,17 @@ fn color(height: f32) -> Color {
     std::array::from_fn(|c| HEIGHTS[i][c] + (HEIGHTS[i + 1][c] - HEIGHTS[i][c]) * (at - i as f32))
 }
 
-fn draw(file: &str, seed: u32, system: &System) {
+fn draw(file: &str, origin: Origin, system: &System) {
     println!("mouth {}", system.mouth);
     for hall in &system.hall_middles {
-        println!("hall {hall} {:?}", areas::at(seed, hall.x, hall.z));
+        println!("hall {hall} {:?}", origin.area(hall.x, hall.z));
     }
     for at in &system.webbed {
         println!("webs {at}");
     }
     // With the cave that it starts in.
     let mut hollows = system.hollows.clone();
-    let caves = caves::near(seed, system.mouth.x, system.mouth.z, 1);
+    let caves = origin.caves(system.mouth.x, system.mouth.z, 1);
     for (&at, hollow) in caves.iter().filter(|c| c.mouth == system.mouth).flat_map(|c| &c.hollows) {
         hollows.entry(at).or_default().push([hollow.floor, hollow.ceiling]);
     }
@@ -94,7 +93,7 @@ fn draw(file: &str, seed: u32, system: &System) {
     for x in low.x..=high.x {
         // The highest there is over it.
         let over = (low.y..=high.y).filter(|&z| !at(x, z).is_empty()).chain([system.mouth.z]);
-        let ground = over.map(|z| ground(seed, x, z)).max().unwrap_or(0);
+        let ground = over.map(|z| origin.ground(x, z)).max().unwrap_or(0);
         for y in 0..tall {
             // What's in front is brighter.
             let nearest = (low.y..=high.y).rev().find(|&z| at(x, z).iter().any(|s| (s[0]..=s[1]).contains(&y)));

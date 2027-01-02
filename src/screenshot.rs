@@ -45,8 +45,8 @@ use taiga_sim::trains::{ENGINE, Link, Motor};
 use taiga_sim::worlds::Saved;
 use taiga_sim::young::Life;
 use taiga_sim::{
-    Action, Animal, Block, Character, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stack, Stage, TICK,
-    Waypoint,
+    Action, Animal, Block, Character, DAY, Group, Input, Item, Origin, Player, PlayerId, Sign, Sim, Sled, Stack, Stage,
+    TICK, Waypoint,
 };
 use taiga_sim::{NOT_LISTED, Nearby};
 
@@ -64,7 +64,7 @@ pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub struct Options {
     file: String,
     at: Option<(f32, f32)>,
-    seed: Option<u32>,
+    origin: Option<Origin>,
     /// How far above the ground to look from, in blocks.
     up: Option<f32>,
     /// Degrees.
@@ -315,7 +315,7 @@ impl Options {
             match name.as_str() {
                 "--screenshot" => options.file = value.clone(),
                 "--at" => options.at = Some(pair(value)?),
-                "--seed" => options.seed = Some(value.parse().ok()?),
+                "--seed" => options.origin = Some(value.parse().ok()?),
                 "--up" => options.up = Some(value.parse().ok()?),
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
@@ -933,12 +933,12 @@ pub fn take(options: &mut Options) {
     if let Some(Screen::Menu(menu)) = &mut options.hud
         && menu.globe.is_some()
     {
-        let seed = options.seed.unwrap_or(SEED);
-        return take_globe(&options.file, menu, (width, height), seed, options.look, options.globe_far);
+        let origin = options.origin.unwrap_or(SEED.into());
+        return take_globe(&options.file, menu, (width, height), origin, options.look, options.globe_far);
     }
     let mut sim = match &options.save {
         Some(file) => crate::edit::open(file).expect("couldn't load the save"),
-        None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
+        None => Sim::new(options.origin.unwrap_or(SEED.into()), LOAD_RADIUS),
     };
     if let Some([x, z, reach]) = options.clear {
         sim.clear_trees(x, z, reach);
@@ -1561,12 +1561,12 @@ pub fn take(options: &mut Options) {
 
 /// Draw the page where a world is created, looked at from this far around it, and over it, in degrees. Or only the world,
 /// if it's said from how far away.
-fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), seed: u32, look: (f32, f32), far: Option<f32>) {
+fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), origin: Origin, look: (f32, f32), far: Option<f32>) {
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
-    let land = std::sync::Arc::new(taiga_sim::Land::new(seed));
+    let land = std::sync::Arc::new(taiga_sim::Land::new(origin));
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &land, FORMAT, size.0, size.1);
     let globe = menu.globe.as_mut().expect("there's one on that page");
-    globe.reseed(seed);
+    globe.change(origin);
     if look != (0.0, 0.0) {
         globe.look_from(look.0, look.1);
     }
@@ -1623,40 +1623,40 @@ fn develop(file: &str, device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgp
 const WORLD: u32 = 1000;
 
 /// Draw how high the ground is in the whole world.
-pub fn take_heights(file: &str, seed: u32) {
-    let pixels = crate::map::draw_heights(&taiga_sim::Land::new(seed), WORLD as usize);
+pub fn take_heights(file: &str, origin: Origin) {
+    let pixels = crate::map::draw_heights(&taiga_sim::Land::new(origin), WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
 /// Draw where animals can walk in the whole world.
-pub fn take_ways(file: &str, seed: u32) {
-    let pixels = crate::map::draw_ways(&taiga_sim::Land::new(seed), WORLD as usize);
+pub fn take_ways(file: &str, origin: Origin) {
+    let pixels = crate::map::draw_ways(&taiga_sim::Land::new(origin), WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
 /// Draw how much heat there is in the ground of the whole world, and the hot springs. Tells where those are, too.
-pub fn take_geothermal(file: &str, seed: u32) {
-    let springs = taiga_sim::rivers::all_springs(seed);
+pub fn take_geothermal(file: &str, origin: Origin) {
+    let springs = origin.all_springs();
     let hot: Vec<_> = springs.iter().filter(|s| s.tier == taiga_sim::rivers::Tier::Hot).collect();
     println!("{} of {} springs are hot", hot.len(), springs.len());
     for s in &hot {
         println!("{},{},{}", s.x, s.y, s.z);
     }
     let hot: Vec<_> = hot.into_iter().map(|s| glam::IVec2::new(s.x, s.z)).collect();
-    let pixels = crate::map::draw_geothermal(&taiga_sim::Land::new(seed), &hot, WORLD as usize);
+    let pixels = crate::map::draw_geothermal(&taiga_sim::Land::new(origin), &hot, WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
 /// Draw a map of the whole world, after so many hours.
-pub fn take_world(file: &str, seed: u32, hour: f64) {
-    let land = taiga_sim::Land::new(seed);
+pub fn take_world(file: &str, origin: Origin, hour: f64) {
+    let land = taiga_sim::Land::new(origin);
     let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
 /// Draw the weather of the whole world, after so many hours.
-pub fn take_weather(file: &str, seed: u32, hour: f64) {
-    let pixels = crate::map::draw_weather(seed, hour / 24.0 * DAY, WORLD as usize);
+pub fn take_weather(file: &str, origin: Origin, hour: f64) {
+    let pixels = crate::map::draw_weather(origin, hour / 24.0 * DAY, WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 

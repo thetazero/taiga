@@ -1,18 +1,18 @@
 //! A whole world, seen as what it is: a torus. North is up on it: the middle of the frozen north is the
 //! ring along the top, where the player starts is on the outside, and the ocean is at the bottom.
 //!
-//! None of it is generated for this: `generate::glimpse` is enough.
+//! None of it is generated for this: `Origin::glimpse` is enough.
 
 use crate::map;
 use glam::{IVec2, Mat4, Vec2, Vec3, Vec4};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use taiga_sim::MORNING;
 use taiga_sim::background;
 use taiga_sim::cover::Cover;
-use taiga_sim::generate::{self, WATER_LEVEL};
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::overview::overview;
+use taiga_sim::{MORNING, Origin};
 
 /// How many squares it's made of, around the world and around its tube.
 pub const GRID: (u32, u32) = (512, 320);
@@ -24,7 +24,7 @@ const NARROWEST: f32 = 1.1;
 /// From how far it's looked at, the width of the ring being 2.
 const DISTANCES: (f32, f32) = (2.2, 7.0);
 /// How far above the middle of the screen it is, of half its height: there are buttons below.
-const RAISED: f32 = 0.54;
+const RAISED: f32 = 0.58;
 /// How far it can be tilted.
 const STEEPEST: f32 = 1.5;
 /// How fast it turns by itself, in radians per second, until it's touched.
@@ -113,7 +113,7 @@ impl Picture {
 }
 
 pub struct Globe {
-    seed: u32,
+    origin: Origin,
     /// Whether typing adds to the seed, rather than replacing it.
     typed: bool,
     orbit: Orbit,
@@ -128,47 +128,59 @@ pub struct Globe {
 }
 
 impl Globe {
-    pub fn new(seed: u32) -> Self {
+    /// A seed alone is for the usual world gen.
+    pub fn new(origin: impl Into<Origin>) -> Self {
+        let origin = origin.into();
         Self {
-            seed,
+            origin,
             typed: false,
-            orbit: Orbit::new(0.0, 0.25, 5.5),
+            orbit: Orbit::new(0.0, 0.25, 6.2),
             spins: true,
             alone: false,
             grabbed: None,
-            survey: Survey::start(seed),
+            survey: Survey::start(origin),
             drawn: false,
         }
     }
 
-    pub fn seed(&self) -> u32 {
-        self.seed
+    pub fn origin(&self) -> Origin {
+        self.origin
     }
 
     /// Show another world.
     pub fn reseed(&mut self, seed: u32) {
         self.typed = false;
-        self.change(seed);
+        self.change_seed(seed);
     }
 
-    fn change(&mut self, seed: u32) {
-        if seed != self.seed {
-            self.seed = seed;
-            self.survey = Survey::start(seed);
+    fn change_seed(&mut self, seed: u32) {
+        self.change(Origin { seed, ..self.origin });
+    }
+
+    /// Show the land that this makes, still turned as it is.
+    pub fn change(&mut self, origin: Origin) {
+        if origin != self.origin {
+            self.origin = origin;
+            self.survey = Survey::start(origin);
         }
     }
 
+    /// Show what the next world gen makes of the same seed.
+    pub fn switch_worldgen(&mut self) {
+        self.change(Origin { worldgen: self.origin.worldgen.next(), ..self.origin });
+    }
+
     pub fn type_digit(&mut self, digit: u32) {
-        let before = if self.typed { self.seed } else { 0 };
+        let before = if self.typed { self.origin.seed } else { 0 };
         self.typed = true;
         if let Some(seed) = before.checked_mul(10).and_then(|seed| seed.checked_add(digit)) {
-            self.change(seed);
+            self.change_seed(seed);
         }
     }
 
     pub fn erase_digit(&mut self) {
         self.typed = true;
-        self.change(self.seed / 10);
+        self.change_seed(self.origin.seed / 10);
     }
 
     pub fn grab(&mut self, at: Vec2) {
@@ -255,13 +267,13 @@ struct Survey {
 }
 
 impl Survey {
-    fn start(seed: u32) -> Self {
+    fn start(origin: Origin) -> Self {
         let (made_tx, made) = channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
         let (is_cancelled, is_done) = (cancelled.clone(), done.clone());
         background::lead("globe", move || {
-            survey(seed, &is_cancelled, &made_tx);
+            survey(origin, &is_cancelled, &made_tx);
             is_done.store(true, Ordering::Release);
         });
         Self { made, cancelled, done }
@@ -274,11 +286,11 @@ impl Drop for Survey {
     }
 }
 
-fn survey(seed: u32, cancelled: &AtomicBool, made: &Sender<Pixels>) {
+fn survey(origin: Origin, cancelled: &AtomicBool, made: &Sender<Pixels>) {
     // As it is when the player starts.
-    let snow = Cover::usual(seed, MORNING);
+    let snow = Cover::usual(origin.seed, MORNING);
     for step in STEPS {
-        let Some(pixels) = draw(seed, &snow, step, cancelled) else { return };
+        let Some(pixels) = draw(origin, &snow, step, cancelled) else { return };
         if made.send(pixels).is_err() {
             return;
         }
@@ -286,15 +298,15 @@ fn survey(seed: u32, cancelled: &AtomicBool, made: &Sender<Pixels>) {
 }
 
 /// The land, in rows from the north. Only every so many pixels are worked out, and the rest are like those.
-fn draw(seed: u32, snow: &Cover, step: usize, cancelled: &AtomicBool) -> Option<Pixels> {
+fn draw(origin: Origin, snow: &Cover, step: usize, cancelled: &AtomicBool) -> Option<Pixels> {
     let size = (map::WIDTH / step, map::HEIGHT / step);
-    let colors = overview(size, cancelled, |p| pixel(seed, snow, p))?;
+    let colors = overview(size, cancelled, |p| pixel(origin, snow, p))?;
     let like = |i: usize| colors[i / map::WIDTH / step * size.0 + i % map::WIDTH / step];
     Some((0..map::WIDTH * map::HEIGHT).map(like).collect())
 }
 
-fn pixel(seed: u32, snow: &Cover, p: IVec2) -> [u8; 4] {
-    let glimpse = generate::glimpse(seed, p.x, p.y);
+fn pixel(origin: Origin, snow: &Cover, p: IVec2) -> [u8; 4] {
+    let glimpse = origin.glimpse(p.x, p.y);
     let height = (glimpse.height - WATER_LEVEL as f32).max(0.0);
     map::glimpse_color(&glimpse, p, snow).extend(height).to_array().map(|c| c as u8)
 }
@@ -313,7 +325,7 @@ mod tests {
         // Some of a row, with the snow that's in the middle of it.
         let row = |seed: u32, z: usize| {
             let snow = Cover::all_like(seed, MORNING, place(map::WIDTH / 2, z).as_vec2());
-            (32..map::WIDTH).step_by(64).map(|x| pixel(seed, &snow, place(x, z))).collect::<Pixels>()
+            (32..map::WIDTH).step_by(64).map(|x| pixel(seed.into(), &snow, place(x, z))).collect::<Pixels>()
         };
         let share = |z: usize, is: fn(&[u8; 4]) -> bool| {
             let row = row(1, z);

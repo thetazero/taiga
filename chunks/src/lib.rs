@@ -24,10 +24,12 @@ pub mod wire;
 
 pub use land::Land;
 
-// All of `taiga-worldgen` but `chunks`. Never add that, or `taiga_worldgen` itself.
+// All of `taiga-worldgen` but `chunks` and `origin`, which make chunks. Never add those, or `taiga_worldgen` itself. What's at
+// a place in a world is asked of its `Origin`: functions here that take a seed are only the first world gen's.
 pub use taiga_worldgen::{
-    START, areas, background, boulders, caves, coal, cones, copper, craters, depths, flowers, generate, geothermal,
-    giants, grass, iron, lairs, lakes, mountains, overview, plan, rivers, rock, soil, species, veins,
+    Origin, START, WorldGen, areas, background, boulders, caves, coal, cones, copper, craters, depths, flowers,
+    generate, geothermal, giants, grass, iron, lairs, lakes, mountains, overview, plan, rivers, rock, soil, species,
+    veins,
 };
 
 use taiga_matter::{Block, ChunkPos, DAY, Flat, Point, block, chunk, hash, noise, places, ranks, torus};

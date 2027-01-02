@@ -1,13 +1,13 @@
 //! What land is like where there are no chunks yet, as far as can be told without making them: from the seed, or as it was
 //! made up for tests, or nothing at all for a client. Where there's a chunk, that's not to be used: `Land` and `World` know what's there.
 
-use crate::caves::{self, Cave};
+use crate::caves::Cave;
 use crate::chunk::{Chunk, ChunkPos};
-use crate::generate::{self, Tree};
-use crate::lairs::{self, Lair};
+use crate::generate::Tree;
+use crate::lairs::Lair;
 use crate::overview::Progress;
-use crate::rivers::{self, Deep, Run};
-use crate::{Block, rock};
+use crate::rivers::{Deep, Run};
+use crate::{Block, Origin};
 use std::rc::Rc;
 pub use taiga_worldgen::chunks::Trees;
 
@@ -58,61 +58,58 @@ pub trait Terrain: Send + Sync {
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
 }
 
-/// From a seed.
-pub struct Generated(pub u32);
-
-impl Terrain for Generated {
+/// As world gen makes it.
+impl Terrain for Origin {
     fn top(&self, x: i32, z: i32) -> (i32, Block) {
-        let (y, block) = generate::top(self.0, x, z);
-        (y, rock::instead(self.0, (x, y, z), block))
+        Self::top(*self, x, z)
     }
 
     fn ground(&self, x: i32, z: i32) -> i32 {
-        generate::ground(self.0, x, z)
+        Self::ground(*self, x, z)
     }
 
     fn rough_ground(&self, x: i32, z: i32) -> i32 {
-        generate::rough_height(self.0, x, z) as i32
+        self.rough_height(x, z) as i32
     }
 
     fn level(&self, x: i32, z: i32) -> i32 {
-        generate::level(self.0, x, z)
+        Self::level(*self, x, z)
     }
 
     fn is_wet(&self, x: i32, z: i32) -> bool {
-        generate::is_wet(self.0, x, z)
+        Self::is_wet(*self, x, z)
     }
 
     fn seems_deep(&self, x: i32, z: i32) -> bool {
-        generate::is_deep_lake(self.0, x, z, DEPTH)
+        self.is_deep_lake(x, z, DEPTH)
     }
 
     fn also_deep(&self, progress: (&Progress, f32)) -> Option<Vec<Deep>> {
-        rivers::all_deep(self.0, progress)
+        self.all_deep(progress)
     }
 
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {
-        generate::tree(self.0, cell_x, cell_z)
+        Self::tree(*self, cell_x, cell_z)
     }
 
     fn plant(&self, x: i32, z: i32, top: (Block, i32), slopes: bool) -> Option<Block> {
-        generate::plant(self.0, x, z, top, slopes)
+        Self::plant(*self, x, z, top, slopes)
     }
 
     fn berries(&self, x: i32, z: i32, ground: Block) -> f32 {
-        generate::berries(self.0, x, z, ground)
+        Self::berries(*self, x, z, ground)
     }
 
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
-        caves::near(self.0, x, z, width)
+        Self::caves(*self, x, z, width)
     }
 
     fn pick_lairs(&self) -> Vec<Lair> {
-        lairs::pick(self.0)
+        Self::pick_lairs(*self)
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
-        rivers::runs_near(self.0, x, z, far)
+        Self::runs_near(*self, x, z, far)
     }
 }
 

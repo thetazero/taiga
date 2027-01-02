@@ -1,6 +1,7 @@
 //! What skeleton miners look like: bones that something pale blue in their ribs holds together, an old helmet, and a pickaxe.
 
 use crate::light::{Level, Lights};
+use crate::looks::Look;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
 use crate::textures::{self, BONES, FUR, PALE_GLOW};
@@ -147,6 +148,8 @@ impl Joins {
         self.lies.lerp(self.middle, self.part) + turned * (p - self.middle)
     }
 }
+
+pub const LOOK: Look = Look::painted(paint_one);
 
 pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, skeleton: &Animal, t: f32) {
     let mut pos = skeleton.previous_pos.lerp(skeleton.pos, t).raw();

@@ -1,11 +1,12 @@
 //! What frost walkers look like: tall and thin, of snow, with no face.
 
 use crate::light::Lights;
+use crate::looks::Look;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::SNOW;
 use glam::{Mat3, Vec3};
-use taiga_sim::Animal;
 use taiga_sim::walker::TALL;
+use taiga_sim::{Animal, Sim};
 
 /// How high its hips and shoulders are, in blocks, which its legs and arms swing around.
 const HIP: f32 = 1.3;
@@ -23,7 +24,9 @@ const LEG: ([f32; 3], [f32; 3]) = ([0.02, 0.0, -0.11], [0.22, 1.28, 0.11]);
 /// The arms, which reach down to its knees.
 const ARM: ([f32; 3], [f32; 3]) = ([0.25, 0.65, -0.08], [0.39, 2.36, 0.08]);
 
-pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, walker: &Animal, t: f32) {
+pub const LOOK: Look = Look::painted(paint_one);
+
+pub fn paint_one(out: &mut Vec<Vertex>, _: &Sim, lights: &Lights, walker: &Animal, t: f32) {
     let pos = walker.drawn_at(t).raw();
     let turn = Mat3::from_rotation_y(-walker.yaw);
     let lit = Lit { shade: SHADE, level: lights.at(pos + Vec3::Y) };

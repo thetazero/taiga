@@ -18,10 +18,10 @@ use crate::overview::Progress;
 use crate::ranks::Sorts;
 use crate::rivers::{Deep, STANDS};
 use crate::saved::{self, out_of, within};
-use crate::terrain::{Generated, Terrain, Unknown};
+use crate::terrain::{Terrain, Unknown};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
-use crate::{Block, Flat};
+use crate::{Block, Flat, Origin};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -30,7 +30,7 @@ use std::sync::{Arc, OnceLock, RwLock, TryLockError, TryLockResult};
 
 pub struct Land {
     /// Unless a client was told of it.
-    seed: Option<u32>,
+    origin: Option<Origin>,
     /// What it's like where there's no chunk yet.
     pub terrain: Box<dyn Terrain>,
     /// As `lairs`, once they're picked or loaded.
@@ -776,8 +776,10 @@ impl LandNews {
 }
 
 impl Land {
-    pub fn new(seed: u32) -> Self {
-        Self::on(seed, Box::new(Generated(seed)))
+    /// A seed alone is for the usual world gen.
+    pub fn new(origin: impl Into<Origin>) -> Self {
+        let origin = origin.into();
+        Self::on(origin, Box::new(origin))
     }
 
     /// What a client knows before it's told anything.
@@ -785,12 +787,12 @@ impl Land {
         Self::with(None, Box::new(Unknown))
     }
 
-    pub fn on(seed: u32, terrain: Box<dyn Terrain>) -> Self {
-        Self::with(Some(seed), terrain)
+    pub fn on(origin: impl Into<Origin>, terrain: Box<dyn Terrain>) -> Self {
+        Self::with(Some(origin.into()), terrain)
     }
 
-    fn with(seed: Option<u32>, terrain: Box<dyn Terrain>) -> Self {
-        Self { seed, terrain, lairs: OnceLock::new(), kept: RwLock::default(), filed: Filed::default() }
+    fn with(origin: Option<Origin>, terrain: Box<dyn Terrain>) -> Self {
+        Self { origin, terrain, lairs: OnceLock::new(), kept: RwLock::default(), filed: Filed::default() }
     }
 
     /// Nobody sees these chunks any more. The world's file has them as they are.
@@ -805,12 +807,22 @@ impl Land {
 
     /// The same for what's random. A client has the parts of a world that need this too, but doesn't run them.
     pub fn seed_if_known(&self) -> u32 {
-        self.seed.unwrap_or(0)
+        self.origin_if_known().seed
+    }
+
+    /// The same with the world gen.
+    pub fn origin_if_known(&self) -> Origin {
+        self.origin.unwrap_or(0.into())
     }
 
     /// Only for a server: what depends on it has to be told to clients.
     pub fn seed(&self) -> u32 {
-        self.seed.expect("clients aren't told the seed")
+        self.origin().seed
+    }
+
+    /// The same, with the world gen that the land is made by.
+    pub fn origin(&self) -> Origin {
+        self.origin.expect("clients aren't told the seed")
     }
 
     /// Whether there's a chunk in memory, or one that someone sees from afar.

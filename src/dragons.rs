@@ -3,6 +3,7 @@
 
 use crate::animals::redness;
 use crate::light::{Level, Lights};
+use crate::looks::Look;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::spiders;
 use crate::textures::{self, DRAGON};
@@ -56,6 +57,8 @@ const SHRINKS: f32 = 0.4;
 const PUFFS: f32 = 70.0;
 const BLOWS: f32 = 1.6;
 const CONE: f32 = 0.24;
+
+pub const LOOK: Look = Look { stretches: 8.0, ..Look::painted(paint_one) };
 
 fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share

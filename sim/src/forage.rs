@@ -5,10 +5,7 @@ use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::feeding::TREE;
-use crate::generate::{
-    Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL, berries, clover, lie_for_plants, reed_share,
-    sedge_share, shrub_share,
-};
+use crate::generate::{Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
 use crate::paths::center;
@@ -18,7 +15,7 @@ use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::grows_as;
 use crate::saplings::steps;
 use crate::torus::near;
-use crate::{Block, Bush, Point, Setting, World, grass};
+use crate::{Block, Bush, Origin, Point, Setting, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
 pub use taiga_matter::fodder::*;
@@ -155,7 +152,7 @@ fn is_over_plants(block: Block) -> bool {
 
 /// How many kcal of each food the ground of a column bears, given its blocks from the bottom up, without the
 /// trees. That goes by the ground as it is now, and by the rules by which things come up on it: see `World::come_up`.
-fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut [f32; FOOD]) {
+fn borne(origin: Origin, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut [f32; FOOD]) {
     let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else { return };
     // Only what stands on the ground.
     let is_plant = |b: Block| b.is_browsed() || b.is_plant();
@@ -172,7 +169,7 @@ fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut 
         return add_plants(all, [(Plant::Grass, Block::Clover.worth())], 1.0);
     }
     let shaded = column[y + 1..].iter().any(|b| b.is_leaves());
-    add_plants(all, borne_on(seed, (x, z), (on, y as i32), level, if shaded { 1.0 } else { 0.0 }), 1.0);
+    add_plants(all, borne_on(origin, (x, z), (on, y as i32), level, if shaded { 1.0 } else { 0.0 }), 1.0);
 }
 
 /// Some of what's in a column, in kcal.
@@ -182,11 +179,11 @@ fn add_plants(all: &mut [f32; FOOD], plants: impl IntoIterator<Item = (Plant, f3
 
 /// What grows on the ground of a column without a bush or clover, on average, in kcal. That's given by its top and the y of
 /// that, the level of the water, and how much of it is under leaves.
-fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, shaded: f32) -> [(Plant, f32); 4] {
+fn borne_on(origin: Origin, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, shaded: f32) -> [(Plant, f32); 4] {
     let over_water = y - level;
-    let grass = tall_grass_on(seed, (x, z), on, shaded);
-    let reeds = reed_share(seed, x, z, (on, y), over_water);
-    let shrubs = shrub_share(seed, x, z, on, false) + sedge_share(seed, x, z, on, (0..=2).contains(&over_water));
+    let grass = tall_grass_on(origin, (x, z), on, shaded);
+    let reeds = origin.reed_share(x, z, (on, y), over_water);
+    let shrubs = origin.shrub_share(x, z, on, false) + origin.sedge_share(x, z, on, (0..=2).contains(&over_water));
     let mushrooms = if on.is_forest_floor() { MUSHROOM_SHARE } else { 0.0 };
     let moss = if on.is_grazed() { (1.0 - shrubs).max(0.0) } else { 0.0 };
     [
@@ -199,17 +196,17 @@ fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, sh
 }
 
 /// How likely tall grass grows on the ground of a column, as in `borne_on`.
-fn tall_grass_on(seed: u32, (x, z): (i32, i32), on: Block, shaded: f32) -> f32 {
+fn tall_grass_on(origin: Origin, (x, z): (i32, i32), on: Block, shaded: f32) -> f32 {
     let light = 1.0 - shaded * (1.0 - grass::UNDER_LEAVES);
-    if on.is_grassy() { grass::density(seed, x, z) * light } else { 0.0 }
+    if on.is_grassy() { origin.grass_density(x, z) * light } else { 0.0 }
 }
 
 /// How much tall grass and clover is in a column of new land, which frost takes, and how much of all that counts as grass, as in `borne_on_new_land`.
-pub(crate) fn grass_on_new_land(seed: u32, x: i32, z: i32) -> Option<(f32, f32)> {
-    let all = borne_on_new_land(seed, x, z)?[Food::Grass as usize];
-    let Lie { ground: (on, _), trees, .. } = lie_for_plants(seed, x, z);
-    let clovers = clover(seed, x, z, on);
-    let tall = tall_grass_on(seed, (x, z), on, trees) * (1.0 - berries(seed, x, z, on) - clovers);
+pub(crate) fn grass_on_new_land(origin: Origin, x: i32, z: i32) -> Option<(f32, f32)> {
+    let all = borne_on_new_land(origin, x, z)?[Food::Grass as usize];
+    let Lie { ground: (on, _), trees, .. } = origin.lie_for_plants(x, z);
+    let clovers = origin.clover(x, z, on);
+    let tall = tall_grass_on(origin, (x, z), on, trees) * (1.0 - origin.berries(x, z, on) - clovers);
     Some((tall * Plant::Grass.feeds() + clovers * Block::Clover.worth(), all))
 }
 
@@ -223,25 +220,25 @@ pub(crate) struct NewLand {
 }
 
 /// The kcal of each food of `new_land`.
-pub(crate) fn borne_on_new_land(seed: u32, x: i32, z: i32) -> Option<[f32; FOOD]> {
-    new_land(seed, x, z).map(|land| land.borne)
+pub(crate) fn borne_on_new_land(origin: Origin, x: i32, z: i32) -> Option<[f32; FOOD]> {
+    new_land(origin, x, z).map(|land| land.borne)
 }
 
 /// What's in a column of new land. It's `None` in water. Nothing is generated for that, and rivers and ponds are left out.
-pub(crate) fn new_land(seed: u32, x: i32, z: i32) -> Option<NewLand> {
-    let Lie { ground: (on, y), trees, living, barked, cones } = lie_for_plants(seed, x, z);
+pub(crate) fn new_land(origin: Origin, x: i32, z: i32) -> Option<NewLand> {
+    let Lie { ground: (on, y), trees, living, barked, cones } = origin.lie_for_plants(x, z);
     if y < WATER_LEVEL {
         return None;
     }
     let mut all = [0.0; FOOD];
-    let (bushes, clovers) = (berries(seed, x, z, on), clover(seed, x, z, on));
+    let (bushes, clovers) = (origin.berries(x, z, on), origin.clover(x, z, on));
     add_plants(&mut all, [(Plant::Berries, Plant::Berries.feeds())], bushes);
     add_plants(&mut all, [(Plant::Grass, Block::Clover.worth())], clovers);
-    add_plants(&mut all, borne_on(seed, (x, z), (on, y), WATER_LEVEL, trees), 1.0 - bushes - clovers);
+    add_plants(&mut all, borne_on(origin, (x, z), (on, y), WATER_LEVEL, trees), 1.0 - bushes - clovers);
     let [living, barked, cones] = [living, barked, cones].map(|trees| trees / (TREE_CELL * TREE_CELL) as f32);
     add_plants(&mut all, [(Plant::Cones, Plant::Cones.feeds())], cones);
     add_trees(&mut all, living, barked);
-    Some(NewLand { borne: all, flowers: flowers_on(seed, (x, z), on), trees })
+    Some(NewLand { borne: all, flowers: flowers_on(origin, (x, z), on), trees })
 }
 
 /// The plants in a chunk that animals eat.
@@ -296,7 +293,7 @@ impl World {
         let mut all = [0.0; FOOD];
         for ((x, z), at) in all_columns().zip(pos.columns()) {
             let column = chunk.under_sky(x, z);
-            borne(self.seed(), at, column, chunk.level(x, z), &mut all);
+            borne(self.land.origin(), at, column, chunk.level(x, z), &mut all);
         }
         let fungi = self.holes(pos).iter().map(|hole| hole.fungi).sum::<u32>();
         all[Food::Fungi as usize] += fungi as f32 * Plant::Fungi.feeds();
@@ -634,7 +631,7 @@ mod tests {
         let (mut seems, mut stand) = ([0.0; 3], [0.0; 3]);
         for i in 0..1500 {
             let (cell_x, cell_z) = (i % 40 * 11, i / 40 * 13);
-            let lie = lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
+            let lie = crate::generate::lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
             seems.iter_mut().zip([lie.trees, lie.living, lie.barked]).for_each(|(all, share)| *all += share);
             let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else { continue };
             let is = [true, is_for_beavers(&tree), has_bark(&tree)];
@@ -694,7 +691,7 @@ mod tests {
         for bush in Bush::ALL {
             let block = Berry::Raspberry.bush(bush);
             let mut all = [0.0; FOOD];
-            borne(1, (0, 0), &[Block::Stone, Block::Moss, block, Block::Air], 0, &mut all);
+            borne(1.into(), (0, 0), &[Block::Stone, Block::Moss, block, Block::Air], 0, &mut all);
             let some = if matches!(bush, Bush::Bare | Bush::Ripe) { Plant::Berries.feeds() } else { 0.0 };
             assert_eq!(all[Food::Berries as usize], some, "{bush:?}");
         }

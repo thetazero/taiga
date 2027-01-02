@@ -44,6 +44,7 @@ mod keys;
 mod laps;
 mod light;
 mod locomotive;
+mod looks;
 mod map;
 mod menu;
 mod mesh;
@@ -143,46 +144,46 @@ fn main() {
     if let [command, file, rest @ ..] = &args[..]
         && command == "world"
     {
-        let seed = number(rest, 0, SEED);
+        let origin = number(rest, 0, SEED.into());
         let hour = number(rest, 1, 10.0);
-        screenshot::take_world(file, seed, hour);
+        screenshot::take_world(file, origin, hour);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
         && command == "weather"
     {
-        let seed = number(rest, 0, SEED);
+        let origin = number(rest, 0, SEED.into());
         let hour = number(rest, 1, 10.0);
-        screenshot::take_weather(file, seed, hour);
+        screenshot::take_weather(file, origin, hour);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
         && command == "heights"
     {
-        let seed = number(rest, 0, SEED);
-        screenshot::take_heights(file, seed);
+        let origin = number(rest, 0, SEED.into());
+        screenshot::take_heights(file, origin);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
         && command == "ways"
     {
-        let seed = number(rest, 0, SEED);
-        screenshot::take_ways(file, seed);
+        let origin = number(rest, 0, SEED.into());
+        screenshot::take_ways(file, origin);
         return;
     }
     if let [command, folder, rest @ ..] = &args[..]
         && command == "regions"
     {
-        let (seed, years) = (number(rest, 0, SEED), number(rest, 1, 3));
-        taiga_sim::regions::record::record(folder.as_ref(), seed, years, rest.iter().any(|a| a == "trials"))
+        let (origin, years) = (number(rest, 0, SEED.into()), number(rest, 1, 3));
+        taiga_sim::regions::record::record(folder.as_ref(), origin, years, rest.iter().any(|a| a == "trials"))
             .expect("the tables can be written");
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
         && command == "geothermal"
     {
-        let seed = number(rest, 0, SEED);
-        screenshot::take_geothermal(file, seed);
+        let origin = number(rest, 0, SEED.into());
+        screenshot::take_geothermal(file, origin);
         return;
     }
     if let [command, file] = &args[..]
