@@ -54,7 +54,13 @@ impl Turn<'_> {
     pub(crate) fn tick_squonk(&mut self, squonk: &mut Animal, feared: &[Creature]) {
         let nearest = feared.iter().map(|c| c.pos.distance(squonk.pos)).fold(f32::INFINITY, f32::min);
         let was_puddle = squonk.is_puddle();
-        squonk.dissolved = dissolves(squonk.dissolved, nearest, squonk.since_hit);
+        let before = squonk.dissolved;
+        squonk.dissolved = dissolves(before, nearest, squonk.since_hit);
+        // Pulling itself together heals it, as nothing else does.
+        if squonk.dissolved < before {
+            let whole = squonk.life.health(squonk.kind);
+            squonk.health = (squonk.health + whole * (before - squonk.dissolved) / PUDDLE).min(whole);
+        }
         if squonk.is_puddle() {
             if !was_puddle {
                 self.make_noise(Sound::Weep, squonk.middle());
@@ -133,7 +139,7 @@ impl Setting {
         for squonk in animals.iter().filter(|a| a.kind == Kind::Squonk && !a.is_dead() && !a.is_puddle()) {
             let went = squonk.moved().with_y(0.0).length();
             let [before, after] = [squonk.walked - went, squonk.walked].map(|walked| (walked / TEAR_EVERY).floor());
-            if after > before && !self.world.is_in_water(squonk.pos) {
+            if after > before && squonk.airborne == 0.0 && !self.world.is_in_water(squonk.pos) {
                 let at = squonk.pos.with_y(self.world.on_snow(squonk.pos));
                 self.tears.0.push(Tear { at, since: now });
             }
@@ -202,6 +208,19 @@ mod tests {
     }
 
     #[test]
+    fn one_that_was_hurt_is_whole_again_once_it_has_pulled_itself_together() {
+        let (mut sim, _) = cornered();
+        sim.entities.animals[0].health = 1.0;
+        sim.entities.me.player.pos += Vec3::X * 50.0;
+        for _ in 0..(GATHERS * 1.1) as i32 * TICK_RATE as i32 {
+            sim.ticks += 1;
+            sim.tick_animals();
+        }
+        let squonk = &sim.entities.animals[0];
+        assert!(squonk.dissolved == 0.0 && squonk.health == Kind::Squonk.health());
+    }
+
+    #[test]
     fn its_tears_show_where_it_went_until_they_dry() {
         let mut sim = made::sim(1, 1);
         let from = sim.entities.me.player.pos + Vec3::Y * 20.0;
@@ -213,6 +232,10 @@ mod tests {
             sim.shed_tears(std::slice::from_ref(&squonk));
         }
         assert!((7..=8).contains(&sim.tears().len()), "{}", sim.tears().len());
+        let before = sim.tears().len();
+        (squonk.airborne, squonk.walked) = (0.1, 1000.0 * TEAR_EVERY);
+        sim.shed_tears(&[squonk]);
+        assert_eq!(sim.tears().len(), before, "none hang in the air");
         sim.time += f64::from(TEARS_LAST) + 1.0;
         sim.shed_tears(&[]);
         assert!(sim.tears().is_empty());
