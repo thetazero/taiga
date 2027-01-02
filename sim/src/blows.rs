@@ -54,6 +54,11 @@ impl Arm {
         self.swing.map(|time| (self.drawn(time, t) / (SWING * self.slower)).clamp(0.0, 1.0))
     }
 
+    /// Seconds since it began to swing, if it does.
+    pub fn swings_for(&self) -> Option<f32> {
+        self.swing
+    }
+
     pub fn both_swing(&self) -> bool {
         self.both_swing
     }

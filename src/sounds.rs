@@ -553,6 +553,43 @@ fn strike(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// All of these at once, each so loud.
+fn layers(seconds: f32, all: &[(&[f32], f32)]) -> Vec<f32> {
+    let mut out = silence(seconds);
+    all.iter().for_each(|(sound, gain)| add(&mut out, 0.0, sound, *gain));
+    out
+}
+
+/// A weapon goes into someone: a crack, and a lot of weight.
+fn hit(random: &mut Random) -> Vec<f32> {
+    let crack = crunch(random, 0.05, 20, (700.0, 3200.0), 0.006);
+    layers(
+        0.65,
+        &[(&thump(68.0, 0.09), 1.0), (&thump(155.0, 0.035), 0.8), (&crack, 0.9), (&swish(random, 0.1, 1300.0), 0.7)],
+    )
+}
+
+/// The player feels one in their chest, and loses their breath.
+fn hurt(random: &mut Random) -> Vec<f32> {
+    let mut out = layers(0.9, &[(&thump(52.0, 0.13), 1.0), (&knock(random, 230.0, 0.02), 0.5)]);
+    add(&mut out, 0.04, &puff(random, 0.26, 420.0), 0.9);
+    out
+}
+
+/// A blow bounces off a shield.
+fn clash(random: &mut Random) -> Vec<f32> {
+    let (ring, over) = (knock(random, 1750.0, 0.09), knock(random, 2630.0, 0.06));
+    layers(0.7, &[(&ring, 0.8), (&over, 0.5), (&thump(105.0, 0.06), 1.0)])
+}
+
+/// Mittens slap onto an edge, and someone pulls.
+fn grab(random: &mut Random) -> Vec<f32> {
+    let mut out = layers(0.5, &[(&thump(105.0, 0.04), 1.0)]);
+    add(&mut out, 0.03, &crunch(random, 0.16, 24, (500.0, 2400.0), 0.006), 0.8);
+    add(&mut out, 0.08, &puff(random, 0.22, 560.0), 0.35);
+    out
+}
+
 fn door(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.6);
     let pitch = random.between(75.0, 100.0);
@@ -756,6 +793,7 @@ pub fn all() -> Vec<Sound> {
         Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Bleat, Roar, WingBeat, ColdBreath, Hiss, Chatter]);
+    all.extend([Swing, Hit, Hurt, Clash, Dodge, Grab, Slide]);
     all.push(Seet);
     for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -823,6 +861,15 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::ColdBreath => dragon::cold_breath(random),
         Sound::Hiss => spider::hiss(random),
         Sound::Chatter => birds::chatter(random),
+        Sound::Swing => layers(0.3, &[(&swish(random, 0.22, 520.0), 1.0), (&swish(random, 0.13, 1600.0), 0.5)]),
+        Sound::Hit => hit(random),
+        Sound::Hurt => hurt(random),
+        Sound::Clash => clash(random),
+        Sound::Dodge => layers(0.4, &[(&swish(random, 0.3, 420.0), 1.0), (&swish(random, 0.14, 1100.0), 0.4)]),
+        Sound::Grab => grab(random),
+        Sound::Slide => {
+            layers(0.5, &[(&crunch(random, 0.26, 70, (700.0, 3400.0), 0.005), 1.0), (&swish(random, 0.3, 900.0), 0.8)])
+        }
     };
     normalize(&mut out);
     out
@@ -880,6 +927,13 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::ColdBreath => (0.75, 70.0),
         Sound::Hiss => (0.6, 45.0),
         Sound::Chatter => (0.45, 60.0),
+        Sound::Swing => (0.35, 16.0),
+        Sound::Hit => (0.9, 32.0),
+        Sound::Hurt => (0.95, 16.0),
+        Sound::Clash => (0.9, 32.0),
+        Sound::Dodge => (0.45, 16.0),
+        Sound::Grab => (0.55, 16.0),
+        Sound::Slide => (0.35, 16.0),
     }
 }
 

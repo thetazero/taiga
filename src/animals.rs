@@ -100,6 +100,10 @@ const TILTS: f32 = 0.5;
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
+/// For how long a hit throws it back, in seconds, and how far: in radians, and in blocks.
+const FLINCHES: f32 = 0.28;
+const THROWN: f32 = 0.3;
+const BACK: f32 = 0.22;
 /// How much of it is bloody when it's nearly dead, 0 to 1.
 const BLOODY: f32 = 0.2;
 /// And once it's about to be cut up.
@@ -1396,6 +1400,12 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
     (min, max)
 }
 
+/// How much a hit still throws it back, 0 to 1.
+pub fn flinch(animal: &Animal, t: f32) -> f32 {
+    let since = (animal.since_hit - TICK * (1.0 - t)).max(0.0);
+    if animal.is_dead() { 0.0 } else { (1.0 - since / FLINCHES).max(0.0).powi(2) }
+}
+
 /// How much of an animal is red, 0 to 1.
 pub fn redness(animal: &Animal) -> f32 {
     let hurt = (1.0 - animal.health / animal.life.health(animal.kind)).clamp(0.0, 1.0);
@@ -1457,7 +1467,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
     let lit_at = lit_at.unwrap_or(pos + Vec3::Y * 0.1);
     let shade = if sim.world.sees_sky(sim.world.over_loose_snow(lit_at.floor().as_ivec3())) { 1.0 } else { 0.72 };
-    let light = Lit { shade, level: level_at(sim, lights, lit_at) };
+    // It lights up for a moment as it's hit.
+    let light = Lit { shade, level: level_at(sim, lights, lit_at).towards(Level::PALE, flinch(animal, t).powi(2)) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
     let mut level = turn * Mat3::from_rotation_z(roll * side);
@@ -1470,6 +1481,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // An owl sits upright, but doesn't fly like that.
     let leans = if flying && animal.kind == Kind::Owl { OWL_LEANS } else { 0.0 };
     let mut turn = level * Mat3::from_rotation_x(-leans);
+    let flinch = flinch(animal, t);
     if animal.leap.is_some() && !animal.is_dead() {
         // Up, and then down again, around its middle.
         let pitch = animal.velocity.y.atan2(animal.velocity.with_y(0.0).length());
@@ -1500,6 +1512,14 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let hips = Vec3::new(0.0, length, along) / 16.0;
         turn = level * Mat3::from_rotation_x(pitch);
         pos += (level * hips - turn * hips) * size - Vec3::Y * down * size;
+    }
+    if flinch > 0.0 {
+        // Around its middle, and to one side or the other.
+        let middle = Vec3::Y * middle * size / 16.0;
+        let to = if animal.id % 2 == 0 { 1.0 } else { -1.0 };
+        let thrown = turn * Mat3::from_rotation_x(THROWN * flinch) * Mat3::from_rotation_z(0.7 * THROWN * flinch * to);
+        pos += turn * middle - thrown * middle - animal.facing().with_y(0.0) * BACK * size * flinch;
+        turn = thrown;
     }
     // It tears at it.
     let chews = rears.as_ref().map_or(0.0, |r| r.up * wave(sim.time + f64::from(t * TICK), 9.0, 0.0));

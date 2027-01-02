@@ -150,6 +150,8 @@ pub struct Options {
     /// ahead meanwhile, in blocks per second. If they ride, that goes by itself. At 0, a friend who rides goes on instead.
     frames: Option<(f32, f32)>,
     /// How many ticks pass from each of those to the next, for a clip that's longer, with fewer frames per second.
+    /// What the player does in `frames`, tick by tick, as they see it. Empty if it's only looked on.
+    acts: Vec<Input>,
     frame_ticks: Option<u32>,
     /// Whether nobody notices who's looking, as when spectating.
     unnoticed: bool,
@@ -573,6 +575,7 @@ impl Options {
                 "--time" => options.time = value.parse().ok()?,
                 "--unnoticed" => options.unnoticed = value.parse().ok()?,
                 "--frames" => options.frames = Some(pair(value)?),
+                "--acts" => options.acts = acts(value)?,
                 "--frame-ticks" => options.frame_ticks = Some(value.parse().ok()?),
                 "--low-graphics" => {
                     options.settings.set(Setting::LowGraphics, f32::from(u8::from(value.parse::<bool>().ok()?)))
@@ -874,6 +877,32 @@ fn know_weather(sim: &mut Sim) {
     sim.finish_cover();
 }
 
+/// What someone does, like `20;1:dig;30:ahead+run+jump`: for how many ticks, and what's held down meanwhile.
+fn acts(script: &str) -> Option<Vec<Input>> {
+    let mut all = Vec::new();
+    for part in script.split(';') {
+        let (ticks, held) = part.split_once(':').unwrap_or((part, ""));
+        let mut input = Input::default();
+        for key in held.split('+').filter(|key| !key.is_empty()) {
+            match key {
+                "ahead" => input.walk.y = 1.0,
+                "back" => input.walk.y = -1.0,
+                "right" => input.walk.x = 1.0,
+                "left" => input.walk.x = -1.0,
+                "run" => input.run = true,
+                "jump" => input.jump = true,
+                "crouch" => input.crouch = true,
+                "hop" => input.hop = true,
+                "dig" => input.dig = true,
+                "use" => input.use_held = true,
+                _ => return None,
+            }
+        }
+        all.extend(vec![input; ticks.parse().ok()?]);
+    }
+    Some(all)
+}
+
 /// What draws the pictures. It's told of the world like in the game.
 struct Viewer {
     renderer: Renderer,
@@ -884,6 +913,7 @@ struct Viewer {
 impl Viewer {
     fn update(&mut self, sim: &Sim) {
         self.seen.learn(self.teller.tell(sim, Vec::new(), usize::MAX));
+        self.seen.stand_as(sim);
         // However long it really took.
         self.renderer.update(&self.seen, TICK);
         for question in self.renderer.ask(&self.seen) {
@@ -1478,6 +1508,21 @@ pub fn take(options: &mut Options) {
     if let Some((count, speed)) = options.frames {
         let view = texture.create_view(&Default::default());
         let name = options.file.strip_suffix(".png").unwrap_or(&options.file);
+        if !options.acts.is_empty() {
+            let mut left = options.acts.iter();
+            for frame in 0..count as u32 {
+                for _ in 0..options.frame_ticks.unwrap_or(1) {
+                    sim.tick(left.next().unwrap_or(&Input::default()));
+                    viewer.renderer.feel.hear(&sim);
+                    viewer.update(&sim);
+                }
+                let Viewer { renderer, seen, .. } = &mut viewer;
+                let camera = renderer.camera(seen, 1.0, true);
+                renderer.show(&view, &camera, seen, options.hud.as_ref(), &Chat::default());
+                develop(&format!("{name}-{frame:03}.png"), &device, &queue, &texture);
+            }
+            return;
+        }
         for frame in 0..count as u32 {
             let frames_per_tick = if options.frame_ticks.is_some() { 1 } else { FRAMES_PER_TICK };
             let part = frame % frames_per_tick;

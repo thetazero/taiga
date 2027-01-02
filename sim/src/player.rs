@@ -43,7 +43,7 @@ const CLIMB_OUT: f32 = 2.5;
 /// How far over their feet a ledge can be that someone in the air pulls themselves up onto, in blocks. With a jump, that's two
 /// blocks with some snow on them, but never three. And how fast they get up there.
 const LEDGE: f32 = 1.25;
-const PULLS_UP: f32 = 2.5;
+const PULLS_UP: f32 = 3.2;
 
 /// How far into a fire's cell they can be without being burned.
 const FIRE_EDGE: f32 = 0.2;

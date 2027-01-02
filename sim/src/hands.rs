@@ -121,6 +121,11 @@ impl Hands {
         self.arm.swing(t).unwrap_or_else(uses)
     }
 
+    /// Seconds since the arm began to swing, if it does. At the tick in which it hits, that's 0.
+    pub fn swings_for(&self) -> Option<f32> {
+        self.arm.swings_for()
+    }
+
     /// The same, of the other arm.
     pub fn off_hand_swing(&self, t: f32) -> f32 {
         if self.arm.both_swing() { self.swing(t) } else { 0.0 }

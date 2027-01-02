@@ -88,6 +88,10 @@ impl Footwork {
         self.hops > 0.0
     }
 
+    pub fn is_sliding(&self) -> bool {
+        self.slides
+    }
+
     /// Which way they go in a sidestep, if they're in one.
     pub(crate) fn hop(&self) -> Option<Vec2> {
         self.is_hopping().then_some(self.way)

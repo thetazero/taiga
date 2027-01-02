@@ -112,6 +112,15 @@ pub enum Sound {
     Hiss,
     /// A squirrel scolds someone from its tree.
     Chatter,
+    /// These are only for the player who does it, and made by their own game: a weapon is swung, and hits. They're hurt. A shield
+    /// is raised just in time. They step aside, get hold of a ledge, and slide.
+    Swing,
+    Hit,
+    Hurt,
+    Clash,
+    Dodge,
+    Grab,
+    Slide,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
