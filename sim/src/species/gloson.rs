@@ -8,8 +8,10 @@ pub(super) const SPECIES: Species = Species {
         body: [-10.0, 11.0],
         asleep: 17.0,
         out: &[
-            Out { half: 5.0, up: [7.0, 19.0], along: [-22.5, -10.0], asleep: 14.0 },
-            Out { half: 0.8, up: [14.0, 17.0], along: [11.0, 14.0], asleep: 12.0 },
+            Out { half: 5.0, up: [7.0, 19.0], along: [-22.5, -10.0], asleep: 12.0 },
+            // The stick.
+            Out { half: 10.0, up: [7.6, 9.2], along: [-19.9, -18.0], asleep: 2.2 },
+            Out { half: 0.8, up: [11.5, 14.0], along: [11.0, 14.0], asleep: 7.0 },
         ],
     }),
     health: 100.0,
@@ -22,7 +24,7 @@ pub(super) const SPECIES: Species = Species {
     slowed_by_snow: 0.0,
     goes_on: false,
     wary: 0.8,
-    keen: 2.0,
+    keen: 3.0,
     sleeps: Sleeps::ByDay,
     dozes: false,
     fights: Fights::Always,

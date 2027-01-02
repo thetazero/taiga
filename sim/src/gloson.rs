@@ -19,6 +19,10 @@ const TROTS: f32 = 4.0;
 /// How far off she charges from, in blocks, and for how many seconds she tries to get that far off before she charges anyway.
 const RUN_UP: [f32; 2] = [8.0, 17.0];
 const TRIES: f32 = 5.0;
+/// How close she comes to who she can't run at from there, in blocks.
+const KEEPS_OFF: f32 = 4.0;
+/// How high over her feet nothing may be in her way, in blocks: she hops over what's lower.
+const CLEARS: f32 = 1.3;
 /// Seconds that she scrapes the ground before she runs, how often that's heard, and how long she rests after a run.
 const SCRAPES: f32 = 1.1;
 const SCRAPE_EVERY: f32 = 0.35;
@@ -97,16 +101,17 @@ impl Animal {
 }
 
 impl World {
-    /// Whether she can run straight from one point to another: nothing's in the way, and there's ground all along.
+    /// Whether she can run straight from one point to another: there's nothing in the way that she can't hop over, and ground
+    /// all along.
     fn has_clear_run(&self, from: Point, to: Point) -> bool {
-        let (knee, way) = (Vec3::Y * 0.7, to - from);
+        let (over_step, way) = (Vec3::Y * CLEARS, to - from);
         let steps = way.length().ceil().max(1.0);
         let holds = |p: IVec3| self.at(p).is_some_and(Block::is_solid) || self.snow_on(p) > 0;
         let has_ground = |i: i32| {
             let p = (from + way * (i as f32 / steps)).floor().as_ivec3();
             (0..=2).any(|down| holds(p - IVec3::Y * down))
         };
-        (0..=steps as i32).all(has_ground) && is_clear(self, from + knee, to + knee)
+        (0..=steps as i32).all(has_ground) && is_clear(self, from + over_step, to + over_step)
     }
 }
 
@@ -138,13 +143,11 @@ impl Turn<'_> {
             sow.charge = Some(Charge::new());
             self.make_noise(Sound::Grunt, sow.middle());
             sow.step(&self.world, Vec3::ZERO, false);
-        } else if rested && is_clear {
-            let way = if to.length() < RUN_UP[0] {
-                sow.flee(&self.around.world, target.pos, TROTS, &mut self.around.animals.random)
-            } else {
-                to.normalize_or_zero() * TROTS
-            };
+        } else if rested && to.length() < if is_clear { RUN_UP[0] } else { KEEPS_OFF } {
+            let way = sow.flee(&self.around.world, target.pos, TROTS, &mut self.around.animals.random);
             sow.step(&self.world, way, sow.hops);
+        } else if rested && is_clear {
+            sow.step(&self.world, to.normalize_or_zero() * TROTS, true);
         } else if rested {
             // To where she sees them from.
             let goal = || PlaceSet::from_iter([self.world.cell_under(target.pos)]);
@@ -182,7 +185,7 @@ impl Turn<'_> {
         }
         charge.left -= TICK;
         let (walked, before) = (sow.walked, sow.pos);
-        sow.step(&self.world, charge.way * SPEED, sow.hops);
+        sow.step(&self.world, charge.way * SPEED, true);
         self.hear_steps_of(sow, walked);
         self.saw(sow, &mut charge);
         let is_stuck = sow.pos.distance(before) < 0.2 * SPEED * TICK;
@@ -322,6 +325,21 @@ mod tests {
         })
     }
 
+    #[test]
+    fn she_runs_up_a_step_but_not_at_who_is_behind_a_wall() {
+        for (high, gets_them) in [(1, true), (3, false)] {
+            let mut sim = beside(9.0);
+            let feet = sim.entities.animals[0].pos.floor().as_ivec3();
+            // All of the ground from there on, or only a wall.
+            let end = if high == 1 { 20 } else { 2 };
+            for (x, z) in (2..=end).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+                (0..high).for_each(|y| _ = sim.world.set(feet + IVec3::new(x, y, z), Block::Stone));
+            }
+            sim.entities.me.player.pos.y += if high == 1 { 1.0 } else { 0.0 };
+            assert_eq!(ticks(&mut sim, 4.0, is_hurt), gets_them, "{high}");
+        }
+    }
+
     fn is_hurt(sim: &mut Sim) -> bool {
         sim.entities.me.player.health < 100.0
     }
@@ -331,7 +349,12 @@ mod tests {
         assert!(ticks(&mut beside(9.0), 4.0, is_hurt));
         let mut sim = beside(9.0);
         sim.entities.me.player.crouched = 1.0;
-        assert!(!ticks(&mut sim, 4.0, is_hurt));
+        let mut closest = f32::MAX;
+        assert!(!ticks(&mut sim, 4.0, |sim| {
+            closest = closest.min(sim.entities.animals[0].pos.distance(sim.entities.me.player.pos));
+            is_hurt(sim)
+        }));
+        assert!(closest > 3.0, "{closest}");
         let mut sim = beside(9.0);
         sim.time += DAY / 2.0;
         assert!(!ticks(&mut sim, 4.0, is_hurt));
