@@ -35,6 +35,7 @@ mod salamander;
 mod salmon;
 mod sheep;
 mod squirrel;
+mod tulikettu;
 mod warbler;
 mod wolf;
 
@@ -110,6 +111,7 @@ looks! {
     IceDragon = dragons;
     CaveSpider = spiders;
     FrostWalker = walker;
+    Tulikettu = tulikettu;
 }
 
 /// Two opposite corners of a box.

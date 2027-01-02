@@ -215,6 +215,7 @@ const _: fn(Sim) = |sim| {
         heard: _,
         // It works that out by itself.
         drifted: _,
+        sparks: _,
         populations: _,
         // The server says these to everyone.
         to_say: _,
@@ -436,7 +437,7 @@ pub struct News {
     here: New<Here>,
     /// How fast the water goes where the player is.
     current: Vec3,
-    /// As `climate::aurora`.
+    /// As `climate::aurora`, or brighter if a tulikettu lights up the sky.
     aurora: f32,
     /// These hardly ever stay the same.
     animals: Shown,
@@ -547,7 +548,7 @@ impl Teller {
             rooms: self.rooms.news(&sim.world.chunks.heated.rooms),
             here: self.here.news(&sim.entities.me.here),
             current: sim.entities.me.player.current(&sim.world),
-            aurora: climate::aurora(sim.world.seed(), sim.time),
+            aurora: climate::aurora(sim.world.seed(), sim.time).max(sim.fox_fires()),
             animals: match roll {
                 Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
                 None => Shown::Whole(sim.entities.animals.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
@@ -727,6 +728,7 @@ impl News {
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
         (seen.entities.animals, seen.animals.flocks, seen.noises) =
             (self.animals.all().into(), self.flocks, self.noises);
+        seen.around.strike_sparks(&seen.entities.animals);
         seen.moved.learn(self.swung);
     }
 }
