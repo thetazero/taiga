@@ -129,18 +129,6 @@ pub enum Strike {
 impl Strike {
     pub const ALL: [Strike; 6] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Kick, Strike::Pick];
 
-    pub fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "claws" => Strike::Claws,
-            "tail" => Strike::Tail,
-            "ice" => Strike::Ice,
-            "cold" => Strike::Cold,
-            "pick" => Strike::Pick,
-            "kick" => Strike::Kick,
-            _ => return None,
-        })
-    }
-
     /// How many seconds it takes, after how many it hits or starts to, and how many pass until the next one.
     pub fn times(self) -> (f32, f32, f32) {
         match self {

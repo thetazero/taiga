@@ -198,11 +198,6 @@ fn goal(goal: &Goal, stats: &Stats) -> Row {
 }
 
 impl Page {
-    /// With this on it already.
-    pub fn of(told: Feats) -> Self {
-        Self { told, is_told: true, ..Self::default() }
-    }
-
     /// Ask how it is now, if that's due.
     pub fn ask(&mut self) -> Option<Question> {
         if self.asked.is_some_and(|at| at.elapsed() < ASKS) {
@@ -216,10 +211,6 @@ impl Page {
         if let Answer::Stats(told) = answer {
             (self.told, self.is_told) = (told.clone(), true);
         }
-    }
-
-    pub fn choose_stats(&mut self) {
-        self.choose(self.told.lines.len());
     }
 
     fn choose(&mut self, i: usize) {
@@ -492,8 +483,9 @@ mod tests {
     fn all_stats_can_be_scrolled_to() {
         let mut done = Stats::default();
         Item::all().take(200).for_each(|item| done.add_of(Stat::Dug, item.name(), 1.0));
-        let mut page = Page::of(Feats { stats: done.clone(), ..Feats::default() });
-        page.choose_stats();
+        let mut page =
+            Page { told: Feats { stats: done.clone(), ..Feats::default() }, is_told: true, ..Page::default() };
+        page.choose(0);
         for size in [SMALLEST, (1600, 900)] {
             let layout = Layout::new(size);
             let (places, rows) = (Places::new(layout.size), stats(&done));
@@ -535,7 +527,7 @@ mod tests {
         let places = Places::new(layout.size);
         // Many more than fit.
         let lines = vec![line(&[("a", None)]); 40];
-        let mut page = Page::of(Feats { lines, ..Feats::default() });
+        let mut page = Page { told: Feats { lines, ..Feats::default() }, is_told: true, ..Page::default() };
         page.cursor = places.entry(2) + 1.0;
         page.press(&layout);
         assert_eq!(page.chosen, 2);

@@ -2,25 +2,29 @@
 //! is up to the scene. See `scenes`.
 
 use crate::chat::Chat;
-use crate::cold::Glow;
+use crate::cold::{Cold, Glow};
+use crate::edit::numbers;
 use crate::graphics::Graphics;
 use crate::hud::Screen;
 use crate::perspective::Perspective;
 use crate::render::{Renderer, open_gpu};
-use crate::screenshot::{FORMAT, FRAMES_PER_TICK, SIZE, Viewer, develop, numbers, picture};
 use crate::settings::{Setting, Settings};
+use crate::sight::Sight;
+use crate::stress::Stress;
+use crate::thermal::Thermal;
 use glam::Vec3;
 use scenes::Set;
+use std::time::Duration;
 use taiga_sim::client::Seen;
 use taiga_sim::news::Teller;
-use taiga_sim::{LOAD_RADIUS, chunk};
+use taiga_sim::{DAY, LOAD_RADIUS, Origin, Sim, TICK, chunk};
 
 pub mod scenes;
 
 pub const USAGE: &str = "\
 taiga scenes
        (lists what there's to take pictures of)
-       taiga picture SCENE|WORLD.taiga FILE.png [OPTION VALUE]...
+       taiga picture SCENE|WORLD.taiga|SEED FILE.png [OPTION VALUE]...
        (draws that without a window)
          --eye X,Y,Z             where to look from
          --look YAW,PITCH        which way, in degrees: a yaw of 0 is to -z, and 90 to +x
@@ -29,6 +33,12 @@ taiga scenes
          --view-distance BLOCKS
          --size WIDTH,HEIGHT     in pixels
          --frames COUNT          a clip, at 60 per second: FILE-000.png, and so on";
+
+/// In pixels.
+const SIZE: (u32, u32) = (1600, 900);
+/// In a clip.
+const FRAMES_PER_TICK: u32 = 3;
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Options {
@@ -54,8 +64,8 @@ impl Options {
         for option in rest.chunks(2) {
             let [name, value] = option else { return None };
             match name.as_str() {
-                "--eye" => options.eye = Some(numbers(value)?),
-                "--look" => options.look = Some(numbers(value)?),
+                "--eye" => options.eye = Some(numbers(value).ok()?),
+                "--look" => options.look = Some(numbers(value).ok()?),
                 "--perspective" => {
                     options.perspective = match value.as_str() {
                         "behind" => Perspective::Behind,
@@ -65,7 +75,7 @@ impl Options {
                 }
                 "--field-of-view" => options.field_of_view = Some(value.parse().ok()?),
                 "--view-distance" => options.view_distance = Some(value.parse().ok()?),
-                "--size" => options.size = Some(numbers(value)?),
+                "--size" => options.size = Some(numbers(value).ok()?),
                 "--frames" => options.frames = value.parse().ok()?,
                 _ => return None,
             }
@@ -91,28 +101,38 @@ pub fn take(options: &Options) -> Result<(), String> {
     let far = settings.view_distance() as i32 / chunk::SIZE + 1;
     let mut set = if options.what.ends_with(".taiga") {
         Set::of(crate::edit::open(&options.what)?, far)
+    } else if let Ok(origin) = options.what.parse::<Origin>() {
+        Set::of(Sim::new(origin, LOAD_RADIUS), far)
     } else {
         let scene = scenes::named(&options.what);
-        (scene.ok_or_else(|| format!("there's no scene {}: see `taiga scenes`", options.what))?.build)(far)
+        (scene.ok_or_else(|| format!("there's no scene {}: see `taiga scenes`", options.what))?.build)(far)?
     };
     set.eye = options.eye.map(Vec3::from).or(set.eye);
     if let Some([yaw, pitch]) = options.look {
-        set.sim.entities.me.player.look(yaw.to_radians(), pitch.to_radians());
+        let player = &mut set.sim.entities.me.player;
+        (player.yaw, player.pitch) = (yaw.to_radians(), pitch.to_radians());
     }
     set.place_eye();
+    set.sim.finish_far_view();
     set.sim.notice_move();
 
     let [width, height] = options.size.unwrap_or(SIZE.into());
     let (adapter, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let seen = Seen::new(LOAD_RADIUS);
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &seen.world.land, FORMAT, width, height);
-    (renderer.settings, renderer.perspective) = (settings, options.perspective);
+    (renderer.settings, renderer.perspective, renderer.sight) = (settings, options.perspective, set.sight);
     renderer.graphics = Graphics { card: adapter.get_info().name, missed: None };
     let mut viewer = Viewer { renderer, teller: Teller::default(), seen };
+    viewer.seen.force_weather(set.sim.forced_weather);
     viewer.settle(&set.sim);
     // It has no time to fade.
     viewer.renderer.glow = Glow::default();
-    viewer.update(&set.sim);
+    let updates = match set.sight {
+        Sight::Stress => Stress::UPDATES,
+        Sight::Thermal => Thermal::UPDATES,
+        Sight::Plain | Sight::Flow => 1,
+    };
+    (0..updates).for_each(|_| viewer.update(&set.sim));
     let player = &set.sim.entities.me.player;
     println!("at {} looking {}", player.pos, player.look_direction());
 
@@ -120,7 +140,11 @@ pub fn take(options: &Options) -> Result<(), String> {
     let view = texture.create_view(&Default::default());
     let draw = |set: &Set, viewer: &mut Viewer, t: f32, file: &str| {
         let Viewer { renderer, seen, .. } = viewer;
-        let camera = renderer.camera(seen, t, set.screen.as_ref().is_some_and(Screen::is_in_world));
+        let mut camera = renderer.camera(seen, t, set.screen.as_ref().is_some_and(Screen::is_in_world));
+        if set.eye.is_some() {
+            // It isn't the player who's looking.
+            camera.cold = Cold::default();
+        }
         renderer.show(&view, &camera, seen, set.screen.as_ref(), &Chat::default());
         develop(file, &device, &queue, &texture);
     };
@@ -135,6 +159,128 @@ pub fn take(options: &Options) -> Result<(), String> {
         draw(&set, &mut viewer, (part + 1) as f32 / FRAMES_PER_TICK as f32, &format!("{name}-{frame:03}.png"));
     }
     Ok(())
+}
+
+/// What draws the pictures. It's told of the world like in the game.
+struct Viewer {
+    renderer: Renderer,
+    teller: Teller,
+    seen: Seen,
+}
+
+impl Viewer {
+    fn update(&mut self, sim: &Sim) {
+        self.seen.learn(self.teller.tell(sim, Vec::new(), usize::MAX));
+        // However long it really took.
+        self.renderer.update(&self.seen, TICK);
+        for question in self.renderer.ask(&self.seen) {
+            self.renderer.learn(&sim.answer(&question));
+        }
+        self.renderer.finish_uploads();
+    }
+
+    /// Wait until everything is drawn as it is now.
+    fn settle(&mut self, sim: &Sim) {
+        loop {
+            self.update(sim);
+            if self.renderer.is_settled() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// What to draw into.
+pub fn picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// Write what was drawn to a file.
+fn develop(file: &str, device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+    let size = texture.size();
+    let (width, height) = (size.width, size.height);
+    let bytes_per_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(bytes_per_row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: None };
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo { buffer: &buffer, layout },
+        size,
+    );
+    queue.submit([encoder.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |result| result.expect("couldn't read the picture back"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU failed");
+    let pixels = buffer.get_mapped_range(..).expect("couldn't read the picture back");
+
+    // Without what rows are filled up with.
+    let rows = pixels.chunks(bytes_per_row as usize).flat_map(|row| &row[..width as usize * 4]);
+    write(file, (width, height), &rows.copied().collect::<Vec<_>>());
+}
+
+/// How wide maps of the whole world are.
+const WORLD: u32 = 1000;
+
+/// Draw how high the ground is in the whole world.
+pub fn take_heights(file: &str, origin: Origin) {
+    let pixels = crate::map::draw_heights(&taiga_sim::Land::new(origin), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw where animals can walk in the whole world.
+pub fn take_ways(file: &str, origin: Origin) {
+    let pixels = crate::map::draw_ways(&taiga_sim::Land::new(origin), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw how much heat there is in the ground of the whole world, and the hot springs. Tells where those are, too.
+pub fn take_geothermal(file: &str, origin: Origin) {
+    let springs = origin.all_springs();
+    let hot: Vec<_> = springs.iter().filter(|s| s.tier == taiga_sim::rivers::Tier::Hot).collect();
+    println!("{} of {} springs are hot", hot.len(), springs.len());
+    for s in &hot {
+        println!("{},{},{}", s.x, s.y, s.z);
+    }
+    let hot: Vec<_> = hot.into_iter().map(|s| glam::IVec2::new(s.x, s.z)).collect();
+    let pixels = crate::map::draw_geothermal(&taiga_sim::Land::new(origin), &hot, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw a map of the whole world, after so many hours.
+pub fn take_world(file: &str, origin: Origin, hour: f64) {
+    let land = taiga_sim::Land::new(origin);
+    let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw the weather of the whole world, after so many hours.
+pub fn take_weather(file: &str, origin: Origin, hour: f64) {
+    let pixels = crate::map::draw_weather(origin, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+pub fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
+    let file = std::fs::File::create(file).expect("couldn't create the file");
+    let mut encoder = png::Encoder::new(file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("couldn't write the file");
+    writer.write_image_data(pixels).expect("couldn't write the file");
 }
 
 #[cfg(test)]

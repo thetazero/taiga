@@ -120,7 +120,7 @@ jobs:
           esac
       - name: It draws a picture
         run: |
-          "$FOLDER/taiga" --screenshot "$FOLDER.png"
+          "$FOLDER/taiga" picture sled-team "$FOLDER.png"
           test -s "$FOLDER.png"
         timeout-minutes: 10
       - uses: actions/upload-artifact@v7

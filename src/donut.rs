@@ -496,7 +496,7 @@ pub fn run(options: &Options) {
     let mut world = World::new(options);
     let size = (options.size.0 as u32, options.size.1 as u32);
     let mut take = |file: &str, turned: f32| {
-        crate::screenshot::write(file, size, bytemuck::cast_slice(&draw(options, &mut world, turned)));
+        crate::picture::write(file, size, bytemuck::cast_slice(&draw(options, &mut world, turned)));
     };
     match options.turn {
         Some(count) => (0..count).for_each(|i| take(&numbered(&options.file, i), i as f32 / count as f32 * 360.0)),

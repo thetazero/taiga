@@ -30,6 +30,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `door X,Y,Z` | Its bottom |
 | `fire X,Y,Z HOURS` | A campfire, and how long it burns. Indoors, it needs a hole in the roof for its smoke |
 | `chest X,Y,Z 8 coal, 2 torch` | Or `stone-chest` |
+| `store X,Y,Z 12 birch log` | In a crate, a rack, a cast or a pot that's there. On a table or a shelf, each goes in the next slot |
 | `write X,Y,Z To the \| lake` | On a sign that's there, like `pine sign facing west` or `birch sign on a wall to the north`. ` \| ` is where the next row starts. There can't be a comment after it, as `#` is written too |
 | `tame X,Y,Z sheep Dolly` | A tame `deer`, `moose`, `sheep`, `goose`, `hare` or `wolf`, and what it's called, which can be left out. `tame X,Y,Z young sheep` is for a young one |
 | `wild moose` | Bring back a kind of wild animal, or bring one to a world from before there were any: as many come, all over the world, as are missing of what a new world has. Where there are more, they stay. Those in herds, `deer`, `goose` and `sheep`, come as whole herds, about as many as it takes, and `salmon` only to water that they can reach from others. None come to the land that was loaded when the world was saved: they get there by themselves. The first time in a world takes a while |
@@ -44,6 +45,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `wait SECONDS` | Let it all go on for a while, which doesn't harm the player. Chunks load, and what can't stand falls |
 | `show A B` | Print what's there, layer by layer |
 | `list A B` | Print what's in chests, in crates, on tables and lying around, what's on signs, how long fires burn, sleds, boats and tame animals |
+| `ground X,Z,X,Z` | Print how high the ground is in each column between two corners, and how deep the water on it |
 | `find crate` | Print where in the whole world there are blocks with that in their name |
 | `who` | Print the seed, the date, where the player is, and what they have |
 | `players` | Print that of everyone who ever played there |

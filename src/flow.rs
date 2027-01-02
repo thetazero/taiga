@@ -22,11 +22,6 @@ pub struct Flow {
 }
 
 impl Flow {
-    /// Ask about it again the next time, however soon that is.
-    pub fn renew(&mut self) {
-        self.updated = None;
-    }
-
     /// `is_seen` is whether the flow view is on.
     pub fn ask(&mut self, sim: &Sim, is_seen: bool) -> Vec<Question> {
         let mut questions = Vec::new();

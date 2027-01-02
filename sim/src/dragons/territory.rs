@@ -98,13 +98,6 @@ impl Animal {
         (self.hunts_at, self.drives_out, self.foe, self.attack) = (None, None, None, None);
     }
 
-    /// Have it live here, and another one that lives so far to the east set off to drive it out: to look at that.
-    pub fn be_raided_by(&mut self, other: &mut Animal, east: i32) {
-        let nest = Lair { at: self.pos.floor().as_ivec3(), age: 0.0 };
-        self.lair = Some(nest);
-        (other.lair, other.drives_out) = (Some(Lair { at: nest.at + IVec3::X * east, ..nest }), Some(nest));
-    }
-
     fn is_living_dragon(&self) -> bool {
         self.kind == Kind::IceDragon && !self.is_dead()
     }

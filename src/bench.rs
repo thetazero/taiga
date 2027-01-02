@@ -7,7 +7,7 @@ use crate::hud::Screen;
 use crate::laps::{self, Frame, Laps, Part, spread};
 use crate::render::{Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
-use crate::{SEED, app, screenshot, trial};
+use crate::{SEED, app, picture, trial};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -189,10 +189,10 @@ pub fn run(options: &Options) {
     println!("loaded in {:.1} s", opened.elapsed().as_secs_f32());
     let (adapter, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let (width, height) = options.size;
-    let mut renderer = Renderer::new(device.clone(), queue, &client.world.land, screenshot::FORMAT, width, height);
+    let mut renderer = Renderer::new(device.clone(), queue, &client.world.land, picture::FORMAT, width, height);
     renderer.settings = options.settings;
     renderer.gpu_times = GpuTimes::new(&device, renderer.queue());
-    let view = screenshot::picture(&device, options.size).create_view(&Default::default());
+    let view = picture::picture(&device, options.size).create_view(&Default::default());
     println!("on {}, with {} threads at once", adapter.get_info().name, cores());
 
     let mut submitted = std::collections::VecDeque::new();

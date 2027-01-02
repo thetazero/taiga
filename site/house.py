@@ -42,7 +42,7 @@ def stairs(of, way):
 
 
 def store(item, count, *at):
-    things.append(f"{item},{count},{','.join(map(str, at))}")
+    things.append(f"store {','.join(map(str, at))} {count} {item}")
 
 
 def foundation(xs, zs, top=FLOOR):
@@ -326,11 +326,12 @@ def main():
         # What's there now goes first, from the top down, or stones that lie there would drop.
         empty = [("air", at) for at in sorted(blocks, key=lambda at: -at[1])]
         all = empty + [(block, at) for at, block in blocks.items()]
-        file.write(";".join(f"{block},{x},{y},{z},{x},{y},{z}" for block, (x, y, z) in all))
+        file.write("clear-trees 254,521,19\n")
+        file.writelines(f"fill {x},{y},{z} {x},{y},{z} {block}\n" for block, (x, y, z) in all)
+        file.write("\n".join([*things, "wait 3"]))
         file.flush()
-        command = "cargo run --release -- --screenshot none.png --seed 1 --at 264,524 --hour 12 --clear 254,521,19".split()
-        command += ["--put", f"@{file.name}", "--store", ";".join(things), "--wait", "3", "--write", out]
-        subprocess.run(command, check=True)
+        command = "cargo run --release -- edit --seed 1 --script".split()
+        subprocess.run([*command, file.name, "--out", out], check=True)
 
 
 main()
