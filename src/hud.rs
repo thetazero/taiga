@@ -129,6 +129,8 @@ pub const RED: Color = [240, 90, 75, 255];
 pub const ORANGE: Color = [240, 160, 70, 255];
 pub const GREEN: Color = [130, 190, 90, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
+/// Over what has to rest before it can be used again.
+const RESTS: Color = [235, 240, 245, 120];
 
 /// How long it takes a sleeper's eyes to fall shut, in seconds of the game, which go by fast.
 const SHUT: f32 = 24.0;
@@ -378,6 +380,9 @@ pub fn paint(
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
+        if let Some((i, left)) = sim.shield_rests() {
+            rests(&mut ui, layout.slot(i), left);
+        }
     }
     if let Some((block, stored)) = stored {
         describe_stored(&mut ui, &layout, block, stored);
@@ -1051,6 +1056,13 @@ fn slot(ui: &mut Painter, seen: &Inventory, layout: &Layout, i: usize, open: Opt
         ui.item(at + Vec2::new(3.0, 1.0), 18.0, usual, [75; 3]);
     }
     stack(ui, seen, at, i);
+}
+
+/// What's in a slot can't be used yet: a light cover over it, which goes down as less of that is left, 0 to 1.
+fn rests(ui: &mut Painter, slot: Vec2, left: f32) {
+    let all = SLOT - 2.0;
+    let high = (all * left).ceil();
+    ui.rect(slot.x, slot.y + all - high, all, high, RESTS);
 }
 
 fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Open>, name_held: bool) {

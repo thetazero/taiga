@@ -71,7 +71,7 @@ pub struct Hands {
     /// What the other button is for.
     pub(crate) arm: Arm,
     /// Seconds until a shield can be raised again, after it took a hit.
-    pub(crate) shield_rests: f32,
+    pub shield_rests: f32,
     /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<Holder>,
     /// Whether a sled or part of a boat was taken, or what's on one, for as long as the button is held.
