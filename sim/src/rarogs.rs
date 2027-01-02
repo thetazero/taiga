@@ -2,7 +2,7 @@
 //! belongs to whoever is the nearest then. It burns, and gives light and heat without smoke: the better it's fed, the more. It
 //! flies after its owner, unless they told it to stay, as by the hearth, where it eats what meat there is for it.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Kind, is_clear};
 use crate::ecology::HUNGRY;
 use crate::fires::{Burns, Fire};
 use crate::heat::FIRE_HEAT;
@@ -21,7 +21,8 @@ const LOWEST: f32 = 0.3;
 /// How far its owner gets before it flies after them, and how far from them it comes down at most, in blocks.
 const LEFT_BEHIND: f32 = 5.0;
 const BESIDE: i32 = 3;
-/// How many ticks it waits if there's nowhere to come down.
+/// How many places it tries at once, and how many ticks it waits if it gets to none.
+const TRIES: usize = 4;
 const TRIES_AGAIN: u32 = TICK_RATE as u32;
 
 /// For how long an egg has been hot, after some more seconds. What it got is lost again in the cold.
@@ -53,8 +54,9 @@ impl Setting {
 }
 
 impl World {
-    /// Where a bird comes down beside someone who looks this way: ahead of them, where they see it, if there's room.
-    fn place_beside(&self, feet: Point, looks: Vec3) -> Option<Point> {
+    /// Where a bird may come down beside someone, with their eyes here, who looks this way. All are in sight of them, not
+    /// behind a wall, and those that are the nearest to right ahead come first.
+    fn places_beside(&self, feet: Point, eyes: Point, looks: Vec3) -> Vec<Point> {
         let ahead = feet + looks.with_y(0.0).normalize_or_zero() * BESIDE as f32;
         let middle = feet.floor().as_ivec3();
         let ways =
@@ -64,10 +66,11 @@ impl World {
             let is_free = |p: IVec3| self.at(p).is_some_and(|b| b.has_room() && !b.is_wet()) && !self.stops_birds(p);
             is_free(*p) && self.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_fence())
         };
-        let places = cells
-            .filter(fits)
-            .map(|p| Point::from(p.as_vec3() + Vec3::new(0.5, self.standing_height(p.x, p.y, p.z), 0.5)));
-        places.min_by(|a, b| a.distance(ahead).total_cmp(&b.distance(ahead)))
+        let on = |p: IVec3| Point::from(p.as_vec3() + Vec3::new(0.5, self.standing_height(p.x, p.y, p.z), 0.5));
+        let is_seen = |at: &Point| is_clear(self, eyes, *at + Vec3::Y * 0.3);
+        let mut places: Vec<_> = cells.filter(fits).map(on).filter(is_seen).collect();
+        places.sort_by(|a, b| a.distance(ahead).total_cmp(&b.distance(ahead)));
+        places
     }
 }
 
@@ -87,17 +90,12 @@ impl Turn<'_> {
         if let Some(owner) = left_by
             && self.ticks >= bird.looked[Aim::Perch as usize]
         {
-            bird.looked[Aim::Perch as usize] = self.ticks + TRIES_AGAIN;
-            if let Some(to) = bird
-                .life
-                .owner
-                .and_then(|id| self.entities.me.someone(id))
-                .map(|o| o.player.look_direction())
-                .and_then(|looks| self.world.place_beside(owner.pos, looks))
-                && self.fly_to(bird, to, 0.0, false)
-            {
+            let looks = bird.life.owner.and_then(|id| self.entities.me.someone(id)).map(|o| o.player.look_direction());
+            let places = self.world.places_beside(owner.pos, owner.seen_at, looks.unwrap_or_default());
+            if places.into_iter().take(TRIES).any(|to| self.fly_to(bird, to, 0.0, false)) {
                 return;
             }
+            bird.looked[Aim::Perch as usize] = self.ticks + TRIES_AGAIN;
         }
         let eats = if bird.life.stays { self.eat_fodder(bird) } else { None };
         bird.asleep = eats.is_none() && left_by.is_none() && bird.kind.sleeps(self.hour(), bird.habit);
@@ -119,7 +117,11 @@ impl Sim {
     }
 
     pub(crate) fn tell_to_stay(&mut self, i: usize) {
-        let stays = &mut self.entities.animals[i].life.stays;
+        let me = self.entities.me.id;
+        let life = &mut self.entities.animals[i].life;
+        // It belongs to whoever tells it first.
+        life.owner.get_or_insert(me);
+        let stays = &mut life.stays;
         *stays = !*stays;
         let comes = !*stays;
         if comes {
@@ -229,6 +231,53 @@ mod tests {
             let beside = sim.entities.animals[0].pos - sim.entities.me.player.pos;
             assert!(stays || beside.dot(looks) > 1.0, "they see it: {beside}");
         }
+    }
+
+    #[test]
+    fn it_comes_down_on_the_same_side_of_a_wall_as_its_owner() {
+        let (mut sim, middle) = on_floor();
+        let (feet, eyes) = (sim.entities.me.player.pos, sim.entities.me.player.eye(1.0));
+        let beside = |sim: &Sim| sim.world.places_beside(feet, eyes, Vec3::X)[0] - feet;
+        assert_eq!(beside(&sim), Vec3::X * 3.0);
+        for (y, z) in (0..5).flat_map(|y| (-12..=12).map(move |z| (y, z))) {
+            sim.world.set(middle + IVec3::new(2, y, z), Block::Stone);
+        }
+        assert!(beside(&sim).x < 2.0);
+    }
+
+    #[test]
+    fn it_grows_and_gets_hungry_but_never_starves_or_has_young() {
+        let (mut sim, _) = on_floor();
+        let mut rarog = Animal::at(Kind::Rarog, sim.entities.me.player.pos);
+        (rarog.life, rarog.food) = (Life::born(0, true, None), 1.0);
+        let mut all = vec![rarog];
+        let around = crate::ecology::Around {
+            is_loaded: &|_| true,
+            eat: &|_, _, _| crate::eating::Mouthful::NOTHING,
+            nest_place: &|_, _, _, _| None,
+        };
+        let (size, mut ate) = (all[0].life.size(Kind::Rarog), 1.0);
+        for _ in 0..2000 {
+            // Fed for a while, and then no more.
+            if ate < 40.0 && all[0].food < HUNGRY {
+                (all[0].food, ate) = (1.0, ate + 1.0);
+            }
+            sim.around.animals.ecology.live(&mut all, &around, 0.0);
+            assert!(sim.around.animals.ecology.multiply(&mut all, &around, 0.0).is_empty());
+        }
+        assert!(all[0].life.size(Kind::Rarog) > size);
+        assert!(all[0].food < HUNGRY * LOWEST && all[0].wastes_away().is_none() && !all[0].is_dead());
+    }
+
+    #[test]
+    fn one_that_is_nobodys_belongs_to_whoever_tells_it_first() {
+        let (mut sim, _) = on_floor();
+        let mut rarog = Animal::at(Kind::Rarog, sim.entities.me.player.pos);
+        rarog.life.tame = true;
+        sim.entities.animals = vec![rarog].into();
+        sim.tell_to_stay(0);
+        let life = &sim.entities.animals[0].life;
+        assert!(life.stays && life.owner == Some(sim.entities.me.id));
     }
 
     #[test]

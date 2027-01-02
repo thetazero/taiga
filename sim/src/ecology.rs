@@ -544,9 +544,9 @@ impl Ecology {
     }
 }
 
-/// All that time passes for: those that are real, and the dragons that are away.
+/// All that time passes for: those that are real and need food, and the dragons that are away.
 fn living<'a>(all: &'a mut [Animal], away: &'a mut [Animal]) -> Vec<&'a mut Animal> {
-    all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies()).chain(away).collect()
+    all.iter_mut().filter(|a| !a.is_dead() && a.kind.species().endures.is_finite()).chain(away).collect()
 }
 
 fn hibernate(animal: &mut Animal, time: f64) {
