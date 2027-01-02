@@ -189,6 +189,12 @@ impl Blocks {
         });
     }
 
+    /// How many sections are simulated.
+    #[cfg(test)]
+    pub(super) fn count(&self) -> usize {
+        self.sections.len()
+    }
+
     /// Start simulating what noticeable extra heat gets to: what touches rooms or blocks with that, the roofs that the sun
     /// warms those through, as in `sunny`, and what's around fires and the like that aren't in a room. That's at once for those and the rooms with any of the cells `at_once` in them, and only
     /// some at a time for the rest, like burrows.

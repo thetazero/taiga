@@ -84,7 +84,7 @@ impl Turn<'_> {
         // It fears nothing.
         (bird.fear, bird.warned_of) = (0.0, None);
         if bird.flight.is_some() {
-            return bird.fly(&self.world);
+            return bird.fly_within(&self.world, LOOKS_AT);
         }
         // What it sat on is gone.
         if bird.airborne > 0.3 {
@@ -274,6 +274,23 @@ mod tests {
             let (feet, eyes) = (sim.entities.me.player.pos, sim.entities.me.player.eye(1.0));
             assert_eq!(!sim.world.places_beside(feet, eyes, Vec3::X).is_empty(), comes, "{}", block.name());
         }
+    }
+
+    #[test]
+    fn the_land_it_comes_past_outdoors_isnt_simulated_but_it_warms_who_is_near() {
+        let (mut sim, middle) = on_floor();
+        let near = middle + IVec3::X * 2;
+        let simulated = |sim: &mut Sim| {
+            sim.pass_heat(1.0);
+            sim.heat.simulated()
+        };
+        let before = simulated(&mut sim);
+        sim.entities.animals = vec![Animal::at(Kind::Rarog, near.as_vec3() + Vec3::new(0.5, 0.0, 0.5))].into();
+        assert_eq!(simulated(&mut sim), before);
+        assert!(sim.heat.radiation_at(&sim.world, middle.as_vec3() + 0.5) > 1.0);
+        sim.world.set(near, Block::LitCampfire);
+        sim.fires.insert(near, 500.0);
+        assert!(simulated(&mut sim) > before, "a campfire does");
     }
 
     #[test]

@@ -434,6 +434,11 @@ impl Animal {
 
     /// Fly for a tick.
     pub(crate) fn fly(&mut self, world: &World) {
+        self.fly_within(world, MOST);
+    }
+
+    /// The same, where it looks at so many cells at most if something gets in its way.
+    pub(crate) fn fly_within(&mut self, world: &World, most: usize) {
         let Some(mut flight) = self.flight.take() else { return };
         // Where it walked to is far off once it lands.
         self.route = None;
@@ -443,7 +448,7 @@ impl Animal {
             flight.time = 0.0;
             // Something may be in its way by now.
             if !world.is_open(middle, flight.next(middle), self.size()) {
-                let Some(other) = self.plan_flight(world, flight.to) else {
+                let Some(other) = self.plan_flight_within(world, flight.to, most) else {
                     // It comes down here.
                     return self.step(world, Vec3::ZERO, false);
                 };

@@ -65,8 +65,15 @@ impl Animal {
     /// The heat that a frost walker takes, less of it while there's less of it.
     pub(crate) fn radiates_cold(&self) -> Option<Warm> {
         let (at, heat) = (self.middle(), HEAT * self.formed());
-        let cold =
-            Warm { pos: at.floor().as_ivec3(), heat, flame: Some(at), smoke: 0.0, in_burrow: false, waits: false };
+        let cold = Warm {
+            pos: at.floor().as_ivec3(),
+            heat,
+            flame: Some(at),
+            smoke: 0.0,
+            in_burrow: false,
+            waits: false,
+            moves: false,
+        };
         (self.kind == Kind::FrostWalker).then_some(cold)
     }
 
