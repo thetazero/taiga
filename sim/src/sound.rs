@@ -320,7 +320,21 @@ impl Setting {
     }
 }
 
+/// Who goes slower than this stands still, in blocks per second. The next step starts anew then, `BEGINS` of the way along.
+pub const STILL: f32 = 0.3;
+pub const BEGINS: f32 = 0.5;
+
 impl Player {
+    /// How much of how they move counts for their steps. None in the air, where they take none. Rungs are like steps, and so are
+    /// picks.
+    pub fn steps_by(&self, world: &World, moves: Vec3) -> Option<f32> {
+        if self.hangs(world) {
+            Some(if self.is_on_face() { moves.length() } else { moves.y.abs() })
+        } else {
+            (self.on_ground || self.in_water(world)).then(|| moves.with_y(0.0).length())
+        }
+    }
+
     /// How far apart their steps are, in blocks.
     pub fn strides(&self, world: &World, input: &Input) -> f32 {
         match self.runs(input) {
@@ -345,11 +359,13 @@ impl Sim {
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);
         }
-        // Its rungs are heard like steps, and so are picks.
         let climbing = self.entities.me.player.hangs(&self.world);
-        if !self.entities.me.player.on_ground && !in_water && !climbing {
-            return;
-        }
+        // Not how far a boat took them.
+        let moved = match self.entities.me.player.aboard {
+            true => self.entities.me.player.velocity * TICK,
+            false => at - self.entities.me.player.previous_pos,
+        };
+        let Some(moved) = self.entities.me.player.steps_by(&self.world, moved) else { return };
         let face =
             self.entities.me.player.face(&self.world).filter(|_| climbing && self.entities.me.player.is_on_face());
         let rock =
@@ -362,21 +378,8 @@ impl Sim {
             self.entities.me.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);
         }
-        // Not how far a boat took them.
-        let moved = match self.entities.me.player.aboard {
-            true => self.entities.me.player.velocity * TICK,
-            false => at - self.entities.me.player.previous_pos,
-        };
-        let moved = if rock.is_some() {
-            moved.length()
-        } else if climbing {
-            moved.y.abs()
-        } else {
-            moved.with_y(0.0).length()
-        };
-        // Standing still, the next step starts anew, half of the way along.
-        if moved < 0.3 * TICK {
-            self.entities.me.stride = 0.5 * STRIDE;
+        if moved < STILL * TICK {
+            self.entities.me.stride = BEGINS * STRIDE;
             return;
         }
         self.entities.me.stride += moved;
