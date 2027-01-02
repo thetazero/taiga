@@ -69,15 +69,14 @@ impl World {
 impl Sim {
     /// What lies in lava is gone.
     pub(crate) fn burn_drops(&mut self) {
-        let world = &self.world;
-        self.drops.retain(|drop| !world.at(drop.cell()).is_some_and(Block::is_lava));
+        let world = &self.around.world;
+        self.entities.drops.retain(|drop| !world.at(drop.cell()).is_some_and(Block::is_lava));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::Batch;
     use crate::slides::{STICKS, Slopes};
     use crate::{Item, Player, Target, made};
 
@@ -148,9 +147,9 @@ mod tests {
     fn blocks_fill_it_in_but_nothing_small_goes_into_it() {
         let (mut sim, middle) = pool();
         let target = Target { pos: middle, front: middle + IVec3::Y };
-        sim.player.pos = Point::from((middle + IVec3::X * 3).as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
+        sim.entities.me.player.pos = Point::from((middle + IVec3::X * 3).as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
         for block in [Block::Torch, Block::Ladder, Block::Stone] {
-            sim.inventory.add(Item::Block(block), 1);
+            sim.entities.me.inventory.add(Item::Block(block), 1);
             sim.place(block, target);
             assert_eq!(sim.world.at(middle) == Some(block), block == Block::Stone, "{block:?}");
         }
@@ -163,7 +162,7 @@ mod tests {
         let (edge, wall) = (middle + IVec3::X * 2, middle + IVec3::X * 3);
         sim.world.set(wall + IVec3::Y, Block::Stone);
         sim.world.set(edge + IVec3::Y, Block::Ladder.put_to(IVec3::X));
-        sim.player.pos = Point::from(middle.as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
         let target = Target { pos: edge + IVec3::Y, front: edge + IVec3::Y - IVec3::X };
         let longer = |sim: &Sim| sim.placed_ladder(Block::Ladder, target, target.front).map(|(p, _)| p);
         assert_eq!(longer(&sim), None);
@@ -205,12 +204,12 @@ mod tests {
     #[test]
     fn who_falls_in_burns_and_so_does_what_they_drop() {
         let (mut sim, middle) = pool();
-        sim.player = Player::at(middle.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5));
-        assert!(sim.world.burning_at(&sim.player.body()) > 10.0, "it's worse than a campfire");
-        sim.drop_item(Item::Rock, Batch { rot: 0.0, count: 3 }, middle.as_vec3() + 0.5);
+        sim.entities.me.player = Player::at(middle.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5));
+        assert!(sim.world.burning_at(&sim.entities.me.player.body()) > 10.0, "it's worse than a campfire");
+        sim.turn().drop_item(Item::Rock, 3, middle.as_vec3() + 0.5);
         let beside = middle.as_vec3() + glam::Vec3::new(3.5, 1.1, 0.5);
-        sim.drop_item(Item::Stick, Batch { rot: 0.0, count: 1 }, beside);
+        sim.turn().drop_item(Item::Stick, 1, beside);
         sim.burn_drops();
-        assert!(sim.drops.iter().all(|drop| drop.item == Item::Stick) && sim.drops.len() == 1);
+        assert!(sim.entities.drops.iter().all(|drop| drop.item() == Item::Stick) && sim.entities.drops.len() == 1);
     }
 }

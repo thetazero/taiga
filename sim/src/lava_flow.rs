@@ -178,7 +178,7 @@ impl Sim {
     /// Whether someone is where lava would be rock at once.
     fn is_walled_in_by(&self, p: IVec3, is_rock: bool) -> bool {
         let is_wet = || self.world.at(p).is_some_and(Block::quenches) || self.world.cools_lava(p);
-        (is_rock || is_wet()) && self.someone_overlaps(p)
+        (is_rock || is_wet()) && self.entities.me.someone_overlaps(p)
     }
 
     /// Have lava that no heart feeds run down.
@@ -293,11 +293,11 @@ mod tests {
     fn it_waits_for_whoever_is_where_it_would_be_rock() {
         let (mut sim, heart) = on_floor(1, |x, z| if z.abs() == 1 || x < 0 { 3 } else { 0 });
         let dam = IVec3::new(31, FLOOR + 1, 0);
-        sim.player.pos = Point::from(dam.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        sim.entities.me.player.pos = Point::from(dam.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         (0..40).for_each(|_| sim.flow_lava());
         assert_eq!(sim.world.at(dam), Some(Block::Air));
         assert!(!sim.world.lava.fed.get(&heart).unwrap().rests);
-        sim.player.pos.y += 20.0;
+        sim.entities.me.player.pos.y += 20.0;
         (0..2).for_each(|_| sim.flow_lava());
         assert_eq!(sim.world.at(dam), Some(Block::Basalt));
     }
@@ -308,7 +308,7 @@ mod tests {
         let wet = IVec3::new(4, FLOOR + 1, 0);
         sim.world.put(wet, Block::Water);
         assert!(!sim.is_walled_in_by(wet, false), "nobody is there");
-        sim.player.pos = Point::from(wet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        sim.entities.me.player.pos = Point::from(wet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         assert!(sim.is_walled_in_by(wet, false));
         assert!(!sim.is_walled_in_by(wet - IVec3::X * 2, false), "it's dry there");
     }

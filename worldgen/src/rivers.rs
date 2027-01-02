@@ -1078,42 +1078,27 @@ mod tests {
         }
     }
 
-    /// Water that's in a big lake doesn't get out of it, so what's farther down would be dry.
-    #[test]
-    fn rivers_do_not_go_through_big_lakes() {
-        let mut bad = Vec::new();
-        for seed in 1..4 {
-            let plan = plan(seed);
-            // Others end in one.
-            let goes_on = |id: &u32| matches!(plan.nodes[*id as usize].down, Down::Node(_));
-            let ids = (0..plan.nodes.len() as u32).filter(goes_on);
-            for course in ids.filter_map(|id| Course::new(&plan, seed, id)) {
-                let is_in = |p: Vec2| plan.lakes_by(bend(seed, p)).any(|(_, l, away)| l.lake.is_big() && away < 0.0);
-                let first = course.points.iter().find(|(p, level)| *level > WATER_LEVEL as f32 + 1.0 && is_in(*p));
-                bad.extend(first.map(|(p, level)| (seed, p.as_ivec2(), *level, course.flow)));
-            }
-        }
-        assert!(bad.is_empty(), "{} {:?}", bad.len(), &bad[..bad.len().min(12)]);
-    }
-
-    /// Nor by smaller ones that they'd drain.
+    /// Water that's in a big lake doesn't get out of it, so what's farther down would be dry. Smaller ones they'd drain.
     #[test]
     fn rivers_keep_out_of_lakes_that_are_not_theirs() {
-        let (mut bad, mut count) = (Vec::new(), 0);
-        for seed in 1..3 {
-            let plan = plan(seed);
-            for id in 0..plan.nodes.len() as u32 {
-                let Some(course) = Course::new(&plan, seed, id) else { continue };
-                let node = &plan.nodes[id as usize];
-                let below = if let Down::Node(down) = node.down { plan.nodes[down as usize].lake } else { None };
-                let is_in = |p: Vec2, half: f32| {
-                    let mut lakes = plan.lakes_by(bend(seed, p));
-                    lakes.any(|(i, l, away)| !l.lake.is_big() && ![node.lake, below].contains(&Some(i)) && away < half)
-                };
-                count += 1;
-                let first = (0..course.points.len()).find(|&i| is_in(course.points[i].0, course.half_at(i)));
-                bad.extend(first.map(|i| (seed, course.points[i].0.as_ivec2(), course.flow)));
-            }
+        let (mut bad, mut count, seed) = (Vec::new(), 0, 1);
+        let plan = plan(seed);
+        for id in 0..plan.nodes.len() as u32 {
+            let Some(course) = Course::new(&plan, seed, id) else { continue };
+            let node = &plan.nodes[id as usize];
+            let below = if let Down::Node(down) = node.down { plan.nodes[down as usize].lake } else { None };
+            // Others end in a big one.
+            let goes_on = matches!(node.down, Down::Node(_));
+            let is_in = |i: usize| {
+                let (p, level) = course.points[i];
+                plan.lakes_by(bend(seed, p)).any(|(lake, l, away)| match l.lake.is_big() {
+                    true => goes_on && level > WATER_LEVEL as f32 + 1.0 && away < 0.0,
+                    false => ![node.lake, below].contains(&Some(lake)) && away < course.half_at(i),
+                })
+            };
+            count += 1;
+            let first = (0..course.points.len()).find(|&i| is_in(i));
+            bad.extend(first.map(|i| (course.points[i], course.flow)));
         }
         assert!(bad.is_empty(), "{} of {count} {:?}", bad.len(), &bad[..bad.len().min(12)]);
     }

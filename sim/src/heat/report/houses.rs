@@ -79,14 +79,14 @@ impl House {
     fn warmth(&self, burns: u32) -> Vec<Option<f32>> {
         let Built { mut site, looked, .. } = self.build();
         site.pass(burns, 0.0);
-        looked.iter().map(|&p| site.heat.room_temperature(p)).collect()
+        looked.iter().map(|&p| site.world.room_temperature(p)).collect()
     }
 
     /// How warm it gets there with all air simulated: on average in each room, over the last minute.
     fn truth(&self) -> Vec<f32> {
         let Built { site, looked, ends: [lowest, highest] } = self.build();
         let outdoors = |p| site.weather.outdoors(p);
-        let warmth = |p: IVec3| site.heat.blocks.at(p).unwrap_or_else(|| outdoors(p.as_vec3()));
+        let warmth = |p: IVec3| site.world.chunks.heated.blocks.at(p).unwrap_or_else(|| outdoors(p.as_vec3()));
         let ends = [lowest - IVec3::new(AROUND, BELOW, AROUND), highest + AROUND];
         let mut truth = Truth::new(&site.world, &site.weather, ends, warmth, &site.fires);
         truth.pass((BURNS - 60) as f32);

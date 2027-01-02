@@ -24,6 +24,7 @@ use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Forced, YEAR};
 use crate::cover;
 use crate::currents;
+use crate::death::Death;
 use crate::food::{self, Hung};
 use crate::hash::HashSet;
 use crate::heat;
@@ -44,11 +45,10 @@ use crate::store::{Shelf, tell_left_out};
 use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
-use crate::vitals::death_named;
 use crate::wood::Wood;
 use crate::{
-    Block, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables,
-    young,
+    Bait, Block, CHEST_FROM, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown,
+    Stack, World, tables, young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -164,7 +164,7 @@ struct Parts {
 
 /// The water in a chunk, by column, if it's known for all of them.
 pub(crate) fn waters(saved: &[Water]) -> Option<Vec<heat::Water>> {
-    let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
+    let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm, holds: w.holds };
     let all: Vec<_> = saved.iter().flat_map(|w| std::iter::repeat_n(water(w), w.columns.into())).collect();
     (all.len() == (SIZE * SIZE) as usize).then_some(all)
 }
@@ -190,8 +190,8 @@ impl Parts {
         let mut chunk = Chunk { snowed: self.snowed, soaks: true, ..Chunk::default() };
         (chunk.blocks, chunk.lakes) = self.blocks.to_saved();
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
-            let heat::Water { top, bottom, ice, warm } = run[0];
-            chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm });
+            let heat::Water { top, bottom, ice, warm, holds } = run[0];
+            chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm, holds });
         }
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
@@ -225,9 +225,9 @@ impl World {
         Some(Parts {
             blocks: self.chunks.share(&pos)?,
             snowed: self.snowed.get(&pos).copied(),
-            waters: self.waters.shared(&pos),
-            buried: self.buried.shared(&pos),
-            fills: self.fills.shared(&pos),
+            waters: self.chunks.waters.shared(&pos),
+            buried: self.chunks.buried.shared(&pos),
+            fills: self.chunks.fills.shared(&pos),
             borders: self.borders.shared(&pos),
             currents: self.currents.shared(&pos),
             stripped: self.forage.stripped.shared(&pos),
@@ -240,12 +240,13 @@ impl World {
 
     /// The chunks that are to be saved, by what changed there.
     pub(crate) fn unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 10] {
+        let [blocks, waters, buried, fills] = self.chunks.all_unsaved();
         [
-            self.chunks.unsaved(),
+            blocks,
+            waters,
+            buried,
+            fills,
             self.snowed.dirty(),
-            self.waters.dirty(),
-            self.buried.dirty(),
-            self.fills.dirty(),
             self.borders.dirty(),
             self.currents.dirty(),
             self.forage.stripped.dirty(),
@@ -288,16 +289,37 @@ impl World {
     }
 }
 
-fn batches(pile: &food::Pile) -> Vec<Batch> {
-    pile.batches().iter().map(|b| Batch { rot: b.rot, count: b.count }).collect()
+/// How much of something is how old, or one that has been used.
+fn batches(stack: &Stack) -> Vec<Batch> {
+    if stack.ages().is_empty() {
+        return vec![Batch { rot: 0.0, count: stack.count(), worn: stack.worn(), bait: stack.bait().map(bait) }];
+    }
+    stack.ages().iter().map(|&(count, rot)| Batch { rot, count, ..Batch::default() }).collect()
+}
+
+fn bait(b: Bait) -> OldFood {
+    OldFood { item: b.item.name().into(), rot: b.rot, count: b.count }
+}
+
+/// Some of an item, as it was saved. `worn` is how often those that have been used were.
+fn stacks(item: Item, batch: &Batch, worn: &[u32], unclear: &mut Vec<String>) -> Vec<Stack> {
+    let worn = worn.iter().filter(|&&worn| worn > 0 && item.durability().is_some()).take(batch.count as usize);
+    let mut all: Vec<_> = worn.map(|&worn| Stack::new(item, 1).used(worn)).collect();
+    all.extend(Stack::all(item, batch.count - all.len() as u32).into_iter().map(|stack| stack.aged(batch.rot)));
+    if let (Some(first), Some(b)) = (all.first_mut(), batch.bait.as_ref().filter(|b| b.count > 0))
+        && let Some(item) = known(Item::named(&b.item), &b.item, unclear).filter(|item| item.is_bait())
+    {
+        first.set_bait(Some(Bait { item, count: b.count, rot: b.rot }));
+    }
+    all
 }
 
 fn stored(s: &food::Stored) -> Stored {
     Stored {
-        item: s.item.name().into(),
-        batches: batches(&s.pile),
+        item: s.item().name().into(),
+        batches: s.stacks.iter().flat_map(batches).collect(),
         room: s.room,
-        worn: s.worn.clone(),
+        worn: Vec::new(),
         smoked: s.smoked,
         dried: s.dried,
         ground: s.ground,
@@ -310,12 +332,13 @@ fn stored(s: &food::Stored) -> Stored {
 }
 
 fn slots(inventory: &Inventory) -> Slots {
-    let food = |(item, b): (Item, food::Batch)| OldFood { item: item.name().into(), rot: b.rot, count: b.count };
-    let filled = inventory.slots().iter().zip(inventory.worn()).enumerate().filter_map(|(slot, (s, &worn))| {
-        let (item, count) = (*s)?;
-        Some(Slot { slot: slot as u32, item: item.name().into(), count, worn, bait: inventory.bait(slot).map(food) })
+    let filled = (0..CHEST_FROM).filter_map(|slot| {
+        let stack = inventory.stack(slot)?;
+        let old = batches(stack).into_iter().filter(|b| b.rot > 0.0).collect();
+        let (item, bait) = (stack.item().name().into(), stack.bait().map(bait));
+        Some(Slot { slot: slot as u32, item, count: stack.count(), worn: stack.worn(), bait, old })
     });
-    Slots { slots: filled.collect(), old: inventory.old_food().map(food).collect() }
+    Slots { slots: filled.collect(), old: Vec::new() }
 }
 
 fn egg(e: &crate::nests::Egg) -> Egg {
@@ -327,16 +350,16 @@ fn unegg(e: &Egg) -> crate::nests::Egg {
 }
 
 fn life(life: young::Life) -> Life {
-    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested } = life;
+    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = life;
     let owner = owner.map(|p| p.0);
-    Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested: Some(rested) }
+    Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested: Some(rested), stunted }
 }
 
 /// Nothing is left of those that were eaten.
 fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
     let left: Vec<_> = all.iter().filter(|a| !a.eaten).collect();
     let kill = |kill: Kill| {
-        let animal = left.iter().position(|a| a.tag == kill.tag && a.is_dead())? as u32;
+        let animal = left.iter().position(|a| a.id == kill.id && a.is_dead())? as u32;
         Some(SavedKill { animal, grip: kill.grip.name().into() })
     };
     let saved = left.iter().map(|a| SavedAnimal {
@@ -365,35 +388,35 @@ impl Sim {
     /// All but the chunks.
     pub(crate) fn state(&self) -> State {
         let mut drops = Vec::new();
-        let dropped = |item: Item, b: food::Batch, pos: DVec3| Dropped {
-            item: item.name().into(),
-            rot: b.rot,
-            count: b.count,
-            pos,
-            ..Dropped::default()
+        // Food of each age by itself.
+        let dropped = |stack: &Stack, pos: DVec3| {
+            let item = stack.item().name();
+            let one = move |Batch { rot, count, worn, bait }: Batch| {
+                let item = item.into();
+                Dropped { item, rot, count, worn, bait, pos, ..Dropped::default() }
+            };
+            batches(stack).into_iter().map(one)
         };
         let mut saved = |p: &Person| {
             let (guest, inventory) = guest(p);
-            drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, guest.pos)));
+            drops.extend(inventory.spilled().iter().flat_map(|stack| dropped(stack, guest.pos)));
             guest
         };
-        let me = saved(&self.as_person());
-        let mut guests: Vec<_> = self.others.iter().chain(&self.away).map(saved).collect();
+        let me = saved(&self.entities.me);
+        let mut guests: Vec<_> = self.entities.me.others().chain(&self.away).map(saved).collect();
         guests.sort_by_key(|g| g.id);
-        drops.extend(self.drops.iter().map(|d| Dropped {
-            age: d.age.max(0.0),
-            worn: d.worn,
-            points: d.points.filter(|_| !d.flying),
-            ..dropped(d.item, d.batch, d.pos.into())
+        drops.extend(self.entities.drops.iter().flat_map(|d| {
+            let (age, points) = (d.age.max(0.0), d.points.filter(|_| !d.flying));
+            dropped(&d.stack, d.pos.into()).map(move |saved| Dropped { age, points, ..saved })
         }));
         // What blocks that are falling will give. Leaves may give no sticks.
-        let falling = self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f.middle(), g)));
-        drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p.into())));
+        let falling = self.entities.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f.middle(), g)));
+        drops.extend(falling.flat_map(|(p, stack)| dropped(stack, p.into())));
 
         let ecology = &self.animals.ecology;
         let roamers = ecology.dragons.iter().map(roamer).collect();
         // Those on their way are there.
-        let mut all = self.animals.all.clone();
+        let mut all = self.entities.animals.clone();
         for flock in &self.animals.flocks {
             if let Some(pos) = flock.goal {
                 all.extend(flock.geese.iter().cloned().map(|mut goose| {
@@ -414,8 +437,8 @@ impl Sim {
             cheats: self.rules.cheats,
             advancements: self.rules.advancements,
             time: self.time,
-            chair: self.player.chair,
-            rides: self.player.rides,
+            chair: self.entities.me.player.chair,
+            rides: self.entities.me.player.rides,
             start: Some(world.start),
             ecology_time: ecology.time,
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
@@ -454,6 +477,7 @@ impl Sim {
                 .collect(),
             signs: self.signs.iter().map(|(&at, text)| Written { at, text: text.clone() }).collect(),
             sleds: self
+                .entities
                 .sleds
                 .iter()
                 .map(|s| Sled {
@@ -464,20 +488,24 @@ impl Sim {
                     fuel: s.motor.map(|motor| motor.fuel),
                     rolling: s.rolling,
                     // Others come back later, with nothing in their hands.
-                    pulled: s.is_pulled_by(Puller::Player(self.id)),
+                    pulled: s.is_pulled_by(Puller::Player(self.entities.me.id)),
                     puller: 0,
                     team: s.team().collect(),
                     seat: s.seat,
-                    ridden: s.rider == Some(self.id),
+                    ridden: s.rider == Some(self.entities.me.id),
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
-            boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
+            boats: self.entities.boats.iter().map(|b| boat(b, self.entities.me.id)).collect(),
             drops,
-            heat: (self.heat.saved())
+            heat: (self.heat.saved(&self.world.chunks.heated))
                 .map(|(section, t, extra)| Heat { section, temperatures: t.to_vec(), extra })
                 .collect(),
-            smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
+            smoke: self
+                .heat
+                .saved_smoke(&self.world.chunks.heated)
+                .map(|(room, smoky, amount)| Smoke { room, smoky, amount })
+                .collect(),
             animals: animals(&all, &self.names),
             roamers,
             all_dragons: ecology.has_dragons,
@@ -568,7 +596,7 @@ impl Sim {
         if everything {
             dirty.extend(self.world.chunks.in_memory());
         }
-        self.world.saving.extend(&dirty);
+        self.world.chunks.save(&dirty);
         let air = self.world.skies.kept_mut().map(|kept| kept.take_unsaved(everything)).unwrap_or_default();
         let cover = self.world.covering.as_mut().and_then(|covering| covering.take_unsaved(everything));
         let cover = cover.map(|(until, numbers)| SavedCover { until, numbers });
@@ -637,21 +665,21 @@ impl Sim {
         self.keep_loaded();
         self.world.survey(usize::MAX);
         // Not all land of some in older saves was made yet, so they aren't whole.
-        let exists = |l: &crate::lodges::Lodge| l.chunks().all(|pos| self.world.exists(pos));
-        self.animals.ecology.lodges.all.retain(exists);
+        let exists = |l: &crate::lodges::Lodge| l.chunks().all(|pos| self.around.world.exists(pos));
+        self.around.animals.ecology.lodges.all.retain(exists);
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
         self.world.beds_gone.clear();
         self.lose_missing_beds();
-        self.arriving = true;
+        self.entities.me.arriving = true;
         self.world.chunks.pack(usize::MAX);
     }
 
     fn load_life(&mut self, saved: &Life, kind: Kind, at: Flat) -> young::Life {
-        let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested } = *saved;
+        let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = *saved;
         let owner = owner.map(PlayerId);
-        let rested = rested.unwrap_or_else(|| young::Life::rested(kind, at));
-        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested };
+        let rested = rested.unwrap_or_else(|| young::Life::rested_at(kind, at));
+        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -660,9 +688,9 @@ impl Sim {
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
         self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore, advancements: state.advancements };
         self.time = state.time;
-        self.trade(&mut unguest(&state.me(), unclear));
-        (self.player.chair, self.player.rides) = (state.chair, state.rides);
-        self.player.seated = state.chair.is_some() || state.rides.is_some();
+        *self.entities.me = unguest(&state.me(), unclear);
+        (self.entities.me.player.chair, self.entities.me.player.rides) = (state.chair, state.rides);
+        self.entities.me.player.seated = state.chair.is_some() || state.rides.is_some();
         self.world.start = state.start.unwrap_or(START);
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
@@ -689,7 +717,7 @@ impl Sim {
         }
         for l in &state.tables {
             let Some(stored) = unstored(&l.stored, unclear) else { continue };
-            let candle = stored.item.torch().zip(l.left).map(|((kind, _), left)| Placed { kind, left, lit: l.lit });
+            let candle = stored.item().torch().zip(l.left).map(|((kind, _), left)| Placed { kind, left, lit: l.lit });
             if let Some(slot) = self.tables.entry(l.at).or_default().0.get_mut(l.slot as usize) {
                 *slot = Some(tables::Thing { stored, candle });
             }
@@ -697,7 +725,7 @@ impl Sim {
         self.signs.extend(state.signs.iter().map(|s| (s.at, s.text.clone())));
         for s in &state.sleds {
             let team = s.team.iter().copied().chain((s.puller > 0).then_some(s.puller)).map(Puller::Animal);
-            let ropes = team.chain(s.pulled.then_some(Puller::Player(self.id))).collect();
+            let ropes = team.chain(s.pulled.then_some(Puller::Player(self.entities.me.id))).collect();
             let kind = sled_kind(s, unclear);
             let links = [s.coupled.0, s.coupled.1].map(|is| if is { Link::Coupled } else { Link::Open });
             let mut sled = crate::Sled {
@@ -712,29 +740,30 @@ impl Sim {
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
-            sled.rider = (s.ridden && (kind.has_wheels() || sled.seat)).then_some(self.id);
-            self.player.seated |= sled.rider.is_some();
-            self.sleds.push(sled);
+            sled.rider = (s.ridden && (kind.has_wheels() || sled.seat)).then_some(self.entities.me.id);
+            self.entities.me.player.seated |= sled.rider.is_some();
+            self.entities.sleds.push(sled);
         }
         for b in &state.boats {
-            let boat = unboat(b, self.id, unclear);
-            self.player.seated |= !boat.rowers.is_empty();
-            self.boats.push(boat);
+            let boat = unboat(b, self.entities.me.id, unclear);
+            self.entities.me.player.seated |= !boat.rowers.is_empty();
+            self.entities.boats.push(boat);
         }
         for d in &state.drops {
             let Some(item) = known(Item::named(&d.item), &d.item, unclear) else { continue };
-            // Tools that there was no room for are saved as one heap.
-            let (heaps, count) = if item.is_single() { (d.count, 1) } else { (1, d.count) };
-            for i in (0..heaps).filter(|_| count > 0) {
-                let mut drop = crate::Drop::at(item, food::Batch { rot: d.rot, count }, d.pos);
+            // In older saves, tools that there was no room for are one heap.
+            let batch = Batch { rot: d.rot, count: d.count, worn: 0, bait: d.bait.clone() };
+            for (i, stack) in stacks(item, &batch, &[d.worn], unclear).into_iter().enumerate() {
+                let mut drop = crate::Drop::at(stack, d.pos);
                 drop.yaw += i as f32;
                 (drop.age, drop.points) = (d.age, d.points.and_then(Vec3::try_normalize));
-                drop.worn = item.durability().map_or(0, |most| d.worn.min(most - 1));
-                self.drops.push(drop);
+                self.entities.drops.push(drop);
             }
         }
         for h in &state.heat {
-            self.heat.restore(h.section, h.temperatures.clone(), &h.extra);
+            self.around.heat.with_heated(&mut self.around.world, |heat, _| {
+                heat.restore(h.section, h.temperatures.clone(), &h.extra)
+            });
         }
         for s in &state.smoke {
             self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
@@ -777,7 +806,7 @@ impl Sim {
                 let p = animal.pos.floor().as_ivec3();
                 let top = self.world.land.rough_ground(p.x, p.z) + 1;
                 animal.pos.y = animal.pos.y.max(top as f32);
-                animal.previous_pos = animal.pos;
+                animal.hold_still();
             }
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             // In older saves, they were still in one.
@@ -787,15 +816,15 @@ impl Sim {
             if kind == Kind::Skeleton && !animal.is_dead() {
                 animal.begin_to_rise();
             }
-            *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
-            self.animals.all.push(animal);
+            *places.last_mut().expect("it was just put there") = Some(self.entities.animals.len());
+            self.entities.animals.push(animal);
         }
         for (a, &place) in state.animals.iter().zip(&places) {
             let (Some(place), Some(saved)) = (place, &a.kill) else { continue };
             let Some(grip) = known(Grip::named(&saved.grip), &saved.grip, unclear) else { continue };
             let Some(killed) = places.get(saved.animal as usize).copied().flatten() else { continue };
-            let kill = Kill { grip, ..Kill::of(self.animals.tagged(killed)) };
-            self.animals.all[place].kill = Some(kill);
+            let kill = Kill { grip, ..Kill::of(&self.entities.animals[killed]) };
+            self.entities.animals[place].kill = Some(kill);
         }
         for r in &state.roamers {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
@@ -941,6 +970,11 @@ fn unloaded(l: &Loaded, unclear: &mut Vec<String>) -> crate::sleds::Loaded {
 
 fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
     let item = known(Item::named(&s.item), &s.item, unclear)?;
+    let mut stored = food::Stored::new(item);
+    for b in &s.batches {
+        let worn = if b.worn > 0 { &[b.worn] } else { &s.worn[..] };
+        stacks(item, b, worn, unclear).into_iter().for_each(|stack| stored.add(stack));
+    }
     let mut stored = food::Stored {
         room: s.room,
         smoked: s.smoked,
@@ -950,36 +984,29 @@ fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
         temperature: s.temperature,
         from_ore: s.from_ore,
         smelted: s.smelted,
-        ..food::Stored::new(item)
+        ..stored
     };
-    s.batches.iter().for_each(|b| stored.pile.add(food::Batch { rot: b.rot, count: b.count }));
     stored.hung = s.hung_under_roof.map(|roof| if roof { Hung::UnderRoof } else { Hung::InTheOpen });
-    if let Some(durability) = item.durability() {
-        stored.worn = s.worn.iter().map(|&w| w.min(durability - 1)).collect();
-    }
-    (stored.pile.count() > 0).then_some(stored)
+    (stored.count() > 0).then_some(stored)
 }
 
 fn fill(inventory: &mut Inventory, saved: &Slots, size: usize, unclear: &mut Vec<String>) {
+    let mut more = Vec::new();
     for s in saved.slots.iter().filter(|s| (s.slot as usize) < size) {
         let Some(item) = known(Item::named(&s.item), &s.item, unclear) else { continue };
-        if !inventory.put(s.slot as usize, item, s.count) {
-            // Such as what's in a slot that now only takes something else.
-            inventory.pick_up(item, food::Batch { rot: 0.0, count: s.count }, s.worn);
-        } else if s.worn > 0 {
-            inventory.set_worn_in(s.slot as usize, s.worn);
+        let batch = Batch { rot: 0.0, count: s.count, worn: 0, bait: s.bait.clone() };
+        let mut all = stacks(item, &batch, &[s.worn], unclear).into_iter();
+        let Some(mut first) = all.next() else { continue };
+        for old in &s.old {
+            first.make_old(old.count, old.rot);
         }
-        if let Some(b) = s.bait.as_ref().filter(|b| b.count > 0)
-            && let Some(bait) = known(Item::named(&b.item), &b.item, unclear)
-            && bait.is_bait()
-            && inventory.at(s.slot as usize).is_some_and(|s| s.0 == Item::FishingRod)
-        {
-            inventory.set_bait(s.slot as usize, Some((bait, food::Batch { rot: b.rot, count: b.count })));
-        }
+        // Such as what's in a slot that now only takes something else, or more torches with one that had burned.
+        inventory.put_stack(s.slot as usize, first).into_iter().chain(all).for_each(|stack| more.push(stack));
     }
+    more.into_iter().for_each(|stack| inventory.add_stack(stack));
     for old in &saved.old {
         if let Some(item) = Item::named(&old.item) {
-            inventory.set_old(item, food::Batch { rot: old.rot, count: old.count });
+            inventory.set_old(item, old.count, old.rot);
         }
     }
 }
@@ -1025,7 +1052,7 @@ macro_rules! shared {
 }
 
 shared! {
-    pos yaw pitch falling health warmth food death killer died_at winters won bed inventory selected called waypoints
+    pos yaw pitch falling health warmth food died_of killer died_at winters won bed inventory selected called waypoints
     deaths times_died stats treks earned
 }
 
@@ -1039,10 +1066,10 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         pitch: p.player.pitch,
         // So that loading doesn't break a fall.
         falling: p.player.velocity.y.min(0.0),
-        health: p.vitals.health,
+        health: p.player.health,
         warmth: p.vitals.warmth,
         food: p.vitals.food,
-        death: p.death.map(Into::into),
+        died_of: p.death,
         killer: p.killer.clone().filter(|_| p.death.is_some()),
         died_at: p.died_at,
         winters: p.winters,
@@ -1075,10 +1102,12 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     // That's a bit over the ground already.
     (p.player.pos, p.player.previous_pos) = (g.pos.into(), g.pos.into());
     (p.player.yaw, p.player.pitch, p.player.velocity.y) = (g.yaw, g.pitch, g.falling);
-    (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
-    if let Some(death) = &g.death {
-        p.vitals.health = 0.0;
-        (p.death, p.killer, p.died_at) = (Some(death_named(death)), g.killer.clone(), g.died_at);
+    (p.player.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
+    // Who has no health is dead: see `die`. Older saves don't say of what.
+    let died_of = g.died_of.or((g.health <= 0.0).then_some(Death::Unknown));
+    if died_of.is_some() {
+        p.player.health = 0.0;
+        (p.death, p.killer, p.died_at) = (died_of, g.killer.clone(), g.died_at);
     }
     (p.winters, p.won, p.bed) = (g.winters, g.won, g.bed);
     fill(&mut p.inventory, &g.inventory, usize::MAX, unclear);
@@ -1153,7 +1182,7 @@ mod tests {
     use glam::DVec2;
 
     use crate::climate::WINTER;
-    use crate::{DAY, made};
+    use crate::{DAY, SLOTS, made};
 
     #[test]
     fn older_saves_have_as_many_deaths_as_are_on_the_map() {
@@ -1166,14 +1195,18 @@ mod tests {
     fn everything() -> (State, Chunk) {
         let at = IVec3::new(3, 80, 5);
         let n = |name: &str| Name::from(name.to_string());
-        let stored =
-            Stored { item: n("blueberries"), batches: vec![Batch { rot: 0.25, count: 4 }], ..Stored::default() };
+        let stored = Stored {
+            item: n("blueberries"),
+            batches: vec![Batch { rot: 0.25, count: 4, ..Batch::default() }],
+            ..Stored::default()
+        };
+        let older = vec![Batch { rot: 0.5, count: 3, ..Batch::default() }];
         let items = Slots {
             slots: vec![
-                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9, bait: None },
-                Slot { slot: 2, item: n("blueberries"), count: 7, worn: 0, bait: None },
+                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9, ..Slot::default() },
+                Slot { slot: 2, item: n("blueberries"), count: 7, old: older, ..Slot::default() },
             ],
-            old: vec![OldFood { item: n("blueberries"), rot: 0.5, count: 3 }],
+            old: Vec::new(),
         };
         let loaded = Loaded { stored: Some(stored.clone()), ..Loaded::default() };
         let seat = Fitting { seat: true, loaded: None };
@@ -1190,6 +1223,7 @@ mod tests {
             saddled: true,
             hearts: 2.5,
             rested: Some(1.5),
+            stunted: 3.5,
         };
         let state = State {
             version: VERSION,
@@ -1205,7 +1239,7 @@ mod tests {
             health: 50.0,
             warmth: 60.0,
             food: 70.0,
-            death: None,
+            died_of: None,
             killer: None,
             died_at: None,
             winters: 2,
@@ -1291,6 +1325,32 @@ mod tests {
         (state, chunk)
     }
 
+    /// Or it would be as it was before, once the world is loaded again.
+    #[test]
+    fn a_chunk_is_saved_again_whatever_changes_in_it() {
+        let mut sim = made::sim(1, 1);
+        let changes: [(&str, fn(&mut World, ChunkPos)); 10] = [
+            ("blocks", |world, _| _ = world.set(IVec3::new(3, 100, 3), Block::Planks)),
+            ("snowed", |world, pos| world.snowed.insert(pos, 5.0)),
+            ("waters", |world, pos| _ = world.chunks.waters.or_default(pos)),
+            ("buried", |world, pos| _ = world.chunks.buried.or_default(pos)),
+            ("fills", |world, pos| _ = world.chunks.fills.or_default(pos)),
+            ("borders", |world, pos| _ = world.borders.or_default(pos)),
+            ("currents", |world, pos| _ = world.currents.or_default(pos)),
+            ("stripped", |world, pos| _ = world.forage.stripped.or_default(pos)),
+            ("growing", |world, pos| _ = world.growing.or_default(pos)),
+            ("tended", |world, pos| world.tended.insert(pos, 5)),
+        ];
+        let pos = ChunkPos::new(0, 0);
+        let saved = |sim: &mut Sim| sim.snapshot(false).chunks.iter().map(|(pos, _)| *pos).collect::<Vec<_>>();
+        assert!(saved(&mut sim).contains(&pos), "it's new");
+        assert_eq!(saved(&mut sim), []);
+        for (what, change) in changes {
+            change(&mut sim.world, pos);
+            assert_eq!(saved(&mut sim), [pos], "{what}");
+        }
+    }
+
     #[test]
     fn ice_around_blocks_is_still_there_under_what_is_built_on_it() {
         let mut sim = crate::made::sim(1, 1);
@@ -1316,23 +1376,23 @@ mod tests {
         let mut sim = Sim::empty(World::on_land(made::land(1), 1), Player::at(Vec3::new(8.0, 200.0, 8.0)));
         let at = Vec3::new(8.0, 220.0, 8.0);
         let mut eaten = Animal::at(Kind::Hare, at);
-        (eaten.health, eaten.eaten, eaten.tag) = (0.0, true, 1);
+        (eaten.health, eaten.eaten, eaten.id) = (0.0, true, 1);
         let mut deer = Animal::at(Kind::Deer, at);
-        (deer.health, deer.tag) = (0.0, 2);
+        (deer.health, deer.id) = (0.0, 2);
         let mut dragon = Animal::at(Kind::IceDragon, at);
-        (dragon.life, dragon.tag) = (young::Life::aged(100.0), 3);
+        (dragon.life, dragon.id) = (young::Life::aged(100.0), 3);
         for grip in [Grip::Lies, Grip::Held, Grip::Eaten] {
             dragon.kill = Some(Kill { grip, ..Kill::of(&deer) });
-            sim.animals.all = vec![eaten.clone(), dragon.clone(), deer.clone()];
+            sim.entities.animals = vec![eaten.clone(), dragon.clone(), deer.clone()].into();
             let mut save = sim.save().reread().unwrap();
             // What's no longer in the game doesn't mix them up.
             save.state.animals.insert(0, SavedAnimal { kind: "no such animal".into(), ..SavedAnimal::default() });
             save.state.animals[1].kill.as_mut().unwrap().animal += 1;
             let mut again = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap().0;
-            let mut all = std::mem::take(&mut again.animals.all);
+            let mut all = std::mem::take(&mut again.entities.animals);
             again.tend_kills(&mut all);
             let [dragon, deer] = &all[..] else { panic!("{} animals", all.len()) };
-            assert!(dragon.has_in_grip(grip) && dragon.kill.unwrap().tag == deer.tag, "{grip:?}");
+            assert!(dragon.has_in_grip(grip) && dragon.kill.unwrap().id == deer.id, "{grip:?}");
         }
     }
 
@@ -1345,7 +1405,7 @@ mod tests {
         dragon.carcass = Some(Box::new(Animal::at(Kind::Bear, dragon.pos)));
         sim.animals.ecology.dragons = vec![dragon.clone()];
         sim.animals.ecology.has_dragons = true;
-        let again = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap().animals.ecology;
+        let again = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap().around.animals.ecology;
         let [d] = &again.dragons[..] else { panic!("{} dragons", again.dragons.len()) };
         assert!(again.has_dragons && d.lair.unwrap().middle() == stays.middle() && d.pos.xz() == dragon.pos.xz());
         assert!(d.carcass.as_ref().is_some_and(|c| c.kind == Kind::Bear && c.is_dead()));
@@ -1357,7 +1417,7 @@ mod tests {
         let mut dragon = Animal::at(Kind::IceDragon, Vec3::new(3000.0, 0.0, -7000.0));
         let stays = Lair { at: IVec3::new(4000, 5, -7000), age: 0.0 };
         dragon.lair = Some(stays);
-        sim.animals.all = vec![Animal::at(Kind::IceDragon, stays.middle())];
+        sim.entities.animals = vec![Animal::at(Kind::IceDragon, stays.middle())].into();
         sim.animals.ecology.dragons = vec![dragon];
         let mut save = sim.save();
         let lair = Lair { at: IVec3::new(1000, 150, -8000), age: 90.0 };
@@ -1368,7 +1428,7 @@ mod tests {
         assert_eq!(again.save().state.lairs, save.state.lairs);
         assert!(again.animals.ecology.dragons[0].lair.unwrap().middle() == stays.middle());
 
-        assert_eq!(again.animals.all[0].pos.y.floor() as i32, stays.at.y);
+        assert_eq!(again.entities.animals[0].pos.y.floor() as i32, stays.at.y);
 
         // Older saves had none, and dragons in caves.
         save.state.lairs = None;
@@ -1376,28 +1436,28 @@ mod tests {
         let at = older.animals.ecology.dragons[0].lair.unwrap().at;
         let y = older.world.land.ground(at.x, at.z) + 1;
         assert!(Lair { at, age: 0.0 }.middle() == Lair { at: stays.at.with_y(y), age: 0.0 }.middle());
-        assert_eq!(older.animals.all[0].pos.y.floor() as i32, y);
+        assert_eq!(older.entities.animals[0].pos.y.floor() as i32, y);
     }
 
     #[test]
     fn a_dragon_flies_on_home_with_its_kill() {
         let mut sim = Sim::empty(World::on_land(made::land(1), 1), Player::at(Vec3::new(8.0, 200.0, 8.0)));
         let mut deer = Animal::at(Kind::Deer, Vec3::new(8.0, 220.0, 8.0));
-        (deer.health, deer.tag) = (0.0, 1);
+        (deer.health, deer.id) = (0.0, 1);
         let mut dragon = Animal::at(Kind::IceDragon, deer.pos);
         // It's so hungry that it would hunt, if it had nothing.
-        (dragon.life, dragon.food, dragon.tag) = (young::Life::aged(100.0), 0.3, 2);
+        (dragon.life, dragon.food, dragon.id) = (young::Life::aged(100.0), 0.3, 2);
         dragon.health = dragon.life.health(dragon.kind);
         dragon.kill = Some(Kill { grip: Grip::Held, ..Kill::of(&deer) });
-        sim.animals.all = vec![dragon, deer];
+        sim.entities.animals = vec![dragon, deer].into();
         let mut sim = Sim::load_on(&sim.save().reread().unwrap(), 1, Some(made::land(1))).unwrap();
         sim.animals.spawning = false;
         let home = crate::lairs::Lair { at: IVec3::new(60, 220, 8), age: 0.0 };
-        sim.animals.all[0].lair = Some(home);
-        let far = |sim: &Sim| sim.animals.all[0].pos.distance(home.middle());
+        sim.entities.animals[0].lair = Some(home);
+        let far = |sim: &Sim| sim.entities.animals[0].pos.distance(home.middle());
         let before = far(&sim);
         (0..60).for_each(|_| sim.tick_animals());
-        let [dragon, deer] = &sim.animals.all[..] else { panic!("one is gone") };
+        let [dragon, deer] = &sim.entities.animals[..] else { panic!("one is gone") };
         assert!(dragon.has_in_grip(Grip::Held) && deer.pos.distance(dragon.pos) < 4.0);
         assert!(far(&sim) < before - 2.0, "{} of {before} left", far(&sim));
     }
@@ -1405,23 +1465,46 @@ mod tests {
     #[test]
     fn only_wild_ones_are_still_in_their_herd() {
         let mut sim = made::sim(1, 1);
-        let mut wild = Animal::at(Kind::Deer, sim.player.pos);
+        let mut wild = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         wild.herd = Some(3);
         let mut tame = wild.clone();
         tame.life.tame = true;
-        sim.animals.all = vec![wild, tame];
+        sim.entities.animals = vec![wild, tame].into();
         let again = made::load(&sim.save(), 1).unwrap();
-        assert_eq!(again.animals.all.iter().map(|a| a.herd).collect::<Vec<_>>(), [Some(3), None]);
+        assert_eq!(again.entities.animals.iter().map(|a| a.herd).collect::<Vec<_>>(), [Some(3), None]);
+    }
+
+    #[test]
+    fn what_older_saves_keep_beside_items_is_put_in_them() {
+        let n = |name: &str| Name::from(name.to_string());
+        let berries = |slot, count| Slot { slot, item: n("blueberries"), count, ..Slot::default() };
+        let old = vec![OldFood { item: n("blueberries"), rot: 0.5, count: 5 }];
+        let mut inventory = Inventory::default();
+        fill(&mut inventory, &Slots { slots: vec![berries(0, 3), berries(4, 4)], old }, SLOTS, &mut Vec::new());
+        assert_eq!([0, 4].map(|slot| inventory.ages_in(slot)), [&[(3, 0.5)][..], &[(2, 0.5), (2, 0.0)]]);
+
+        let batches = vec![Batch { count: 3, ..Batch::default() }];
+        let tools = Stored { item: n("hatchet"), batches, worn: vec![40, 25], ..Stored::default() };
+        let tools = unstored(&tools, &mut Vec::new()).unwrap();
+        assert_eq!(tools.stacks.iter().map(Stack::worn).collect::<Vec<_>>(), [40, 25, 0]);
+
+        // Several torches, of which one had burned.
+        let torches = Slot { slot: 2, item: n("torch"), count: 4, worn: 9, ..Slot::default() };
+        let mut inventory = Inventory::default();
+        fill(&mut inventory, &Slots { slots: vec![torches], ..Slots::default() }, SLOTS, &mut Vec::new());
+        assert_eq!(
+            [2, 0].map(|slot| (inventory.at(slot), inventory.uses_in(slot))),
+            [(Some((crate::TORCH, 1)), 9), (Some((crate::TORCH, 3)), 0)]
+        );
     }
 
     #[test]
     fn things_stay_on_tables() {
         let mut sim = made::sim(1, 1);
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 20;
         sim.world.set(p, Block::LarchTable);
-        let rotten = food::Batch { rot: 0.5, count: 1 };
-        assert!(sim.lay_on_table(p, 1, crate::LIT_CANDLE, food::Batch { rot: 0.0, count: 1 }, 100));
-        assert!(sim.lay_on_table(p, 2, Item::Turnip, rotten, 0));
+        assert!(sim.lay_on_table(p, 1, Stack::new(crate::LIT_CANDLE, 1).used(100)));
+        assert!(sim.lay_on_table(p, 2, Stack::new(Item::Turnip, 1).aged(0.5)));
         let again = made::load(&sim.save(), 1).unwrap();
         assert_eq!(again.tables, sim.tables);
         assert_eq!(again.world.at(p), Some(Block::LarchLitTable));
@@ -1443,7 +1526,7 @@ mod tests {
         let team = Sled { team: vec![5, 7], ..Sled::default() };
         let state = State { sleds: vec![one, team], ..everything().0 };
         let (sim, _) = Sim::load_noting(&Save { state, ..Save::default() }, 1, Some(made::land(1)), None).unwrap();
-        let teams: Vec<Vec<u32>> = sim.sleds.iter().map(|sled| sled.team().collect()).collect();
+        let teams: Vec<Vec<u32>> = sim.entities.sleds.iter().map(|sled| sled.team().collect()).collect();
         assert_eq!(teams, [vec![5], vec![5, 7]]);
     }
 
@@ -1494,7 +1577,7 @@ mod tests {
         let save = Save { state, chunks: [((0, 0), chunk)].into(), ..Save::default() };
         let (mut sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
         assert_eq!(unclear, ["no such item", "no such animal", "stine"]);
-        assert_eq!(sim.inventory.count(Item::Hatchet), 1);
+        assert_eq!(sim.entities.me.inventory.count(Item::Hatchet), 1);
         sim.world.prepare(at.x, at.z);
         assert_eq!([at, at + IVec3::Y].map(|p| sim.world.at(p)), [Some(Block::Air), Some(Block::Planks)]);
 

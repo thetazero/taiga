@@ -5,9 +5,10 @@
 
 use super::flames::{Flame, RADIATED};
 use super::rooms::AIR_MASS;
-use super::{ABSOLUTE_ZERO, FIRE_HEAT, Heat};
+use super::{FIRE_HEAT, Heat};
 use crate::{Point, Weather, World};
 use glam::{IVec3, Vec3};
+use taiga_chunks::chunk_manager::heated::ABSOLUTE_ZERO;
 use taiga_matter::passing::{AIR_RESISTANCE, material, passes};
 
 const GRAVITY: f32 = 9.8;
@@ -306,7 +307,7 @@ mod tests {
     fn heated(holes: &[IVec3]) -> (Truth, IVec3) {
         let mut world = made::world(1, 3);
         let fire = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
-        let cells = |r: i32| super::super::blocks::cells(-r, r + 1);
+        let cells = |r: i32| taiga_chunks::chunk_manager::heated::cells(-r, r + 1);
         for c in cells(6) {
             let is_wall = c.abs().max_element() == 2 && !holes.contains(&c);
             world.set(fire + c, if is_wall { Block::Planks } else { Block::Air });
