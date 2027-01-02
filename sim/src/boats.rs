@@ -480,8 +480,9 @@ impl Boat {
         let (inside, is_blocked) = (at(self.pos.y), Cell::new(false));
         let touched = |y| {
             let cells = at(y);
-            let gives_way =
-                |p: &IVec3| inside.contains(p) || world.layers_at(*p).is_some() || world.ice_in(*p).is_some();
+            // Not what snow only lies on.
+            let is_soft = |b: Block| !b.is_solid() || b.lying_snow().is_some() || b.is_any_ice();
+            let gives_way = |p: &IVec3| inside.contains(p) || world.at(*p).is_some_and(is_soft);
             is_blocked.set(is_blocked.get() || !cells.iter().all(gives_way));
             cells
         };
@@ -1751,17 +1752,19 @@ mod tests {
             sim.world.set(cell - IVec3::Y, Block::Stone);
             sim.world.set(cell, Block::Water);
         }
-        let mut lies = |over: Block| {
+        let mut lies = |over: Block, snow: u8, up: f32| {
             cells().for_each(|cell| sim.world.freeze(cell, Block::Water));
             cells().for_each(|cell| sim.world.set(cell + IVec3::Y, over));
-            let start = p.as_vec3() + Vec3::new(0.5, 0.5, 0.5);
+            cells().for_each(|cell| sim.world.bury(cell + IVec3::Y, snow));
+            let start = p.as_vec3() + Vec3::new(0.5, up, 0.5);
             let mut boat = Boat { entity: Entity::at(start), ..built(&[1; 3], Hull::Wood) };
             cells().for_each(|cell| sim.world.freeze(cell, Block::ThickIce));
             (0..TICK_RATE as u32).for_each(|_| _ = boat.tick(&sim.world, &Input::default()));
             boat.pos.y - p.y as f32
         };
-        assert!(lies(Block::Air) >= 1.0);
-        assert!(lies(Block::TopSlab) < 0.6, "there's no room under that");
+        assert!(lies(Block::Air, 0, 0.5) >= 1.0);
+        assert!(lies(Block::TopSlab, 0, 0.5) < 0.6, "there's no room under that");
+        assert!(lies(Block::Slab, 3, 0.05) < 0.1, "nor with snow on it");
     }
 
     #[test]
