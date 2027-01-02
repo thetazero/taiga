@@ -312,6 +312,10 @@ impl Ecology {
         living.iter_mut().for_each(|animal| hibernate(animal, time));
         crate::young::nurse(&mut living, time);
         for animal in &mut living {
+            // Others become numbers where no land is loaded. These wait there, and can't eat.
+            if !animal.kind.species().in_world && !(around.is_loaded)(animal.pos.xz()) {
+                continue;
+            }
             self.feed(animal, around, time);
             animal.grow(DAYS, time);
         }
@@ -906,6 +910,12 @@ mod tests {
         all[0].health /= 2.0;
         let health = all[0].health;
         let mut ecology = Ecology::on(made::land(1));
+        ecology.live(&mut all, &Around { is_loaded: &|_| false, ..around() }, SUMMER);
+        assert_eq!(
+            (all[0].food, all[0].life.age),
+            (1.0, Life::default().age),
+            "no time passes where nothing is loaded"
+        );
         pass(&mut ecology, &mut all, SUMMER, 1.0);
         assert!(all[0].food < 1.0 && all[0].health > health);
         all[0].life.rested = 100.0;
