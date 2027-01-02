@@ -25,6 +25,7 @@ use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::herding::{Gathering, Headway};
 use crate::hindsight::flown_since;
+use crate::hound;
 use crate::item::Item;
 use crate::jobs::Job;
 use crate::kills::{Grip, Kill};
@@ -484,6 +485,9 @@ pub struct Animal {
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop.
     pub stands: f32,
+    /// How long a hound has had what's in its mouth.
+    #[serde(skip)]
+    pub(crate) mouth: hound::Mouth,
 }
 
 /// For how many seconds after a hit it can be seen.
@@ -892,7 +896,8 @@ impl Animal {
             kind,
             entity: Entity { health: kind.health(), ..Entity::at(pos) },
             since_hit: f32::MAX,
-            food: FED,
+            // A hound comes for tools on its first night.
+            food: if kind == Kind::AxehandleHound { 0.0 } else { FED },
             feels: COMFORTABLE,
             habit: pos.xz().luck(0x51EE),
             until_flight: UNTIL_FLIGHT * pos.xz().luck(0xB12D),
@@ -1508,7 +1513,7 @@ impl Animal {
     }
 
     /// Run from a point, to the best place around. See `run_from` for those that don't look for one.
-    fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
+    pub(crate) fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
             return self.flee_to_water(world, self.pos - from, speed, random);
         }
@@ -2046,6 +2051,8 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
+            } else if animal.kind == Kind::AxehandleHound {
+                turn.tick_hound(animal, &feared);
             } else if animal.fights() {
                 if animal.kind == Kind::IceDragon {
                     turn.tick_dragon(animal, &feared, for_dragons, dragons);

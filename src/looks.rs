@@ -12,6 +12,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::species::{Eggs, Site, Species};
 use taiga_sim::{Animal, Sim};
 
+mod axehandle_hound;
 mod bat;
 mod bear;
 mod beaver;
@@ -107,6 +108,7 @@ looks! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    AxehandleHound = axehandle_hound;
     IceDragon = dragons;
     CaveSpider = spiders;
     FrostWalker = walker;

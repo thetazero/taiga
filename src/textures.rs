@@ -746,6 +746,9 @@ pub const DRAGON: [u16; 5] = [DragonScales as u16, DragonBelly as u16, DragonWin
 pub const COLLAR: u16 = Collar as u16;
 pub const STRIP: u16 = Strip as u16;
 
+/// The head of an axehandle hound.
+pub const STEEL: u16 = Steel as u16;
+
 /// Of cave spiders: their shells, their legs and their fangs.
 pub const SPIDER: [u16; 3] = [SpiderShell as u16, SpiderLeg as u16, Horn as u16];
 
