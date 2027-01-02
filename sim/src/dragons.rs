@@ -152,6 +152,11 @@ impl Strike {
             Strike::Kick => (0.5, 0.0, 1.3),
         }
     }
+
+    /// Whether it has come down, this many seconds after it began. Ice and cold go on until the end.
+    pub(crate) fn is_over(self, time: f32) -> bool {
+        !matches!(self, Strike::Ice | Strike::Cold) && time >= self.times().1
+    }
 }
 
 /// An attack that's going on.
@@ -644,7 +649,7 @@ impl Turn<'_> {
             } else {
                 dragon.until_attack = rests;
             }
-        } else if dragon.until_attack <= 0.0 {
+        } else if dragon.until_attack <= 0.0 && !dragon.staggers() {
             let behind = flat(to).normalize_or_zero().dot(dragon.facing()) < -0.3;
             let sees = !target.lost && is_clear(&self.world, dragon.middle(), target.at);
             let luck = self.animals.random.next();

@@ -296,6 +296,7 @@ impl Turn<'_> {
         spider.hold_still();
         let was_hit = spider.since_hit == 0.0;
         spider.since_hit += TICK;
+        spider.regain_footing();
         let here = spider.cell();
         self.world.at(here)?;
         // Wherever it was first.

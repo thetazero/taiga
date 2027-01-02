@@ -6,6 +6,7 @@ use crate::chat::{animal_died, called, with_killer};
 use crate::death::{Death, Hazard};
 use crate::players::PlayerId;
 use crate::senses::Who;
+use crate::shields::Blocked;
 use crate::sleds::Puller;
 use crate::sound::Sound;
 use crate::stats::{PLAYER, Stat};
@@ -112,6 +113,11 @@ impl Harm {
     /// An animal's teeth, claws or hooves.
     pub fn bite(amount: f32, push: Vec3) -> Self {
         Self { push, ..Self::new(amount, None) }
+    }
+
+    /// Whether it strikes, like a weapon, rather than hold on like teeth, or burn.
+    pub fn is_blow(&self) -> bool {
+        self.from.is_some() && self.push != Vec3::ZERO || self.flew.is_some()
     }
 
     /// The same, but it flew there, this way.
@@ -285,7 +291,8 @@ impl Turn<'_> {
         let i = match victim {
             Who::Animal(id) => self.entities.animals.position(id),
             Who::Player(id) => {
-                self.as_player(id, |turn| turn.harm_player(by, harm));
+                let met = self.as_player(id, |turn| turn.harm_player(by, harm));
+                self.throw_back(by, biter, met.flatten());
                 return;
             }
         };
@@ -305,15 +312,20 @@ impl Turn<'_> {
 }
 
 impl Turn<'_> {
-    fn harm_player(&mut self, by: &By, harm: &Harm) {
+    /// Returns how fast whoever did it is shoved away, if it met a shield that was raised just in time.
+    fn harm_player(&mut self, by: &By, harm: &Harm) -> Option<Vec3> {
         if self.entities.me.player.is_dead() {
-            return;
+            return None;
         }
-        // It still shoves them.
         let death = by.death(Some(self.entities.me.id));
-        if self.block(death.damage(), harm) {
-            self.entities.me.player.velocity += harm.push;
-            return;
+        match self.block(death.damage(), harm) {
+            Some(Blocked::InTime(back)) => return Some(back),
+            Some(Blocked::Late) => {
+                // It still shoves them.
+                self.entities.me.player.velocity += harm.push;
+                return None;
+            }
+            None => {}
         }
         let (hurts, broke) = death.damage().get_through(harm.amount, &mut self.entities.me.inventory);
         if broke {
@@ -343,13 +355,26 @@ impl Turn<'_> {
         };
         let at = self.entities.me.player.pos + Vec3::Y;
         sound.into_iter().for_each(|sound| self.around.make_noise(sound, at));
+        None
+    }
+}
+
+impl Turn<'_> {
+    /// Shove whoever struck this fast, if their blow met a shield that was raised just in time.
+    fn throw_back(&mut self, by: &By, biter: Option<&mut Animal>, back: Option<Vec3>) {
+        let Some(back) = back else { return };
+        if let Some(animal) = biter {
+            animal.thrown_back(back * budges(animal));
+        } else if let By::Player(id) = *by {
+            self.as_player(id, |turn| turn.entities.me.player.velocity += back);
+        }
     }
 }
 
 impl Setting {
     /// Hurt an animal that's alive. Only `hurt` does this.
     fn wound(&mut self, players: &mut Players, animal: &mut Animal, by: &By, harm: &Harm) {
-        animal.health -= harm.amount;
+        animal.health -= animal.caught(harm);
         let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
             animal.blame(by.who(), from);

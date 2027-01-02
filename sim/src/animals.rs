@@ -33,6 +33,7 @@ use crate::lodges::Den;
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
 use crate::noise::{Random, place_hash01, smoothstep};
+use crate::openings::Footing;
 use crate::paths::{self, AIMS, Aim, BEYOND_UP, FEARS_FIRE, LOOKS, LOOKS_FOR_WAY_OUT, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::players::{PlayerId, Someone};
@@ -650,9 +651,10 @@ pub struct Animal {
     pub too_warm: bool,
     /// What a dragon killed and hasn't eaten yet.
     pub kill: Option<Kill>,
-    /// What it attacks with now, and seconds until it does again. For skeletons, it's until they reel again if they're hit.
+    /// What it attacks with now, and seconds until it does again.
     pub attack: Option<Attack>,
     pub(crate) until_attack: f32,
+    pub(crate) footing: Footing,
     /// Whether it fights up close, rather than from the air.
     pub(crate) closes_in: bool,
     /// How a spider gets about.
@@ -1185,8 +1187,10 @@ impl Animal {
 
     /// Move for a tick, with the horizontal velocity it wants.
     pub(crate) fn step(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
+        let wanted = if self.staggers() { Vec3::ZERO } else { wanted };
         self.hold_still();
         self.since_hit += TICK;
+        self.regain_footing();
         self.goes_on = Some(GoesOn::Walks(wanted, may_jump, self.level));
         let stays = wanted == Vec3::ZERO && self.level.is_none();
         if stays && self.rest.goes_on(world, self) {
@@ -1494,6 +1498,7 @@ impl Animal {
         self.skipped += 1;
         self.hold_still();
         self.since_hit += TICK;
+        self.regain_footing();
     }
 
     /// Seconds since the last tick in which it did something.

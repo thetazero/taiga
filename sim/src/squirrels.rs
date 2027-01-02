@@ -216,6 +216,7 @@ impl Animal {
     fn climb_to(&mut self, world: &World, climb: &mut Climb, side: f32, up: f32, speed: f32) -> bool {
         self.hold_still();
         self.since_hit += TICK;
+        self.regain_footing();
         (self.airborne, self.on_ground, self.route) = (0.0, false, None);
         let now = self.middle();
         let height = now.y - climb.foot.y as f32;

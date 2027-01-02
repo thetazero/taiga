@@ -1,7 +1,8 @@
 //! Holding up a shield. It's up for as long as the button is held, but for while they hit something, and stops what comes
-//! from where they look. That knocks it down for a while.
+//! from where they look. That knocks it down for a while, unless it was raised just in time: then it throws back whoever struck.
 
 use crate::damage::{Damage, Harm};
+use crate::openings::shoved;
 use crate::players::Someone;
 use crate::sound::Material;
 use crate::{Input, Inventory, Item, OFF_HAND, Sim, Sound, TICK, Turn};
@@ -12,9 +13,21 @@ use serde::{Deserialize, Serialize};
 const RAISING: f32 = 0.15;
 /// How far from where they look a hit can come from to be stopped, as the cosine of that: a bit over 65 degrees.
 const FRONT: f32 = 0.4;
+/// For how many seconds after it's up it's just in time. And how long it has to have been down before that, or raising it again
+/// and again would do.
+const IN_TIME: f32 = 0.25;
+const WAS_DOWN: f32 = 0.4;
 
 /// How a hit on one sounds.
 pub(crate) const BLOCKED: Sound = Sound::Dig(Material::Wood);
+
+/// How a shield stopped a hit.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Blocked {
+    /// It was raised just in time, and shoves whoever struck this fast.
+    InTime(Vec3),
+    Late,
+}
 
 /// The arm with the shield. As with the other one, a client knows its own player's best.
 #[derive(Default, Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -25,6 +38,11 @@ pub(crate) struct Guard {
     holds: bool,
     /// How far it's up, 0 to 1, at the last tick and at this one.
     up: [f32; 2],
+    /// For how many seconds it has been all the way up, or down.
+    up_for: f32,
+    down_for: f32,
+    /// Whether it had been down for long enough as the button was pressed.
+    fresh: bool,
 }
 
 impl Guard {
@@ -55,11 +73,20 @@ impl Guard {
         self.up[1] >= 1.0
     }
 
-    /// Raise or lower it for a tick.
-    fn go_on(&mut self, rises: bool) {
+    fn is_in_time(&self) -> bool {
+        self.fresh && self.is_up() && self.up_for <= IN_TIME
+    }
+
+    /// Raise or lower it for a tick. `pressed` is whether the button only just went down.
+    fn go_on(&mut self, rises: bool, pressed: bool) {
+        if pressed {
+            self.fresh = self.down_for >= WAS_DOWN;
+        }
         let step = TICK / RAISING;
         let was = self.up[1];
         self.up = [was, (was + if rises { step } else { -step }).clamp(0.0, 1.0)];
+        self.up_for = if self.is_up() { self.up_for + TICK } else { 0.0 };
+        self.down_for = if self.up[1] <= 0.0 { self.down_for + TICK } else { 0.0 };
     }
 }
 
@@ -95,7 +122,7 @@ impl Sim {
             && self.entities.me.hands.shield_rests <= 0.0;
         let guard = &mut self.entities.me.hands.arm.guard;
         (guard.was_down, guard.holds) = (input.use_held, holds);
-        guard.go_on(rises);
+        guard.go_on(rises, pressed);
     }
 
     /// Whether they hold a shield up, which slows them down.
@@ -105,21 +132,26 @@ impl Sim {
 }
 
 impl Turn<'_> {
-    /// Stop a hit with a shield, if one is up and in its way. Returns whether it was.
-    pub(crate) fn block(&mut self, damage: Damage, harm: &Harm) -> bool {
-        let Some((slot, shield)) = self.entities.me.inventory.shield() else { return false };
+    /// Stop a hit with a shield, if one is up and in its way.
+    pub(crate) fn block(&mut self, damage: Damage, harm: &Harm) -> Option<Blocked> {
+        let (slot, shield) = self.entities.me.inventory.shield()?;
         let from = harm.comes_from(self.entities.me.player.pos).filter(|_| damage == Damage::Physical);
         let is_stopped = |from| self.entities.me.someone(self.entities.me.id).is_some_and(|who| stops(&who, from));
-        if !from.is_some_and(is_stopped) {
-            return false;
-        }
+        let from = from.filter(|from| is_stopped(*from))?;
         let middle = self.entities.me.player.pos + Vec3::Y;
-        self.entities.me.hands.shield_rests = shield.shield_rests();
+        let in_time = self.entities.me.hands.arm.guard.is_in_time();
         self.make_noise(BLOCKED, middle);
+        if in_time {
+            self.make_noise(Sound::Strike, middle);
+        } else {
+            self.entities.me.hands.shield_rests = shield.shield_rests();
+        }
         if self.entities.me.inventory.wear_in(slot, (harm.amount * 10.0).round() as u32) {
             self.make_noise(Sound::Snap, middle);
         }
-        true
+        // Whoever threw something is out of its reach.
+        let back = if harm.flew.is_none() { shoved(from) } else { Vec3::ZERO };
+        Some(if in_time { Blocked::InTime(back) } else { Blocked::Late })
     }
 }
 
@@ -215,8 +247,23 @@ mod tests {
             hold(&mut sim, &HOLDS, 1.0);
             // By the feet of whoever hits them.
             let blow = Harm::weapon(1.0, sim.entities.me.player.pos + Vec3::X, Vec3::NEG_X);
-            assert!(sim.turn().block(Damage::Physical, &blow), "{up}");
+            assert!(sim.turn().block(Damage::Physical, &blow).is_some(), "{up}");
         }
+    }
+
+    #[test]
+    fn one_raised_just_in_time_throws_back_who_struck_and_stays_up() {
+        let meets = |down: f32, up: f32| {
+            let mut sim = holding(Some(Item::Shield), None);
+            hold(&mut sim, &REST, down);
+            hold(&mut sim, &HOLDS, RAISING + up);
+            let blow = Harm::weapon(1.0, sim.entities.me.player.pos + Vec3::X, Vec3::NEG_X);
+            let met = sim.turn().block(Damage::Physical, &blow).unwrap();
+            (met != Blocked::Late, sim.entities.me.hands.shield_rests <= 0.0)
+        };
+        assert_eq!(meets(1.0, 0.1), (true, true));
+        assert_eq!(meets(1.0, 0.5), (false, false), "it was up long before");
+        assert_eq!(meets(0.1, 0.1), (false, false), "raising it all the time is no use");
     }
 
     #[test]
@@ -237,7 +284,7 @@ mod tests {
             sim.entities.me.player.look_along(look);
             hold(&mut sim, &HOLDS, 1.0);
             let blow = Harm::weapon(1.0, sim.entities.me.player.pos + thrower, way).flying(way);
-            sim.turn().block(Damage::Physical, &blow)
+            sim.turn().block(Damage::Physical, &blow).is_some()
         };
         // Their own arrow, as it comes down.
         assert!(stops(Vec3::new(0.1, 1.0, 0.0).normalize(), Vec3::NEG_Y, Vec3::ZERO));
@@ -265,7 +312,7 @@ mod tests {
         hold(&mut sim, &HOLDS, 1.0);
         let from: Option<Point> = Some(sim.entities.me.player.pos + Vec3::new(1.0, 1.0, 0.0));
         let harms = [(Damage::Pure, from), (Damage::Physical, None)];
-        assert!(!harms.iter().any(|&(kind, from)| sim.turn().block(kind, &Harm::new(1.0, from))));
+        assert!(!harms.iter().any(|&(kind, from)| sim.turn().block(kind, &Harm::new(1.0, from)).is_some()));
     }
 
     #[test]
