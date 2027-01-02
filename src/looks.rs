@@ -34,6 +34,7 @@ mod robin;
 mod salamander;
 mod salmon;
 mod sheep;
+mod skvader;
 mod squirrel;
 mod warbler;
 mod wolf;
@@ -110,6 +111,7 @@ looks! {
     IceDragon = dragons;
     CaveSpider = spiders;
     FrostWalker = walker;
+    Skvader = skvader;
 }
 
 /// Two opposite corners of a box.

@@ -44,6 +44,7 @@ mod robin;
 mod salamander;
 mod salmon;
 mod sheep;
+mod skvader;
 mod squirrel;
 mod warbler;
 mod wolf;
@@ -100,6 +101,7 @@ kinds! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    Skvader = skvader;
 }
 
 /// How cold those that live in caves stand it: it never gets that cold there.
@@ -552,6 +554,8 @@ pub struct Species {
     /// The heat it gives off, per second. See `heat::PLAYER_HEAT`.
     pub(crate) heat: f32,
     pub(crate) moves: Moves,
+    /// Whether it flies short ways from what scares it, though it lives on the ground: see `flutter`.
+    pub(crate) flutters: bool,
     /// Blocks per second, at most: birds in the air, and fish in water. The player runs at 7.
     pub(crate) speed: f32,
     /// How fast it strolls, in blocks per second: long legs take long strides.
@@ -612,6 +616,8 @@ pub struct Species {
     pub lives: f32,
     pub hibernates: Option<Hibernation>,
     pub(crate) away: Away,
+    /// Whether there are any in the world, and not only those that `/spawn` makes.
+    pub(crate) in_world: bool,
     pub(crate) bones: u32,
     pub(crate) fat: Fat,
     /// Its skin, and how many it gives: fur, of those that have the thickest.
@@ -636,6 +642,7 @@ impl Species {
         budges: 1.0,
         heat: f32::NAN,
         moves: Moves::Walks,
+        flutters: false,
         speed: f32::NAN,
         strolls: 1.2,
         jumps: 8.6,
@@ -670,6 +677,7 @@ impl Species {
         lives: 6.0,
         hibernates: None,
         away: Away::Numbers(Numbers::DEFAULT),
+        in_world: true,
         bones: 1,
         fat: Fat { least: 0, if_fat: 0.0 },
         skin: None,
@@ -742,6 +750,11 @@ impl Kind {
     /// Whether it has young, and so lives on as populations far from players too.
     pub(crate) fn multiplies(self) -> bool {
         self.species().young.every > 0.0
+    }
+
+    /// Whether it gets hungry, heals and grows old. Frost walkers don't.
+    pub(crate) fn lives_on_food(self) -> bool {
+        !self.species().eats.is_empty()
     }
 
     pub(crate) fn eats(self, food: Food) -> bool {
@@ -881,7 +894,7 @@ mod tests {
 
     #[test]
     fn everything_can_eat_and_have_young() {
-        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
+        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker && k.species().in_world) {
             let species = kind.species();
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey(..)));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");
