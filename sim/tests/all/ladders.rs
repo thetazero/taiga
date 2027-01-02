@@ -3,8 +3,16 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::{Block, Input, Item, Metal, Player, Point, Sim, Tool};
 
 const UP: Input = Input { walk: Vec2::Y, ..IDLE };
-const IDLE: Input =
-    Input { walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: false, use_held: false, flies: 0.0 };
+const IDLE: Input = Input {
+    walk: Vec2::ZERO,
+    jump: false,
+    run: false,
+    crouch: false,
+    hop: false,
+    dig: false,
+    use_held: false,
+    flies: 0.0,
+};
 
 /// On flat ground, looking north at a wall of planks that's right ahead, 5 blocks high and 10 thick.
 fn by_wall() -> (Sim, IVec3) {
