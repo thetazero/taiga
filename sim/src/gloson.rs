@@ -3,7 +3,7 @@
 //! She has a rune stick in her mouth, and only as she runs does she hold it so loosely that it can be snatched. Without it,
 //! she's only shy. Whoever breaks the stick clears the sky around them.
 
-use crate::animals::{Animal, is_clear};
+use crate::animals::{Animal, bites_through};
 use crate::climate::is_night;
 use crate::damage::{Actor, Harm};
 use crate::hindsight;
@@ -114,8 +114,8 @@ impl Animal {
 }
 
 impl World {
-    /// Whether she can run straight from one point to another: there's nothing in the way that she can't hop over, and ground
-    /// all along.
+    /// Whether she can run straight from one point to another: there's nothing in the way that she can't hop over or go
+    /// through, as loose snow, and ground all along.
     fn has_clear_run(&self, from: Point, to: Point) -> bool {
         let (over_step, way) = (Vec3::Y * CLEARS, to - from);
         let steps = way.length().ceil().max(1.0);
@@ -124,7 +124,7 @@ impl World {
             let p = (from + way * (i as f32 / steps)).floor().as_ivec3();
             (0..=2).any(|down| holds(p - IVec3::Y * down))
         };
-        (0..=steps as i32).all(has_ground) && is_clear(self, from + over_step, to + over_step)
+        (0..=steps as i32).all(has_ground) && bites_through(self, from + over_step, to + over_step)
     }
 }
 
@@ -432,6 +432,19 @@ mod tests {
             }
             sim.entities.me.player.pos.y += if high == 1 { 1.0 } else { 0.0 };
             assert_eq!(ticks(&mut sim, 4.0, is_hurt), gets_them, "{high}");
+        }
+    }
+
+    #[test]
+    fn she_runs_through_deep_snow_but_not_through_a_wall_in_it() {
+        for (wall, is_clear) in [(Block::Snow, true), (Block::Stone, false)] {
+            let mut sim = beside(9.0);
+            let (from, to) = (sim.entities.animals[0].pos, sim.entities.me.player.pos);
+            let feet = from.floor().as_ivec3();
+            for (x, y) in (2..8).flat_map(|x| [(x, 0), (x, 1)]) {
+                sim.world.set(feet + IVec3::new(x, y, 0), if x == 4 { wall } else { Block::Snow });
+            }
+            assert_eq!(sim.world.has_clear_run(from, to), is_clear, "{wall:?}");
         }
     }
 
