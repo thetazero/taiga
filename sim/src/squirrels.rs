@@ -56,13 +56,13 @@ const WALKS: f32 = 2.2;
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) struct Climb {
     /// Its lowest log.
-    foot: IVec3,
+    pub(crate) foot: IVec3,
     /// How many logs there are.
-    logs: i32,
+    pub(crate) logs: i32,
     /// On which side it is, as a yaw from the middle.
-    side: f32,
+    pub(crate) side: f32,
     /// How high over the lowest log it wants to get.
-    up: f32,
+    pub(crate) up: f32,
     /// How many seconds it stays there.
     stays: f32,
     /// How many seconds it goes on peeking.
@@ -119,7 +119,7 @@ fn is_hungry(food: f32) -> bool {
 }
 
 impl Climb {
-    fn on(world: &World, tree: &Tree, from: Point, random: &mut Random) -> Self {
+    pub(crate) fn on(world: &World, tree: &Tree, from: Point, random: &mut Random) -> Self {
         let foot = tree.foot();
         let logs = tree.trunk().take_while(|p| world.at(*p).is_some_and(Block::is_log)).count() as i32;
         let side = far_side(from, paths::center(foot)).unwrap_or(0.0);
@@ -128,7 +128,7 @@ impl Climb {
     }
 
     /// The middle of the trunk, at some height over its lowest log.
-    fn middle(&self, up: f32) -> Point {
+    pub(crate) fn middle(&self, up: f32) -> Point {
         Point::from(self.foot.as_vec3() + Vec3::new(0.5, up, 0.5))
     }
 }
@@ -140,7 +140,7 @@ impl World {
     }
 
     /// The trees near a place that a squirrel climbs. It can't get around the trunks of giants.
-    fn climbable(&self, at: Point, reach: i32) -> Vec<Tree> {
+    pub(crate) fn climbable(&self, at: Point, reach: i32) -> Vec<Tree> {
         let p = at.floor().as_ivec3();
         let mut all = self.trees_around(p.x, p.z, reach);
         all.retain(|t| !t.species.is_giant() && t.trunk().count() >= LEAST_TRUNK && (t.foot().y - p.y).abs() <= 6);
@@ -202,10 +202,10 @@ impl World {
 impl Animal {
     /// Whether it's on a trunk, as others see it.
     pub fn is_on_trunk(&self) -> bool {
-        self.kind == Kind::Squirrel && self.crawl.up.y < 0.9
+        matches!(self.kind, Kind::Squirrel | Kind::Splintercat) && self.crawl.up.y < 0.9
     }
 
-    fn jump_off(&mut self) {
+    pub(crate) fn jump_off(&mut self) {
         self.climb = None;
         self.crawl.up = Vec3::Y;
         // So it's known to fall on purpose, see `tick_squirrel`.
@@ -213,7 +213,7 @@ impl Animal {
     }
 
     /// Get on along the trunk for a tick, to a side and a height. Returns whether it's there. It lets go if the trunk is gone.
-    fn climb_to(&mut self, world: &World, climb: &mut Climb, side: f32, up: f32, speed: f32) -> bool {
+    pub(crate) fn climb_to(&mut self, world: &World, climb: &mut Climb, side: f32, up: f32, speed: f32) -> bool {
         self.hold_still();
         self.since_hit += TICK;
         (self.airborne, self.on_ground, self.route) = (0.0, false, None);

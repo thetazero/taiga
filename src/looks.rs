@@ -34,6 +34,7 @@ mod robin;
 mod salamander;
 mod salmon;
 mod sheep;
+mod splintercat;
 mod squirrel;
 mod warbler;
 mod wolf;
@@ -67,6 +68,7 @@ const SQUIRREL: u16 = FUR[23];
 pub const WOOL: u16 = FUR[24];
 const MOOSE: u16 = FUR[25];
 const ANTLER: u16 = FUR[26];
+const BARK: u16 = FUR[27];
 
 /// Each kind, and the file that it's in. One that's missing doesn't compile.
 macro_rules! looks {
@@ -107,6 +109,7 @@ looks! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    Splintercat = splintercat;
     IceDragon = dragons;
     CaveSpider = spiders;
     FrostWalker = walker;
