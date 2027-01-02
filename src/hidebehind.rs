@@ -44,7 +44,8 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, it: &Animal,
     // On its back.
     let turn = Mat3::from_rotation_y(-it.yaw) * Mat3::from_rotation_x(fallen * FRAC_PI_2);
     let lit = Lit { shade: 1.0, level: lights.at(pos + Vec3::Y) };
-    let place = |p: Vec3| pos + Vec3::Y * fallen * 0.15 + turn * p;
+    let size = it.life.size(it.kind);
+    let place = |p: Vec3| pos + (Vec3::Y * fallen * 0.15 + turn * p) * size;
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, joint: f32, swing: f32| {
         let (joint, swings) = (Vec3::Y * joint / 16.0, Mat3::from_rotation_x(swing));
         let (min, max) = (Vec3::from(min) / 16.0, Vec3::from(max) / 16.0);
