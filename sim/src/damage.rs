@@ -401,8 +401,8 @@ impl Setting {
 }
 
 impl Turn<'_> {
-    /// Hurt an animal by where it is: by fire, smoke, water, what its head is in, or the ground that it fell onto. Players have the
-    /// same in `live` and `land`.
+    /// Hurt an animal by where it is: by fire, smoke, water, what its head is in, or the ground that it fell onto. Players
+    /// have the same in `live` and `land`.
     pub(crate) fn endanger(&mut self, animal: &mut Animal) {
         let fell = vitals::fall_damage(std::mem::take(&mut animal.fell));
         if animal.is_dead() {
@@ -666,11 +666,15 @@ mod tests {
         assert!(stone.iter().all(|lost| *lost > 5.0) && leaves == [0.0; 2], "{stone:?} {leaves:?}");
     }
 
-    /// How much health one of a kind and the player each lose in some seconds in a closed room that's full of water.
-    fn lose_under_water(kind: Kind, seconds: f32) -> [f32; 2] {
+    /// How much health one of a kind and the player each lose in some seconds from the bottom of deep water, which may have a
+    /// lid on it.
+    fn lose_under_water(kind: Kind, seconds: f32, lid: bool) -> [f32; 2] {
         lose_as(kind, seconds, |sim, foot| {
             for (x, y, z) in (-2_i32..=2).flat_map(|x| (-1..=4).flat_map(move |y| (-2_i32..=2).map(move |z| (x, y, z))))
             {
+                if y == 4 && !lid {
+                    continue;
+                }
                 let is_inside = x.abs() < 2 && z.abs() < 2 && (0..4).contains(&y);
                 sim.world.set(foot + IVec3::new(x, y, z), if is_inside { Block::Water } else { Block::Stone });
             }
@@ -682,11 +686,14 @@ mod tests {
     fn players_and_land_animals_drown_alike_but_not_those_that_live_in_water() {
         let breath = vitals::BREATH;
         // In summer, water only chills.
-        assert_eq!(lose_under_water(Kind::Deer, breath - 2.0), [0.0; 2]);
-        let drowned = lose_under_water(Kind::Deer, breath + 3.0);
+        assert_eq!(lose_under_water(Kind::Deer, breath - 2.0, true), [0.0; 2]);
+        let drowned = lose_under_water(Kind::Deer, breath + 3.0, true);
         assert!(drowned.iter().all(|lost| (10.0..45.0).contains(lost)), "{drowned:?}");
         for kind in [Kind::Beaver, Kind::Perch] {
-            assert_eq!(lose_under_water(kind, breath + 3.0)[0], 0.0, "{kind:?}");
+            assert_eq!(lose_under_water(kind, breath + 3.0, true)[0], 0.0, "{kind:?}");
+        }
+        for kind in [Kind::Hare, Kind::Moose] {
+            assert_eq!(lose_under_water(kind, breath + 3.0, false)[0], 0.0, "{kind:?} swims up");
         }
     }
 
