@@ -37,10 +37,12 @@ fn raised(far: f32) -> f32 {
 
 pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, it: &Animal, t: f32) {
     let start = out.len();
-    let pos = it.drawn_at(t).raw();
+    let mut pos = it.drawn_at(t).raw();
     let bark = textures::layer(Block::SpruceLog, 0);
     let dead_for = if it.is_dead() { (it.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     let fallen = (dead_for / FALLS).min(1.0).powi(2);
+    // It lies on top of the snow, as others do.
+    pos.y += (sim.world.on_snow(pos.into()) - pos.y) * fallen;
     // On its back.
     let turn = Mat3::from_rotation_y(-it.yaw) * Mat3::from_rotation_x(fallen * FRAC_PI_2);
     let lit = Lit { shade: 1.0, level: lights.at(pos + Vec3::Y) };

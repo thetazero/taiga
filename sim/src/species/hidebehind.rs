@@ -18,7 +18,7 @@ pub(super) const SPECIES: Species = Species {
     sleeps: Sleeps::Never,
     dozes: false,
     fights: Fights::Always,
-    bite: Some(Bite { hurts: 45.0, ..Bite::DEFAULT }),
+    bite: Some(Bite { hurts: 45.0, reach: 3.0 }),
     cries: Some(Sound::Yelp),
     endures: f32::INFINITY,
     stands: f32::NEG_INFINITY,

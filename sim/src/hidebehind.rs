@@ -7,7 +7,9 @@ use crate::animals::{Animal, bites_through};
 use crate::damage::{Actor, Harm};
 use crate::hands::march;
 use crate::paths::{self, Aim};
-use crate::senses::Creature;
+use crate::senses::{Creature, Who};
+use crate::species::Bite;
+use crate::squirrels::on_bark;
 use crate::{Block, Point, Sound, TICK, Turn, World};
 use glam::{IVec3, Vec3};
 
@@ -16,11 +18,13 @@ pub(crate) const SPEED: f32 = 8.0;
 /// In blocks. It's narrower than a trunk.
 pub(crate) const WIDTH: f32 = 0.5;
 pub const TALL: f32 = 2.3;
-/// How far to each side of where they look players see it, as the cosine of that: into the corners of a usual screen.
-const IN_VIEW: f32 = 0.5;
-/// How close it has to be to laugh, and how far it reaches after that, in blocks, from its middle to their eyes.
+/// How far to each side of where they look players see it, as the cosine of that: into the corners of a wide screen, with
+/// the widest field of view that there is.
+const IN_VIEW: f32 = 0.3;
+/// From farther off, in blocks, nobody makes it out between the trees.
+const SEEN_FROM: f32 = 96.0;
+/// How close it has to be to laugh, in blocks, from its middle to their eyes. It reaches farther than that.
 const LAUGHS_AT: f32 = 2.2;
-const REACH: f32 = 3.0;
 /// It comes no closer than this as it does, in blocks, but for how far it slides.
 const BESIDE: f32 = 1.8;
 /// Seconds from its laugh until it strikes: long enough to turn around.
@@ -28,8 +32,10 @@ const LAUGHS: f32 = 0.8;
 /// Seconds until it tries again after it struck, and after they turned around as it laughed.
 pub(crate) const RESTS: f32 = 6.0;
 const FOILED: f32 = 2.5;
-/// For how many seconds it runs from who hurt it.
-const BOLTS: f32 = 4.0;
+/// For how many seconds it runs from who hurt it, and how far off it waits until it tries again, in blocks: it must not lose
+/// them, see `Animal::tracks`.
+const BOLTS: f32 = 3.0;
+const WAITS_AT: f32 = 20.0;
 /// How near to them it looks for cover, in blocks, how much nearer than it is that has to be, and how many ticks pass until it
 /// looks again.
 const COVER: f32 = 3.5;
@@ -58,6 +64,7 @@ pub(crate) struct Stalk {
 /// Where a player looks from, and which way.
 #[derive(Clone, Copy)]
 struct Gaze {
+    who: Who,
     eye: Point,
     way: Vec3,
 }
@@ -66,7 +73,8 @@ impl Gaze {
     /// Whether a point would be on their screen, if nothing is in between.
     fn is_toward(&self, p: Point) -> bool {
         let to = p - self.eye;
-        to.dot(self.way) > IN_VIEW * to.length()
+        let far = to.length();
+        far < SEEN_FROM && to.dot(self.way) > IN_VIEW * far
     }
 
     /// Whether any of it would be, if it stands there.
@@ -100,8 +108,7 @@ fn is_hidden(world: &World, eye: Point, feet: Point) -> bool {
 /// Right behind a trunk as seen from an eye, given the middle of that and how far its sides are from there.
 fn behind(trunk: Vec3, half: f32, eye: Vec3) -> Option<Vec3> {
     let way = (trunk - eye).with_y(0.0);
-    let most = way.x.abs().max(way.z.abs());
-    (most > 0.0).then(|| trunk + way / most * (half + WIDTH / 2.0 + OFF_BARK))
+    (way != Vec3::ZERO).then(|| trunk + on_bark(way, half + WIDTH / 2.0 + OFF_BARK))
 }
 
 impl World {
@@ -124,7 +131,7 @@ impl Turn<'_> {
     /// How all who are awake look around.
     fn gazes(&self) -> Vec<Gaze> {
         let awake = self.entities.me.those_up().filter(|p| p.sleep.is_none());
-        awake.map(|p| Gaze { eye: p.player.eye(1.0), way: p.player.look_direction() }).collect()
+        awake.map(|p| Gaze { who: Who::Player(p.id), eye: p.player.eye(1.0), way: p.player.look_direction() }).collect()
     }
 
     /// `feared` are all that prey fears, players too.
@@ -157,15 +164,20 @@ impl Turn<'_> {
         if let Some(left) = it.stalk.laughs {
             return self.pounce(it, &prey, left - TICK);
         }
-        // Whoever looks its way only doesn't see it because something is in between.
-        if let Some(gaze) = gazes.iter().find(|g| g.faces(it.pos)) {
+        // If they look its way, they only don't see it because something is in between. What others would see next, it doesn't
+        // know.
+        if let Some(gaze) = gazes.iter().find(|g| g.who == prey.who && g.faces(it.pos)) {
             it.route = None;
             let to = self.world.behind_tree(gaze.eye, it.pos).map_or(Vec3::ZERO, |at| (at - it.pos).with_y(0.0));
             self.slips(it, (to * 10.0).clamp_length_max(SPEED));
             return it.turn_to((gaze.eye - it.pos).with_y(0.0));
         }
         if it.until_attack > 0.0 {
-            let way = it.flee(&self.around.world, prey.pos, SPEED, &mut self.around.animals.random);
+            let way = if prey.pos.distance(it.pos) < WAITS_AT {
+                it.flee(&self.around.world, prey.pos, SPEED, &mut self.around.animals.random)
+            } else {
+                Vec3::ZERO
+            };
             return self.slips(it, way);
         }
         if self.gets_at_back(it, &prey, LAUGHS_AT) {
@@ -204,9 +216,11 @@ impl Turn<'_> {
             return;
         }
         it.until_attack = RESTS;
-        if self.gets_at_back(it, prey, REACH) {
-            let hurts = it.kind.species().bite.map_or(0.0, |bite| bite.hurts);
+        let Some(Bite { hurts, reach }) = it.kind.species().bite else { return };
+        if self.gets_at_back(it, prey, reach) {
             let push = to.normalize_or_zero() * THROWS + Vec3::Y * 3.0;
+            // Only whom it fights is shoved: see `Harm::done_by`.
+            it.anger_at(prey.who, prey.pos, TICK);
             self.hurt(Actor::Animal(it), prey.who, Harm::bite(hurts, push));
         }
     }
@@ -263,7 +277,6 @@ mod tests {
     use crate::animals::Kind;
     use crate::generate::{Species, Tree};
     use crate::saplings::Stage;
-    use crate::senses::Who;
     use crate::{Sim, TICK_RATE, made};
 
     #[test]
@@ -279,9 +292,16 @@ mod tests {
 
     #[test]
     fn it_is_in_view_up_to_the_corners_of_the_screen() {
-        let gaze = Gaze { eye: Point::from(Vec3::ZERO), way: Vec3::X };
+        let gaze = Gaze { who: Who::Animal(0), eye: Point::from(Vec3::ZERO), way: Vec3::X };
         let toward = |degrees: f32| gaze.is_toward(Point::from(Vec3::new(1.0, 0.0, degrees.to_radians().tan()) * 9.0));
-        assert!(toward(55.0) && !toward(65.0) && !gaze.is_toward(Point::from(Vec3::NEG_X)));
+        assert!(toward(71.0) && !toward(75.0) && !gaze.is_toward(Point::from(Vec3::NEG_X)));
+    }
+
+    #[test]
+    fn nobody_sees_it_from_very_far_off() {
+        let gaze = Gaze { who: Who::Animal(0), eye: Point::from(Vec3::ZERO), way: Vec3::X };
+        let sees = [SEEN_FROM - 1.0, SEEN_FROM + 1.0].map(|far| gaze.is_toward(Point::from(Vec3::X * far)));
+        assert_eq!(sees, [true, false]);
     }
 
     /// It on level ground, this far behind the player, who looks along +x, and the ground that it stands on.
@@ -346,6 +366,16 @@ mod tests {
                 sim.entities.me.player.look_along(Vec3::NEG_X);
             }
             assert_eq!(ticks(&mut sim, LAUGHS + 1.0, is_hurt), !turns);
+            assert_eq!(sim.entities.me.player.velocity.x > 1.0, !turns, "it throws them");
+        }
+    }
+
+    #[test]
+    fn it_comes_back_to_strike_again() {
+        let (mut sim, _) = behind_back(8.0);
+        for _ in 0..2 {
+            sim.entities.me.player.health = 100.0;
+            assert!(ticks(&mut sim, RESTS + 12.0, is_hurt));
         }
     }
 
