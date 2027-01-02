@@ -23,6 +23,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+/// Whether a save has the same kinds as there are now, in any order.
+fn has_all(kinds: &[Option<usize>]) -> bool {
+    kinds.len() == KINDS.len() && (0..KINDS.len()).all(|kind| kinds.contains(&Some(kind)))
+}
+
 impl Regions {
     /// Those that a save has. It's `None` if it has none, as older ones, or if something about them is wrong, or if it was
     /// cancelled.
@@ -68,7 +73,11 @@ impl Regions {
         }
         (0..SQUARES).for_each(|square| world.find_around_of(square));
         let is_same = |known: &[Option<usize>], count: usize| known.iter().copied().eq((0..count).map(Some));
-        if is_same(&foods, FOOD) && is_same(&kinds, KINDS.len()) && numbers.rules == world.fits.rules {
+        if is_same(&foods, FOOD) && has_all(&kinds) && numbers.rules == world.fits.rules {
+            if !is_same(&kinds, KINDS.len()) {
+                // In another order. Squares go by the one that's saved with the numbers, which is the new one from now on.
+                world.unsaved.extend(0..SQUARES as u32);
+            }
             for (region, saved) in world.all.iter_mut().zip(&numbers.regions).filter(|(_, saved)| !saved.cave) {
                 for (food, full) in region.full.iter_mut().enumerate() {
                     let part = |full: &[f32]| full.get(food).copied().unwrap_or(0.0);
@@ -317,6 +326,36 @@ mod tests {
         let mut again = Regions::of_squares(fits(), &numbers, squares)?;
         again.restore(&numbers);
         Some(again)
+    }
+
+    #[test]
+    fn what_was_learned_of_land_is_kept_if_the_kinds_are_in_another_order() {
+        let mut world = world();
+        let squares = world.take_changed();
+        let mut numbers = world.saved();
+        numbers.kinds.reverse();
+        numbers.regions.iter_mut().for_each(|region| region.animals.reverse());
+        let reversed = squares.iter().map(|(&square, bytes)| {
+            let mut saved: SavedSquare = from_bytes(bytes).unwrap();
+            saved.regions.iter_mut().for_each(|piece| piece.room.reverse());
+            (square, to_bytes(&saved).unwrap().into())
+        });
+        let mut opened = Regions::of_squares(fits(), &numbers, &reversed.collect()).unwrap();
+        opened.restore(&numbers);
+        let mut same = again(&world, &squares).unwrap();
+        assert!((0..8).any(|x| same.fits.known(index(x, 5)).is_some()));
+        for x in 0..8 {
+            let i = index(x, 5);
+            assert_eq!(opened.fits.known(i), same.fits.known(i));
+        }
+        for (a, b) in opened.all.iter().zip(&same.all) {
+            assert!(a.full == b.full && a.room == b.room && a.has == b.has);
+        }
+        assert_eq!(
+            (opened.take_changed().len(), same.take_changed().len()),
+            (SQUARES, 0),
+            "all are in the new order then"
+        );
     }
 
     #[test]
