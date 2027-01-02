@@ -46,6 +46,7 @@ pub mod nests;
 pub mod noise;
 pub mod noodles;
 pub mod passing;
+pub mod pile;
 pub mod places;
 pub mod placing;
 pub mod point;

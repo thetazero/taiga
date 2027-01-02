@@ -46,7 +46,7 @@ fn shelter(sim: &mut Sim, feet: IVec3, fodder: Item) -> IVec3 {
     let crate_at = feet + IVec3::new(1, 0, 1);
     sim.world.set(crate_at, Block::Crate);
     let mut stored = Stored::new(fodder);
-    stored.pile.add(Batch { rot: 0.0, count: 60 });
+    stored.pile.add(Batch::new(60));
     sim.crates.insert(crate_at, stored);
     crate_at
 }
@@ -149,7 +149,7 @@ fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
     assert!(sim.entities.animals[0].pos.distance(sim.entities.me.player.pos) < 3.5, "{}", sim.entities.animals[0].pos);
     sim.entities.me.inventory.take(MEAT, 1);
     let mut stored = Stored::new(MEAT);
-    stored.pile.add(Batch { rot: 0.0, count: 60 });
+    stored.pile.add(Batch::new(60));
     let crate_at = feet + IVec3::new(2, 0, 6);
     sim.world.set(crate_at, Block::Crate);
     sim.crates.insert(crate_at, stored);

@@ -27,7 +27,7 @@ impl Sim {
             }
         }
         for (item, count) in pile {
-            self.turn().drop_item(item, Batch { rot: 0.0, count }, at.as_vec3() + 0.5);
+            self.turn().drop_item(item, Batch::new(count), at.as_vec3() + 0.5);
         }
     }
 }

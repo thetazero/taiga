@@ -267,7 +267,7 @@ mod tests {
         sim.world.set(p, Block::Crate);
         sim.world.set(p + IVec3::Y, Block::Rails);
         let mut stored = crate::food::Stored::new(Item::Rock);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 7 });
+        stored.pile.add(crate::food::Batch::new(7));
         sim.crates.insert(p, stored);
         let mut spider = Animal::at(Kind::CaveSpider, center(p - IVec3::X));
         (0..60 * 60).find(|_| sim.turn().dig_through(&mut spider, p) == Dug::Through).expect("it gets through");

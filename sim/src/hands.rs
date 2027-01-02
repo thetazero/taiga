@@ -830,7 +830,7 @@ impl Sim {
         }
         self.block_noise(Sound::PickUp, block, pos);
         for (item, batch) in self.turn().gather(pos, block) {
-            self.entities.me.inventory.add_food(item, batch);
+            self.entities.me.inventory.add_batch(item, batch);
         }
     }
 
@@ -920,7 +920,7 @@ impl Turn<'_> {
             return;
         }
         let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
-        self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
+        self.drop_item(Item::Block(Block::Snow1), Batch::new(1), from);
         self.world.bury(pos, buried - 1);
         // So that it's drawn anew.
         self.world.log_change(pos, false);
@@ -956,7 +956,7 @@ impl Turn<'_> {
             // More than it looks like.
             given = out_of_combs(combs).into();
         }
-        let given: Vec<_> = given.into_iter().map(|(item, count)| (item, Batch { rot: 0.0, count })).collect();
+        let given: Vec<_> = given.into_iter().map(|(item, count)| (item, Batch::new(count))).collect();
         self.spill(pos);
         // Over all of a door.
         let above = self.world.door_at(pos).map_or(pos, |other| pos.max(other)) + IVec3::Y;
@@ -968,7 +968,7 @@ impl Turn<'_> {
         };
         if block.is_ice() {
             let count = self.world.mine_ice(pos).into();
-            return vec![(ICE, Batch { rot: 0.0, count })];
+            return vec![(ICE, Batch::new(count))];
         }
         if block.is_small_bed() {
             self.lose_eggs(pos);
@@ -988,7 +988,7 @@ impl Turn<'_> {
             if let Some(on_it) = self.world.at(above).filter(comes_off) {
                 let given = self.with_its_eggs(above, on_it, all_drops(on_it, above, self.ticks));
                 for (item, count) in given.into_iter().filter(|_| breaks(on_it)) {
-                    self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
+                    self.drop_item(item, Batch::new(count), above.as_vec3() + 0.5);
                 }
                 if on_it.is_small_bed() {
                     self.lose_eggs(above);
@@ -1193,7 +1193,7 @@ impl Sim {
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.turn().gather(pos, block) {
-                    self.entities.me.inventory.add_food(item, batch);
+                    self.entities.me.inventory.add_batch(item, batch);
                 }
             }
             Click::Till(hoe, pos) => {
@@ -2097,7 +2097,7 @@ mod tests {
                 sim.chests.insert(p, chest);
             } else {
                 let mut stored = crate::food::Stored::new(Item::Rock);
-                stored.pile.add(Batch { rot: 0.0, count: 3 });
+                stored.pile.add(Batch::new(3));
                 sim.crates.insert(p, stored);
             }
             // It doesn't go on that.
@@ -2123,7 +2123,7 @@ mod tests {
         sim.world.set(p, Block::Cast);
         for (temperature, stays) in [(5000.0, true), (0.0, false)] {
             let mut stored = crate::food::Stored::new(Item::Ingot(crate::Metal::Copper));
-            stored.pile.add(Batch { rot: 0.0, count: 2 });
+            stored.pile.add(Batch::new(2));
             stored.temperature = temperature;
             sim.crates.insert(p, stored);
             for _ in 0..120 {

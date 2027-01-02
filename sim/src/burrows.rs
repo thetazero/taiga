@@ -562,7 +562,7 @@ impl Turn<'_> {
             }
         }
         for &ground in dug.iter().skip(mound.len()) {
-            self.drop_item(Item::Block(ground), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
+            self.drop_item(Item::Block(ground), Batch::new(1), p.as_vec3() + 0.5);
         }
     }
 

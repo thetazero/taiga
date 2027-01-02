@@ -1472,7 +1472,7 @@ impl Sim {
         let from = boat.place(Vec3::new(0.0, 0.5, boat.along(s)));
         match part {
             BoatPart::Fitting(s, n) => match self.entities.boats[i].sections[s].room[n].take() {
-                Some(Fitting::Seat) => self.turn().drop_item(Item::Seat, Batch { rot: 0.0, count: 1 }, from),
+                Some(Fitting::Seat) => self.turn().drop_item(Item::Seat, Batch::new(1), from),
                 Some(Fitting::Crate(loaded)) => self.spill_loaded(loaded, from),
                 None => return false,
             },
@@ -1487,7 +1487,7 @@ impl Sim {
                     Item::Ribs => boat.sections[s].width -= count as usize,
                     _ => boat.sections[s].hull = None,
                 }
-                self.turn().drop_item(item, Batch { rot: 0.0, count }, from);
+                self.turn().drop_item(item, Batch::new(count), from);
             }
         }
         self.block_noise(Sound::Break, Block::Planks, from.floor().as_ivec3());
@@ -1510,7 +1510,7 @@ mod tests {
     fn full_crate() -> Option<Fitting> {
         let log = Item::Block(Block::SpruceLog);
         let mut stored = Stored::new(log);
-        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / log.weight()) as u32 });
+        stored.pile.add(Batch::new((CRATE_HOLDS / log.weight()) as u32));
         Some(Fitting::Crate(Loaded { stored: Some(stored), ..Default::default() }))
     }
 

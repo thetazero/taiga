@@ -21,8 +21,8 @@ impl Inventory {
     /// Turn one of an item into what it becomes in a fire. Meat is no fresher for it.
     pub(crate) fn roast(&mut self, item: Item, roast: Item) {
         if matches!(item, Item::Meat(..)) {
-            for batch in self.take_food(item, 1) {
-                self.add_food(roast, batch);
+            for batch in self.take_batches(item, 1) {
+                self.add_batch(roast, batch);
             }
         } else if self.take(item, 1) {
             self.add(roast, item.roasts_into());
@@ -58,11 +58,10 @@ impl Inventory {
             Some(charcoal) => Stored { charcoal: charcoal.pile.count(), room: charcoal.room, ..Stored::new(item) },
             None => Stored::new(item),
         };
-        if let Some((_, batches, worn)) = self.take_from(self.selected(), all.room(block)) {
-            for batch in batches {
-                all.add(batch);
-            }
-            all.add_wear(worn);
+        // With any bait on it.
+        let each = self.stack(self.selected()).map_or(0.0, |s| s.pile.weight(item) / s.count() as f32);
+        if let Some((_, batches)) = self.take_from(self.selected(), all.room(block, each)) {
+            batches.into_iter().for_each(|batch| all.add(batch));
         }
         *stored = Some(all);
         true
@@ -220,7 +219,7 @@ impl Turn<'_> {
                 return;
             }
             // That's all that's left.
-            let batch = Batch { rot: 0.0, count: stored.charcoal };
+            let batch = Batch::new(stored.charcoal);
             stored = Stored { temperature: stored.temperature, room: stored.room, ..Stored::new(Item::Charcoal) };
             stored.pile.add(batch);
         }
@@ -338,16 +337,16 @@ impl Sim {
         let count = if stored.item.is_single() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
-        let (item, worn) = (stored.item, stored.take_wear());
+        let item = stored.item;
         let smelted = stored.smelted.min(taken.iter().map(|batch| batch.count).sum());
         stored.smelted -= smelted;
         self.entities.me.stats.add_of(Stat::Smelted, item.name(), smelted.into());
         self.turn().put_stored(holder, stored);
         for batch in taken {
             let becomes = if item.is_food() && batch.rot >= 1.0 { item.gone_bad() } else { item };
-            if !self.entities.me.inventory.pick_up(becomes, batch, worn) {
+            if !self.entities.me.inventory.pick_up(becomes, batch) {
                 let at = self.entities.me.player.pos + Vec3::Y * 0.5;
-                self.turn().drop_worn(item, batch, worn, at);
+                self.turn().drop_item(item, batch, at);
             }
         }
         true
@@ -365,18 +364,13 @@ impl Turn<'_> {
     }
 
     /// The same, for what was in one.
-    pub(crate) fn spill_stored(&mut self, mut stored: Stored, from: impl Into<Point>) {
+    pub(crate) fn spill_stored(&mut self, stored: Stored, from: impl Into<Point>) {
         let from = from.into();
-        for batch in stored.pile.batches().to_vec() {
-            // Tools each by themselves, as worn as they are.
-            let (times, count) = if stored.item.is_single() { (batch.count, 1) } else { (1, batch.count) };
-            for _ in 0..times {
-                let worn = stored.take_wear();
-                self.drop_worn(stored.item, Batch { count, ..batch }, worn, from);
-            }
+        for &batch in stored.pile.batches() {
+            self.drop_item(stored.item, batch, from);
         }
         if stored.charcoal > 0 {
-            self.drop_worn(Item::Charcoal, Batch { rot: 0.0, count: stored.charcoal }, 0, from);
+            self.drop_item(Item::Charcoal, Batch::new(stored.charcoal), from);
         }
     }
 }
@@ -437,7 +431,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
         let mut iron = Stored { charcoal: 2, ..Stored::new(Item::Ingot(Metal::Iron)) };
-        iron.add(Batch { rot: 0.0, count: 3 });
+        iron.add(Batch::new(3));
         sim.crates.insert(p, iron);
         assert!(sim.take_stored(Holder::Block(p), 3));
         assert_eq!(sim.entities.me.inventory.count(Item::Ingot(Metal::Iron)), 3);
@@ -450,7 +444,7 @@ mod tests {
         let [full, empty] = [4, 6].map(|x| IVec3::new(x, 300, 4));
         [full, empty].into_iter().for_each(|p| sim.world.set(p, Block::Pot));
         let mut logs = Stored::new(Item::Block(Block::SpruceLog));
-        logs.add(Batch { rot: 0.0, count: 4 });
+        logs.add(Batch::new(4));
         sim.crates.insert(full, logs);
         sim.spoil_food(1.0);
         assert_eq!([full, empty].map(|p| sim.world.at(p)), [Some(Block::Retort), Some(Block::Pot)]);
@@ -501,7 +495,7 @@ mod tests {
             let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
             sim.world.set(p, Block::Crate);
             let mut meat = Stored::new(RAW);
-            meat.add(Batch { rot: 0.0, count: 4 });
+            meat.add(Batch::new(4));
             sim.crates.insert(p, meat);
             sim.spoil_food(2.0 * DAY as f32);
             sim.crates[&p].pile.rotten()
@@ -536,7 +530,7 @@ mod tests {
     fn roasting_makes_meat_no_fresher() {
         let roast = RAW.roasted().expect("it can be");
         let mut inventory = Inventory::default();
-        inventory.add_food(RAW, Batch { rot: 0.5, count: 2 });
+        inventory.add_batch(RAW, Batch { rot: 0.5, ..Batch::new(2) });
         inventory.roast(RAW, roast);
         assert_eq!([RAW, roast].map(|i| (inventory.count(i), inventory.rot(i))), [(1, 0.5); 2]);
         let kept = [Cure::Roast, Cure::Smoked, Cure::Dried];

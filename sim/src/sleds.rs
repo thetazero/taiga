@@ -1171,7 +1171,7 @@ impl Sim {
     pub(crate) fn unload(&mut self, i: usize, part: SledPart) -> bool {
         let sled = &self.entities.sleds[i];
         let from = sled.pos + Vec3::Y * 0.6;
-        let one = Batch { rot: 0.0, count: 1 };
+        let one = Batch::new(1);
         match part {
             SledPart::Link(_) => return false,
             SledPart::Frame if !sled.is_empty() => return false,
@@ -1215,7 +1215,7 @@ impl Sim {
 
     /// Leave a crate or a chest that was on a sled or in a boat lying there, and what was in it.
     pub(crate) fn spill_loaded(&mut self, loaded: Loaded, from: Point) {
-        self.turn().drop_item(Item::Block(loaded.block()), Batch { rot: 0.0, count: 1 }, from);
+        self.turn().drop_item(Item::Block(loaded.block()), Batch::new(1), from);
         if let Some(stored) = loaded.stored {
             self.turn().spill_stored(stored, from);
         }
@@ -1240,7 +1240,7 @@ mod tests {
     fn full() -> (Sled, f32) {
         let mut sled = Sled::at(Vec3::ZERO, 0.0);
         let mut stored = Stored::new(LOG);
-        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / LOG.weight()) as u32 });
+        stored.pile.add(Batch::new((CRATE_HOLDS / LOG.weight()) as u32));
         let logs = sled.kind.holds() as f32 * stored.weight();
         sled.crates[..4].fill(Some(Loaded { stored: Some(stored), ..Default::default() }));
         (sled, logs)
@@ -1259,7 +1259,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         let mut sled = Sled::at(Vec3::ZERO, 0.0);
         let mut stored = Stored::new(Item::Cone);
-        stored.pile.add(Batch { rot: 0.0, count: 200 });
+        stored.pile.add(Batch::new(200));
         sled.crates[0] = Some(Loaded { stored: Some(stored), ..Default::default() });
         sim.entities.sleds = [sled.clone(), sled.clone(), sled].into();
         let left = |sim: &Sim| {
@@ -1310,7 +1310,7 @@ mod tests {
         world.set(p, Block::Water);
         assert_eq!(sled.friction(&world), IN_WATER);
         let mut stones = Stored::new(Item::Block(Block::Stone));
-        stones.pile.add(Batch { rot: 0.0, count: 20 });
+        stones.pile.add(Batch::new(20));
         sled.crates[0] = Some(Loaded { stored: Some(stones), ..Default::default() });
         assert_eq!(sled.friction(&world), ON_GROUND);
     }

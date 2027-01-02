@@ -424,7 +424,7 @@ mod tests {
         for block in [Block::Crate, Block::StoneCrate, Block::IronBoundCrate] {
             let seen = |count: f32| {
                 let mut stored = Stored::new(planks);
-                stored.pile.add(Batch { rot: 0.0, count: count as u32 });
+                stored.pile.add(Batch::new(count as u32));
                 seen_in_crate(&stored, block.capacity(), 20)
             };
             assert!(seen(block.capacity()) == 20 && seen(block.capacity() * 0.7) < 20, "{block:?}");
@@ -499,7 +499,7 @@ mod tests {
         ]) {
             for count in [1, 3, 10, 40, 500] {
                 let mut stored = Stored::new(item);
-                stored.pile.add(taiga_sim::food::Batch { rot: 0.0, count });
+                stored.pile.add(taiga_sim::food::Batch::new(count));
                 let mut out = Vec::new();
                 crate::mesh::crate_or_chest(&mut out, Block::Crate, lit, |p| p);
                 fill(&mut out, &stored, Block::Crate.capacity(), lit, |p| p);

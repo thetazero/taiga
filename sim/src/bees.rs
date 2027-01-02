@@ -430,7 +430,7 @@ impl Sim {
                 let count = hive.combs();
                 self.around.world.show_hive(p, self.around.world.left_without(p));
                 for (item, count) in out_of_combs(count).into_iter().filter(|given| given.1 > 0) {
-                    self.turn().drop_item(item, Batch { rot: 0.0, count }, hive.middle());
+                    self.turn().drop_item(item, Batch::new(count), hive.middle());
                 }
             }
             // Bees may move in again once there's a trunk.

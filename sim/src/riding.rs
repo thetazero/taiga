@@ -236,7 +236,7 @@ impl Turn<'_> {
     /// An animal that died loses its saddle.
     pub(crate) fn shed_saddle(&mut self, animal: &mut Animal) {
         if std::mem::take(&mut animal.life.saddled) {
-            self.drop_item(Item::Saddle, Batch { rot: 0.0, count: 1 }, animal.middle());
+            self.drop_item(Item::Saddle, Batch::new(1), animal.middle());
         }
     }
 }
@@ -662,7 +662,7 @@ mod tests {
         let eye = sim.entities.me.player.eye(1.0);
         let me = sim.entities.me.id;
         let mut hits = |by| {
-            let mut spear = crate::drops::Drop::at(Item::Spear, Batch { rot: 0.0, count: 1 }, eye);
+            let mut spear = crate::drops::Drop::at(Item::Spear, Batch::new(1), eye);
             (spear.velocity, spear.flying, spear.thrown_by) = (Vec3::new(0.0, -20.0, -4.0), true, Some(by));
             (0..20).find_map(|_| spear.flying.then(|| sim.fly_on(&mut spear, 0))?)
         };

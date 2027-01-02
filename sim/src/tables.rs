@@ -21,21 +21,20 @@ pub struct Thing {
 }
 
 impl Thing {
-    /// `worn` is how often it has been used.
-    fn new(item: Item, batch: Batch, worn: u32) -> Self {
+    fn new(item: Item, batch: Batch) -> Self {
         let candle = item.torch().filter(|(kind, _)| kind.is_candle());
-        let candle = candle.map(|(kind, lit)| Placed { kind, left: (kind.lasts() - worn) as f32, lit });
+        let candle = candle.map(|(kind, lit)| Placed { kind, left: (kind.lasts() - batch.worn) as f32, lit });
         let mut stored = Stored::new(item.put_out());
-        stored.pile.add(Batch { count: 1, ..batch });
-        if worn > 0 && candle.is_none() {
-            stored.worn.push(worn);
-        }
+        let worn = if candle.is_some() { 0 } else { batch.worn };
+        stored.pile.add(Batch { count: 1, worn, ..batch });
         Self { stored, candle }
     }
 
     /// With how often it has been used, as it's carried.
     fn take_up(mut self) -> Stored {
-        self.stored.worn.extend(self.candle.map(Placed::uses).filter(|&uses| uses > 0));
+        if let Some(candle) = self.candle {
+            self.stored.pile.set_worn(candle.uses());
+        }
         self.stored
     }
 
@@ -109,12 +108,12 @@ impl Laid {
 
 impl Sim {
     /// Lay something on a table, if there's room there. Returns whether there was.
-    pub fn lay_on_table(&mut self, p: IVec3, slot: usize, item: Item, batch: Batch, worn: u32) -> bool {
+    pub fn lay_on_table(&mut self, p: IVec3, slot: usize, item: Item, batch: Batch) -> bool {
         let is_free = self.tables.get(&p).is_none_or(|laid| laid.0[slot].is_none());
         if !is_free || !self.has_room_on(p) {
             return false;
         }
-        self.tables.entry(p).or_default().0[slot] = Some(Thing::new(item, batch, worn));
+        self.tables.entry(p).or_default().0[slot] = Some(Thing::new(item, batch));
         self.show_lit(p);
         true
     }
@@ -215,9 +214,8 @@ impl Sim {
         }
         let item = thing.item();
         if let Some(stored) = self.remove_thing(p, slot).map(Thing::take_up) {
-            let worn = stored.worn.first().copied().unwrap_or(0);
             for &batch in stored.pile.batches() {
-                self.entities.me.inventory.pick_up(item, batch, worn);
+                self.entities.me.inventory.pick_up(item, batch);
             }
         }
         true
@@ -229,8 +227,8 @@ impl Sim {
         }
         let Some(item) = self.entities.me.inventory.held() else { return false };
         let selected = self.entities.me.inventory.selected();
-        let Some((_, batches, worn)) = self.entities.me.inventory.take_from(selected, 1) else { return false };
-        batches.first().is_some_and(|&batch| self.lay_on_table(p, slot, item, batch, worn))
+        let Some((_, batches)) = self.entities.me.inventory.take_from(selected, 1) else { return false };
+        batches.first().is_some_and(|&batch| self.lay_on_table(p, slot, item, batch))
     }
 
     fn thing(&self, p: IVec3, slot: usize) -> Option<&Thing> {
@@ -341,7 +339,11 @@ mod tests {
 
     use crate::{CANDLE, LIT_CANDLE, LIT_TORCH, TALLOW_CANDLE, TORCH, made};
 
-    const FRESH: Batch = Batch { rot: 0.0, count: 1 };
+    const FRESH: Batch = Batch::new(1);
+
+    fn worn(worn: u32) -> Batch {
+        Batch { worn, ..FRESH }
+    }
 
     /// A player who looks down at a slot of a table, and where that is.
     fn at_table(slot: usize) -> (Sim, IVec3) {
@@ -384,7 +386,7 @@ mod tests {
     #[test]
     fn tools_are_as_worn_as_before() {
         let (mut sim, p) = at_table(1);
-        assert!(sim.entities.me.inventory.pick_up(Item::Hatchet, FRESH, 7));
+        assert!(sim.entities.me.inventory.pick_up(Item::Hatchet, worn(7)));
         sim.use_table(p);
         assert_eq!(sim.entities.me.inventory.count(Item::Hatchet), 0);
         sim.use_table(p);
@@ -394,9 +396,9 @@ mod tests {
     #[test]
     fn candles_burn_on_it_and_torches_only_lie_there() {
         let (mut sim, p) = at_table(0);
-        assert!(sim.lay_on_table(p, 0, LIT_TORCH, FRESH, 0) && sim.world.at(p) == Some(Block::PineTable));
+        assert!(sim.lay_on_table(p, 0, LIT_TORCH, FRESH) && sim.world.at(p) == Some(Block::PineTable));
         assert!(sim.thing(p, 0).is_some_and(|t| t.candle.is_none() && t.item() == TORCH));
-        assert!(sim.lay_on_table(p, 1, LIT_CANDLE, FRESH, 100) && sim.world.at(p) == Some(Block::PineLitTable));
+        assert!(sim.lay_on_table(p, 1, LIT_CANDLE, worn(100)) && sim.world.at(p) == Some(Block::PineLitTable));
         assert_eq!(Block::PineLitTable.glow(), Block::LitCandle.glow());
         let left = sim.thing(p, 1).unwrap().candle.unwrap().left;
         sim.tick_tables(false);
@@ -409,7 +411,7 @@ mod tests {
     #[test]
     fn a_candle_is_lit_with_another_and_goes_once_it_has_burned_down() {
         let (mut sim, p) = at_table(2);
-        assert!(sim.lay_on_table(p, 2, TALLOW_CANDLE, FRESH, TorchKind::Tallow.lasts() - 1));
+        assert!(sim.lay_on_table(p, 2, TALLOW_CANDLE, worn(TorchKind::Tallow.lasts() - 1)));
         sim.entities.me.inventory.add(LIT_CANDLE, 1);
         sim.use_table(p);
         assert_eq!(sim.world.at(p), Some(Block::PineLitTable));
@@ -422,15 +424,14 @@ mod tests {
         for (at, block) in [(IVec3::ZERO, Block::Air), (IVec3::Y, Block::Planks)] {
             let (mut sim, p) = at_table(0);
             assert!(
-                sim.lay_on_table(p, 0, LIT_CANDLE, FRESH, 0)
-                    && sim.lay_on_table(p, 3, Item::Egg(EggOf::Goose), FRESH, 0)
+                sim.lay_on_table(p, 0, LIT_CANDLE, FRESH) && sim.lay_on_table(p, 3, Item::Egg(EggOf::Goose), FRESH)
             );
             sim.world.set(p + at, block);
             sim.tick_tables(false);
             let mut items: Vec<_> = sim.entities.drops.iter().map(|d| d.item.name()).collect();
             items.sort_unstable();
             assert_eq!((items, sim.tables.len()), (vec!["candle", "goose egg"], 0));
-            assert!(!sim.lay_on_table(p, 0, Item::Egg(EggOf::Goose), FRESH, 0));
+            assert!(!sim.lay_on_table(p, 0, Item::Egg(EggOf::Goose), FRESH));
         }
     }
 
@@ -438,7 +439,7 @@ mod tests {
     fn snow_that_lies_high_enough_puts_candles_out() {
         for (layers, stays) in [(1, true), (TorchKind::Candle.buried(), false)] {
             let (mut sim, p) = at_table(0);
-            assert!(sim.lay_on_table(p, 0, LIT_CANDLE, FRESH, 0));
+            assert!(sim.lay_on_table(p, 0, LIT_CANDLE, FRESH));
             sim.world.set(p + IVec3::Y, Block::of_snow(layers));
             // Under a roof, so that it's only that.
             sim.world.set(p + IVec3::Y * 2, Block::Planks);
@@ -449,7 +450,7 @@ mod tests {
 
     #[test]
     fn things_keep_their_place_when_a_table_is_turned() {
-        let thing = || Some(Thing::new(Item::Rock, FRESH, 0));
+        let thing = || Some(Thing::new(Item::Rock, FRESH));
         // North-west, north-east, south-east and south-west.
         let turned = |turns| Laid([thing(), None, None, None]).turned(turns).0.iter().position(Option::is_some);
         assert_eq!([0, 1, 2, 3].map(turned), [Some(0), Some(1), Some(3), Some(2)]);
@@ -481,7 +482,7 @@ mod tests {
         let (mut sim, p) = at_table(0);
         for (block, lit) in [(Block::PineTable, [true, true]), (Block::BirchShelf, [false, true])] {
             sim.world.set(p, block);
-            [0, 2].map(|slot| assert!(sim.lay_on_table(p, slot, LIT_CANDLE, FRESH, 100)));
+            [0, 2].map(|slot| assert!(sim.lay_on_table(p, slot, LIT_CANDLE, worn(100))));
             sim.around.world.set_soaked(p, sim.around.world.at(p).unwrap(), Some(6));
             sim.tick_tables(true);
             assert_eq!([0, 2].map(|slot| sim.thing(p, slot).unwrap().is_lit()), lit, "{block:?}");
@@ -494,7 +495,7 @@ mod tests {
         let (mut sim, p) = at_table(0);
         sim.world.set(p, Block::PineShelf);
         sim.world.set(p + IVec3::Y, Block::Planks);
-        assert!(sim.lay_on_table(p, 0, LIT_CANDLE, FRESH, 0) && sim.lay_on_table(p, 2, LIT_CANDLE, FRESH, 0));
+        assert!(sim.lay_on_table(p, 0, LIT_CANDLE, FRESH) && sim.lay_on_table(p, 2, LIT_CANDLE, FRESH));
         for (layers, lit) in [(1, [true, true]), (TorchKind::Candle.buried(), [false, true]), (8, [false, false])] {
             sim.world.bury(p, layers);
             sim.tick_tables(true);

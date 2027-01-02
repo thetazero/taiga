@@ -31,7 +31,7 @@ impl Sim {
             return None;
         }
         let (eye, way) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
-        let mut arrow = Drop::at(Item::Arrow, Batch { rot: 0.0, count: 1 }, eye);
+        let mut arrow = Drop::at(Item::Arrow, Batch::new(1), eye);
         arrow.velocity = way * SPEED * (WEAKEST + (1.0 - WEAKEST) * drawn);
         arrow.points = Some(way);
         arrow.flying = true;

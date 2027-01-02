@@ -121,7 +121,7 @@ impl Moored {
 
 pub fn full_crate(item: Item) -> Loaded {
     let mut stored = Stored::new(item);
-    stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / item.weight()) as u32 });
+    stored.pile.add(Batch::new((CRATE_HOLDS / item.weight()) as u32));
     Loaded { stored: Some(stored), chest: None, ..Default::default() }
 }
 

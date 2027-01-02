@@ -3,7 +3,7 @@
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::death::Hazard;
-use crate::food::Batch;
+use crate::food::{Bait, Batch};
 use crate::heading;
 use crate::players::{Person, PlayerId};
 use crate::species::Food;
@@ -171,32 +171,13 @@ impl Line {
 impl Inventory {
     /// What's on the rod in a slot, if there's one, which can be in the open chest.
     pub fn bait(&self, slot: usize) -> Option<(Item, Batch)> {
-        match slot.checked_sub(CHEST_FROM) {
-            Some(i) => self.chest()?.bait[i],
-            None => self.bait[slot],
+        self.stack(slot)?.pile.bait().map(|bait| (bait.item, bait.batch()))
+    }
+
+    fn set_bait(&mut self, slot: usize, bait: Option<(Item, Batch)>) {
+        if let Some(rod) = self.stack_mut(slot) {
+            rod.pile.set_bait(bait.map(|(item, batch)| Bait::new(item, batch)));
         }
-    }
-
-    pub(crate) fn set_bait(&mut self, slot: usize, bait: Option<(Item, Batch)>) {
-        match (slot.checked_sub(CHEST_FROM), &mut self.chest) {
-            (None, _) => self.bait[slot] = bait,
-            (Some(i), Some(chest)) => chest.bait[i] = bait,
-            (Some(_), None) => {}
-        }
-    }
-
-    pub(crate) fn take_bait(&mut self, slot: usize) -> Option<(Item, Batch)> {
-        let bait = self.bait(slot);
-        self.set_bait(slot, None);
-        bait
-    }
-
-    pub(crate) fn take_all_bait(&mut self) -> Vec<(Item, Batch)> {
-        self.bait.iter_mut().filter_map(Option::take).collect()
-    }
-
-    pub(crate) fn bait_weight(&self, slot: usize) -> f32 {
-        self.bait(slot).map_or(0.0, |(item, batch)| item.weight() * batch.count as f32)
     }
 
     /// The weight that still fits in the open chest.
@@ -223,14 +204,14 @@ impl Inventory {
         let other = before.filter(|b| b.0 != item);
         let mut count = if one && other.is_none() { 1 } else { held };
         if slot >= CHEST_FROM {
-            let freed = if other.is_some() { self.bait_weight(slot) } else { 0.0 };
+            let freed = other.map_or(0.0, |(item, batch)| batch.weight(item));
             let room = ((self.weight_left_in_chest() + freed) / item.weight()).max(0.0) as u32;
             if other.is_some() && count > room {
                 return true;
             }
             count = count.min(room);
         }
-        let Some((_, batches, _)) = self.take_from(ON_CURSOR, count) else { return true };
+        let Some((_, batches)) = self.take_from(ON_CURSOR, count) else { return true };
         let mut on = before.filter(|b| b.0 == item);
         for batch in batches {
             match &mut on {
@@ -240,16 +221,17 @@ impl Inventory {
         }
         self.set_bait(slot, on);
         if let Some((item, batch)) = other {
-            self.add_to(ON_CURSOR, item, vec![batch], 0);
+            self.add_to(ON_CURSOR, item, vec![batch]);
         }
         true
     }
 
     /// Take the bait off the rod in a slot, on the empty cursor. Returns whether there was any.
     pub(crate) fn lift_bait(&mut self, slot: usize) -> bool {
-        let bait = self.take_bait(slot);
+        let bait = self.bait(slot);
+        self.set_bait(slot, None);
         if let Some((item, batch)) = bait {
-            self.add_to(ON_CURSOR, item, vec![batch], 0);
+            self.add_to(ON_CURSOR, item, vec![batch]);
         }
         bait.is_some()
     }
@@ -258,34 +240,13 @@ impl Inventory {
     pub(crate) fn take_off_line(&mut self, line: &Line) {
         let Some((item, batch)) = line.on else { return };
         let rod = self.in_use(Item::FishingRod);
-        match rod.map(|rod| &mut self.bait[rod]) {
-            Some(bait @ None) => *bait = Some((item, batch)),
-            Some(Some((other, all))) if *other == item => all.merge(batch),
-            _ => self.add_food(item, batch),
-        }
-    }
-
-    /// Have what was on rods that are gone.
-    pub(crate) fn keep_bait(&mut self) {
-        for i in 0..self.bait.len() {
-            if self.at(i).is_none_or(|s| s.0 != Item::FishingRod)
-                && let Some((item, batch)) = self.bait[i].take()
-            {
-                self.add_food(item, batch);
+        match rod.map(|rod| (rod, self.bait(rod))) {
+            Some((rod, None)) => self.set_bait(rod, Some((item, batch))),
+            Some((rod, Some((other, mut all)))) if other == item => {
+                all.merge(batch);
+                self.set_bait(rod, Some((item, all)));
             }
-        }
-    }
-
-    /// Let it go bad for a while. Then it comes off.
-    pub(crate) fn spoil_bait(&mut self, temperature: f32, dt: f32) {
-        for i in 0..self.bait.len() {
-            let Some((item, batch)) = &mut self.bait[i] else { continue };
-            batch.spoil(*item, temperature, dt);
-            let count = batch.count;
-            if batch.rot >= 1.0 {
-                self.bait[i] = None;
-                self.add(Item::Rotten, count);
-            }
+            _ => self.add_batch(item, batch),
         }
     }
 }
@@ -425,6 +386,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::food::Holder;
     use crate::{Berry, Block, Cure, DAY, Keeps, Meat, Piece};
 
     const BERRIES: Item = Item::Berries(Berry::Blueberry);
@@ -433,7 +395,7 @@ mod tests {
     fn with_bait() -> Inventory {
         let mut inventory = Inventory::default();
         inventory.add(Item::FishingRod, 1);
-        inventory.set_bait(0, Some((BERRIES, Batch { rot: 0.0, count: 5 })));
+        inventory.set_bait(0, Some((BERRIES, Batch::new(5))));
         inventory
     }
 
@@ -444,15 +406,28 @@ mod tests {
     }
 
     #[test]
-    fn bait_is_kept_when_the_rod_is_gone() {
-        let wear_out = |i: &mut Inventory| i.wear(Item::FishingRod, 1000);
-        let throw = |i: &mut Inventory| assert!(i.take_from(0, 1).is_some());
-        for lose in [wear_out, throw] {
-            let mut inventory = with_bait();
-            lose(&mut inventory);
-            assert_eq!((inventory.count(Item::FishingRod), inventory.count(BERRIES)), (0, 5));
-            assert_eq!(inventory.ages(BERRIES).iter().map(|b| b.count).sum::<u32>(), 5);
-        }
+    fn bait_is_kept_when_the_rod_breaks_and_goes_with_it_anywhere_else() {
+        let mut inventory = with_bait();
+        inventory.wear(Item::FishingRod, 1000);
+        assert_eq!((inventory.count(Item::FishingRod), inventory.count(BERRIES)), (0, 5));
+        let mut sim = crate::made::sim(1, 1);
+        sim.entities.me.inventory = with_bait();
+        sim.entities.me.inventory.set_worn_in(0, 3);
+        let before = sim.entities.me.inventory.clone();
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
+        sim.world.set(p, Block::Crate);
+        // In a crate, and saved there.
+        assert!(sim.store(Holder::Block(p)) && sim.entities.me.inventory == Inventory::default());
+        sim = crate::made::load(&sim.save(), 1).expect("it loads");
+        assert!(sim.take_stored(Holder::Block(p), 1));
+        assert_eq!(sim.entities.me.inventory, before);
+        // And lying around.
+        sim.throw(true);
+        sim = crate::made::load(&sim.save(), 1).expect("it loads");
+        let drop = &sim.entities.drops[0];
+        assert!(sim.entities.drops.len() == 1 && sim.entities.me.inventory == Inventory::default());
+        assert!(Inventory::default().pick_up(drop.item, drop.batch));
+        assert_eq!((drop.batch.worn, drop.batch.bait), (3, Some(Bait::new(BERRIES, Batch::new(5)))));
     }
 
     #[test]

@@ -1022,7 +1022,7 @@ pub fn take(options: &mut Options) {
         if sim.world.at(at).is_some_and(Block::has_slots) {
             let free = (0..TABLE_SLOTS).filter(|&slot| sim.tables.get(&at).is_none_or(|laid| laid.0[slot].is_none()));
             for slot in free.take(count as usize).collect::<Vec<_>>() {
-                sim.lay_on_table(at, slot, item, Batch { rot: 0.0, count: 1 }, 0);
+                sim.lay_on_table(at, slot, item, Batch::new(1));
             }
             continue;
         }
@@ -1031,7 +1031,7 @@ pub fn take(options: &mut Options) {
             continue;
         }
         let mut stored = Stored::new(item);
-        stored.pile.add(Batch { rot: 0.0, count });
+        stored.pile.add(Batch::new(count));
         sim.crates.insert(at, stored);
     }
     if let Some(days) = options.dragons_laid {

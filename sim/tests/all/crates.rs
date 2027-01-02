@@ -65,10 +65,11 @@ fn tools_stay_as_worn_as_they_are() {
         sim.entities.me.inventory.select(slot);
         press(&mut sim, 2);
     }
-    assert_eq!((&sim.crates[&p].worn[..], sim.crates[&p].pile.count()), (&[40, 25][..], 3));
+    let worn = |sim: &Sim| sim.crates[&p].pile.batches().iter().map(|b| (b.worn, b.count)).collect::<Vec<_>>();
+    assert_eq!(worn(&sim), [(40, 1), (25, 1), (0, 1)]);
     let mut sim = common::load(&sim.save(), 2).expect("it loads");
     sim.collapses = false;
-    assert_eq!(sim.crates[&p].worn, [40, 25]);
+    assert_eq!(worn(&sim), [(40, 1), (25, 1), (0, 1)]);
 
     // They're taken one by one, the most worn first.
     sim.entities.me.inventory.select(9);

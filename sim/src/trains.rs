@@ -728,7 +728,7 @@ mod tests {
         // How far one with four cars gets in 3 seconds, with this many full crates on each.
         let went = |crates: usize| {
             let mut stored = Stored::new(Item::Rock);
-            stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / Item::Rock.weight()) as u32 });
+            stored.pile.add(Batch::new((CRATE_HOLDS / Item::Rock.weight()) as u32));
             let mut car = Sled { kind: SledKind::TrainCar, ..Sled::at(Vec3::ZERO, 0.0) };
             car.crates[..crates].fill(Some(Loaded { stored: Some(stored), ..Default::default() }));
             let sleds = [vec![engine_car(Vec3::ZERO)], vec![car; 4]].concat();

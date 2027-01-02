@@ -899,7 +899,7 @@ mod tests {
         (0..60).for_each(|_| step(&mut sim));
         assert_eq!((holes(&sim), sim.entities.sleds[0].pos.y >= top), (0, true), "it holds an empty one");
         let mut logs = Stored::new(crate::Item::Block(Block::SpruceLog));
-        logs.pile.add(Batch { rot: 0.0, count: 60 });
+        logs.pile.add(Batch::new(60));
         sim.entities.sleds[0].crates[..4].fill(Some(Loaded { stored: Some(logs), ..Default::default() }));
         (0..60).for_each(|_| step(&mut sim));
         assert!(

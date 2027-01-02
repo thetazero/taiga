@@ -4,7 +4,6 @@ use crate::blows::{Blow, What};
 use crate::body::GAP;
 use crate::bow::arrow_damage;
 use crate::damage::{Actor, Harm};
-use crate::food::Batch;
 use crate::item::Item;
 use crate::senses::Who;
 use crate::{Drop, Material, Sim, Sound, TICK, hindsight};
@@ -49,10 +48,9 @@ impl Sim {
 
     /// Take the spear that's about to fly.
     fn take_spear(&mut self, item: Item) -> Option<Drop> {
-        let worn = self.entities.me.inventory.take_used(item)?;
+        let spear = self.entities.me.inventory.take_used(item)?;
         let eye = self.entities.me.player.eye(1.0);
-        let mut spear = Drop::at(item, Batch { rot: 0.0, count: 1 }, eye);
-        spear.worn = worn;
+        let mut spear = Drop::at(item, spear, eye);
         spear.velocity = self.entities.me.player.look_direction() * SPEED;
         spear.points = Some(self.entities.me.player.look_direction());
         spear.flying = true;
@@ -93,8 +91,8 @@ impl Sim {
         drop.bounce_off(direction);
         // Arrows don't wear.
         let Some(most) = drop.item.durability() else { return true };
-        drop.worn += 1;
-        let is_whole = drop.worn < most;
+        drop.batch.worn += 1;
+        let is_whole = drop.batch.worn < most;
         if !is_whole {
             self.make_noise(Sound::Snap, drop.pos);
         }

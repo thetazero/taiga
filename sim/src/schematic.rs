@@ -276,9 +276,7 @@ impl Sim {
         }
 
         for drop in entities.drops {
-            let mut new = Drop::at(drop.item, drop.batch, spot.place(drop.pos));
-            new.worn = drop.worn;
-            self.entities.drops.push(new);
+            self.entities.drops.push(Drop::at(drop.item, drop.batch, spot.place(drop.pos)));
         }
         for sled in entities.sleds {
             let Sled { entity, crates, seat, kind, links, motor, .. } = sled;
@@ -411,19 +409,15 @@ mod tests {
         );
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
-            stored.pile.add(Batch { rot: 0.25, count: 7 });
+            stored.pile.add(Batch { rot: 0.25, ..Batch::new(7) });
             if x == 1 {
                 (stored.smoked, stored.dried, stored.hung) = (0.5, 0.25, Some(Hung::UnderRoof));
             }
             sim.crates.insert(floor + IVec3::new(x, 1, 3), stored);
         }
-        assert!(sim.lay_on_table(floor + IVec3::new(4, 1, 3), 1, Item::Rock, Batch { rot: 0.0, count: 1 }, 0));
+        assert!(sim.lay_on_table(floor + IVec3::new(4, 1, 3), 1, Item::Rock, Batch::new(1)));
         sim.entities.me.bed = Some(floor + IVec3::new(2, 1, 1));
-        sim.entities.drops.push(Drop::at(
-            Item::Stick,
-            Batch { rot: 0.0, count: 3 },
-            floor.as_vec3() + Vec3::new(3.25, 1.0, 2.5),
-        ));
+        sim.entities.drops.push(Drop::at(Item::Stick, Batch::new(3), floor.as_vec3() + Vec3::new(3.25, 1.0, 2.5)));
         let mut goose = Animal::at(crate::animals::Kind::Goose, floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
         goose.life.tame = true;
         sim.entities.animals.push(goose);

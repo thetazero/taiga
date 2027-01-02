@@ -243,7 +243,7 @@ mod tests {
     fn a_piece_of_food_is_eaten_once_wherever_it_is() {
         let mut sim = made::sim(1, 1);
         let p = IVec3::new(0, 100, 0);
-        let (item, batch) = (Item::Berries(Berry::Blueberry), Batch { rot: 0.0, count: 1 });
+        let (item, batch) = (Item::Berries(Berry::Blueberry), Batch::new(1));
         let mut stored = Stored::new(item);
         stored.pile.add(batch);
         sim.crates.insert(p, stored);

@@ -3861,7 +3861,7 @@ mod tests {
                 sim.chests.insert(p, chest);
             } else {
                 let mut stored = crate::food::Stored::new(Item::Turnip);
-                stored.pile.add(crate::food::Batch { rot: 0.0, count: 5 });
+                stored.pile.add(crate::food::Batch::new(5));
                 sim.crates.insert(p, stored);
             }
             let left = |sim: &Sim| match sim.chests.get(&p) {
@@ -4048,7 +4048,7 @@ mod tests {
         }
         sim.world.set(p, Block::Crate);
         let mut stored = crate::food::Stored::new(Item::Turnip);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 5 });
+        stored.pile.add(crate::food::Batch::new(5));
         sim.crates.insert(p, stored);
         // Whether it goes for food at any time in so many ticks, and how often it looks for a way.
         let raids = |sim: &mut Sim, rat: &mut Animal, ticks: u32| {
@@ -4070,7 +4070,7 @@ mod tests {
         let mut rat = Animal::at(Kind::Rat, sim.entities.me.player.pos);
         (0..=1).for_each(|y| sim.world.set(p + IVec3::new(-1, y, 0), Block::Stone));
         assert!(!raids(&mut sim, &mut rat, 1).0);
-        sim.turn().drop_item(Item::Turnip, crate::food::Batch { rot: 0.0, count: 1 }, rat.pos + Vec3::NEG_X * 3.0);
+        sim.turn().drop_item(Item::Turnip, crate::food::Batch::new(1), rat.pos + Vec3::NEG_X * 3.0);
         assert!(raids(&mut sim, &mut rat, 2 * paths::LOOKS).0);
     }
 
@@ -4424,7 +4424,7 @@ mod tests {
     fn fill_crate(sim: &mut Sim, p: IVec3, item: Item) {
         sim.world.set(p, Block::Crate);
         let mut stored = crate::food::Stored::new(item);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 5 });
+        stored.pile.add(crate::food::Batch::new(5));
         sim.crates.insert(p, stored);
     }
 

@@ -204,7 +204,7 @@ mod tests {
         sim.world.find_plants(ChunkPos::of_block(shrub.x, shrub.z));
         sim.world.set(hay, Block::Crate);
         let mut stored = Stored::new(Item::Fiber);
-        stored.pile.add(Batch { rot: 0.0, count: 60 });
+        stored.pile.add(Batch::new(60));
         sim.crates.insert(hay, stored);
         let mut deer = hungry(Kind::Deer, middle);
         deer.life.tame = true;

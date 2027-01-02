@@ -554,7 +554,7 @@ mod tests {
             let sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
             for &away in crates {
                 let mut stored = Stored::new(meat);
-                stored.pile.add(Batch { rot: 0.0, count: 60 });
+                stored.pile.add(Batch::new(60));
                 let at = wolf.pos.floor().as_ivec3() + IVec3::X * away;
                 sim.crates.insert(at, stored);
                 // Those behind it are walled in.
@@ -603,7 +603,7 @@ mod tests {
         wolf.on_ground = true;
         assert_eq!(sim.turn().eat_fodder(&mut wolf), None);
         assert!(sim.ticks < wolf.no_store_until, "it hunts");
-        let batch = Batch { rot: 0.0, count: 1 };
+        let batch = Batch::new(1);
         sim.entities.drops.push(Drop::at(Kind::Wolf.fodder(), batch, wolf.pos + Vec3::X * 4.0));
         sim.ticks += 2 * TICK_RATE as u32;
         assert!(sim.turn().eat_fodder(&mut wolf).is_some());
@@ -616,7 +616,7 @@ mod tests {
             let (mut sim, mut wolf) = with(Kind::Wolf, 0.8);
             wolf.life.age = if young { 1.0 } else { 1000.0 };
             let mut stored = Stored::new(Kind::Wolf.fodder());
-            stored.pile.add(Batch { rot: 0.0, count: 5 });
+            stored.pile.add(Batch::new(5));
             sim.crates.insert(wolf.pos.floor().as_ivec3() + IVec3::X, stored);
             assert_eq!((wolf.is_young(), sim.turn().eat_fodder(&mut wolf)), (young, Some(Vec3::ZERO)));
         }
@@ -918,7 +918,7 @@ mod tests {
             let (mut sim, mut animal) = with(kind, 0.1);
             let p = animal.pos.floor().as_ivec3() + IVec3::X;
             let mut stored = Stored::new(Item::Fiber);
-            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            stored.pile.add(Batch::new(60));
             sim.crates.insert(p, stored);
             while animal.food <= 0.1 {
                 sim.turn().eat_from(&mut animal, Larder::Stored(Holder::Block(p)));
@@ -955,7 +955,7 @@ mod tests {
             let p = deer.pos.floor().as_ivec3() + IVec3::X;
             sim.world.set(p, Block::Crate);
             let mut stored = Stored::new(item);
-            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            stored.pile.add(Batch::new(60));
             sim.crates.insert(p, stored);
             // It takes a while to take a bite.
             for _ in 0..10_000 {
@@ -982,7 +982,7 @@ mod tests {
             let (mut sim, mut goose) = with(Kind::Goose, food);
             let p = goose.pos.floor().as_ivec3() + IVec3::X * 200;
             let mut stored = Stored::new(Item::Fiber);
-            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            stored.pile.add(Batch::new(60));
             sim.crates.insert(p, stored);
             let moves = sim.turn().eat_fodder(&mut goose);
             assert_eq!(moves.is_some_and(|v| v.x > 0.0), goes, "{food}: {moves:?}");

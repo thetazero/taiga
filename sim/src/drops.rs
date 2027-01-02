@@ -36,10 +36,8 @@ const MAX_SPEED: f32 = 40.0;
 pub struct Drop {
     pub entity: Entity,
     pub item: Item,
-    /// How many, and how bad they've gone.
+    /// How many, and what's true of each.
     pub batch: Batch,
-    /// How often it has been used, if it's a tool or a torch. Tools are never several, and of torches, only one has.
-    pub(crate) worn: u32,
     /// Which way its tip points, if it's a spear or an arrow that's flying, sinking or stuck in the ground.
     pub points: Option<Vec3>,
     /// Whether it was thrown or shot and hasn't hit anything yet.
@@ -93,7 +91,6 @@ impl Drop {
             entity: Entity { yaw, ..Entity::at(pos) },
             item,
             batch,
-            worn: 0,
             points: None,
             flying: false,
             thrown_by: None,
@@ -180,7 +177,6 @@ impl Drop {
         self.item == other.item
             && !self.item.is_single()
             && self.batch.is_like(other.batch)
-            && self.worn + other.worn == 0
             && self.points.is_none()
             && other.points.is_none()
             && self.is_at_rest()
@@ -206,10 +202,25 @@ impl Turn<'_> {
         }
     }
 
-    /// Have an item come out of a point in the world.
+    /// Have items come out of a point in the world.
     pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: impl Into<Point>) {
         let from = from.into();
-        self.drop_worn(item, batch, 0, from);
+        if item.is_single() && batch.count > 1 {
+            // Each by itself.
+            for _ in 0..batch.count {
+                self.drop_item(item, Batch { count: 1, ..batch }, from);
+            }
+            return;
+        }
+        if batch.count == 0 {
+            return;
+        }
+        let n = self.entities.drops.len() as i32;
+        let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
+        let aside = Vec3::new(random(0), 0.0, random(1));
+        let mut drop = Drop::at(item, batch, from + aside * 0.2);
+        drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
+        self.entities.drops.push(drop);
     }
 }
 
@@ -236,11 +247,11 @@ impl Sim {
     /// Have as much as that of what's in a slot come out of a point in the world.
     fn drop_slot(&mut self, slot: usize, most: u32, from: impl Into<Point>) {
         let from = from.into();
-        let Some((item, batches, worn)) = self.entities.me.inventory.take_from(slot, most) else { return };
+        let Some((item, batches)) = self.entities.me.inventory.take_from(slot, most) else { return };
         // It goes out.
         let item = item.put_out();
         for batch in batches {
-            self.turn().drop_worn(item, batch, worn, from);
+            self.turn().drop_item(item, batch, from);
         }
     }
 
@@ -257,44 +268,9 @@ impl Turn<'_> {
         let mut carried = std::mem::take(&mut self.entities.me.inventory);
         carried.douse_torches();
         let from = self.entities.me.player.pos + Vec3::Y * 0.5;
-        for (item, batch) in carried.take_spilled() {
+        for (item, batch) in carried.take_all() {
             self.drop_item(item, batch, from);
         }
-        for (item, batch) in carried.take_all_bait() {
-            self.drop_item(item, batch, from);
-        }
-        let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
-        for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
-            if item.is_food() {
-                for batch in carried.take_food(item, count) {
-                    self.drop_item(item, batch, from);
-                }
-            } else {
-                self.drop_worn(item, Batch { rot: 0.0, count }, worn, from);
-            }
-        }
-    }
-
-    /// Have items come out of a point in the world, of tools and torches that may have been used. Of several, one has.
-    pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: impl Into<Point>) {
-        let from = from.into();
-        if item.is_single() && batch.count > 1 {
-            // Each by itself.
-            for i in 0..batch.count {
-                self.drop_worn(item, Batch { count: 1, ..batch }, if i == 0 { worn } else { 0 }, from);
-            }
-            return;
-        }
-        if batch.count == 0 {
-            return;
-        }
-        let n = self.entities.drops.len() as i32;
-        let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
-        let aside = Vec3::new(random(0), 0.0, random(1));
-        let mut drop = Drop::at(item, batch, from + aside * 0.2);
-        drop.worn = worn;
-        drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
-        self.entities.drops.push(drop);
     }
 }
 
@@ -317,9 +293,7 @@ impl Sim {
         self.entities.drops.retain(|drop| drop.age < LASTS);
         self.each_up(|sim| {
             let Person { player, inventory, .. } = &mut *sim.entities.me;
-            sim.entities
-                .drops
-                .retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
+            sim.entities.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch)));
         });
     }
 

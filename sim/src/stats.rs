@@ -459,7 +459,7 @@ mod tests {
         let holder = Holder::Block(glam::IVec3::ZERO);
         let mut cast = Stored { smelted: 2, ..Stored::new(ingot) };
         // One of them was put there as it is.
-        cast.pile.add(Batch { rot: 0.0, count: 3 });
+        cast.pile.add(Batch::new(3));
         sim.crates.insert(glam::IVec3::ZERO, cast);
         let mut smelted = || {
             assert!(sim.take_stored(holder, 1));

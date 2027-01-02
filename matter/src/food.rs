@@ -1,12 +1,12 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Hung up it dries, and smoke preserves it. Also what
 //! becomes of other things that lie somewhere: ore in a cast, wood in a pot, and grain in a mill.
 
-use crate::about::Keeps;
 use crate::charcoal::{CHARS_AT, RETORT_HOLDS};
 use crate::pots::{BOILS, POT_HOLDS};
-use crate::ranks::Sorts;
 use crate::{Block, Cure, DAY, Item, Metal, Noodles, Vessel};
 use serde::{Deserialize, Serialize};
+
+pub use crate::pile::{Bait, Batch, Pile};
 
 /// At this temperature, food lasts as long as `Item::keeps` says.
 pub const WARM: f32 = 15.0;
@@ -34,12 +34,10 @@ const SMOKING: f32 = 160.0;
 /// Seconds it takes to dry food. However warm it is: frozen food dries too.
 const DRYING: f32 = DAY as f32 / 2.0;
 /// Seconds in which the hardest rain ruins food.
-const RUINING: f32 = 60.0;
-/// Food that's this close to as bad, out of 1, counts as the same.
-const ALIKE: f32 = 0.05;
+pub(crate) const RUINING: f32 = 60.0;
 
 /// How fast food goes bad at a temperature, compared to when it's `WARM`.
-fn spoiling(temperature: f32) -> f32 {
+pub(crate) fn spoiling(temperature: f32) -> f32 {
     (temperature / WARM).max(0.0)
 }
 
@@ -132,115 +130,6 @@ impl Item {
     }
 }
 
-/// Some food that's about as old.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Batch {
-    /// 0 is fresh, and 1 has gone bad.
-    pub rot: f32,
-    pub count: u32,
-}
-
-impl Batch {
-    /// Whether it's about as old as another. Bad food stays bad, and good food good.
-    pub fn is_like(self, other: Batch) -> bool {
-        (self.rot - other.rot).abs() < ALIKE && (self.rot < 1.0) == (other.rot < 1.0)
-    }
-
-    pub fn merge(&mut self, other: Batch) {
-        let count = self.count + other.count;
-        self.rot = (self.rot * self.count as f32 + other.rot * other.count as f32) / count as f32;
-        self.count = count;
-    }
-
-    /// Let it lie for a while.
-    pub fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
-        match item.keeps() {
-            Some(Keeps::Days(days)) => {
-                self.rot = (self.rot + spoiling(temperature) * dt / (days * DAY as f32)).min(1.0);
-            }
-            // In older worlds, honey went bad.
-            Some(Keeps::Forever) => self.rot = 0.0,
-            None => {}
-        }
-    }
-}
-
-/// All of a kind of food in one place, the oldest first.
-#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
-pub struct Pile(Vec<Batch>);
-
-impl Pile {
-    pub fn batches(&self) -> &[Batch] {
-        &self.0
-    }
-
-    pub fn count(&self) -> u32 {
-        self.0.iter().map(|b| b.count).sum()
-    }
-
-    /// How much of it has gone bad.
-    pub fn rotten(&self) -> u32 {
-        self.0.iter().filter(|b| b.rot >= 1.0).map(|b| b.count).sum()
-    }
-
-    /// How bad the oldest of it is, 0 to 1.
-    pub fn rot(&self) -> f32 {
-        self.0.first().map_or(0.0, |b| b.rot)
-    }
-
-    pub fn add(&mut self, new: Batch) {
-        if new.count == 0 {
-            return;
-        }
-        if let Some(old) = self.0.iter_mut().find(|b| b.is_like(new)) {
-            old.merge(new);
-        } else {
-            self.0.push(new);
-        }
-        self.0.sort_by_rank(|a| std::cmp::Reverse(a.rot));
-    }
-
-    /// Take as many as that, or all there are, the oldest first.
-    pub fn take(&mut self, mut count: u32) -> Vec<Batch> {
-        let mut taken = Vec::new();
-        for batch in &mut self.0 {
-            let n = batch.count.min(count);
-            batch.count -= n;
-            count -= n;
-            if n > 0 {
-                taken.push(Batch { count: n, ..*batch });
-            }
-        }
-        self.0.retain(|b| b.count > 0);
-        taken
-    }
-
-    /// Some of what's fresh isn't. Returns whether there was enough of it.
-    pub fn make_old(&mut self, old: Batch) -> bool {
-        let fresh = self.0.iter_mut().find(|b| b.rot == 0.0 && b.count >= old.count);
-        let Some(fresh) = fresh else { return false };
-        fresh.count -= old.count;
-        self.0.push(old);
-        self.0.retain(|b| b.count > 0);
-        self.0.sort_by_rank(|a| std::cmp::Reverse(a.rot));
-        true
-    }
-
-    /// Let it lie for a while.
-    pub fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
-        for batch in &mut self.0 {
-            batch.spoil(item, temperature, dt);
-        }
-    }
-
-    /// Let it be rained on for a while, this hard.
-    fn rain_on(&mut self, rain: f32, dt: f32) {
-        for batch in &mut self.0 {
-            batch.rot = (batch.rot + rain * dt / RUINING).min(1.0);
-        }
-    }
-}
-
 /// What's in a crate, a cast, a pot or a mill, or on a rack: one kind of thing, but for charcoal.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Stored {
@@ -264,8 +153,6 @@ pub struct Stored {
     pub smelted: u32,
     /// How much charcoal is in a cast with it.
     pub charcoal: u32,
-    /// How often those that have been used were, the most used first, if they're tools. Of torches, only one has been.
-    pub worn: Vec<u32>,
 }
 
 /// How high in its cell what hangs on a rack gets, and what's in a pot, a cast, a crate or a chest lies.
@@ -314,7 +201,6 @@ impl Stored {
             from_ore: false,
             smelted: 0,
             charcoal: 0,
-            worn: Vec::new(),
         }
     }
 
@@ -326,51 +212,26 @@ impl Stored {
         self.dried *= share;
         self.ground *= share;
         self.temperature = COLD + (self.temperature - COLD) * share;
-        self.pile.add(batch);
+        self.pile.add_of(self.item, batch);
     }
 
     pub fn weight(&self) -> f32 {
-        self.pile.count() as f32 * self.item.weight() + self.charcoal as f32 * Item::Charcoal.weight()
-    }
-
-    /// Add the wear of a tool, or of torches, that were just added. As when torches are carried, if theirs adds up to a
-    /// whole one, that's one less.
-    pub fn add_wear(&mut self, uses: u32) {
-        let Some(durability) = self.item.durability() else { return };
-        let mut worn = uses;
-        if !self.item.is_single() {
-            worn += self.take_wear();
-            if worn >= durability {
-                worn -= durability;
-                self.pile.take(1);
-            }
-        }
-        if worn > 0 {
-            self.worn.push(worn);
-            self.worn.sort_by(|a, b| b.cmp(a));
-        }
-    }
-
-    /// Forget how often the most used one has been, because it's taken out. Returns it.
-    pub fn take_wear(&mut self) -> u32 {
-        if self.worn.is_empty() { 0 } else { self.worn.remove(0) }
+        self.pile.weight(self.item) + self.charcoal as f32 * Item::Charcoal.weight()
     }
 
     /// How worn they are, as if that were going bad, if any are.
     pub fn wear(&self) -> Pile {
         let mut pile = Pile::default();
-        let Some(durability) = self.item.durability().filter(|_| !self.worn.is_empty()) else { return pile };
-        for &uses in &self.worn {
-            pile.add(Batch { rot: uses as f32 / durability as f32, count: 1 });
-        }
-        if self.item.is_single() {
-            pile.add(Batch { rot: 0.0, count: self.pile.count().saturating_sub(self.worn.len() as u32) });
+        let Some(durability) = self.item.durability().filter(|_| self.pile.worn() > 0) else { return pile };
+        for batch in self.pile.batches().iter().filter(|b| b.worn > 0 || self.item.is_single()) {
+            pile.add(Batch { rot: batch.worn as f32 / durability as f32, ..Batch::new(batch.count) });
         }
         pile
     }
 
-    /// How many more fit in a block, or in a crate on a sled or in a boat, if that's none.
-    pub fn room(&self, block: Option<Block>) -> u32 {
+    /// How many more fit in a block, or in a crate on a sled or in a boat, if that's none,
+    /// if this is what each weighs.
+    pub fn room(&self, block: Option<Block>, each: f32) -> u32 {
         let most = match block {
             Some(Block::Rack) => RACK_HOLDS,
             Some(Block::Cast) => CAST_HOLDS,
@@ -380,7 +241,7 @@ impl Stored {
             _ => {
                 let holds = block.map_or(CRATE_HOLDS, Block::capacity);
                 // Not one less for rounding.
-                return (((holds - self.weight()) / self.item.weight() + 0.01).max(0.0)) as u32;
+                return (((holds - self.weight()) / each + 0.01).max(0.0)) as u32;
             }
         };
         most.saturating_sub(self.pile.count())
@@ -465,7 +326,7 @@ impl Stored {
         let Some((becomes, _)) = self.heating(block).filter(|(_, along)| *along >= 1.0) else { return };
         if let Some(each) = self.item.chars_into() {
             let mut charcoal = Pile::default();
-            charcoal.add(Batch { rot: 0.0, count: self.pile.count() * each });
+            charcoal.add(Batch::new(self.pile.count() * each));
             self.pile = charcoal;
         } else if self.needs_charcoal() {
             self.charcoal -= self.pile.count();
@@ -516,7 +377,7 @@ impl Stored {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Berry, Meat, Piece};
+    use crate::{Berry, Keeps, Meat, Piece};
 
     /// On a rack under a roof, where it freezes.
     const HUNG: Around = Around {
@@ -535,11 +396,11 @@ mod tests {
     fn grain_in_a_mill_is_flour_once_all_of_it_is_ground() {
         let mut stored = Stored::new(Item::Grain);
         assert!(stored.pile.count() == 0);
-        stored.add(Batch { rot: 0.2, count: 4 });
+        stored.add(Batch { rot: 0.2, ..Batch::new(4) });
         assert!(stored.grind(2.0));
         assert_eq!(stored.grinding(), Some((Item::Flour, 0.5)));
         // More of it takes longer.
-        stored.add(Batch { rot: 0.2, count: 4 });
+        stored.add(Batch { rot: 0.2, ..Batch::new(4) });
         assert_eq!(stored.grinding(), Some((Item::Flour, 0.25)));
         assert!(stored.grind(6.0));
         assert_eq!((stored.item, stored.pile.count(), stored.pile.rot()), (Item::Flour, 8, 0.2));
@@ -550,7 +411,7 @@ mod tests {
     /// Five of something, left somewhere for this long, second by second.
     fn left(item: Item, around: Around, seconds: f32) -> Stored {
         let mut stored = Stored::new(item);
-        stored.add(Batch { rot: 0.0, count: 5 });
+        stored.add(Batch::new(5));
         (0..seconds as u32).for_each(|_| stored.leave(around, 1.0));
         stored
     }
@@ -643,7 +504,7 @@ mod tests {
     fn more_of_it_sets_it_back() {
         let mut stored = left(RAW, Around { smoke: 1.0, ..HUNG }, SMOKING * 0.5);
         let (smoked, dried) = (stored.smoked, stored.dried);
-        stored.add(Batch { rot: 0.0, count: 15 });
+        stored.add(Batch::new(15));
         assert!((stored.smoked - smoked / 4.0).abs() < 0.001 && (stored.dried - dried / 4.0).abs() < 0.001);
     }
 
@@ -657,7 +518,7 @@ mod tests {
     /// Four pieces of something, heated at this temperature until they're as hot.
     fn heated(item: Item, charcoal: u32, block: Block, temperature: f32) -> Stored {
         let mut stored = Stored { charcoal, ..Stored::new(item) };
-        stored.add(Batch { rot: 0.0, count: 4 });
+        stored.add(Batch::new(4));
         let around = Around { block: Some(block), temperature, ..HUNG };
         (0..200).for_each(|_| stored.leave(around, 1.0));
         stored
@@ -747,7 +608,7 @@ mod tests {
     fn honey_never_goes_bad() {
         // It had been going bad in older worlds.
         for rot in [0.0, 0.5, 1.0] {
-            let mut honey = Batch { rot, count: 1 };
+            let mut honey = Batch { rot, ..Batch::new(1) };
             honey.spoil(Item::Honey, 30.0, 1000.0 * DAY as f32);
             assert_eq!(honey.rot, 0.0);
         }

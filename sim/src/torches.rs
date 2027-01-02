@@ -95,7 +95,7 @@ impl Sim {
             .into_iter()
             .filter(|&on| on != IVec3::ZERO && self.world.holds_torch(pos, on))
             .find_map(|on| Torch { kind, lit, on }.block())?;
-        let uses = self.entities.me.inventory.take_used(item)?;
+        let uses = self.entities.me.inventory.take_used(item)?.worn;
         self.world.set(pos, block);
         self.torches.insert(pos, Placed { kind, left: (kind.lasts() - uses) as f32, lit });
         Some((pos, block))
@@ -115,7 +115,8 @@ impl Turn<'_> {
     /// The torch that was here falls down, and goes out.
     pub(crate) fn drop_torch(&mut self, pos: IVec3) {
         if let Some(torch) = self.torches.remove(&pos) {
-            self.drop_worn(torch.kind.item(false), Batch { rot: 0.0, count: 1 }, torch.uses(), pos.as_vec3() + 0.5);
+            let batch = Batch { worn: torch.uses(), ..Batch::new(1) };
+            self.drop_item(torch.kind.item(false), batch, pos.as_vec3() + 0.5);
         }
     }
 }
@@ -181,7 +182,7 @@ impl Sim {
             self.entities.me.inventory.add(Item::BirchBark, BARK);
         } else {
             let at = self.entities.me.player.pos + Vec3::Y * 0.5;
-            self.turn().drop_item(Item::BirchBark, Batch { rot: 0.0, count: BARK }, at);
+            self.turn().drop_item(Item::BirchBark, Batch::new(BARK), at);
         }
     }
 

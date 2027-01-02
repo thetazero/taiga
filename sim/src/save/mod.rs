@@ -47,8 +47,8 @@ use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
 use crate::{
-    Block, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables,
-    young,
+    Block, CHEST_FROM, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World,
+    tables, young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -290,7 +290,23 @@ impl World {
 }
 
 fn batches(pile: &food::Pile) -> Vec<Batch> {
-    pile.batches().iter().map(|b| Batch { rot: b.rot, count: b.count }).collect()
+    let batch = |b: &food::Batch| Batch { rot: b.rot, count: b.count, worn: b.worn, bait: b.bait.map(bait) };
+    pile.batches().iter().map(batch).collect()
+}
+
+fn bait(b: food::Bait) -> OldFood {
+    OldFood { item: b.item.name().into(), rot: b.rot, count: b.count }
+}
+
+/// What's true of some of an item, as it was saved.
+fn unbatched(item: Item, b: &Batch, unclear: &mut Vec<String>) -> food::Batch {
+    let bait = b.bait.as_ref().filter(|b| item == Item::FishingRod && b.count > 0);
+    let bait = bait.and_then(|b| {
+        let item = known(Item::named(&b.item), &b.item, unclear).filter(|item| item.is_bait())?;
+        Some(food::Bait { item, count: b.count, rot: b.rot })
+    });
+    let worn = item.durability().map_or(0, |lasts| b.worn.min(lasts - 1));
+    food::Batch { count: b.count, rot: b.rot, worn, bait }
 }
 
 fn stored(s: &food::Stored) -> Stored {
@@ -298,7 +314,7 @@ fn stored(s: &food::Stored) -> Stored {
         item: s.item.name().into(),
         batches: batches(&s.pile),
         room: s.room,
-        worn: s.worn.clone(),
+        worn: Vec::new(),
         smoked: s.smoked,
         dried: s.dried,
         ground: s.ground,
@@ -311,12 +327,13 @@ fn stored(s: &food::Stored) -> Stored {
 }
 
 fn slots(inventory: &Inventory) -> Slots {
-    let food = |(item, b): (Item, food::Batch)| OldFood { item: item.name().into(), rot: b.rot, count: b.count };
-    let filled = inventory.slots().iter().zip(inventory.worn()).enumerate().filter_map(|(slot, (s, &worn))| {
-        let (item, count) = (*s)?;
-        Some(Slot { slot: slot as u32, item: item.name().into(), count, worn, bait: inventory.bait(slot).map(food) })
+    let filled = (0..CHEST_FROM).filter_map(|slot| {
+        let stack = inventory.stack(slot)?;
+        let old = batches(&stack.pile).into_iter().filter(|b| b.rot > 0.0).collect();
+        let (item, bait) = (stack.item.name().into(), stack.pile.bait().map(bait));
+        Some(Slot { slot: slot as u32, item, count: stack.count(), worn: stack.pile.worn(), bait, old })
     });
-    Slots { slots: filled.collect(), old: inventory.old_food().map(food).collect() }
+    Slots { slots: filled.collect(), old: Vec::new() }
 }
 
 fn egg(e: &crate::nests::Egg) -> Egg {
@@ -369,6 +386,8 @@ impl Sim {
             item: item.name().into(),
             rot: b.rot,
             count: b.count,
+            worn: b.worn,
+            bait: b.bait.map(bait),
             pos,
             ..Dropped::default()
         };
@@ -382,7 +401,6 @@ impl Sim {
         guests.sort_by_key(|g| g.id);
         drops.extend(self.entities.drops.iter().map(|d| Dropped {
             age: d.age.max(0.0),
-            worn: d.worn,
             points: d.points.filter(|_| !d.flying),
             ..dropped(d.item, d.batch, d.pos.into())
         }));
@@ -730,11 +748,12 @@ impl Sim {
             let Some(item) = known(Item::named(&d.item), &d.item, unclear) else { continue };
             // Tools that there was no room for are saved as one heap.
             let (heaps, count) = if item.is_single() { (d.count, 1) } else { (1, d.count) };
+            let batch = Batch { rot: d.rot, count, worn: d.worn, bait: d.bait.clone() };
+            let batch = unbatched(item, &batch, unclear);
             for i in (0..heaps).filter(|_| count > 0) {
-                let mut drop = crate::Drop::at(item, food::Batch { rot: d.rot, count }, d.pos);
+                let mut drop = crate::Drop::at(item, batch, d.pos);
                 drop.yaw += i as f32;
                 (drop.age, drop.points) = (d.age, d.points.and_then(Vec3::try_normalize));
-                drop.worn = item.durability().map_or(0, |most| d.worn.min(most - 1));
                 self.entities.drops.push(drop);
             }
         }
@@ -955,10 +974,14 @@ fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
         smelted: s.smelted,
         ..food::Stored::new(item)
     };
-    s.batches.iter().for_each(|b| stored.pile.add(food::Batch { rot: b.rot, count: b.count }));
+    s.batches.iter().for_each(|b| stored.pile.add_of(item, unbatched(item, b, unclear)));
     stored.hung = s.hung_under_roof.map(|roof| if roof { Hung::UnderRoof } else { Hung::InTheOpen });
     if let Some(durability) = item.durability() {
-        stored.worn = s.worn.iter().map(|&w| w.min(durability - 1)).collect();
+        for &worn in &s.worn {
+            for one in stored.pile.take_newest(1) {
+                stored.pile.add_of(item, food::Batch { worn: worn.min(durability - 1), ..one });
+            }
+        }
     }
     (stored.pile.count() > 0).then_some(stored)
 }
@@ -966,23 +989,27 @@ fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
 fn fill(inventory: &mut Inventory, saved: &Slots, size: usize, unclear: &mut Vec<String>) {
     for s in saved.slots.iter().filter(|s| (s.slot as usize) < size) {
         let Some(item) = known(Item::named(&s.item), &s.item, unclear) else { continue };
-        if !inventory.put(s.slot as usize, item, s.count) {
-            // Such as what's in a slot that now only takes something else.
-            inventory.pick_up(item, food::Batch { rot: 0.0, count: s.count }, s.worn);
-        } else if s.worn > 0 {
-            inventory.set_worn_in(s.slot as usize, s.worn);
-        }
-        if let Some(b) = s.bait.as_ref().filter(|b| b.count > 0)
-            && let Some(bait) = known(Item::named(&b.item), &b.item, unclear)
-            && bait.is_bait()
-            && inventory.at(s.slot as usize).is_some_and(|s| s.0 == Item::FishingRod)
+        let slot = s.slot as usize;
+        // Of several, only one is.
+        let used = Batch { rot: 0.0, count: 1, worn: s.worn, bait: s.bait.clone() };
+        let used = unbatched(item, &used, unclear);
+        if inventory.put(slot, item, s.count)
+            && let Some(stack) = inventory.stack_mut(slot)
         {
-            inventory.set_bait(s.slot as usize, Some((bait, food::Batch { rot: b.rot, count: b.count })));
+            stack.pile.set_worn(used.worn);
+            stack.pile.set_bait(used.bait);
+            for old in &s.old {
+                stack.pile.make_old(unbatched(item, old, unclear));
+            }
+        } else if s.count > 0 {
+            // Such as what's in a slot that now only takes something else.
+            inventory.add_batch(item, used);
+            inventory.add(item, s.count - 1);
         }
     }
     for old in &saved.old {
         if let Some(item) = Item::named(&old.item) {
-            inventory.set_old(item, food::Batch { rot: old.rot, count: old.count });
+            inventory.set_old(item, food::Batch { rot: old.rot, ..food::Batch::new(old.count) });
         }
     }
 }
@@ -1158,7 +1185,7 @@ mod tests {
     use glam::DVec2;
 
     use crate::climate::WINTER;
-    use crate::{DAY, made};
+    use crate::{DAY, SLOTS, made};
 
     #[test]
     fn older_saves_have_as_many_deaths_as_are_on_the_map() {
@@ -1171,12 +1198,15 @@ mod tests {
     fn everything() -> (State, Chunk) {
         let at = IVec3::new(3, 80, 5);
         let n = |name: &str| Name::from(name.to_string());
-        let stored =
-            Stored { item: n("blueberries"), batches: vec![Batch { rot: 0.25, count: 4 }], ..Stored::default() };
+        let stored = Stored {
+            item: n("blueberries"),
+            batches: vec![Batch { rot: 0.25, count: 4, ..Batch::default() }],
+            ..Stored::default()
+        };
         let items = Slots {
             slots: vec![
-                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9, bait: None },
-                Slot { slot: 2, item: n("blueberries"), count: 7, worn: 0, bait: None },
+                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9, ..Slot::default() },
+                Slot { slot: 2, item: n("blueberries"), count: 7, ..Slot::default() },
             ],
             old: vec![OldFood { item: n("blueberries"), rot: 0.5, count: 3 }],
         };
@@ -1447,13 +1477,32 @@ mod tests {
     }
 
     #[test]
+    fn what_older_saves_keep_beside_items_is_put_in_them() {
+        let n = |name: &str| Name::from(name.to_string());
+        let berries = |slot, count| Slot { slot, item: n("blueberries"), count, ..Slot::default() };
+        let old = vec![OldFood { item: n("blueberries"), rot: 0.5, count: 5 }];
+        let mut inventory = Inventory::default();
+        fill(&mut inventory, &Slots { slots: vec![berries(0, 3), berries(4, 4)], old }, SLOTS, &mut Vec::new());
+        let in_slot = |slot| inventory.ages_in(slot).iter().map(|b| (b.rot, b.count)).collect::<Vec<_>>();
+        assert_eq!([0, 4].map(in_slot), [vec![(0.5, 3)], vec![(0.5, 2), (0.0, 2)]]);
+
+        let batches = vec![Batch { count: 3, ..Batch::default() }];
+        let tools = Stored { item: n("hatchet"), batches, worn: vec![40, 25], ..Stored::default() };
+        let tools = unstored(&tools, &mut Vec::new()).unwrap();
+        assert_eq!(
+            tools.pile.batches().iter().map(|b| (b.worn, b.count)).collect::<Vec<_>>(),
+            [(40, 1), (25, 1), (0, 1)]
+        );
+    }
+
+    #[test]
     fn things_stay_on_tables() {
         let mut sim = made::sim(1, 1);
         let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 20;
         sim.world.set(p, Block::LarchTable);
-        let rotten = food::Batch { rot: 0.5, count: 1 };
-        assert!(sim.lay_on_table(p, 1, crate::LIT_CANDLE, food::Batch { rot: 0.0, count: 1 }, 100));
-        assert!(sim.lay_on_table(p, 2, Item::Turnip, rotten, 0));
+        let rotten = food::Batch { rot: 0.5, ..food::Batch::new(1) };
+        assert!(sim.lay_on_table(p, 1, crate::LIT_CANDLE, food::Batch { worn: 100, ..food::Batch::new(1) }));
+        assert!(sim.lay_on_table(p, 2, Item::Turnip, rotten));
         let again = made::load(&sim.save(), 1).unwrap();
         assert_eq!(again.tables, sim.tables);
         assert_eq!(again.world.at(p), Some(Block::LarchLitTable));

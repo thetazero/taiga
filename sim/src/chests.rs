@@ -38,12 +38,12 @@ impl Default for Chest {
 
 impl Chest {
     pub(crate) fn is_empty(&self) -> bool {
-        self.items.slots().iter().all(Option::is_none)
+        self.items.stacks().next().is_none()
     }
 
     /// Some food that's in it.
     pub(crate) fn food(&self) -> Option<Item> {
-        self.items.slots().iter().flatten().map(|s| s.0).find(|item| item.is_food())
+        self.items.stacks().map(|s| s.item).find(|item| item.is_food())
     }
 
     /// Remove a piece of that.
@@ -209,14 +209,8 @@ impl Turn<'_> {
 
     /// The same, for what was in one.
     pub(crate) fn spill_items(&mut self, mut chest: Chest, from: Point) {
-        for (item, batch) in chest.items.take_all_bait() {
+        for (item, batch) in chest.items.take_all() {
             self.drop_item(item, batch, from);
-        }
-        for slot in 0..CHEST_SLOTS {
-            let Some((item, batches, worn)) = chest.items.take_from(slot, u32::MAX) else { continue };
-            for batch in batches {
-                self.drop_worn(item, batch, worn, from);
-            }
         }
     }
 }

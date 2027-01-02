@@ -1320,7 +1320,7 @@ mod tests {
         sim.world.set(torch, Block::Torch);
         sim.entities.drops.push(crate::Drop::at(
             Item::Stick,
-            crate::food::Batch { rot: 0.0, count: 1 },
+            crate::food::Batch::new(1),
             sim.entities.me.player.pos + Vec3::Z * 3.0,
         ));
         let mut party = Party::of_two(sim, 0.0, 0.0);

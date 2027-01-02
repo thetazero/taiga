@@ -95,7 +95,7 @@ fn rain_ruins_food_that_hangs_in_the_open_but_does_not_put_out_fires() {
         open_above(&mut sim, p);
         sim.world.set(p, Block::Rack);
         let mut grain = Stored::new(Item::Grain);
-        grain.pile.add(Batch { rot: 0.0, count: 5 });
+        grain.pile.add(Batch::new(5));
         sim.crates.insert(p, grain);
     }
     sim.world.set(racks[1] + IVec3::Y * 2, Block::Planks);

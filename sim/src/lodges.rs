@@ -1110,7 +1110,7 @@ impl Turn<'_> {
     pub(crate) fn drop_log(&mut self, animal: &mut Animal) {
         if let Some(log) = animal.carries.take() {
             let item = if log.cones().is_some() { Item::Cone } else { Item::Block(log) };
-            self.drop_item(item, Batch { rot: 0.0, count: 1 }, animal.middle());
+            self.drop_item(item, Batch::new(1), animal.middle());
         }
     }
 

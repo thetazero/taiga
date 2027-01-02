@@ -977,13 +977,13 @@ fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     let Some((item, count)) = inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
     let condition = inventory.condition_in(slot);
-    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot(item)));
+    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot_in(slot)));
     if let Some((bait, batch)) = inventory.bait(slot) {
         // Where a rod's picture is empty.
         ui.item(at + Vec2::splat(1.0), 11.0, bait, stale(batch.rot));
         amount(ui, Vec2::new(at.x, at.y + 10.0), batch.count, WHITE);
     }
-    let rot = inventory.rot(item);
+    let rot = inventory.rot_in(slot);
     let freshness = (rot >= FRESH).then_some(1.0 - rot);
     if let Some(left) = condition.filter(|&left| left < 1.0).or(freshness) {
         ui.rect(at.x + 3.0, at.y + 19.0, 18.0, 3.0, [0, 0, 0, 200]);
@@ -1123,7 +1123,6 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = seen.at(i)
     {
-        let holder = seen.chest().filter(|_| i >= CHEST_FROM).unwrap_or(seen);
         // What's on a fishing rod.
         let bait = seen.bait(i);
         let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
@@ -1131,7 +1130,7 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         let likes = if let Item::Block(block) = item { block.likes() } else { None };
         let second = on_it.or(likes).map(|text| (text, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
         let bait = bait.map(|b| b.1);
-        let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
+        let ages = if bait.is_some() { bait.as_slice() } else { seen.ages_in(i) };
         let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));
         let width = (letters as f32 * LETTER).max(ages_width(ages));
         let top = if second.is_some() { 32.0 } else { 19.0 };

@@ -98,7 +98,7 @@ impl Sim {
         let temperature = self.world.temperature(&self.weather(), at.floor().as_ivec3());
         for (item, count) in animal.gives() {
             // It has been going bad since it died.
-            let mut batch = Batch { rot: 0.0, count };
+            let mut batch = Batch::new(count);
             batch.spoil(item, temperature, animal.dead_for);
             self.turn().drop_item(item, batch, at + Vec3::Y * 0.2);
         }
