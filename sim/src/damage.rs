@@ -584,6 +584,27 @@ mod tests {
         assert_eq!(died_of, [Some(Hazard::Hunger.into()), None]);
     }
 
+    #[test]
+    fn everyone_is_told_once_that_a_tame_animal_is_starving_while_it_can_be_fed() {
+        let mut sim = made::sim(1, 1);
+        sim.entities.animals = vec![Animal::at(Kind::Deer, Vec3::ZERO), Animal::at(Kind::Deer, Vec3::ZERO)].into();
+        sim.entities.animals[0].life.tame = true;
+        sim.give_name(0, "Bella");
+        let mut told = |food: f32| {
+            sim.entities.animals.iter_mut().for_each(|deer| deer.food = food);
+            sim.tell_who_starves();
+            std::mem::take(&mut sim.to_say)
+        };
+        let all = [0.3, 0.19, 0.21, 0.19, 0.3, 0.19].map(&mut told);
+        let starving = vec!["Bella is starving.".to_string()];
+        let none = Vec::new;
+        // Not after each bite, and not of the wild one.
+        assert_eq!(all, [none(), starving.clone(), none(), none(), none(), starving.clone()]);
+        sim.tell_again_who_starves();
+        sim.tell_who_starves();
+        assert_eq!(sim.to_say, starving, "someone joined");
+    }
+
     /// How much health a deer and the player each lose where `prepare` puts them, in some seconds.
     fn lose(seconds: f32, prepare: impl Fn(&mut Sim, IVec3) -> Point) -> [f32; 2] {
         let mut sim = made::sim(1, 1);

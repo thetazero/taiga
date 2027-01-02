@@ -9,12 +9,13 @@ use crate::body::{
 };
 use crate::burrows::{Burrows, toward};
 use crate::cave_life;
+use crate::chat::animals_starve;
 use crate::climate::{Season, season};
 use crate::damage::{Actor, Harm};
 use crate::death::Death;
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::eating::{Larder, Mouthful, eat_prey, eat_unseen};
-use crate::ecology::{Around, Ecology, HUNGRY, HUNTS_FROM, Newborn, appetite, feast};
+use crate::ecology::{Around, Ecology, HUNGRY, HUNTS_FROM, Newborn, appetite, feast, start_starving};
 use crate::falling::{GRAVITY, height_for};
 use crate::feeding::TREE;
 use crate::fires::Fire;
@@ -476,6 +477,9 @@ pub struct Animal {
     /// What it was wounded to death by, and what the player who did that is called, until others are told.
     #[serde(skip)]
     pub(crate) died_of: Option<(Death, Option<String>)>,
+    /// Whether players were told that it's starving, since it last had enough in it.
+    #[serde(skip)]
+    pub(crate) told_starving: bool,
     /// How warm it feels where it is: see `cold`.
     #[serde(skip)]
     pub(crate) feels: f32,
@@ -3435,6 +3439,7 @@ impl Sim {
             while let Some(time) = self.animals.ecology.next_step(now) {
                 self.with_ecology(|ecology, all, around| ecology.live(all, around, time));
                 self.waste_away();
+                self.tell_who_starves();
                 born.extend(self.with_ecology(|ecology, all, around| ecology.multiply(all, around, time)));
             }
             born.iter().for_each(|new| self.bear(new));
@@ -3478,6 +3483,20 @@ impl Sim {
                 turn.drain(hazard, animal, animal.health);
             }
         }
+    }
+
+    /// Everyone is told of tame ones that start starving, while there's still time to feed them.
+    pub(crate) fn tell_who_starves(&mut self) {
+        let names = &self.around.names;
+        let starving = start_starving(&mut self.entities.animals)
+            .map(|animal| (names.get(&animal.life.id).map(String::as_str), animal.kind));
+        let told = animals_starve(&starving.collect::<Vec<_>>());
+        self.around.to_say.extend(told);
+    }
+
+    /// Have those that are starving told of once more, for someone who just joined.
+    pub(crate) fn tell_again_who_starves(&mut self) {
+        self.entities.animals.iter_mut().for_each(|animal| animal.told_starving = false);
     }
 
     fn read_land_on(&mut self, all: bool) {

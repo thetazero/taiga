@@ -68,6 +68,20 @@ pub(crate) fn animal_died(name: Option<&str>, kind: Kind, death: Death, killer: 
     died(name, death, killer)
 }
 
+/// What everyone is told when tame animals, which may have names, will soon starve. It's one message however many there are,
+/// or a herd would push all else out of the chat.
+pub(crate) fn animals_starve(all: &[(Option<&str>, Kind)]) -> Option<String> {
+    let named = all.iter().find_map(|(name, _)| *name);
+    Some(match (named, all) {
+        (_, []) => return None,
+        (Some(name), [_]) => format!("{name} is starving."),
+        (None, [(_, kind)]) => format!("A tame {} is starving.", kind.name()),
+        (Some(name), [_, _]) => format!("{name} and another tame animal are starving."),
+        (Some(name), _) => format!("{name} and {} other tame animals are starving.", all.len() - 1),
+        (None, _) => format!("{} tame animals are starving.", all.len()),
+    })
+}
+
 /// What others are told, from what that one is `told`.
 fn someone_died(name: &str, told: &str) -> String {
     let Some(what) = told.strip_prefix("You ") else { return told.replace("you", name) };
@@ -118,6 +132,21 @@ mod tests {
             assert_eq!(animal_died(name, Kind::Deer, death, None), told);
         }
         assert_eq!(animal_died(Some("Bella"), Kind::Deer, Death::Player, Some("Max")), "Max killed Bella.");
+    }
+
+    #[test]
+    fn one_message_says_how_many_animals_starve() {
+        let (bella, max, sheep) = ((Some("Bella"), Kind::Deer), (Some("Max"), Kind::Wolf), (None, Kind::Sheep));
+        for (all, told) in [
+            (&[bella][..], "Bella is starving."),
+            (&[sheep], "A tame sheep is starving."),
+            (&[sheep, bella], "Bella and another tame animal are starving."),
+            (&[bella, max, sheep], "Bella and 2 other tame animals are starving."),
+            (&[sheep; 12], "12 tame animals are starving."),
+        ] {
+            assert_eq!(animals_starve(all).as_deref(), Some(told));
+        }
+        assert_eq!(animals_starve(&[]), None);
     }
 
     #[test]
