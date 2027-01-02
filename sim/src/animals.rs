@@ -31,7 +31,6 @@ use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::lodges::Den;
 use crate::meat::{Cure, Meat, Piece};
-use crate::metal::Tool;
 use crate::noise::{Random, place_hash01, smoothstep};
 use crate::openings::Footing;
 use crate::paths::{self, AIMS, Aim, BEYOND_UP, FEARS_FIRE, LOOKS, LOOKS_FOR_WAY_OUT, LOOKS_QUICKLY, Route, Through};
@@ -1822,30 +1821,6 @@ pub(crate) fn bites_through(world: &World, from: Point, to: Point) -> bool {
     !march(from, direction, distance).any(|s| is_solid(s.pos)) && world.ice_between(from, to).is_none()
 }
 
-/// How much a hit hurts, and how far it reaches.
-fn hit_with(weapon: Option<Item>) -> (f32, f32) {
-    let (damage, reach) = match weapon.and_then(Item::tool) {
-        Some(Tool::Spear) => (20.0, 4.0),
-        Some(Tool::Axe) => (14.0, 3.0),
-        // 36 of copper.
-        Some(Tool::Sword) => (25.0, 3.0),
-        Some(Tool::Knife) => (8.0, 3.0),
-        _ => (5.0, 3.0),
-    };
-    (damage * weapon.map_or(1.0, Item::sharpness), reach)
-}
-
-/// How many hits with a weapon a grown animal that's well takes.
-#[cfg(test)]
-pub(crate) fn hits_to_kill(kind: Kind, weapon: Item) -> u32 {
-    (kind.health() / hit_with(Some(weapon)).0).ceil() as u32
-}
-
-/// How much more it hurts with a knife in the other hand too.
-fn second_hurts(knife: Item) -> f32 {
-    3.0 * knife.sharpness()
-}
-
 /// Whom one attacks.
 pub(crate) struct Quarry {
     /// Nobody, if it only knows where they were.
@@ -3271,34 +3246,6 @@ impl Turn<'_> {
     }
 }
 
-impl Sim {
-    /// How far the player can hit, in blocks.
-    pub(crate) fn weapon_reach(&self) -> f32 {
-        hit_with(self.entities.me.inventory.weapon()).1
-    }
-
-    /// Hit someone.
-    pub(crate) fn strike(&mut self, victim: Who) {
-        let weapon = self.entities.me.inventory.weapon();
-        let (mut damage, _) = hit_with(weapon);
-        let second = self.entities.me.inventory.second_knife();
-        if let Some(weapon) = weapon {
-            self.wear_tool(weapon, 1);
-        }
-        if let Some(knife) = second {
-            damage += second_hurts(knife);
-            // What's worn is the one in the main hand, if they're the same.
-            self.entities.me.inventory.swap_hands();
-            self.wear_tool(knife, 1);
-            self.entities.me.inventory.swap_hands();
-        }
-        let player = &self.entities.me.player;
-        let harm = Harm::weapon(damage, player.pos, player.look_direction());
-        let actor = Actor::Player(self.entities.me.id);
-        self.turn().hurt(actor, victim, harm);
-    }
-}
-
 impl Setting {
     /// As it's hurt.
     pub(crate) fn cry_out(&mut self, kind: Kind, at: Point) {
@@ -3700,29 +3647,6 @@ mod tests {
             |kind, food| [12.0, 23.5].map(|hour| Animal { food, ..Animal::at(kind, Vec3::ZERO) }.is_tired(hour));
         assert_eq!([Kind::Deer, Kind::Wolf].map(|kind| tired(kind, 0.95)), [[false, true], [true, false]]);
         assert_eq!(tired(Kind::Deer, 0.0), [false; 2]);
-    }
-
-    #[test]
-    fn knives_are_bad_weapons_and_two_are_a_bit_less_bad() {
-        let hurts = |item| hit_with(item).0;
-        let of =
-            |tool: Tool, metal: Option<Metal>| metal.map_or(tool.of_stone(), |metal| Some(Item::Tool(tool, metal)));
-        for metal in [None].into_iter().chain(Metal::ALL.map(Some)) {
-            let knife = of(Tool::Knife, metal).expect("there's one of each");
-            let (one, two) = (hurts(Some(knife)), hurts(Some(knife)) + second_hurts(knife));
-            assert!(hurts(None) < one && one < two && two < 1.5 * one, "{knife:?}: {one}, {two}");
-            for weapon in [Tool::Axe, Tool::Spear, Tool::Sword].into_iter().filter_map(|tool| of(tool, metal)) {
-                assert!(two < hurts(Some(weapon)), "{knife:?}, {weapon:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn metal_hurts_more_than_stone_and_spears_reach_farther() {
-        let [spear, sword] = [Tool::Spear, Tool::Sword].map(|tool| hit_with(Some(Item::Tool(tool, Metal::Copper))));
-        let stone = hit_with(Some(Item::Spear));
-        assert!(spear.0 > stone.0 && spear.1 == stone.1 && spear.1 > sword.1 + 0.5);
-        assert_eq!(hits_to_kill(Kind::Beaver, Item::Spear), 1);
     }
 
     #[test]

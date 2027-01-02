@@ -161,6 +161,7 @@ pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod ways;
+mod weapons;
 mod wild;
 pub mod wind;
 mod wool;
