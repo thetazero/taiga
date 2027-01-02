@@ -18,6 +18,8 @@ pub enum Setting {
     Mouse,
     ViewDistance,
     FieldOfView,
+    /// How much the view moves as the player runs and lands.
+    ViewMovement,
     /// On or off.
     LowGraphics,
     /// The same: which waypoints are on the map.
@@ -36,11 +38,12 @@ struct Range {
 }
 
 impl Setting {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Volume,
         Self::Mouse,
         Self::ViewDistance,
         Self::FieldOfView,
+        Self::ViewMovement,
         Self::LowGraphics,
         Self::YourWaypoints,
         Self::OthersWaypoints,
@@ -55,6 +58,7 @@ impl Setting {
             Self::Mouse => "Mouse sensitivity",
             Self::ViewDistance => "View distance",
             Self::FieldOfView => "Field of view",
+            Self::ViewMovement => "View movement",
             Self::LowGraphics => "Low graphics",
             Self::YourWaypoints => "Your waypoints",
             Self::OthersWaypoints => "Others' waypoints",
@@ -77,6 +81,7 @@ impl Setting {
         match self {
             // Percent.
             Self::Volume => range(0, 100, 5, 100),
+            Self::ViewMovement => range(0, 100, 10, 100),
             Self::Mouse => range(10, 300, 10, 100),
             // Blocks.
             Self::ViewDistance => range(512, taiga_sim::FAR_VIEW, 256, taiga_sim::FAR_VIEW),
@@ -135,7 +140,7 @@ impl Settings {
             return if self.get(setting) == 0 { "Off" } else { "On" }.into();
         }
         let unit = match setting {
-            Setting::Volume | Setting::Mouse => "%",
+            Setting::Volume | Setting::Mouse | Setting::ViewMovement => "%",
             _ => "",
         };
         format!("{}{unit}", self.get(setting))
@@ -159,6 +164,11 @@ impl Settings {
     /// In degrees.
     pub fn field_of_view(&self) -> f32 {
         self.get(Setting::FieldOfView) as f32
+    }
+
+    /// 0 to 1.
+    pub fn view_movement(&self) -> f32 {
+        self.part(Setting::ViewMovement)
     }
 
     pub fn low_graphics(&self) -> bool {

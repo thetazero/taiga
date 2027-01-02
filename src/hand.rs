@@ -6,6 +6,7 @@ use crate::fishing;
 use crate::held::{self, Held, Pose};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
+use crate::perspective::Viewpoint;
 use crate::textures::{self, FUR, TANNED, WARM_FUR, WOOLEN};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
@@ -70,8 +71,9 @@ pub fn struck(swing: f32) -> f32 {
     (swing.sqrt() * PI).sin()
 }
 
-/// `t` (0 to 1) of the way from the last tick to this one. `wider` is as in `in_world`.
-pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
+/// `t` (0 to 1) of the way from the last tick to this one.
+pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex> {
+    let &Viewpoint { wider, hands, .. } = view;
     let mut out = Vec::new();
     if !are_seen(sim) {
         return out;
@@ -100,7 +102,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
         if is_it { sim.entities.me.hands.guard(t) } else { 0.0 }
     };
     if off_hand.is_some() || eaten.0 > 0.0 || climbs.is_some() {
-        let (sways, rests) = (sways(sim, true, t), if off_hand.is_some() { Vec3::ZERO } else { DOWN });
+        let (sways, rests) = (sways(sim, hands, true, t), if off_hand.is_some() { Vec3::ZERO } else { DOWN });
         paint_arm(
             &mut out,
             off_hand,
@@ -123,7 +125,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     }
     let held = sim.entities.me.inventory.held();
     let aim = if held == Some(Item::Bow) { sim.entities.me.hands.draw(t) } else { sim.entities.me.hands.aim(t) };
-    let (climbs, sways) = (grip(sim, false, wider, t), sways(sim, false, t));
+    let (climbs, sways) = (grip(sim, false, wider, t), sways(sim, hands, false, t));
     let moves = Moves {
         swing: sim.entities.me.hands.swing(t),
         aim,
@@ -168,12 +170,14 @@ fn yet(sim: &Sim, t: f32) -> Vec3 {
     sim.entities.me.player.moved() * (1.0 - t)
 }
 
-/// How far a hand that holds something is moved as its owner climbs. The left one is a mirror image.
-fn sways(sim: &Sim, is_left: bool, t: f32) -> Vec3 {
-    let Some(hold) = &sim.entities.me.player.hold else { return Vec3::ZERO };
+/// How far a hand that holds something is moved as its owner climbs, or by their steps, which move both `hands` like that. The left
+/// one is a mirror image.
+fn sways(sim: &Sim, hands: Vec3, is_left: bool, t: f32) -> Vec3 {
+    let steps = if is_left { hands * Vec3::new(-1.0, 1.0, 1.0) } else { hands };
+    let Some(hold) = &sim.entities.me.player.hold else { return steps };
     let at = sim.entities.me.player.drawn_at(t).raw();
     let (under, off) = climbing::goes(climbing::climbed(hold, at, yet(sim, t)), !is_left);
-    Vec3::new(0.0, 0.25 - under, off) * SWAYS * climbing::smooth(hold.firm)
+    steps + Vec3::new(0.0, 0.25 - under, off) * SWAYS * climbing::smooth(hold.firm)
 }
 
 /// Whether the player is up, with a body whose hands they see.
@@ -181,8 +185,8 @@ pub fn are_seen(sim: &Sim) -> bool {
     sim.entities.me.sleep.is_none() && sim.entities.me.death.is_none() && !sim.entities.me.player.is_spectating()
 }
 
-/// The tips of the burning torches and candles in the player's hands, as seen from the eye.
-pub fn torch_tips(sim: &Sim, t: f32) -> Vec<(Vec3, TorchKind)> {
+/// The tips of the burning torches and candles in the player's hands, as seen from the eye. `hands` is as of `Viewpoint`.
+pub fn torch_tips(sim: &Sim, hands: Vec3, t: f32) -> Vec<(Vec3, TorchKind)> {
     let tip = |kind: TorchKind, swing: f32| {
         let (hand, turn) = swung(swing);
         hand + turn * torch_pose() * Vec3::Y * held::torch_tip(kind)
@@ -191,10 +195,10 @@ pub fn torch_tips(sim: &Sim, t: f32) -> Vec<(Vec3, TorchKind)> {
     if are_seen(sim) {
         let burning = |item: Option<Item>| item.and_then(Item::torch).filter(|torch| torch.1).map(|torch| torch.0);
         if let Some(kind) = burning(sim.entities.me.inventory.off_hand()) {
-            tips.push(((tip(kind, 0.0) + sways(sim, true, t)) * Vec3::new(-1.0, 1.0, 1.0), kind));
+            tips.push(((tip(kind, 0.0) + sways(sim, hands, true, t)) * Vec3::new(-1.0, 1.0, 1.0), kind));
         }
         if let Some(kind) = burning(sim.entities.me.inventory.held()) {
-            tips.push((tip(kind, sim.entities.me.hands.swing(t)) + sways(sim, false, t), kind));
+            tips.push((tip(kind, sim.entities.me.hands.swing(t)) + sways(sim, hands, false, t), kind));
         }
     }
     tips
@@ -219,9 +223,9 @@ fn view(sim: &Sim, t: f32) -> Mat3 {
 }
 
 /// The tip of the fishing rod in the player's hand, as seen from the eye.
-pub fn rod_tip(sim: &Sim, t: f32) -> Vec3 {
+pub fn rod_tip(sim: &Sim, hands: Vec3, t: f32) -> Vec3 {
     let (hand, turn) = swung(sim.entities.me.hands.swing(t));
-    hand + turn * rod_pose() * Vec3::Y * fishing::TIP + sways(sim, false, t)
+    hand + turn * rod_pose() * Vec3::Y * fishing::TIP + sways(sim, hands, false, t)
 }
 
 fn rod_pose() -> Mat3 {

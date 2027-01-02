@@ -64,7 +64,7 @@ impl Flame {
 /// The boxes that flames are in, `t` (0 to 1) of the way from the last tick to this one. The shader draws what's in
 /// them.
 pub fn paint(sim: &Sim, view: &Viewpoint, t: f32) -> Vec<Vertex> {
-    let &Viewpoint { eye, wider, .. } = view;
+    let &Viewpoint { eye, wider, hands, .. } = view;
     let seed = |p: IVec3| (hash01(0xF1A, p.x, p.z) * 255.0) as u8;
     let campfire = |p: IVec3| {
         let (corner, high, blown) = (p.as_vec3(), sim.flames(p), sim.blown(p));
@@ -90,7 +90,7 @@ pub fn paint(sim: &Sim, view: &Viewpoint, t: f32) -> Vec<Vertex> {
         Flame::of_torch(tip, sim.entities.me.inventory.flame(kind), HELD_SIZE * size(kind) * wider, true, 0)
     };
     if view.is_first() {
-        flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
+        flames.extend(hand::torch_tips(sim, hands, t).into_iter().map(held));
     }
     let mut out = Vec::new();
     for flame in flames {

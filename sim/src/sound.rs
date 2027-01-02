@@ -6,7 +6,7 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::players::PlayerId;
 use crate::songs::Song;
-use crate::{Block, Item, Point, Setting, Sim, TICK, Turn, World};
+use crate::{Block, Input, Item, Player, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -137,7 +137,7 @@ const RUN_STRIDE: f32 = 2.4;
 /// How far apart swishes of skis are heard.
 const SKI_STRIDE: f32 = 5.0;
 /// How fast a fall has to be to be heard.
-const HEARD_FALL: f32 = 4.0;
+pub const HEARD_FALL: f32 = 4.0;
 
 impl Material {
     pub const ALL: [Material; 7] = [
@@ -320,10 +320,36 @@ impl Setting {
     }
 }
 
+/// Who goes slower than this stands still, in blocks per second. The next step starts anew then, `BEGINS` of the way along.
+pub const STILL: f32 = 0.3;
+pub const BEGINS: f32 = 0.5;
+
+impl Player {
+    /// How much of how they move counts for their steps. None in the air, where they take none. Rungs are like steps, and so are
+    /// picks.
+    pub fn steps_by(&self, world: &World, moves: Vec3) -> Option<f32> {
+        if self.hangs(world) {
+            Some(if self.is_on_face() { moves.length() } else { moves.y.abs() })
+        } else {
+            (self.on_ground || self.in_water(world)).then(|| moves.with_y(0.0).length())
+        }
+    }
+
+    /// How far apart their steps are, in blocks.
+    pub fn strides(&self, world: &World, input: &Input) -> f32 {
+        match self.runs(input) {
+            // They swish.
+            _ if self.is_gliding(world) => SKI_STRIDE,
+            true => RUN_STRIDE,
+            false => STRIDE,
+        }
+    }
+}
+
 impl Sim {
     /// After the player has moved.
     pub(crate) fn hear_steps(&mut self) {
-        let (falling, running) = (self.entities.me.falling, self.entities.me.player.runs(&self.entities.me.doing));
+        let falling = self.entities.me.falling;
         if self.entities.me.player.seated {
             return;
         }
@@ -333,11 +359,13 @@ impl Sim {
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);
         }
-        // Its rungs are heard like steps, and so are picks.
         let climbing = self.entities.me.player.hangs(&self.world);
-        if !self.entities.me.player.on_ground && !in_water && !climbing {
-            return;
-        }
+        // Not how far a boat took them.
+        let moved = match self.entities.me.player.aboard {
+            true => self.entities.me.player.velocity * TICK,
+            false => at - self.entities.me.player.previous_pos,
+        };
+        let Some(moved) = self.entities.me.player.steps_by(&self.world, moved) else { return };
         let face =
             self.entities.me.player.face(&self.world).filter(|_| climbing && self.entities.me.player.is_on_face());
         let rock =
@@ -350,32 +378,15 @@ impl Sim {
             self.entities.me.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);
         }
-        // Not how far a boat took them.
-        let moved = match self.entities.me.player.aboard {
-            true => self.entities.me.player.velocity * TICK,
-            false => at - self.entities.me.player.previous_pos,
-        };
-        let moved = if rock.is_some() {
-            moved.length()
-        } else if climbing {
-            moved.y.abs()
-        } else {
-            moved.with_y(0.0).length()
-        };
-        // Standing still, the next step starts anew, half of the way along.
-        if moved < 0.3 * TICK {
-            self.entities.me.stride = 0.5 * STRIDE;
+        if moved < STILL * TICK {
+            self.entities.me.stride = BEGINS * STRIDE;
             return;
         }
         self.entities.me.stride += moved;
-        let stride = match running {
-            // They swish.
-            _ if self.entities.me.player.is_gliding(&self.world) => SKI_STRIDE,
-            true => RUN_STRIDE,
-            false => STRIDE,
-        };
+        let stride = self.entities.me.player.strides(&self.world, &self.entities.me.doing);
         if self.entities.me.stride >= stride {
-            self.entities.me.stride = 0.0;
+            // What's over counts for the next, or they'd be farther apart than that.
+            self.entities.me.stride %= stride;
             self.make_noise(Sound::Step(material), at);
         }
     }

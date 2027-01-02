@@ -11,6 +11,7 @@ use crate::far::{self, Far};
 use crate::flames;
 use crate::flow::{self, Flow};
 use crate::friends;
+use crate::gait::{Gait, Moved};
 use crate::globe;
 use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
@@ -151,6 +152,8 @@ pub struct Camera {
     /// It goes on past the seam of the world, or patterns that go by where they are, like clouds, would change there.
     pub eye: Vec3,
     from: Viewpoint,
+    /// How wide the view is, up and down, in degrees.
+    field_of_view: f32,
     pub medium: Medium,
     pub sky: Sky,
     /// The color of daylight, or at night, of what there is instead.
@@ -209,13 +212,15 @@ impl Camera {
         flow: &Flow,
         from: Vec3,
         field_of_view: f32,
+        moved: &Moved,
         perspective: Perspective,
         t: f32,
         playing: bool,
         window: (u32, u32),
     ) -> Self {
+        let field_of_view = field_of_view + moved.wider;
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
-        let view = Viewpoint::new(sim, perspective, wider, t);
+        let view = Viewpoint::new(sim, perspective, moved, wider, t);
         let seen_from = view.eye;
         let looked_at = sim.tame_looked_at().filter(|_| playing && view.is_aimed() && sim.is_up());
         let screen = needs::Screen::new(&view, field_of_view, window, looked_at);
@@ -285,8 +290,9 @@ impl Camera {
             ]
             .concat(),
             lids: boats::lids(sim, seen_from, t),
-            hand: if playing && view.is_first() { hand::paint(sim, lights, wider, t) } else { Vec::new() },
+            hand: if playing && view.is_first() { hand::paint(sim, lights, &view, t) } else { Vec::new() },
             from: view,
+            field_of_view,
         }
     }
 
@@ -303,10 +309,10 @@ impl Camera {
     }
 
     /// From the world to the screen.
-    fn view(&self, field_of_view: f32, aspect: f32) -> View {
+    fn view(&self, aspect: f32) -> View {
         // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
-        let projection =
-            glam::camera::rh::proj::directx::perspective_infinite_reverse(field_of_view.to_radians(), aspect, 0.05);
+        let field_of_view = self.field_of_view.to_radians();
+        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(field_of_view, aspect, 0.05);
         let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.from.direction, Vec3::Y);
         View {
             view_proj: projection * turn * Mat4::from_translation(-self.eye),
@@ -548,6 +554,7 @@ pub struct Renderer {
     lights: Lights,
     pub settings: Settings,
     pub glow: Glow,
+    pub gait: Gait,
     far: Far<Option<FarTile>>,
     cover: cover::Around,
     /// Where chunks give way to the far view, in blocks from the eye.
@@ -630,6 +637,7 @@ impl Renderer {
             lights: Lights::default(),
             settings: Settings::default(),
             glow: Glow::default(),
+            gait: Gait::default(),
             far: Far::new(land.clone()),
             cover: cover::Around::default(),
             near_distance: 0.0,
@@ -661,6 +669,7 @@ impl Renderer {
         self.log = LogReader::default();
         self.breaking.clear();
         self.glow = Glow::default();
+        self.gait = Gait::default();
         // Meshes of the old world that are still being made go nowhere.
         self.meshes = start_meshing();
     }
@@ -916,11 +925,12 @@ impl Renderer {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` as in `Camera::of_player`.
     pub fn camera(&self, sim: &Sim, t: f32, playing: bool) -> Camera {
         let field_of_view = self.settings.field_of_view();
+        let moved = if playing { self.gait.moved(self.settings.view_movement()) } else { Moved::default() };
         let (lights, flow, perspective) = (&self.lights, &self.flow, self.perspective);
         let mut camera =
-            Camera::of_player(sim, lights, flow, self.here, field_of_view, perspective, t, playing, self.size);
+            Camera::of_player(sim, lights, flow, self.here, field_of_view, &moved, perspective, t, playing, self.size);
         camera.cold.glow = self.glow.shown;
-        let View { from_eye, .. } = camera.view(field_of_view, self.aspect());
+        let View { from_eye, .. } = camera.view(self.aspect());
         let eye = camera.from.eye;
         let mut creatures = std::mem::take(&mut camera.creatures);
         let is_seen = |animal: &Animal| {
@@ -928,7 +938,7 @@ impl Renderer {
             let (min, max) = (at - reach, at + reach);
             is_visible((min, max), &from_eye) && !camera.is_hidden((camera.eye + min, camera.eye + max))
         };
-        let pixel = 2.0 * (field_of_view.to_radians() / 2.0).tan() / self.size.1 as f32;
+        let pixel = 2.0 * (camera.field_of_view.to_radians() / 2.0).tan() / self.size.1 as f32;
         animals::paint(&mut creatures, sim, &self.lights, (eye, camera.from.direction), pixel, t, is_seen);
         camera.creatures = creatures;
         // Nor can names be read where snow hides who has them.
@@ -956,7 +966,7 @@ impl Renderer {
         if let Some(hud::Screen::Map(map)) = screen
             && map.is_torus()
         {
-            let view = camera.view(self.settings.field_of_view(), self.aspect()).view_proj;
+            let view = camera.view(self.aspect()).view_proj;
             let hud = hud::paint(sim, screen.expect("it's the map"), self.size, &view, &camera.from, &[], None, chat);
             return self.draw_torus(target, map.orbit.view(self.aspect(), 0.0), Some(map.picture()), &hud);
         }
@@ -982,7 +992,7 @@ impl Renderer {
         hud: impl FnOnce((u32, u32), &Mat4) -> Vec<hud::Vertex>,
     ) {
         self.update_quality();
-        let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), self.aspect());
+        let View { view_proj, from_eye, unproject } = camera.view(self.aspect());
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
         let eye_block = camera.eye.floor().as_ivec3();
         // They may have crossed the seam of the world since it was asked for.
