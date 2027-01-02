@@ -9,7 +9,7 @@ use crate::models::Model;
 use crate::perspective::Viewpoint;
 use crate::textures;
 use glam::{Quat, Vec3};
-use taiga_sim::{Block, Line, Sim, TICK};
+use taiga_sim::{Bait, Block, Line, Sim, TICK};
 
 /// How far its tip is from where it's held, in blocks.
 pub const TIP: f32 = 43.0 * FINE;
@@ -61,7 +61,7 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
         None => {}
     }
     paint_float(&mut out, lit, |p| pos + turn * p);
-    if let Some((item, _)) = line.on.filter(|_| !line.floats) {
+    if let Some(Bait { item, .. }) = line.on.filter(|_| !line.floats) {
         // It hangs from it.
         Model::of(item).paint(&mut out, lit, |p| pos - Vec3::Y * (0.2 + BLOCK / 2.0) + p * BLOCK);
     }

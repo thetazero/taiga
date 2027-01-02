@@ -263,7 +263,7 @@ fn dropped_spears_sink_but_other_things_float() {
         wait(&mut sim, 1);
     }
     wait(&mut sim, 15);
-    let y = |item| sim.entities.drops.iter().find(|d| d.item == item).map(|d| d.pos.y - feet.y as f32);
+    let y = |item| sim.entities.drops.iter().find(|d| d.item() == item).map(|d| d.pos.y - feet.y as f32);
     assert!(y(Item::Spear).unwrap() < -2.0 && y(Item::Stick).unwrap() > -0.5);
     assert!(sim.entities.drops.iter().all(|d| d.points.is_none()));
 }

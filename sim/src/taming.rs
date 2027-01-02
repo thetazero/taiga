@@ -20,7 +20,7 @@ const HEART: f32 = 0.1;
 impl Kind {
     /// How many hearts it has, which are all full once it's tame.
     pub fn hearts(self) -> u8 {
-        if matches!(self, Kind::Moose | Kind::Wolf) { 5 } else { 1 }
+        self.species().tame.as_ref().map_or(1, |tame| tame.hearts)
     }
 }
 

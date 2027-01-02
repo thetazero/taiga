@@ -16,7 +16,7 @@ fn put_bait(sim: &mut Sim, bait: Item, count: u32) {
 
 /// What's on the rod in a slot.
 fn bait_in(sim: &Sim, slot: usize) -> Option<(Item, u32)> {
-    sim.entities.me.inventory.bait(slot).map(|(item, batch)| (item, batch.count))
+    sim.entities.me.inventory.bait(slot).map(|bait| (bait.item, bait.count))
 }
 
 /// On a lake, with a rod, this bait, and a school of fish, about where it's cast.

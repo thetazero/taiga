@@ -79,7 +79,7 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
         let melts = count.min(CAST_HOLDS);
         sim.entities.me.inventory.add(item, count);
         use_at(&mut sim, cast);
-        assert_eq!((sim.crates[&cast].item, sim.crates[&cast].pile.count()), (item, melts));
+        assert_eq!((sim.crates[&cast].item(), sim.crates[&cast].count()), (item, melts));
         assert_eq!(sim.entities.me.inventory.count(item), count - melts);
         sim.entities.me.inventory.take(item, count - melts);
         // Not without the bellows, which only blow on the fire next to them.
@@ -92,14 +92,14 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
             [0, 1].map(|i| (before[i] - sim.fires[&fires[i]]) / seconds)
         };
         assert!(burned(&mut sim, 30.0, false).iter().all(|speed| (speed - 1.0).abs() < 0.01));
-        assert_eq!(sim.crates[&cast].item, item);
-        let [next, far] = burned(&mut sim, 110.0, true);
+        assert_eq!(sim.crates[&cast].item(), item);
+        let [next, far] = burned(&mut sim, 85.0, true);
         assert!((next - BLOWN).abs() < 0.1 && (far - 1.0).abs() < 0.01, "{next} {far}");
         assert_eq!(fires.map(|p| sim.blown(p)), [1.0, 0.0]);
         assert_eq!(sim.crates[&cast].molten(), Some(Metal::Copper));
         // It's too hot to be taken out.
         use_at(&mut sim, cast);
-        assert_eq!((sim.crates[&cast].pile.count(), sim.entities.me.inventory.count(INGOT)), (melts, 0));
+        assert_eq!((sim.crates[&cast].count(), sim.entities.me.inventory.count(INGOT)), (melts, 0));
         pass(&mut sim, 60.0, false);
         assert_eq!((sim.crates[&cast].molten(), sim.blown(fires[0])), (None, 0.0));
         use_at(&mut sim, cast);
@@ -118,10 +118,10 @@ fn iron_ingots_make_steel_only_once_an_engine_drives_the_bellows() {
     let fire = cast - IVec3::Z;
     sim.entities.me.inventory.add(iron, 3);
     use_at(&mut sim, cast);
-    pass(&mut sim, 145.0, true);
+    pass(&mut sim, 95.0, true);
     let by_hand = &sim.crates[&cast];
     assert_eq!(
-        (by_hand.item, by_hand.molten()),
+        (by_hand.item(), by_hand.molten()),
         (iron, Some(Metal::Iron)),
         "it's hot enough for iron by hand, but not for steel"
     );

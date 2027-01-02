@@ -430,7 +430,7 @@ fn tell_player(id: PlayerId, pos: Point, inventory: &Inventory) {
 fn list(sim: &Sim, area: Area) {
     let tell = |p: &IVec3, what: String| println!("at {},{},{}: {what}", p.x, p.y, p.z);
     for (p, food) in sim.crates.iter().filter(|(p, _)| area.contains(**p)) {
-        tell(p, format!("{} {}", food.pile.count(), food.item.name()));
+        tell(p, format!("{} {}", food.count(), food.item().name()));
     }
     for (p, chest) in sim.chests.iter().filter(|(p, _)| area.contains(**p)) {
         chest.items.slots().iter().flatten().for_each(|(item, count)| tell(p, format!("{count} {}", item.name())));
@@ -445,7 +445,7 @@ fn list(sim: &Sim, area: Area) {
         tell(p, format!("a fire that burns for {fuel:.0} more seconds"));
     }
     for drop in sim.entities.drops.iter().filter(|d| area.contains_point(d.pos)) {
-        println!("lying at {}: {} {}", drop.pos, drop.batch.count, drop.item.name());
+        println!("lying at {}: {} {}", drop.pos, drop.count(), drop.item().name());
     }
     for sled in sim.entities.sleds.iter().filter(|s| area.contains_point(s.pos)) {
         println!("at {}: {}, with {} crates", sled.pos, sled.item().name(), sled.crates.iter().flatten().count());

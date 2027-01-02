@@ -9,7 +9,6 @@ use crate::item::Item;
 use crate::places::same;
 use crate::players::Someone;
 use crate::sleds::Sled;
-use crate::walker;
 use crate::{Block, Inventory, Point, Sim, World};
 use glam::IVec3;
 
@@ -179,40 +178,9 @@ impl Inventory {
 }
 
 impl Kind {
-    /// The weight of a grown one, and of a dragon that has just hatched: about a tenth of what they weigh in kg, as a
-    /// player does.
-    fn weight(self) -> f32 {
-        match self {
-            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.02,
-            Kind::Bat => 0.002,
-            Kind::Jay => 0.01,
-            Kind::Chipmunk => 0.03,
-            Kind::Rat => 0.07,
-            Kind::Owl => 0.1,
-            Kind::Squirrel | Kind::Perch => 0.12,
-            Kind::Grouse => 0.2,
-            Kind::Hare => 0.5,
-            Kind::Goose | Kind::Salamander => 0.4,
-            Kind::Eagle => 0.5,
-            Kind::Salmon => 0.7,
-            Kind::Pike | Kind::Beetle => 0.8,
-            Kind::Beaver | Kind::CaveSpider => 2.0,
-            // Light for how big it is, as it flies.
-            Kind::IceDragon => 4.0,
-            Kind::Wolf => 4.5,
-            Kind::Deer => 10.0,
-            Kind::Sheep => 6.0,
-            Kind::Bear => 25.0,
-            Kind::Moose => 40.0,
-            Kind::FrostWalker => walker::weight(),
-            // Bones and a pickaxe.
-            Kind::Skeleton => 1.0,
-        }
-    }
-
     /// Whether any of them weigh so much that ice may break. Only dragons get bigger than when they're grown.
     fn may_be_heavy(self) -> bool {
-        self == Kind::IceDragon || self.weight() > UNNOTICED
+        self == Kind::IceDragon || self.species().weight > UNNOTICED
     }
 }
 
@@ -220,7 +188,7 @@ impl Animal {
     /// Its weight, by how big it is, with the log in its mouth.
     pub(crate) fn weight(&self) -> f32 {
         let log = self.carries.map_or(0.0, |log| Item::Block(log).weight());
-        self.kind.weight() * self.life.size(self.kind).powi(3) * self.formed() + log
+        self.kind.species().weight * self.life.size(self.kind).powi(3) * self.formed() + log
     }
 }
 
@@ -314,7 +282,7 @@ mod tests {
         for kind in Kind::ALL {
             let life = Life::default();
             let (meat, count) = kind.meat(&life);
-            let (meat, all) = (meat.weight() * count as f32, kind.weight() * life.size(kind).powi(3));
+            let (meat, all) = (meat.weight() * count as f32, kind.species().weight * life.size(kind).powi(3));
             assert!(meat < all * 1.01, "{kind:?} {meat} {all}");
         }
     }

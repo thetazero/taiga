@@ -1,11 +1,12 @@
 //! How animals go where they want to: what each gets over, when it looks for a way, and how it walks along that. The way itself
 //! is found by `taiga-paths`, which all kinds use, each with its own `Gait`.
 
-use crate::animals::{Animal, DECIDES, Kind, RAIDS, SMELLS_FOOD, SWIMS};
+use crate::animals::{Animal, DECIDES, RAIDS, SMELLS_FOOD, SWIMS};
 use crate::body::STEP;
 use crate::falling::height_for;
 use crate::heading;
 use crate::places::PlaceSet;
+use crate::species::InWater;
 use crate::{Point, Setting, Sim, Turn, World};
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -142,16 +143,16 @@ fn gives_up_for(aim: Aim) -> u32 {
 
 impl Animal {
     pub(crate) fn gait(&self) -> Gait {
-        let wet = match self.kind {
-            Kind::Beaver | Kind::Goose => Some(0),
-            // They're swept off.
-            Kind::Chipmunk if self.on_ground => None,
+        let in_water = self.kind.species().in_water;
+        let wet = match in_water {
+            InWater::Floats => Some(0),
+            InWater::SweptOff if self.on_ground => None,
             // Only as much as it's slower.
-            Kind::Rat => Some((10.0 / SWIMS) as u32 - 10),
-            _ => Some(WET),
+            InWater::Wades => Some((10.0 / SWIMS) as u32 - 10),
+            InWater::Minds | InWater::SweptOff => Some(WET),
         };
-        // Nor do rats go in where they would be. Those that are in it already get out wherever they can.
-        let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
+        // Those that are in it already get out wherever they can.
+        let stems = (in_water == InWater::Wades && self.on_ground).then_some(RAIDS * SWIMS);
         Gait {
             tall: self.stooped(),
             fits_flaps: self.fits_flaps(),
@@ -447,6 +448,7 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::Kind;
     use crate::body::GAP;
     use crate::snow::DEEPEST;
     use crate::torus::off;

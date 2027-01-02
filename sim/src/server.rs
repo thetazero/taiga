@@ -886,6 +886,10 @@ impl Server {
         }
         let known = self.known();
         match order {
+            Order::Spawn => {
+                let kind = ops::kind(who)?;
+                self.sim.as_player(player, |sim| sim.spawn(kind));
+            }
             Order::Teleport => {
                 let (who, to) = ops::pair(who, player, &known)?;
                 if who.id == to.id {
@@ -1030,6 +1034,8 @@ impl Server {
                     self.take_out(i);
                 }
                 self.sim.join(player);
+                // Also if they were only cut off: they may have missed it.
+                self.sim.tell_again_who_starves();
                 self.heed_op(player);
                 // Until they have all that's around them, even if it's loaded here.
                 let death = self.sim.as_player(player, |sim| {

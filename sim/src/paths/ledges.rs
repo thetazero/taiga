@@ -72,8 +72,8 @@ mod tests {
     use super::*;
     use crate::Sim;
     use crate::animals::{Doing, Kind};
-    use crate::food::{Batch, Stored};
-    use crate::{Block, ChunkPos, FLAT_SIDES, Item, made};
+    use crate::food::Stored;
+    use crate::{Block, ChunkPos, FLAT_SIDES, Item, Stack, made};
     use std::ops::RangeInclusive;
 
     /// A floor of stone in the sky, so many blocks to each side of the cell that's returned. Nothing grows there.
@@ -203,8 +203,7 @@ mod tests {
         around.into_iter().for_each(|p| sim.world.set(p, Block::Stone));
         sim.world.find_plants(ChunkPos::of_block(shrub.x, shrub.z));
         sim.world.set(hay, Block::Crate);
-        let mut stored = Stored::new(Item::Fiber);
-        stored.pile.add(Batch { rot: 0.0, count: 60 });
+        let stored = Stored::of(Stack::new(Item::Fiber, 60));
         sim.crates.insert(hay, stored);
         let mut deer = hungry(Kind::Deer, middle);
         deer.life.tame = true;
@@ -214,7 +213,7 @@ mod tests {
             sim.turn().tick_prey(&mut deer, &[]);
             assert!(deer.route.as_ref().is_none_or(|r| r.aim != Aim::Ledge), "it sets off");
         }
-        assert!(sim.crates[&hay].pile.count() < 60);
+        assert!(sim.crates[&hay].count() < 60);
     }
 
     #[test]

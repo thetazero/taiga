@@ -262,7 +262,7 @@ mod tests {
             let seconds = stone_tool_time(block) / kind.claws().strength;
             assert!((ticks as f32 * TICK - seconds).abs() < 0.1, "{kind:?}: {ticks} ticks, and not {seconds} s");
             assert_eq!(sim.world.at(p), Some(Block::Air));
-            assert!(sim.entities.drops.iter().any(|d| d.item == Item::Block(block)), "{block:?}");
+            assert!(sim.entities.drops.iter().any(|d| d.item() == Item::Block(block)), "{block:?}");
         }
         sim.world.set(p, Block::Planks);
         assert_eq!(sim.turn().dig_through(&mut Animal::at(Kind::Bear, center(p)), p), Dug::Never);
@@ -273,12 +273,11 @@ mod tests {
         let (mut sim, p) = bare();
         sim.world.set(p, Block::Crate);
         sim.world.set(p + IVec3::Y, Block::Rails);
-        let mut stored = crate::food::Stored::new(Item::Rock);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 7 });
+        let stored = crate::food::Stored::of(crate::Stack::new(Item::Rock, 7));
         sim.crates.insert(p, stored);
         let mut spider = Animal::at(Kind::CaveSpider, center(p - IVec3::X));
         (0..60 * 60).find(|_| sim.turn().dig_through(&mut spider, p) == Dug::Through).expect("it gets through");
-        let dropped = |item| sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+        let dropped = |item| sim.entities.drops.iter().filter(|d| d.item() == item).map(|d| d.count()).sum::<u32>();
         assert_eq!([Item::Rock, Item::Block(Block::Rails)].map(dropped), [7, 1]);
     }
 

@@ -285,8 +285,7 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
         assert!((3..20).all(|y| !sim.world.at(g + IVec3::Y * y).unwrap().is_log()));
         sim.world.set(g + IVec3::Y, Block::Air);
         sim.world.set(g + IVec3::Y * 2, Block::Air);
-        let count =
-            sim.entities.drops.iter().filter(|d| d.item == Item::Block(log)).map(|d| d.batch.count).sum::<u32>();
+        let count = sim.entities.drops.iter().filter(|d| d.item() == Item::Block(log)).map(|d| d.count()).sum::<u32>();
         assert!(count + sim.entities.me.inventory.count(Item::Block(log)) >= 2, "{sapling:?} {stage:?}");
     }
 }

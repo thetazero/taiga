@@ -28,7 +28,7 @@ const RESTS: f32 = 15.0;
 
 impl Kind {
     pub fn is_raptor(self) -> bool {
-        matches!(self, Kind::Owl | Kind::Eagle)
+        self.flies() && self.species().hunts.is_some()
     }
 }
 
