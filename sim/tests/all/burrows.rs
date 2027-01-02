@@ -158,7 +158,7 @@ fn bears_dig_a_den_only_for_the_winter() {
 
 /// Five of something in a crate.
 fn stored(at: IVec3, item: Item) -> Crate {
-    let batches = vec![Batch { rot: 0.0, count: 5 }];
+    let batches = vec![Batch { count: 5, ..Batch::default() }];
     Crate { at, stored: Stored { item: item.name().into(), batches, ..Stored::default() } }
 }
 
