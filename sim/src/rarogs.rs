@@ -213,7 +213,7 @@ mod tests {
             let mut rarog = Animal::at(Kind::Rarog, at);
             rarog.life = Life { tame: true, owner: Some(sim.entities.me.id), stays, ..Life::default() };
             sim.entities.animals = vec![rarog].into();
-            for _ in 0..4 * TICK_RATE {
+            for _ in 0..4 * TICK_RATE as u32 {
                 sim.ticks += 1;
                 sim.tick_animals();
             }

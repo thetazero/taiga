@@ -5,7 +5,7 @@ use glam::Vec2;
 use taiga_sim::animals::Kind;
 use taiga_sim::chat::type_message;
 use taiga_sim::ops::{self, Names, Order};
-use taiga_sim::{Action, Forced};
+use taiga_sim::{Action, Block, Forced};
 
 const WEATHER: &str = "/weather ";
 /// How many letters show. If there are more, it's the end of them.

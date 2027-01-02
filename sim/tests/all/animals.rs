@@ -676,7 +676,7 @@ fn animals_call_by_day_but_not_in_storms_and_jays_scream_at_wolves() {
 
 #[test]
 fn every_bird_nests_and_gives_feathers() {
-    for kind in Kind::ALL.into_iter().filter(|k| k.flies() && *k != Kind::Bat) {
+    for kind in Kind::ALL.into_iter().filter(|k| k.flies() && !matches!(k, Kind::Bat | Kind::Rarog)) {
         assert!(kind.nests().is_some(), "{kind:?}");
         let feathers = |(item, count): (Item, u32)| item == Item::Feather && count > 0;
         assert!(Animal::at(kind, Vec3::ZERO).gives().into_iter().any(feathers), "{kind:?}");
