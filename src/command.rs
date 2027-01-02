@@ -2,6 +2,7 @@
 
 use crate::hud::{GRAY, LETTER, PANEL, Painter, WHITE};
 use glam::Vec2;
+use taiga_sim::animals::Kind;
 use taiga_sim::chat::type_message;
 use taiga_sim::ops::{self, Names, Order};
 use taiga_sim::{Action, Forced};
@@ -82,12 +83,17 @@ impl Command {
         Forced::NAMES.into_iter().filter(|name| name.starts_with(kind.trim_end())).collect()
     }
 
-    /// The names that it could still become: of the first player, or if that one's there, of the second.
-    fn players(&self, order: Order, who: &str) -> Vec<Choice> {
+    /// The names that it could still become: of the first player, or if that one's there, of the second. Or those of animals.
+    fn names(&self, order: Order, who: &str) -> Vec<Choice> {
         let Names { known, here, ops, banned } = &self.names;
+        let kinds: Vec<_>;
         let all = match order {
             Order::Teleport | Order::Ban | Order::Op => known,
             Order::Kill | Order::Kick => here,
+            Order::Spawn => {
+                kinds = Kind::ALL.map(|kind| kind.name().to_string()).into();
+                &kinds
+            }
             Order::Unban => banned,
             Order::Deop => ops,
         };
@@ -106,7 +112,7 @@ impl Command {
     /// All that it could still become.
     fn choices(&self) -> Vec<Choice> {
         if let Some((order, who)) = self.order() {
-            return self.players(order, who);
+            return self.names(order, who);
         }
         if self.typed.starts_with(WEATHER) {
             let choice = |kind: &str| Choice { shows: kind.into(), typed: format!("{WEATHER}{kind}") };
@@ -199,7 +205,7 @@ mod tests {
             let text = format!("/{}  Bo the 2nd ", order.name());
             let does = Does::Order(ops::Command { order, who: "Bo the 2nd".into() });
             assert_eq!(of(&text, true).does(), Some(does));
-            assert_eq!(of(&text, false).does().is_some(), matches!(order, Order::Teleport | Order::Kill), "{text}");
+            assert_eq!(of(&text, false).does().is_some(), !order.is_for_ops(), "{text}");
             assert_eq!(of(&format!("/{} ", order.name()), true).does(), None);
         }
     }
@@ -221,6 +227,9 @@ mod tests {
             // Only those who are here, or on that list.
             ("/kill b", "/kill Bo"),
             ("/kick m", "/kick m"),
+            ("/spawn mo", "/spawn moose"),
+            ("/spawn Great", "/spawn great tit"),
+            ("/spawn s", "/spawn s"),
             ("/unban ", "/unban Max"),
             ("/deop ", "/deop Zoë"),
         ] {

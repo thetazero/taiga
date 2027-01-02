@@ -1,8 +1,11 @@
-//! What's typed after a slash to move, kill, kick or ban players, or to make them ops. Whoever has cheats can do the first two,
-//! and only ops the rest. Ops and bans are in files: see `lists`.
+//! What's typed after a slash to move, kill, kick or ban players, to make them ops, or to have an animal appear. Whoever has
+//! cheats can move, kill and spawn, and only ops the rest. Ops and bans are in files: see `lists`.
 
+use crate::animals::{Animal, Kind};
 use crate::death::Hazard;
+use crate::newcomers::Body;
 use crate::players::Person;
+use crate::young::Life;
 use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts};
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +18,7 @@ const MOST_ALIKE: usize = 4;
 pub enum Order {
     Teleport,
     Kill,
+    Spawn,
     Kick,
     Ban,
     Unban,
@@ -23,13 +27,15 @@ pub enum Order {
 }
 
 impl Order {
-    pub const ALL: [Self; 7] = [Self::Teleport, Self::Kill, Self::Kick, Self::Ban, Self::Unban, Self::Op, Self::Deop];
+    pub const ALL: [Self; 8] =
+        [Self::Teleport, Self::Kill, Self::Spawn, Self::Kick, Self::Ban, Self::Unban, Self::Op, Self::Deop];
 
     /// What's typed for it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Teleport => "tp",
             Self::Kill => "kill",
+            Self::Spawn => "spawn",
             Self::Kick => "kick",
             Self::Ban => "ban",
             Self::Unban => "unban",
@@ -40,11 +46,11 @@ impl Order {
 
     /// Whether cheats alone aren't enough for it.
     pub fn is_for_ops(self) -> bool {
-        !matches!(self, Self::Teleport | Self::Kill)
+        !matches!(self, Self::Teleport | Self::Kill | Self::Spawn)
     }
 }
 
-/// An order, and the names or IDs that came after it.
+/// An order, and the names or IDs that came after it, or the kind of animal.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Command {
     pub order: Order,
@@ -123,6 +129,14 @@ pub(crate) fn one<'a>(who: &str, all: &'a [Known], is_not: &str) -> Result<&'a K
     }
 }
 
+/// The kind of animal with this name.
+pub(crate) fn kind(name: &str) -> Result<Kind, String> {
+    if name.len() > LONGEST {
+        return Err("That's too long for a name.".into());
+    }
+    Kind::named(&plain(name)).ok_or_else(|| format!("There's no animal called {}.", name.trim()))
+}
+
 /// Whom to move, and to whom: both names, one after the other, or only the latter to move whoever says so. Names may have
 /// spaces in them, so it's found out where the first one ends.
 pub(crate) fn pair<'a>(who: &str, me: PlayerId, all: &'a [Known]) -> Result<(&'a Known, &'a Known), String> {
@@ -198,6 +212,16 @@ impl Sim {
         {
             (person.player, person.treks) = (person.player.moved(to), Default::default());
         }
+    }
+
+    /// Have a grown, well fed wild animal appear where the player is, whatever is there.
+    pub(crate) fn spawn(&mut self, kind: Kind) {
+        let Body { life, food, .. } = Body::usual(kind, &mut self.animals.random);
+        // Some never age.
+        let life = if kind.species().lives.is_finite() { life } else { Life::default() };
+        let mut animal = Animal::at(kind, self.entities.me.player.pos);
+        (animal.life, animal.health, animal.food) = (life, life.health(kind), food);
+        self.entities.animals.push(animal);
     }
 
     /// The player dies, whatever they wear. Returns whether they did: not while what's around them isn't loaded, where they'd
@@ -324,5 +348,31 @@ mod tests {
         sim.entities.me.arriving = false;
         assert!(sim.strike_down());
         assert_eq!(sim.entities.me.death, Some(Hazard::Command.into()));
+    }
+
+    #[test]
+    fn every_kind_appears_where_the_player_is() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        for kind in Kind::ALL {
+            sim.entities.animals.clear();
+            sim.spawn(kind);
+            let [animal] = &sim.entities.animals[..] else { panic!("there's one {kind:?}") };
+            let whole = animal.life.health(kind);
+            assert!(animal.kind == kind && !animal.is_young() && !animal.life.tame && animal.formed() == 1.0);
+            assert!(whole.is_finite() && animal.health == whole && animal.life.age.is_finite(), "{kind:?}");
+            assert!(animal.food > 0.5, "a hungry {kind:?}");
+            assert!(animal.pos.distance(sim.entities.me.player.pos) < 0.1, "{kind:?}");
+            // Also fish on land live on from there.
+            sim.tick(&crate::Input::default());
+            assert!(sim.entities.animals.iter().any(|a| a.kind == kind), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn animals_are_found_by_name() {
+        assert!(Kind::ALL.into_iter().all(|named| kind(named.name()) == Ok(named)));
+        assert_eq!(kind(" Great  TIT "), Ok(Kind::GreatTit));
+        assert!(kind("frog").is_err() && kind("").is_err() && kind(&"a".repeat(1000)).is_err());
     }
 }
