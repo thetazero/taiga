@@ -58,7 +58,7 @@ const SALMON: u16 = FUR[20];
 const BEETLE: u16 = FUR[21];
 const SALAMANDER: u16 = FUR[22];
 const SQUIRREL: u16 = FUR[23];
-const WOOL: u16 = FUR[24];
+pub const WOOL: u16 = FUR[24];
 const MOOSE: u16 = FUR[25];
 const ANTLER: u16 = FUR[26];
 
@@ -104,15 +104,125 @@ looks! {
     Moose = moose;
 }
 
-/// A box of an animal that looks along -z, in sixteenths of a block.
+/// Two opposite corners of a box.
+pub type Place = ([f32; 3], [f32; 3]);
+
+/// A box of an animal that looks along -z, in sixteenths of a block. `part` makes one that's always there and never moves by
+/// itself, and the rest is added to that.
+#[derive(Clone, Copy)]
 pub struct Part {
     pub min: [f32; 3],
     pub max: [f32; 3],
     pub layer: u16,
+    pub shows: Shows,
+    /// Whether it's of the head, which is bigger on the young. The first that is is most of it.
+    pub head: bool,
+    pub asleep: Asleep,
+    /// Where it is in flight, if that's elsewhere.
+    pub flies: Option<Place>,
+    /// How much wider it gets with fat on it, of what `girth` says.
+    pub fat: f32,
+    /// Whether it hangs down with fat on it, as much as `belly` and `fat` say.
+    pub sags: bool,
+    /// If the collar of a tame one is around it.
+    pub collar: Option<Collar>,
+    /// Where the fleece that grows out of it reaches.
+    pub wool: Option<Place>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shows {
+    Always,
+    /// Antlers and horns, which the young don't have.
+    Grown,
+    /// An udder, which hangs lower the fuller it is.
+    WithMilk,
+}
+
+/// Where a part is while it's asleep, besides being lower like all of it.
+#[derive(Clone, Copy)]
+pub enum Asleep {
+    Down(f32),
+    At(Place),
+    /// Eyes, which aren't seen then.
+    Shut,
+}
+
+#[derive(Clone, Copy)]
+pub struct Collar {
+    /// From where to where it is along the neck, from the shoulders (0) to the head (1).
+    pub along: (f32, f32),
+    /// Whether the neck goes ahead even if it's higher than it's long.
+    pub ahead: bool,
 }
 
 pub const fn part(min: [f32; 3], max: [f32; 3], layer: u16) -> Part {
-    Part { min, max, layer }
+    Part {
+        min,
+        max,
+        layer,
+        shows: Shows::Always,
+        head: false,
+        asleep: Asleep::Down(0.0),
+        flies: None,
+        fat: 0.0,
+        sags: false,
+        collar: None,
+        wool: None,
+    }
+}
+
+/// These say more about a part: see the fields of the same names.
+impl Part {
+    const fn head(self) -> Part {
+        Part { head: true, ..self }
+    }
+
+    const fn grown(self) -> Part {
+        Part { shows: Shows::Grown, ..self }
+    }
+
+    const fn milk(self) -> Part {
+        Part { shows: Shows::WithMilk, ..self }
+    }
+
+    /// It's so much lower asleep.
+    const fn down(self, by: f32) -> Part {
+        Part { asleep: Asleep::Down(by), ..self }
+    }
+
+    /// It's there asleep.
+    const fn lies(self, min: [f32; 3], max: [f32; 3]) -> Part {
+        Part { asleep: Asleep::At((min, max)), ..self }
+    }
+
+    const fn shut(self) -> Part {
+        Part { asleep: Asleep::Shut, ..self }
+    }
+
+    const fn flies(self, min: [f32; 3], max: [f32; 3]) -> Part {
+        Part { flies: Some((min, max)), ..self }
+    }
+
+    const fn fat(self, fat: f32) -> Part {
+        Part { fat, ..self }
+    }
+
+    const fn sags(self) -> Part {
+        Part { sags: true, ..self }
+    }
+
+    const fn collar(self, from: f32, to: f32) -> Part {
+        Part { collar: Some(Collar { along: (from, to), ahead: false }), ..self }
+    }
+
+    const fn collar_ahead(self, from: f32, to: f32) -> Part {
+        Part { collar: Some(Collar { along: (from, to), ahead: true }), ..self }
+    }
+
+    const fn wool(self, min: [f32; 3], max: [f32; 3]) -> Part {
+        Part { wool: Some((min, max)), ..self }
+    }
 }
 
 /// How long and thick the legs are, and how far from the middle, sideways and lengthwise.
@@ -176,6 +286,10 @@ pub struct Look {
     pub middle: f32,
     /// How much lower it is when it lies down.
     pub lies: f32,
+    /// How wide it is, of what's in `parts`: the thinnest, and the fattest.
+    pub girth: (f32, f32),
+    /// How far its belly hangs down: the thinnest's, and the fattest's.
+    pub belly: (f32, f32),
     pub wings: Option<Wings>,
     pub tail: Option<Tail>,
     /// If it hatches in a nest.
@@ -190,6 +304,8 @@ impl Look {
         half: f32::NAN,
         middle: f32::NAN,
         lies: f32::NAN,
+        girth: (0.85, 1.2),
+        belly: (0.0, 0.0),
         wings: None,
         tail: None,
         chick: None,
@@ -213,6 +329,11 @@ impl Look {
         );
     }
 
+    /// Most of its head.
+    pub fn head(&self) -> Option<&Part> {
+        self.parts.iter().find(|part| part.head)
+    }
+
     /// A chick, all but its legs: a ball of down, with the bottom of its body at y 0.
     pub fn chick_parts(&self) -> impl Iterator<Item = Part> {
         self.chick.iter().flat_map(|&Chick { down, back }| {
@@ -228,7 +349,7 @@ impl Look {
             ];
             // Wider for its size, so that it's seen.
             let by = self.half * CHICK_WIDE;
-            parts.map(|p| Part { min: p.min.map(|v| v * by), max: p.max.map(|v| v * by), layer: p.layer })
+            parts.map(|p| Part { min: p.min.map(|v| v * by), max: p.max.map(|v| v * by), ..p })
         })
     }
 }

@@ -1,7 +1,7 @@
 //! What animals look like: boxes.
 
 use crate::light::{Level, Lights};
-use crate::looks::{CHICK_WIDE, DARK, Legs, Look, Part, Tails, look, part};
+use crate::looks::{Asleep, CHICK_WIDE, Collar, DARK, Legs, Look, Part, Place, Shows, Tails, WOOL, look, part};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
 use crate::textures::{self, COLLAR, CONE};
 use crate::thermal;
@@ -47,13 +47,9 @@ fn harness(kind: Kind) -> ((f32, f32), f32) {
     }
 }
 
-/// The collar of a tame animal: from where to where along its neck, 0 to 1, and how far it sticks out, in sixteenths of a
-/// block. A chick has it under its head.
-const COLLAR_ALONG: (f32, f32) = (0.42, 0.62);
-const HARE_COLLAR_ALONG: (f32, f32) = (0.24, 0.4);
-const WOLF_COLLAR_ALONG: (f32, f32) = (0.66, 0.86);
+/// How far the collar of a tame animal sticks out, in sixteenths of a block. A chick has it under its head.
 const COLLAR_THICK: f32 = 0.45;
-const CHICK_COLLAR: ([f32; 3], [f32; 3]) = ([-1.75, 2.9, -3.25], [1.75, 3.6, 0.05]);
+const CHICK_COLLAR: Place = ([-1.75, 2.9, -3.25], [1.75, 3.6, 0.05]);
 
 /// How far a hare turns aside in a leap, in radians, for how many seconds, and how much it tilts, of that.
 const TWISTS: (f32, f32) = (0.8, 0.42);
@@ -171,16 +167,11 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
         let (min, max) = boxes.add(min, max, Joint::Body);
         add_box(&mut out, min / 16.0, max / 16.0, layer, lit, |p| p * size * 16.0);
     };
-    let has_udder = kind == Kind::Deer && young.is_none();
-    // Fawns have no antlers, and lambs no horns.
-    let shown = |i: usize| match i {
-        _ if antlers(kind).contains(&i) => young.is_none(),
-        _ if kind == Kind::Sheep && HORNS.contains(&i) => young.is_none(),
-        UDDER => kind != Kind::Deer || has_udder,
-        _ => true,
-    };
-    for (_, part) in parts.iter().enumerate().filter(|(i, _)| shown(*i)) {
+    for part in parts.iter().filter(|part| part.shows == Shows::Always || young.is_none()) {
         add(part.min, part.max, part.layer);
+    }
+    for (min, max) in parts.iter().filter_map(|part| part.wool) {
+        add(min, max, WOOL);
     }
     for (side, end) in LEGS {
         let (x, z, half) = (side * aside, end * along, thick / 2.0);
@@ -225,46 +216,50 @@ fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
     if is_it { -end * KICKS * out.clamp(0.0, 1.0) } else { 0.0 }
 }
 
-/// Which of `parts` are antlers, which the young don't have.
-fn antlers(kind: Kind) -> std::ops::Range<usize> {
-    match kind {
-        Kind::Deer => 7..13,
-        Kind::Moose => 7..23,
-        _ => 0..0,
+/// Whether a part is there, if its eyes aren't closed.
+fn is_shown(animal: &Animal, part: &Part) -> bool {
+    match part.shows {
+        Shows::Always => true,
+        Shows::Grown => !animal.is_young(),
+        Shows::WithMilk => animal.life.milk > 0.0,
     }
 }
 
-/// Whether a part of `parts` is there: fawns have no antlers, lambs no horns, and the udder only shows with milk in it.
-fn is_shown(animal: &Animal, i: usize) -> bool {
-    match (animal.kind, i) {
-        (kind, i) if antlers(kind).contains(&i) => !animal.is_young(),
-        (Kind::Deer, UDDER) => animal.life.milk > 0.0,
-        (Kind::Sheep, i) if HORNS.contains(&i) => !animal.is_young(),
-        (Kind::Sheep, FLEECE..) => has_fleece(animal),
-        _ => true,
+/// Where a part is, as the animal lies, flies or stands, if it's seen.
+fn placed(animal: &Animal, part: &Part) -> Option<Place> {
+    let lying = animal.asleep && !animal.is_dead();
+    let place = (part.min, part.max);
+    if lying {
+        return asleep(part, place);
     }
+    if let Some(stretched) = part.flies.filter(|_| animal.is_flying()) {
+        return Some(stretched);
+    }
+    let Some(main) = look(animal.kind).head().filter(|_| part.head) else { return Some(place) };
+    let young = if animal.is_young() { (1.0 - animal.life.size(animal.kind)) / 0.55 } else { 0.0 };
+    Some(enlarge(main, place, 1.0 + (YOUNG_HEAD - 1.0) * young))
 }
 
-/// Where that part is, as the animal lies, flies or stands, if it's seen.
-fn placed(animal: &Animal, i: usize, parts: &[Part]) -> Option<([f32; 3], [f32; 3])> {
-    let (kind, part) = (animal.kind, &parts[i]);
-    let (lying, flying) = (animal.asleep && !animal.is_dead(), animal.is_flying());
-    let place = match lying {
-        true => asleep(kind, i, part)?,
-        false if flying => in_flight(kind, i, part),
-        false => (part.min, part.max),
-    };
-    if kind == Kind::Sheep && i >= FLEECE {
-        return Some(fleece(placed(animal, i - FLEECE, parts)?, place, animal.life.shorn));
-    }
-    // A goose's is elsewhere in flight.
-    let stretched = flying && kind == Kind::Goose;
-    let head = head(kind);
-    if !head.contains(&i) || lying || stretched {
-        return Some(place);
-    }
-    let young = if animal.is_young() { (1.0 - animal.life.size(kind)) / 0.55 } else { 0.0 };
-    Some(enlarge(&parts[*head.start()], place, 1.0 + (YOUNG_HEAD - 1.0) * young))
+/// Where the fleece that's on a part is, if there's any.
+fn fleece(animal: &Animal, part: &Part) -> Option<Place> {
+    let full = part.wool.filter(|_| has_fleece(animal))?;
+    let full = if animal.asleep && !animal.is_dead() { asleep(part, full)? } else { full };
+    Some(grown_out(placed(animal, part)?, full, animal.life.shorn))
+}
+
+/// A box that's drawn of an animal: a part of it, or the fleece on that.
+struct Shown {
+    part: &'static Part,
+    is_wool: bool,
+    place: Place,
+}
+
+/// All that's seen of an animal but its legs and wings. The fleece comes last.
+fn shown(animal: &Animal) -> impl Iterator<Item = Shown> {
+    let parts = look(animal.kind).parts;
+    let bare = parts.iter().filter(|part| is_shown(animal, part));
+    let bare = bare.filter_map(|part| Some(Shown { part, is_wool: false, place: placed(animal, part)? }));
+    bare.chain(parts.iter().filter_map(|part| Some(Shown { part, is_wool: true, place: fleece(animal, part)? })))
 }
 
 /// How much lower than standing an animal's body is, in blocks as big as it.
@@ -286,13 +281,11 @@ pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     let (places, up): (Vec<_>, _) = if animal.is_chick() {
         (look(animal.kind).chick_parts().map(|part| (part.min, part.max)).collect(), chick_up(animal, floats) / 16.0)
     } else {
-        let parts = look(animal.kind).parts;
-        let shown = (0..parts.len()).filter(|i| is_shown(animal, *i));
-        let mut places: Vec<_> = shown.filter_map(|i| placed(animal, i, parts)).collect();
-        if let Some((i, along)) = neck(animal).filter(|_| animal.life.tame) {
-            let around = placed(animal, i, parts).map(|(min, max)| collar(animal.kind, min.into(), max.into(), along));
-            places.extend(around.map(|(min, max)| (min.into(), max.into())));
-        }
+        let mut places: Vec<_> = shown(animal).map(|s| s.place).collect();
+        places.extend(shown(animal).filter_map(|s| {
+            let (min, max) = collar(collar_on(animal, &s)?, s.place.0.into(), s.place.1.into());
+            Some((min.into(), max.into()))
+        }));
         (places, -lowered(animal, floats))
     };
     let (turn, size) = (Mat3::from_rotation_y(-animal.yaw), animal.life.size(animal.kind));
@@ -309,11 +302,10 @@ pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
 /// How wide the strap is around one that pulls a sled, from its middle to its side, and from where up to where it goes, in
 /// sixteenths of a block: around its fleece, if it has one.
 fn strap_around(animal: &Animal) -> (f32, f32, f32) {
-    let parts = look(animal.kind).parts;
-    let has_wool = animal.kind == Kind::Sheep && has_fleece(animal);
-    let wool = has_wool.then(|| placed(animal, FLEECE, parts)).flatten();
-    let (min, max) = wool.unwrap_or((parts[0].min, parts[0].max));
-    let half = if has_wool { max[0] } else { look(animal.kind).half } * girth(animal.kind, fatness(animal));
+    let look = look(animal.kind);
+    let wool = fleece(animal, &look.parts[0]);
+    let (min, max) = wool.unwrap_or((look.parts[0].min, look.parts[0].max));
+    let half = if wool.is_some() { max[0] } else { look.half } * mix(look.girth, fatness(animal));
     (half + STRAP_THICK, min[1] - STRAP_THICK, max[1] + STRAP_THICK)
 }
 
@@ -330,62 +322,12 @@ pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     [-1.0, 1.0].map(|side| pos + turn * at(side))
 }
 
-/// Where a part of `parts` is while it's asleep, besides being lower, if it's seen: the head is down, and the eyes
-/// are closed.
-fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
-    let ([x, y, z], [x2, y2, z2]) = (part.min, part.max);
-    let down = |by: f32| Some(([x, y - by, z], [x2, y2 - by, z2]));
-    match (kind, i) {
-        (Kind::Hare | Kind::Deer | Kind::Moose | Kind::Sheep, 4)
-        | (Kind::Rat, 5)
-        | (Kind::Chipmunk, 10)
-        | (Kind::Squirrel, 6)
-        | (Kind::Grouse, 6)
-        | (Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin, 5)
-        | (Kind::Beaver, 7)
-        | (Kind::Owl, 6..=9)
-        | (Kind::Eagle, 6)
-        | (Kind::Wolf, 7 | 8)
-        | (Kind::Salamander, 4 | 5)
-        | (Kind::Bear, 10 | 11) => None,
-        (Kind::Hare, 1) => down(2.3),
-        // The ears are laid back.
-        (Kind::Hare, 2 | 3) => Some(([x, 5.7, -4.0], [x2, 6.9, 0.5])),
-        (Kind::Rat, 2..=7) => down(0.5),
-        (Kind::Chipmunk, 7..=13) => down(1.2),
-        // The tail is laid down.
-        (Kind::Chipmunk, 15) => Some(([x, 1.6, 4.6], [x2, 3.3, 9.0])),
-        (Kind::Chipmunk, 16) => Some(([x, 1.8, 9.0], [x2, 3.1, 9.8])),
-        (Kind::Squirrel, 3..=10) => down(1.2),
-        (Kind::Grouse, 3..=7) => down(2.0),
-        (Kind::Jay, 2..=4) => down(0.8),
-        (Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin, 2..=4) => down(0.5),
-        (Kind::Goose, 3..=6) => down(4.5),
-        (Kind::Deer, 1) => down(6.0),
-        (Kind::Deer, 2..=12) => down(10.5),
-        (Kind::Sheep, 1 | 15) => down(1.5),
-        (Kind::Sheep, 2..=12) => down(4.5),
-        (Kind::Moose, 1) => down(3.8),
-        (Kind::Moose, 2..=22) => down(5.5),
-        (Kind::Moose, 24) => down(1.3),
-        (Kind::Wolf, 2..=8) => down(4.0),
-        (Kind::Wolf, 9 | 10) => down(2.4),
-        (Kind::Bear, 5..=9) => down(5.5),
-        (Kind::Owl, 2..=11) => down(0.8),
-        (Kind::Eagle, 2..=5) => down(1.6),
-        (Kind::Beaver, 3..=9) => down(1.2),
-        _ => down(0.0),
-    }
-}
-
-/// Where a part of `parts` is in flight: a goose stretches out its neck.
-fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
-    match (kind, i) {
-        (Kind::Goose, 3) => ([-1.1, 6.6, -12.0], [1.1, 8.6, -5.0]),
-        (Kind::Goose, 4) => ([-1.4, 6.4, -15.2], [1.4, 9.2, -11.6]),
-        (Kind::Goose, 5) => ([-0.8, 6.7, -17.2], [0.8, 7.9, -15.2]),
-        (Kind::Goose, 6) => ([-1.5, 6.3, -13.8], [1.5, 8.0, -12.4]),
-        _ => (part.min, part.max),
+/// Where a part, or the fleece on it, is while it's asleep, besides being lower, if it's seen.
+fn asleep(part: &Part, ([x, y, z], [x2, y2, z2]): Place) -> Option<Place> {
+    match part.asleep {
+        Asleep::Down(by) => Some(([x, y - by, z], [x2, y2 - by, z2])),
+        Asleep::At(place) => Some(place),
+        Asleep::Shut => None,
     }
 }
 
@@ -441,11 +383,6 @@ impl Rears {
     }
 }
 
-/// Which part of a deer that is.
-const UDDER: usize = 14;
-/// Which parts of a sheep these are. Of its fleece, the first is on its body, and the other on its neck.
-const HORNS: std::ops::RangeInclusive<usize> = 7..=12;
-const FLEECE: usize = 14;
 /// A fleece that has more than this missing isn't seen.
 const BARE: f32 = 0.95;
 
@@ -454,19 +391,13 @@ fn has_fleece(animal: &Animal) -> bool {
 }
 
 /// How far a part of a sheep's fleece reaches, given how much of that is missing: it grows out from what's under it.
-fn fleece(under: ([f32; 3], [f32; 3]), full: ([f32; 3], [f32; 3]), shorn: f32) -> ([f32; 3], [f32; 3]) {
+fn grown_out(under: Place, full: Place, shorn: f32) -> Place {
     let out = |skin: [f32; 3], full: [f32; 3]| std::array::from_fn(|i| mix((full[i], skin[i]), shorn));
     (out(under.0, full.0), out(under.1, full.1))
 }
 
-/// How wide a bear is, of what's in `parts`: the thinnest, and the fattest.
-const BEAR_GIRTH: (f32, f32) = (0.62, 1.4);
-/// The same for others.
-const GIRTH: (f32, f32) = (0.85, 1.2);
 /// How big the head of one that was just born is, for its size.
 const YOUNG_HEAD: f32 = 1.3;
-/// How many sixteenths of a block a bear's belly hangs down: the thinnest's, and the fattest's.
-const BELLY: (f32, f32) = (-3.0, 3.5);
 /// How fat the thinnest is.
 const THIN: f32 = 0.2;
 
@@ -493,64 +424,23 @@ fn twist(airborne: f32) -> f32 {
     TWISTS.0 * (PI * (airborne / TWISTS.1).clamp(0.0, 1.0)).sin()
 }
 
-/// How wide an animal is that's this fat, of what's in `parts`.
-fn girth(kind: Kind, fat: f32) -> f32 {
-    mix(if kind == Kind::Bear { BEAR_GIRTH } else { GIRTH }, fat)
-}
-
-/// Which of `parts` are the head. The first is most of it.
-fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
-    match kind {
-        Kind::Hare => 1..=4,
-        Kind::Rat => 2..=7,
-        Kind::Deer | Kind::Moose => 2..=6,
-        Kind::Sheep => 2..=12,
-        Kind::Chipmunk => 7..=13,
-        Kind::Squirrel => 3..=10,
-        Kind::Grouse => 4..=7,
-        Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 2..=5,
-        Kind::Perch => 1..=3,
-        Kind::Pike => 2..=5,
-        Kind::Salmon => 3..=5,
-        Kind::Wolf => 2..=8,
-        Kind::Bear => 5..=11,
-        Kind::Beaver => 3..=9,
-        Kind::Owl => 2..=11,
-        Kind::Eagle => 2..=6,
-        Kind::Goose => 4..=6,
-        Kind::Bat => 2..=5,
-        Kind::Beetle => 6..=14,
-        Kind::Salamander => 2..=5,
-        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker => 0..=0,
-    }
-}
-
 /// Part of a young animal's head, which is bigger for its size.
-fn enlarge(main: &Part, (min, max): ([f32; 3], [f32; 3]), by: f32) -> ([f32; 3], [f32; 3]) {
+fn enlarge(main: &Part, (min, max): Place, by: f32) -> Place {
     // From where it joins the body.
     let from = [0.0, main.min[1], main.max[2]];
     let bigger = |p: [f32; 3]| std::array::from_fn(|i| from[i] + (p[i] - from[i]) * by);
     (bigger(min), bigger(max))
 }
 
-/// Which part is the neck of one that can be tame, or what comes closest, and from where to where along
-/// that its collar is.
-fn neck(animal: &Animal) -> Option<(usize, (f32, f32))> {
-    match animal.kind {
-        Kind::Deer | Kind::Moose => Some((1, COLLAR_ALONG)),
-        Kind::Sheep => Some((if has_fleece(animal) { FLEECE + 1 } else { 1 }, COLLAR_ALONG)),
-        Kind::Goose => Some((3, COLLAR_ALONG)),
-        // Its mane, just behind the head.
-        Kind::Wolf => Some((1, WOLF_COLLAR_ALONG)),
-        // It's all head, so that's behind the eyes.
-        Kind::Hare => Some((1, HARE_COLLAR_ALONG)),
-        _ => None,
-    }
+/// The collar that's around a part, or around the fleece on it, if there's any.
+fn collar_on(animal: &Animal, shown: &Shown) -> Option<Collar> {
+    let is_covered = !shown.is_wool && shown.part.wool.is_some() && has_fleece(animal);
+    shown.part.collar.filter(|_| animal.life.tame && !is_covered)
 }
 
-/// The collar around a neck, whichever way that is stretched. The mane of a wolf goes ahead, though it's higher than it's long.
-fn collar(kind: Kind, min: Vec3, max: Vec3, (from, to): (f32, f32)) -> (Vec3, Vec3) {
-    let along = if kind != Kind::Wolf && max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
+/// The collar around a neck, whichever way that is stretched.
+fn collar(Collar { along: (from, to), ahead }: Collar, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+    let along = if !ahead && max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
     // From the shoulders to the head, which is up or ahead.
     let (from, to) = if along == Vec3::Y { (from, to) } else { (1.0 - to, 1.0 - from) };
     let out = (Vec3::ONE - along) * COLLAR_THICK;
@@ -562,40 +452,12 @@ fn mix((from, to): (f32, f32), t: f32) -> f32 {
     from + (to - from) * t
 }
 
-/// A part of an animal's trunk, or another, as fat as it is.
-fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f32) -> ([f32; 3], [f32; 3]) {
-    if kind != Kind::Bear {
-        let trunk = match kind {
-            Kind::Hare | Kind::Deer | Kind::Moose => i == 0,
-            Kind::Sheep => matches!(i, 0 | FLEECE),
-            Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle | Kind::Bat | Kind::Salamander => i <= 1,
-            // Its shell doesn't give.
-            Kind::Beetle => false,
-            kind if kind.is_songbird() => i <= 1,
-            Kind::Beaver | Kind::Grouse | Kind::Goose => i <= 2,
-            Kind::Chipmunk => i <= 6,
-            Kind::Squirrel => i <= 2,
-            Kind::Wolf => matches!(i, 0 | 1 | 11),
-            Kind::Pike => matches!(i, 0 | 1 | 6..=9),
-            Kind::Salmon => matches!(i, 0..=2 | 7 | 8),
-            _ => matches!(i, 0 | 4..=6),
-        };
-        let wider = if trunk { girth(kind, fat) } else { 1.0 };
-        (min[0], max[0]) = (min[0] * wider, max[0] * wider);
-        return (min, max);
-    }
-    // The belly the most, and then the rump, the shoulders and the hump.
-    let share = match i {
-        0 => 1.0,
-        3 => 0.8,
-        1 => 0.6,
-        2 => 0.4,
-        _ => return (min, max),
-    };
-    let wider = 1.0 + (girth(kind, fat) - 1.0) * share;
+/// A part, as fat as the animal is.
+fn fatten(look: &Look, part: &Part, (mut min, mut max): Place, fat: f32) -> Place {
+    let wider = 1.0 + (mix(look.girth, fat) - 1.0) * part.fat;
     (min[0], max[0]) = (min[0] * wider, max[0] * wider);
-    if i != 2 {
-        min[1] -= mix(BELLY, fat) * share;
+    if part.sags {
+        min[1] -= mix(look.belly, fat) * part.fat;
     }
     (min, max)
 }
@@ -652,7 +514,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let roll = fallen * FRAC_PI_2;
     let fat = fatness(animal);
     let middle = look.middle;
-    let half = look.half * girth(animal.kind, fat);
+    let half = look.half * mix(look.girth, fat);
     let size = animal.life.size(animal.kind);
     let turn = if on_trunk { Mat3::from_quat(animal.clings_as()) } else { Mat3::from_rotation_y(-animal.yaw) };
     // Onto its side, with its middle staying over where it stood.
@@ -689,7 +551,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             add_box(out, min, max, layer, light, place);
         }
     };
-    let Look { parts, legs: Legs { long: length, thick, aside, along, layer: fur }, .. } = *look;
+    let Legs { long: length, thick, aside, along, layer: fur } = look.legs;
     let rears = animal.reaches(t).map(|(up, to)| Rears::to(to / size, up));
     if let Some(rears) = &rears {
         // Up around its hips, which go up and ahead.
@@ -724,7 +586,6 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         };
         (tail.back, Vec3::new(0.0, tail.up, tail.back) / 16.0, turned)
     });
-    let head = head(animal.kind);
     let is_chick = animal.is_chick();
     let mut boxes = Boxes::default();
     if is_chick {
@@ -744,18 +605,17 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             add_box(out, min / 16.0, max / 16.0, COLLAR, light, &|p| pos + turn * (p + Vec3::Y * up / 16.0));
         }
     }
-    let parts = if is_chick { &[] } else { parts };
-    for (i, part) in parts.iter().enumerate().filter(|(i, _)| is_shown(animal, *i)) {
-        let Some(place) = placed(animal, i, parts) else { continue };
+    for shown in shown(animal).filter(|_| !is_chick) {
+        let Shown { part, is_wool, place } = shown;
         let place = match &rears {
-            Some(rears) if head.contains(&i) => {
+            Some(rears) if part.head => {
                 let by = Vec3::new(0.0, chews * CHEWS - rears.head_down, 0.0);
                 ((Vec3::from(place.0) + by).into(), (Vec3::from(place.1) + by).into())
             }
             _ => place,
         };
-        let (mut min, max) = fatten(animal.kind, i, place, fat);
-        if (animal.kind, i) == (Kind::Deer, UDDER) {
+        let (mut min, max) = fatten(look, part, place, fat);
+        if part.shows == Shows::WithMilk {
             // It hangs lower the fuller it is.
             min[1] = max[1] - (max[1] - min[1]) * mix((0.4, 1.0), animal.life.milk);
         }
@@ -764,9 +624,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             _ => (Vec3::ZERO, Mat3::IDENTITY, Joint::Body),
         };
         let (min, max) = boxes.add(min, max, joint);
-        add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos - lower + turn * (bend + wag * (p - bend)));
-        if let Some((_, along)) = neck(animal).filter(|n| animal.life.tame && n.0 == i) {
-            let (min, max) = collar(animal.kind, min, max, along);
+        let layer = if is_wool { WOOL } else { part.layer };
+        add_box(out, min / 16.0, max / 16.0, layer, light, &|p| pos - lower + turn * (bend + wag * (p - bend)));
+        if let Some(around) = collar_on(animal, &shown) {
+            let (min, max) = collar(around, min, max);
             let (min, max) = boxes.add(min.into(), max.into(), joint);
             add_box(out, min / 16.0, max / 16.0, COLLAR, light, &|p| pos - lower + turn * p);
         }
@@ -979,17 +840,16 @@ mod tests {
             sim.entities.animals = vec![animal].into();
             let (animal, boxes) = (&sim.entities.animals[0], sim.hitboxes(1.0));
             let turn = Mat3::from_rotation_y(-animal.yaw);
-            let parts = look(kind).parts;
             // An owl in flight leans, and has its plain box.
             if kind == Kind::Owl && animal.is_flying() {
                 continue;
             }
             let mut tops = vec![0.0_f32; boxes.len()];
-            for i in (0..parts.len()).filter(|i| is_shown(animal, *i) && !antlers(kind).contains(i)) {
-                // Closed eyes aren't seen.
-                let Some(place) = placed(animal, i, parts) else { continue };
+            // Its hitboxes don't have its antlers.
+            let has_antlers = matches!(kind, Kind::Deer | Kind::Moose);
+            for Shown { part, place, .. } in shown(animal).filter(|s| !has_antlers || s.part.shows != Shows::Grown) {
                 let lower = Vec3::Y * lowered(animal, false) * 16.0;
-                let (min, max) = fatten(kind, i, place, fatness(animal));
+                let (min, max) = fatten(look(kind), part, place, fatness(animal));
                 let (min, max) = (Vec3::from(min) - lower, Vec3::from(max) - lower);
                 for (top, b) in tops.iter_mut().zip(&boxes) {
                     if min[2] / 16.0 < b.max.z && max[2] / 16.0 > b.min.z {
@@ -1005,7 +865,7 @@ mod tests {
                         // By about a third of a pixel.
                         p.cmpge(b.min - 0.02).all() && p.cmple(b.max + 0.02).all()
                     };
-                    assert!(boxes.iter().any(is_in), "{kind:?}, asleep: {asleep}: part {i}, {min:?} to {max:?}");
+                    assert!(boxes.iter().any(is_in), "{kind:?}, asleep: {asleep}: {min:?} to {max:?}");
                 }
             }
             // No more than a pixel of air over one that lies there, or what a goose is higher on the water.
@@ -1052,10 +912,10 @@ mod tests {
         for (asleep, shorn) in [false, true].into_iter().flat_map(|a| [0.0, 0.3, 0.7, 0.9].map(|shorn| (a, shorn))) {
             let mut sheep = Animal::at(Kind::Sheep, Vec3::ZERO);
             (sheep.asleep, sheep.life.shorn) = (asleep, shorn);
-            for i in FLEECE..parts.len() {
-                let [(min, max), (low, high)] = [i - FLEECE, i].map(|i| placed(&sheep, i, parts).unwrap());
+            for part in parts.iter().filter(|part| part.wool.is_some()) {
+                let [(min, max), (low, high)] = [placed(&sheep, part), fleece(&sheep, part)].map(Option::unwrap);
                 let covers = (0..3).all(|axis| low[axis] <= min[axis] && high[axis] >= max[axis]);
-                assert!(covers, "part {i}, asleep: {asleep}, {shorn} shorn: {low:?} to {high:?}");
+                assert!(covers, "asleep: {asleep}, {shorn} shorn: {low:?} to {high:?}");
             }
         }
     }
