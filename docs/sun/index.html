@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The sun over a donut</title>
+<style>
+  :root { --back: #0c1014; --panel: #141a20; --line: #27313b; --text: #dde5ea; --dim: #8b9aa6; --pick: #ff6b4a;
+    --lit: #f4c95d; --shaded: #7d6a9c; --twilight: #3d5878; --night: #090d14; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--back); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px; max-width: 1700px; margin: auto; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; min-height: 42px; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  header span { color: var(--dim); } h2 { white-space: nowrap; }
+  .look { display: flex; gap: 6px; padding: 8px 12px; } .look span { color: var(--dim); line-height: 29px; } .look button { padding: 3px 9px; }
+  canvas { display: block; width: 100%; touch-action: none; }
+  #space, #ground { height: 46vh; min-height: 300px; cursor: grab; }
+  #day, #year { cursor: crosshair; }
+  #day { height: 170px; } #year { height: 170px; }
+  .wide { grid-column: 1 / -1; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; padding: 10px 12px; }
+  label { display: flex; align-items: center; gap: 8px; color: var(--dim); }
+  label b { color: var(--text); font-weight: 500; min-width: 4.5em; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 130px; accent-color: var(--lit); }
+  button, select { background: #202a33; color: var(--text); border: 1px solid #35424e; border-radius: 4px; padding: 5px 11px; font: inherit; cursor: pointer; }
+  button:hover { background: #2a3641; }
+  #play { min-width: 5em; }
+  .key { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--dim); }
+  .key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; outline: 1px solid #35424e; }
+  #rows { padding: 0 12px 10px; }
+  .row { display: grid; grid-template-columns: 210px minmax(0, 1fr) 150px; gap: 12px; align-items: center; width: 100%; border: 0; background: none; text-align: left; padding: 4px 0; border-radius: 0; }
+  .row:hover { background: #1b232b; }
+  .row canvas { height: 20px; border-radius: 2px; }
+  .row span:last-child { color: var(--dim); font-variant-numeric: tabular-nums; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } .row { grid-template-columns: 110px minmax(0, 1fr) 90px; } }
+</style>
+<main>
+  <section class="wide controls">
+    <button id="play">Play</button>
+    <label>Speed <select id="speed"><option value="0.02">slow</option><option value="0.08" selected>a day in 12 s</option><option value="1">a day a second</option></select></label>
+    <label>Hour <input id="hour" type="range" min="0" max="24" step="0.02"><b id="hourText"></b></label>
+    <label>Day of the year <input id="date" type="range" min="0" max="23" step="1"><b id="dateText"></b></label>
+    <label>Tilt <input id="tilt" type="range" min="0" max="60" step="0.2"><b id="tiltText"></b></label>
+    <label title="1 is from the middle of the world to the middle of the tube">Sun's distance <input id="distance" type="range" min="0.5" max="2" step="0.01"><b id="distanceText"></b></label>
+    <label><input id="spin" type="checkbox" checked> Hold the sun still and spin the donut</label>
+  </section>
+  <section>
+    <header><h2>From space</h2><span>Click to pick a point, drag to turn, scroll to zoom</span></header>
+    <canvas id="space"></canvas>
+    <div class="look"><span>The line goes from there to the sun. It is dashed while the donut is in the way.</span></div>
+  </section>
+  <section>
+    <header><h2>From the ground there</h2><span id="where"></span></header>
+    <canvas id="ground"></canvas>
+    <div class="look"><button id="toSun">To the sun</button><button id="north">North</button><button id="east">East</button><button id="south">South</button><button id="west">West</button><button id="overhead">Up</button></div>
+  </section>
+  <section>
+    <header><h2>How high the sun is that day</h2><span id="now"></span></header>
+    <canvas id="day"></canvas>
+  </section>
+  <section>
+    <header><h2>The whole year there</h2><span>Click to go to a day and hour</span></header>
+    <canvas id="year"></canvas>
+  </section>
+  <section class="wide">
+    <header><h2>The same day elsewhere, by the clock at the start</h2>
+      <div class="key"><div><i style="background:var(--lit)"></i>Sun</div><div><i style="background:var(--shaded)"></i>Up, but behind the donut</div><div><i style="background:var(--twilight)"></i>Twilight</div><div><i style="background:var(--night)"></i>Night</div></div></header>
+    <div id="rows"></div>
+  </section>
+</main>
+<script src="map.js"></script>
+<script src="sky.js"></script>
+<script src="page.js"></script>
+</html>
