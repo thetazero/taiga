@@ -33,7 +33,7 @@ mod tests {
             assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
             let reeds = sim.world.at(cut).unwrap();
             let given = sim.turn().gather(cut, reeds);
-            assert!(given.iter().any(|(item, batch)| *item == Item::Reeds && batch.count > 0));
+            assert!(given.iter().any(|s| s.item() == Item::Reeds));
             assert_eq!(here(&sim), [Block::Air; 2]);
         }
         // Over deep snow, what lies around the top comes down by itself.

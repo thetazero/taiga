@@ -78,7 +78,7 @@ fn spears_can_be_thrown_and_fetched() {
     }
     sim.tick(&Input::default());
     assert!(
-        sim.entities.drops[0].item == spear
+        sim.entities.drops[0].item() == spear
             && sim.entities.drops[0].flying
             && sim.entities.me.inventory.count(spear) == 0
     );

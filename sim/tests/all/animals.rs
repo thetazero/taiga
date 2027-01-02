@@ -880,7 +880,7 @@ fn deer_are_hunted_with_a_bow() {
         sim.entities.animals[0].pos = there.into();
         hold(&mut sim, 1.2);
         assert_eq!(sim.entities.me.inventory.count(Item::Arrow), 4 - shots);
-        assert!(sim.entities.drops.last().is_some_and(|d| d.item == Item::Arrow && d.flying));
+        assert!(sim.entities.drops.last().is_some_and(|d| d.item() == Item::Arrow && d.flying));
         while sim.entities.drops.iter().any(|d| d.flying) {
             sim.entities.animals[0].pos = there.into();
             sim.tick(&Input::default());

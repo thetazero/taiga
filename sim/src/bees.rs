@@ -18,7 +18,6 @@ use crate::damage::{Actor, Harm};
 use crate::death::Hazard;
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
-use crate::food::Batch;
 use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
 use crate::hands::march;
@@ -430,7 +429,7 @@ impl Sim {
                 let count = hive.combs();
                 self.around.world.show_hive(p, self.around.world.left_without(p));
                 for (item, count) in out_of_combs(count).into_iter().filter(|given| given.1 > 0) {
-                    self.turn().drop_item(item, Batch { rot: 0.0, count }, hive.middle());
+                    self.turn().drop_item(item, count, hive.middle());
                 }
             }
             // Bees may move in again once there's a trunk.

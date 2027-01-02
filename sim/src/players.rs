@@ -1173,7 +1173,7 @@ mod tests {
         ticks(&mut sim, 60 * 8);
         assert_eq!(sim.entities.me.death, Some(Death::OwnWeapon));
         // What they had is there, though they died while the drops were moved.
-        assert!(sim.entities.drops.iter().any(|d| d.item == Item::Stick && d.batch.count == 3));
+        assert!(sim.entities.drops.iter().any(|d| d.item() == Item::Stick && d.count() == 3));
     }
 
     #[test]
@@ -1228,8 +1228,8 @@ mod tests {
             sim.entities
                 .drops
                 .iter()
-                .filter(|d| d.item == Item::Stick && d.pos.distance(at) < 2.0)
-                .map(|d| d.batch.count)
+                .filter(|d| d.item() == Item::Stick && d.pos.distance(at) < 2.0)
+                .map(|d| d.count())
                 .sum()
         };
         assert_eq!(sticks(&sim), 3);

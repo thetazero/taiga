@@ -47,7 +47,7 @@ fn count(sim: &Sim, middle: IVec3, block: Block, ys: std::ops::Range<i32>) -> us
 
 /// How many of a block lie around as items.
 fn dropped(sim: &Sim, block: Block) -> u32 {
-    sim.entities.drops.iter().filter(|d| d.item == Item::Block(block)).map(|d| d.batch.count).sum()
+    sim.entities.drops.iter().filter(|d| d.item() == Item::Block(block)).map(|d| d.count()).sum()
 }
 
 /// A roof as wide as it reaches from both sides stays, with any snow.

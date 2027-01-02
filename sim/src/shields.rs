@@ -98,6 +98,13 @@ impl Sim {
         guard.go_on(rises);
     }
 
+    /// The slot of their shield and how much of its rest is left, 0 to 1, while a hit has knocked it down.
+    pub fn shield_rests(&self) -> Option<(usize, f32)> {
+        let (slot, shield) = self.entities.me.inventory.shield()?;
+        let left = self.entities.me.hands.shield_rests / shield.shield_rests();
+        (left > 0.0).then_some((slot, left.min(1.0)))
+    }
+
     /// Whether they hold a shield up, which slows them down.
     pub(crate) fn is_guarding(&self) -> bool {
         self.entities.me.hands.arm.guard.is_up() && self.entities.me.inventory.shield().is_some()
@@ -202,7 +209,7 @@ mod tests {
             hold(&mut sim, &HOLDS, Item::Shield.shield_rests() - 1.0 + RAISING + TICK);
             assert_eq!([Vec3::NEG_X, Vec3::X].map(|from| hurts(&mut sim, from)), [10.0, 0.0]);
             let (slot, _) = sim.entities.me.inventory.shield().unwrap();
-            assert_eq!(sim.entities.me.inventory.worn()[slot], 200);
+            assert_eq!(sim.entities.me.inventory.uses_in(slot), 200);
         }
     }
 
@@ -216,6 +223,18 @@ mod tests {
             let blow = Harm::weapon(1.0, sim.entities.me.player.pos + Vec3::X, Vec3::NEG_X);
             assert!(sim.turn().block(Damage::Physical, &blow), "{up}");
         }
+    }
+
+    #[test]
+    fn how_much_of_its_rest_is_left_goes_down_to_nothing() {
+        let mut sim = holding(None, Some(Item::Shield));
+        assert_eq!(sim.shield_rests(), None);
+        sim.entities.me.hands.shield_rests = Item::Shield.shield_rests();
+        assert_eq!(sim.shield_rests(), Some((OFF_HAND, 1.0)));
+        hold(&mut sim, &Input::default(), Item::Shield.shield_rests() / 2.0);
+        assert!(sim.shield_rests().is_some_and(|(_, left)| (left - 0.5).abs() < 0.02));
+        hold(&mut sim, &Input::default(), Item::Shield.shield_rests() / 2.0 + TICK);
+        assert_eq!(sim.shield_rests(), None);
     }
 
     #[test]

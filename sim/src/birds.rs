@@ -10,6 +10,7 @@ use crate::noise::Random;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::ranks::Sorts;
 use crate::senses::Creature;
+use crate::species::{Call, Home, Moves, Wings};
 use crate::torus::off;
 use crate::{Block, Flat, Material, Point, Setting, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec2, Vec3};
@@ -39,10 +40,6 @@ pub(crate) const UNTIL_FLIGHT: f32 = 30.0;
 const CONTENT: f32 = 0.9;
 /// How far its mother gets before a chick flies after her, in blocks.
 const LEFT_BEHIND: f32 = 12.0;
-/// Seconds between the calls of a bird.
-const CALLS: (f32, f32) = (8.0, 30.0);
-/// The same for owls and eagles.
-const RAPTOR_CALLS: (f32, f32) = (10.0, 45.0);
 /// The most seconds until a bird that just turned up first calls.
 pub(crate) const UNTIL_CALL: f32 = 20.0;
 /// How far off a jay's scream alarms others, in blocks.
@@ -125,22 +122,16 @@ impl Flight {
 
 impl Kind {
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Grouse | Kind::Jay | Kind::Goose | Kind::Bat) || self.is_songbird() || self.is_raptor()
+        matches!(self.species().moves, Moves::Flies { .. })
     }
 
     pub fn is_songbird(self) -> bool {
-        Self::SONGBIRDS.contains(&self)
+        self.species().sings.is_some()
     }
 
-    /// The leaves of the trees that a songbird lives among. That's what decides which ones are heard where.
+    /// The leaves of the trees that a songbird lives among.
     pub(crate) fn lives_among(self) -> &'static [Block] {
-        match self {
-            Kind::GreatTit => &[Block::BirchLeaves, Block::PineLeaves, Block::LarchLeaves, Block::SpruceLeaves],
-            Kind::Warbler => &[Block::BirchLeaves],
-            Kind::Chaffinch => &[Block::PineLeaves, Block::LarchLeaves],
-            Kind::Robin => &[Block::SpruceLeaves],
-            _ => &[],
-        }
+        self.species().sings.as_ref().map_or(&[], |sings| sings.among)
     }
 }
 
@@ -619,11 +610,10 @@ impl Setting {
         bird.until_flight = stays * if bird.kind.is_songbird() { FIDGETS } else { 1.0 };
         (bird.asleep, bird.fear, bird.warned_of) = (false, 0.0, None);
         bird.velocity.y = 3.0;
-        // Owls are silent, and a small one is only heard if it's in a hurry.
-        let heard = match bird.kind {
-            Kind::Owl => false,
-            kind if kind.is_songbird() || kind == Kind::Bat => hurries,
-            _ => true,
+        let heard = match bird.kind.species().moves {
+            Moves::Flies { wings: Wings::Silent } => false,
+            Moves::Flies { wings: Wings::InAHurry } => hurries,
+            Moves::Flies { wings: Wings::Loud } | Moves::Walks | Moves::Swims { .. } => true,
         };
         if heard {
             self.make_noise(Sound::Wings, bird.pos);
@@ -633,7 +623,7 @@ impl Setting {
 
     /// Whether a bird that's tired would sleep under the snow now.
     pub(crate) fn sleeps_in_snow(&self, bird: &Animal) -> bool {
-        bird.kind == Kind::Grouse && self.feels(bird.pos + Vec3::Y * bird.size().1 / 2.0) < COLD
+        bird.kind.species().home == Home::Snow && self.feels(bird.pos + Vec3::Y * bird.size().1 / 2.0) < COLD
     }
 }
 
@@ -785,17 +775,14 @@ impl Setting {
     /// Now and then.
     fn call(&mut self, bird: &mut Animal) {
         bird.until_voice -= bird.since_it_decided();
-        let (sound, (least, most)) = match bird.kind {
-            Kind::Jay => (Sound::JayCall, CALLS),
-            Kind::Grouse => (Sound::GrouseCall, CALLS),
-            Kind::Owl if self.is_night() => (Sound::Hoot, RAPTOR_CALLS),
-            Kind::Eagle => (Sound::Scream, RAPTOR_CALLS),
-            _ => return,
-        };
+        let Some(Call { sound, every: (least, most), hours }) = &bird.kind.species().calls else { return };
+        if !hours.has(self.time) {
+            return;
+        }
         if bird.until_voice <= 0.0 {
-            bird.until_voice = self.animals.voices.between(least, most);
+            bird.until_voice = self.animals.voices.between(*least, *most);
             if !self.is_hushed(bird) {
-                self.make_noise(sound, bird.pos);
+                self.make_noise(*sound, bird.pos);
             }
         }
     }
@@ -810,7 +797,7 @@ impl Setting {
     ) {
         if let Some(danger) = jay.screams_at(hunters, players, sitting, &mut self.animals.voices) {
             // It doesn't call right after that.
-            jay.until_voice = jay.until_voice.max(CALLS.0);
+            jay.until_voice = jay.until_voice.max(jay.kind.species().calls.as_ref().map_or(0.0, |call| call.every.0));
             self.make_noise(Sound::JayScream, jay.pos);
             let spares_tame = danger.is_friend_of_tame();
             self.animals.alarms.push(Alarm { at: jay.pos, danger: danger.pos, spares_tame, herd: None });

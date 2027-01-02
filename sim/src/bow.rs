@@ -1,6 +1,5 @@
 //! The bow. Arrows that are shot fly like spears that are thrown.
 
-use crate::food::Batch;
 use crate::item::Item;
 use crate::{Drop, Sim, Sound};
 use glam::Vec3;
@@ -31,7 +30,7 @@ impl Sim {
             return None;
         }
         let (eye, way) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
-        let mut arrow = Drop::at(Item::Arrow, Batch { rot: 0.0, count: 1 }, eye);
+        let mut arrow = Drop::at(crate::Stack::new(Item::Arrow, 1), eye);
         arrow.velocity = way * SPEED * (WEAKEST + (1.0 - WEAKEST) * drawn);
         arrow.points = Some(way);
         arrow.flying = true;

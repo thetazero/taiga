@@ -175,8 +175,8 @@ mod tests {
         sim.turn().break_block(p - IVec3::Y, Block::Stone);
         sim.drop_broken();
         assert_eq!(sim.world.at(p), Some(Block::Water));
-        let signs = sim.entities.drops.iter().filter(|drop| drop.item == Item::Block(Block::LarchSign));
-        assert_eq!(signs.map(|drop| drop.batch.count).sum::<u32>(), 1);
+        let signs = sim.entities.drops.iter().filter(|drop| drop.item() == Item::Block(Block::LarchSign));
+        assert_eq!(signs.map(|drop| drop.count()).sum::<u32>(), 1);
     }
 
     #[test]
@@ -189,6 +189,6 @@ mod tests {
         sim.world.set(wall, Block::Air);
         sim.tick_ladders();
         assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
-        assert!(sim.entities.drops.iter().any(|drop| drop.item == Item::Block(Block::LarchSign)));
+        assert!(sim.entities.drops.iter().any(|drop| drop.item() == Item::Block(Block::LarchSign)));
     }
 }

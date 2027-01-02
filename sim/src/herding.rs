@@ -9,6 +9,7 @@ use crate::ecology::HUNGRY;
 use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::ranks::Sorts;
+use crate::species::Moves;
 use crate::{Flat, Point, Sim, Turn};
 use glam::{Vec2, Vec3};
 
@@ -173,7 +174,7 @@ impl Hunger {
 impl Kind {
     /// Whether wild ones graze, go and run together. Geese have flocks.
     pub(crate) fn walks_in_herds(self) -> bool {
-        matches!(self, Kind::Deer | Kind::Sheep)
+        self.species().herds.is_some() && self.species().moves == Moves::Walks
     }
 }
 
