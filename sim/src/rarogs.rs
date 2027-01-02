@@ -1,6 +1,6 @@
 //! Raróg, the fire falcon. Its egg only hatches if it's kept hot for days: in a heated room, right by a fire. What hatches
 //! belongs to whoever is the nearest then. It burns, and gives light and heat without smoke: the better it's fed, the more. It
-//! flies after its owner, unless they told it to stay, as by the hearth, where it eats what meat it can reach from there.
+//! flies after its owner, or is just there if it finds no way, unless they told it to stay, as by the hearth, where it eats what meat it can reach from there.
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::ecology::HUNGRY;
@@ -21,10 +21,10 @@ const LOWEST: f32 = 0.3;
 /// How far its owner gets before it flies after them, and how far from them it comes down at most, in blocks.
 const LEFT_BEHIND: f32 = 5.0;
 const BESIDE: i32 = 3;
-/// How many places it tries at once, and how many ticks it waits if it gets to none.
-const TRIES: usize = 4;
-/// From how far off it gets to its owner at once if it can't fly there, as through land that isn't loaded.
-const APPEARS_FROM: f32 = 40.0;
+/// How many cells it looks at for a way to fly there, at most. If it finds none, it's there at once, as a spirit can be:
+/// through a closed door, or from land that's far away. So it never looks for the same way again, which would take long.
+const LOOKS_AT: usize = 200;
+/// How many ticks it waits if there's nowhere to come down, as on the water.
 const TRIES_AGAIN: u32 = TICK_RATE as u32;
 
 /// For how long an egg has been hot, after some more seconds. What it got is lost again in the cold.
@@ -94,14 +94,14 @@ impl Turn<'_> {
         {
             let looks = bird.life.owner.and_then(|id| self.entities.me.someone(id)).map(|o| o.player.look_direction());
             let places = self.world.places_beside(owner.pos, owner.seen_at, looks.unwrap_or_default());
-            if places.iter().take(TRIES).any(|&to| self.fly_to(bird, to, 0.0, false)) {
+            if let Some(&to) = places.first() {
+                bird.asleep = false;
+                bird.flight = bird.plan_flight_within(&self.world, to, LOOKS_AT);
+                if bird.flight.is_none() {
+                    bird.pos = to;
+                    bird.hold_still();
+                }
                 return;
-            }
-            if let Some(&to) = places.first()
-                && owner.pos.distance(bird.pos) > APPEARS_FROM
-            {
-                (bird.pos, bird.asleep) = (to, false);
-                bird.hold_still();
             }
             bird.looked[Aim::Perch as usize] = self.ticks + TRIES_AGAIN;
         }
@@ -262,10 +262,10 @@ mod tests {
     }
 
     #[test]
-    fn it_appears_by_its_owner_if_it_cant_fly_that_far() {
+    fn it_appears_by_its_owner_if_it_finds_no_way() {
         let (mut sim, middle) = on_floor();
         // Shut in.
-        for (far, appears) in [(10, false), (60, true)] {
+        for far in [10, 60] {
             let at = middle + IVec3::new(0, 20, far);
             for c in (0..27).map(|i| IVec3::new(i % 3, i / 3 % 3, i / 9) - 1) {
                 sim.world.set(at + c, if c == IVec3::ZERO { Block::Air } else { Block::Stone });
@@ -276,7 +276,7 @@ mod tests {
             sim.ticks += 1;
             sim.tick_animals();
             let far = sim.entities.animals[0].pos.distance(sim.entities.me.player.pos);
-            assert_eq!(far < LEFT_BEHIND, appears, "{far}");
+            assert!(far < LEFT_BEHIND, "{far}");
         }
     }
 
