@@ -524,6 +524,20 @@ mod tests {
     }
 
     #[test]
+    fn who_rides_through_a_flooded_passage_holds_their_breath() {
+        let mut sim = riding();
+        // Until they sit.
+        (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+        assert_eq!(sim.entities.me.vitals.without_air, 0.0);
+        let feet = sim.entities.animals[0].pos.floor().as_ivec3();
+        for (x, y, z) in (-2..=2).flat_map(|x| (0..=3).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+            sim.world.set(feet + IVec3::new(x, y, z), if y < 3 { Block::Water } else { Block::Stone });
+        }
+        sim.live(false);
+        assert!(sim.entities.me.vitals.without_air > 0.0);
+    }
+
+    #[test]
     fn one_that_pulls_a_sled_can_be_saddled() {
         let mut sim = before();
         sim.entities.sleds.push(crate::Sled::at(sim.entities.me.player.pos.raw() + Vec3::X * 3.0, 0.0));

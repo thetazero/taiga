@@ -702,6 +702,11 @@ impl Player {
         world.has_no_air(pos, &self.body())
     }
 
+    /// Whether what they see from is under water, or the eyes of the body that waits for them. The hull of a boat that they're in keeps it out: that isn't known here.
+    pub(crate) fn is_head_under_water(&self, world: &World) -> bool {
+        world.is_in_water(self.eye(1.0) + (self.stands_at() - self.pos))
+    }
+
     /// Whether any part of the player is inside a solid block.
     pub fn is_stuck(&self, world: &World) -> bool {
         !self.touched(world).is_empty()

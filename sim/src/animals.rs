@@ -491,6 +491,9 @@ pub struct Animal {
     pub(crate) flight: Option<Flight>,
     /// Seconds that it's been in the air, and until a bird flies somewhere else.
     pub airborne: f32,
+    /// For how many seconds it hasn't breathed: see `vitals::Dangers`.
+    #[serde(skip)]
+    pub(crate) without_air: f32,
     /// How far it fell before it landed in this tick, in blocks.
     #[serde(skip)]
     pub(crate) fell: f32,
@@ -1335,6 +1338,14 @@ impl Animal {
         let mut out = self.clone();
         out.climb_out(world);
         is_in(&out)
+    }
+
+    /// Whether its head is under water, and it can't breathe there. Fish can, and beavers hold their breath for longer than they
+    /// ever stay under. Dens aren't made of blocks.
+    pub(crate) fn is_short_of_air(&self, world: &World) -> bool {
+        let lives_there = self.kind.swims() || self.kind == Kind::Beaver;
+        let head = self.pos + Vec3::Y * HEAD_OUT * self.size().1;
+        !lives_there && !self.is_underground() && !self.in_nest && world.is_in_water(head)
     }
 
     /// Out of snow that fell on it, or anything else it ended up in.

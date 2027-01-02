@@ -19,6 +19,7 @@ use taiga_sim::climate::year_and_day;
 use taiga_sim::food::Stored;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
+use taiga_sim::vitals::BREATH;
 use taiga_sim::{
     ALL_SLOTS, ARMOR, Animal, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
     Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
@@ -128,6 +129,8 @@ pub const YELLOW: Color = [255, 214, 110, 255];
 pub const RED: Color = [240, 90, 75, 255];
 pub const ORANGE: Color = [240, 160, 70, 255];
 pub const GREEN: Color = [130, 190, 90, 255];
+/// Of bubbles.
+const AIR: Color = [130, 195, 235, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
 /// Over what has to rest before it can be used again.
 const RESTS: Color = [235, 240, 245, 120];
@@ -384,9 +387,7 @@ pub fn paint(
             rests(&mut ui, layout.slot(i), left);
         }
     }
-    if let Some((block, stored)) = stored {
-        describe_stored(&mut ui, &layout, block, stored);
-    }
+    let stored_top = stored.map(|(block, stored)| describe_stored(&mut ui, &layout, block, stored));
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.died_of()
         && !matches!(screen, Screen::Menu(_))
@@ -413,6 +414,18 @@ pub fn paint(
         Screen::Command(command) => command.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
+    }
+    if has_body && !is_covered && !matches!(screen, Screen::Map(_) | Screen::Menu(_)) && sim.entities.me.death.is_none()
+    {
+        let hotbar = layout.slot(0).y;
+        let bottom = match stored_top {
+            // Between the hotbar and the rest of the inventory.
+            _ if open.is_some() => hotbar - 4.0,
+            Some(top) => top - 3.0,
+            // Over the name of what's held.
+            None => hotbar - 17.0,
+        };
+        breath(&mut ui, &layout, bottom, sim.entities.me.vitals.without_air);
     }
     ui.out
 }
@@ -744,6 +757,36 @@ fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     weight(ui, sim, top + bars.len() as f32 * 13.0);
 }
 
+/// How many bubbles a full breath is, and how far apart they are.
+const BUBBLES: f32 = 10.0;
+const BUBBLE: f32 = 11.0;
+
+/// How many bubbles are left of a breath after so many seconds without air. None once there's nothing to worry about. The last
+/// one goes as they start to drown.
+fn bubbles(without_air: f32) -> Option<u32> {
+    (without_air > 0.0).then(|| ((1.0 - without_air / BREATH).max(0.0) * BUBBLES).ceil() as u32)
+}
+
+/// What's left of the player's breath, over the hotbar, down to `bottom`.
+fn breath(ui: &mut Painter, layout: &Layout, bottom: f32, without_air: f32) {
+    let Some(left) = bubbles(without_air) else { return };
+    let size = Vec2::new(BUBBLES * BUBBLE + 5.0, 14.0);
+    let middle = layout.slot(0).x + HOTBAR as f32 * SLOT / 2.0;
+    let at = Vec2::new((middle - size.x / 2.0).round(), bottom - size.y);
+    ui.boxed(at, size, None, SHADE);
+    for i in 0..left {
+        let at = at + Vec2::new(3.0 + i as f32 * BUBBLE, 3.0);
+        // A ring without its corners, and a glint in it.
+        for (x, y, w, h) in [(2.0, 0.0, 4.0, 1.0), (2.0, 7.0, 4.0, 1.0), (0.0, 2.0, 1.0, 4.0), (7.0, 2.0, 1.0, 4.0)] {
+            ui.rect(at.x + x, at.y + y, w, h, AIR);
+        }
+        for (x, y) in [(1.0, 1.0), (6.0, 1.0), (1.0, 6.0), (6.0, 6.0)] {
+            ui.rect(at.x + x, at.y + y, 1.0, 1.0, AIR);
+        }
+        ui.rect(at.x + 2.0, at.y + 2.0, 2.0, 2.0, WHITE);
+    }
+}
+
 /// How what the player rides is doing, in the top right under the time, where nothing else goes.
 fn describe_mount(ui: &mut Painter, sim: &Sim, mount: &Animal) {
     let name = sim.name_of(mount).map_or_else(|| feats::capital(mount.kind.name()), String::from);
@@ -935,7 +978,7 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[(u32, f32)]) {
 }
 
 /// What's in a crate, a cast, a mill, a retort or a pot, or on a rack, above the hotbar.
-fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
+fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) -> f32 {
     // Tools wear, and only food goes bad.
     let ages = &stored.ages()[..];
     let becoming = match block {
@@ -962,6 +1005,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.text(at.x + 6.0, at.y + 6.0, &name, WHITE);
         ui.text(at.x + size.x - 6.0 - filled.len() as f32 * LETTER, at.y + 6.0, &filled, color);
     }
+    let top = at.y;
     let at = at + Vec2::Y * down;
     ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item(), [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
@@ -971,6 +1015,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
         bar(ui, row + Vec2::new(left, 4.0), along, WHITE);
     }
+    top
 }
 
 /// What's in a slot.
@@ -1178,6 +1223,14 @@ mod tests {
     #[test]
     fn time_is_counted_down_in_minutes_and_seconds() {
         assert_eq!([600, 599, 65, 9].map(countdown), ["10:00", "9:59", "1:05", "0:09"]);
+    }
+
+    #[test]
+    fn bubbles_show_what_is_left_of_a_breath() {
+        assert_eq!(
+            [0.0, 0.1, BREATH / 2.0, BREATH - 0.1, BREATH].map(bubbles),
+            [None, Some(10), Some(5), Some(1), Some(0)]
+        );
     }
 
     #[test]

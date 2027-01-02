@@ -10,6 +10,7 @@ use crate::sleds::Puller;
 use crate::sound::Sound;
 use crate::stats::{PLAYER, Stat};
 use crate::tally::Why;
+use crate::vitals::Dangers;
 use crate::{Inventory, Players, Point, Setting, Sim, TICK, TICK_RATE, Turn};
 use crate::{hardcore, vitals};
 use glam::{IVec2, Vec3};
@@ -400,8 +401,8 @@ impl Setting {
 }
 
 impl Turn<'_> {
-    /// Hurt an animal by where it is: by fire, smoke, what its head is in, or the ground that it fell onto. Players have the
-    /// same in `live` and `land`.
+    /// Hurt an animal by where it is: by fire, smoke, water, what its head is in, or the ground that it fell onto. Players
+    /// have the same in `live` and `land`.
     pub(crate) fn endanger(&mut self, animal: &mut Animal) {
         let fell = vitals::fall_damage(std::mem::take(&mut animal.fell));
         if animal.is_dead() {
@@ -416,9 +417,16 @@ impl Turn<'_> {
         }
         let fire = self.world.fire_at(&animal.body());
         let smoke = self.world.chokes(animal.middle().floor().as_ivec3());
-        for (rate, hazard) in vitals::dangers(fire.is_some(), animal.is_smothered(&self.world), smoke) {
+        let dangers = Dangers {
+            burning: fire.is_some(),
+            smothered: animal.is_smothered(&self.world),
+            smoke,
+            under_water: animal.is_short_of_air(&self.world),
+        };
+        let seconds = TICK_RATE as f32 * TICK;
+        for (rate, hazard) in dangers.harms(&mut animal.without_air, seconds) {
             let from = fire.filter(|_| hazard == Hazard::Fire).map(|p| Point::from(p.as_vec3() + 0.5));
-            self.hurt(Actor::Hazard(hazard), &mut *animal, Harm::new(rate * TICK_RATE as f32 * TICK, from));
+            self.hurt(Actor::Hazard(hazard), &mut *animal, Harm::new(rate * seconds, from));
         }
     }
 }
@@ -607,15 +615,20 @@ mod tests {
 
     /// How much health a deer and the player each lose where `prepare` puts them, in some seconds.
     fn lose(seconds: f32, prepare: impl Fn(&mut Sim, IVec3) -> Point) -> [f32; 2] {
+        lose_as(Kind::Deer, seconds, prepare)
+    }
+
+    /// The same for another kind of animal.
+    fn lose_as(kind: Kind, seconds: f32, prepare: impl Fn(&mut Sim, IVec3) -> Point) -> [f32; 2] {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
         let foot = sim.world.prepare(0, 0).floor().as_ivec3();
         let at = prepare(&mut sim, foot);
-        let mut deer = Animal::at(Kind::Deer, at);
+        let mut animal = Animal::at(kind, at);
         // It stays there.
-        (deer.asleep, deer.life.tame) = (true, true);
-        let whole = deer.health;
-        sim.entities.animals = vec![deer].into();
+        (animal.asleep, animal.life.tame) = (true, true);
+        let whole = animal.health;
+        sim.entities.animals = vec![animal].into();
         (sim.entities.me.player.pos, sim.entities.me.player.previous_pos, sim.entities.me.player.velocity) =
             (at, at, Vec3::ZERO);
         let mut least = whole;
@@ -651,6 +664,37 @@ mod tests {
         };
         let (stone, leaves) = (inside(Block::Stone), inside(Block::SpruceLeaves));
         assert!(stone.iter().all(|lost| *lost > 5.0) && leaves == [0.0; 2], "{stone:?} {leaves:?}");
+    }
+
+    /// How much health one of a kind and the player each lose in some seconds from the bottom of deep water, which may have a
+    /// lid on it.
+    fn lose_under_water(kind: Kind, seconds: f32, lid: bool) -> [f32; 2] {
+        lose_as(kind, seconds, |sim, foot| {
+            for (x, y, z) in (-2_i32..=2).flat_map(|x| (-1..=4).flat_map(move |y| (-2_i32..=2).map(move |z| (x, y, z))))
+            {
+                if y == 4 && !lid {
+                    continue;
+                }
+                let is_inside = x.abs() < 2 && z.abs() < 2 && (0..4).contains(&y);
+                sim.world.set(foot + IVec3::new(x, y, z), if is_inside { Block::Water } else { Block::Stone });
+            }
+            Point::from(foot.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+        })
+    }
+
+    #[test]
+    fn players_and_land_animals_drown_alike_but_not_those_that_live_in_water() {
+        let breath = vitals::BREATH;
+        // In summer, water only chills.
+        assert_eq!(lose_under_water(Kind::Deer, breath - 2.0, true), [0.0; 2]);
+        let drowned = lose_under_water(Kind::Deer, breath + 3.0, true);
+        assert!(drowned.iter().all(|lost| (10.0..45.0).contains(lost)), "{drowned:?}");
+        for kind in [Kind::Beaver, Kind::Perch] {
+            assert_eq!(lose_under_water(kind, breath + 3.0, true)[0], 0.0, "{kind:?}");
+        }
+        for kind in [Kind::Hare, Kind::Moose] {
+            assert_eq!(lose_under_water(kind, breath + 3.0, false)[0], 0.0, "{kind:?} swims up");
+        }
     }
 
     #[test]

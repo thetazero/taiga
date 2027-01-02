@@ -104,6 +104,7 @@ mod tests {
             (Hazard::Fall.into(), "Zoë fell to their death."),
             (Hazard::FallingBlock.into(), "Zoë was crushed."),
             (Hazard::Smoke.into(), "Zoë choked on smoke."),
+            (Hazard::Water.into(), "Zoë drowned."),
             (Hazard::Command.into(), "Zoë was struck down."),
             (Death::Animal(Kind::Wolf), "Wolves killed Zoë."),
             (Death::Animal(Kind::Bear), "A bear killed Zoë."),

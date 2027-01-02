@@ -245,8 +245,7 @@ impl Sim {
         let goes = Goes {
             rides: self.entities.me.player.rides.is_some(),
             drives: self.entities.sleds.iter().any(|sled| sled.rider == Some(id)),
-            boated: self.entities.me.player.aboard
-                || self.entities.boats.iter().any(|boat| boat.rowers.iter().any(|(who, _)| *who == id)),
+            boated: self.is_in_boat(),
             swims: self.entities.me.here.in_water,
             skis: self.entities.me.player.skis,
         };
