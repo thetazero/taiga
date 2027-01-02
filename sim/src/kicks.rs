@@ -82,7 +82,7 @@ impl Turn<'_> {
 
     /// Kick someone, if they're in reach, and it's ready to. Returns whether it did.
     pub(crate) fn kick(&mut self, moose: &mut Animal, foe: &Creature) -> bool {
-        if moose.until_attack > 0.0 || !self.gets_at_to_kick(moose, foe) {
+        if moose.until_attack > 0.0 || moose.staggers() || !self.gets_at_to_kick(moose, foe) {
             return false;
         }
         let way = (foe.pos - moose.pos).with_y(0.0).normalize_or_zero();
