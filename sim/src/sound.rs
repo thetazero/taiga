@@ -6,7 +6,7 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::players::PlayerId;
 use crate::songs::Song;
-use crate::{Block, Item, Point, Setting, Sim, TICK, Turn, World};
+use crate::{Block, Input, Item, Player, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -320,10 +320,22 @@ impl Setting {
     }
 }
 
+impl Player {
+    /// How far apart their steps are, in blocks.
+    pub fn strides(&self, world: &World, input: &Input) -> f32 {
+        match self.runs(input) {
+            // They swish.
+            _ if self.is_gliding(world) => SKI_STRIDE,
+            true => RUN_STRIDE,
+            false => STRIDE,
+        }
+    }
+}
+
 impl Sim {
     /// After the player has moved.
     pub(crate) fn hear_steps(&mut self) {
-        let (falling, running) = (self.entities.me.falling, self.entities.me.player.runs(&self.entities.me.doing));
+        let falling = self.entities.me.falling;
         if self.entities.me.player.seated {
             return;
         }
@@ -368,14 +380,10 @@ impl Sim {
             return;
         }
         self.entities.me.stride += moved;
-        let stride = match running {
-            // They swish.
-            _ if self.entities.me.player.is_gliding(&self.world) => SKI_STRIDE,
-            true => RUN_STRIDE,
-            false => STRIDE,
-        };
+        let stride = self.entities.me.player.strides(&self.world, &self.entities.me.doing);
         if self.entities.me.stride >= stride {
-            self.entities.me.stride = 0.0;
+            // What's over counts for the next, or they'd be farther apart than that.
+            self.entities.me.stride %= stride;
             self.make_noise(Sound::Step(material), at);
         }
     }

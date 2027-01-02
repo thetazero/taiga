@@ -118,7 +118,7 @@ fn wind_at(sim: &Sim, at: Point) -> Vec3 {
 
 /// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: f32) -> Vec<Vertex> {
-    let &Viewpoint { eye, wider, .. } = view;
+    let &Viewpoint { eye, wider, hands, .. } = view;
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
     for fire in sim.all_fires().filter(|fire| fire.is_there && fire.smoke > 0.0) {
@@ -137,7 +137,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
         }
     }
     let others = friends::torch_tips(sim, view.shows_player, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
-    let own = if view.is_first() { hand::torch_tips(sim, t) } else { Vec::new() };
+    let own = if view.is_first() { hand::torch_tips(sim, hands, t) } else { Vec::new() };
     let own = own
         .into_iter()
         .map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.entities.me.inventory.flame(kind)));

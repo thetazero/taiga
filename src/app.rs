@@ -1558,6 +1558,9 @@ impl App {
             } else if self.is_playing {
                 screen.renderer.prepare_map(&self.client);
             }
+            if !(in_menu && self.client.can_pause()) {
+                screen.renderer.gait.pass(&self.client, &input, passed);
+            }
             screen.draw(&mut self.client, &mut self.mode, &mut self.audio, &self.chat, passed);
             screen.window.request_redraw();
             if let Some(trial) = self.trial.as_mut().filter(|_| self.is_playing) {

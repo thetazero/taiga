@@ -1,5 +1,6 @@
 //! Where the world is seen from: the player's own eyes, or from behind or in front of them.
 
+use crate::gait::Moved;
 use crate::hand;
 use glam::Vec3;
 use taiga_sim::{Point, Sim};
@@ -39,6 +40,8 @@ pub struct Viewpoint {
     pub direction: Vec3,
     /// How many times as wide the world's field of view is as that of the hands: see `hand::in_world`.
     pub wider: f32,
+    /// How far hands are moved by steps: see `gait`.
+    pub hands: Vec3,
     /// Whether the player's own body is seen from outside.
     pub shows_player: bool,
 }
@@ -46,7 +49,7 @@ pub struct Viewpoint {
 impl Viewpoint {
     /// `t` (0 to 1) of the way from the last tick to this one. Those without a body that's up, as in bed, look out of their
     /// own eyes.
-    pub fn new(sim: &Sim, perspective: Perspective, wider: f32, t: f32) -> Self {
+    pub fn new(sim: &Sim, perspective: Perspective, moved: &Moved, wider: f32, t: f32) -> Self {
         let perspective = if hand::are_seen(sim) { perspective } else { Perspective::First };
         let (eye, looks) = (sim.eye(t), sim.look_direction(t));
         let (back, direction) = match perspective {
@@ -55,9 +58,12 @@ impl Viewpoint {
             Perspective::Facing => (looks, -looks),
         };
         let away = if perspective == Perspective::First { 0.0 } else { sim.room_toward(eye, back, AWAY, ROOM) };
-        let by = back * away;
+        let by = match perspective {
+            Perspective::First => looks.cross(Vec3::Y).normalize_or_zero() * moved.eye.x + Vec3::Y * moved.eye.y,
+            _ => back * away,
+        };
         let shows_player = away > TOO_NEAR;
-        Self { perspective, eye: eye + by, raw_eye: eye.raw() + by, direction, wider, shows_player }
+        Self { perspective, eye: eye + by, raw_eye: eye.raw() + by, direction, wider, hands: moved.hands, shows_player }
     }
 
     /// Whether it's out of the player's own eyes.

@@ -15,8 +15,8 @@ pub const EYE_HEIGHT: f32 = 1.62;
 const CROUCHES: f32 = 0.35;
 const CROUCHING: f32 = 0.12;
 
-pub(crate) const WALK_SPEED: f32 = 4.5;
-pub(crate) const RUN_SPEED: f32 = 7.0;
+pub const WALK_SPEED: f32 = 4.5;
+pub const RUN_SPEED: f32 = 7.0;
 const CROUCH_SPEED: f32 = 1.5;
 /// With a shield held up.
 const GUARD_SPEED: f32 = 2.0;
@@ -73,7 +73,7 @@ pub struct Player {
     /// How much more they carry than they don't notice.
     pub(crate) load: f32,
     /// Whether they wear skis.
-    pub(crate) skis: bool,
+    pub skis: bool,
     /// How fast they climb faces, in blocks a second, if they have a climbing pick in each hand, and whether they mean to hold on
     /// with those.
     pub(crate) picks: Option<f32>,
