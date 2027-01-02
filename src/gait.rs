@@ -134,6 +134,7 @@ impl Gait {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::perspective::{Perspective, Viewpoint};
 
     const FRAME: f32 = 1.0 / 60.0;
 
@@ -181,6 +182,27 @@ mod tests {
         let (jump, far) = (lowest(8.0, 60), lowest(20.0, 60));
         assert!((0.03..0.1).contains(&jump) && far > 2.0 * jump && far < 0.25, "{jump} {far}");
         assert!((lowest(8.0, 144) - jump).abs() < 0.01);
+    }
+
+    /// Or it's sickening: hands that go up while the world goes down.
+    #[test]
+    fn hands_and_the_world_are_seen_to_move_the_same_way() {
+        let mut sim = taiga_sim::made::sim(1, 1);
+        sim.entities.me.player.look_along(Vec3::NEG_Z);
+        let post = sim.eye(1.0) + Vec3::NEG_Z;
+        // Where a post and what's in hand are seen, to the right and up.
+        let seen = |moved: &Moved| {
+            let view = Viewpoint::new(&sim, Perspective::First, moved, 1.0, 1.0);
+            [post - view.eye, crate::hand::rod_tip(&sim, view.hands, 1.0)].map(|at| at.truncate())
+        };
+        let still = seen(&Moved::default());
+        let mut gait = Gait::default();
+        for i in 0..120 {
+            gait.walk(RUN_SPEED, 2.4, FRAME);
+            let now = seen(&gait.moved(1.0));
+            let [post, hand] = [0, 1].map(|n| now[n] - still[n]);
+            assert!(post.distance(hand) < 0.001, "{i}: the world by {post}, and hands by {hand}");
+        }
     }
 
     #[test]
