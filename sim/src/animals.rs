@@ -895,7 +895,7 @@ impl Animal {
             food: FED,
             feels: COMFORTABLE,
             habit: pos.xz().luck(0x51EE),
-            until_flight: UNTIL_FLIGHT * pos.xz().luck(0xB12D),
+            until_flight: if kind.flies() { UNTIL_FLIGHT * pos.xz().luck(0xB12D) } else { 0.0 },
             until_nest: UNTIL_FLIGHT * pos.xz().luck(0x2E57),
             until_leap: fish::LEAPS.1 * pos.xz().luck(0x1EA9),
             flees_from: pos,

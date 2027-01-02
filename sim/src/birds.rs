@@ -4,6 +4,7 @@
 use crate::animals::{Animal, Kind};
 use crate::body::{GAP, cells_between};
 use crate::chunk::{ChunkPos, SIZE};
+use crate::flutter;
 use crate::generate::Tree;
 use crate::herding;
 use crate::noise::Random;
@@ -22,6 +23,8 @@ const FLIES: (f32, f32) = (6.0, 20.0);
 const FLEES: (f32, f32) = (14.0, 32.0);
 /// How far to a side of straight away from what scared it, in radians.
 const ASIDE: f32 = 0.9;
+/// How fast it lands, in blocks per second, and how much faster it may be for each block before that.
+const LANDS: (f32, f32) = (1.5, 1.5);
 /// How many places it considers.
 const PLACES: u32 = 40;
 /// How many blocks over the ground a bird in a tree is, at least.
@@ -447,7 +450,8 @@ impl Animal {
         }
         let aim = flight.aim(middle);
         let left = self.middle_at(flight.to) - middle;
-        let speed = self.speed().min(1.5 + left.length() * 1.5);
+        let (lands, slows) = if self.kind.flutters() { flutter::LANDS } else { LANDS };
+        let speed = self.speed().min(lands + left.length() * slows);
         self.glide(world, (aim - middle).normalize_or_zero() * speed);
         if left.length() < 0.4 {
             (self.pos, self.velocity) = (flight.to + Vec3::Y * GAP, Vec3::ZERO);

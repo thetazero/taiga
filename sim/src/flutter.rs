@@ -13,7 +13,9 @@ const FAR: (f32, f32) = (4.0, 9.0);
 /// How much breath a flight takes, in seconds of running.
 const COSTS: f32 = 0.7;
 /// Seconds that it runs before it flies again.
-const RUNS: f32 = 0.8;
+const RUNS: f32 = 0.5;
+/// As in `birds`: it's no good at landing, and comes down hard.
+pub(crate) const LANDS: (f32, f32) = (4.0, 2.0);
 /// How far to a side of straight away from what scared it, in radians.
 const ASIDE: f32 = 0.9;
 /// How many places it considers.
@@ -83,7 +85,7 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Block, DAY, Sim, TICK_RATE, made};
+    use crate::{Block, DAY, Input, Sim, TICK, TICK_RATE, heading, made};
     use glam::{IVec3, Vec3};
 
     #[test]
@@ -93,20 +95,20 @@ mod tests {
         assert!(flights.is_sorted_by(|a, b| a > b) && flights[0] == FAR.1, "{flights:?}");
     }
 
-    /// One on level, open ground, and someone so far off.
+    /// One on level, open ground, with the most of that to the east, and someone so far off to the west.
     fn beside(far: f32) -> (Sim, Point) {
         let mut sim = made::sim(1, 2);
         (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
-        for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        for (x, z) in (-34..=38).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
             sim.world.set(top + IVec3::new(x, -1, z), Block::Stone);
             (0..8).for_each(|y| sim.world.set(top + IVec3::new(x, y, z), Block::Air));
         }
-        let at = Point::from(top.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        let at = Point::from(top.as_vec3() + Vec3::new(-23.5, 0.0, 0.5));
         let mut skvader = Animal::at(Kind::Skvader, at);
-        (skvader.food, skvader.until_flight) = (1.0, 0.0);
+        skvader.food = 1.0;
         sim.entities.animals = vec![skvader].into();
-        sim.entities.me.player.pos = at + Vec3::X * far;
+        sim.entities.me.player.pos = at + Vec3::NEG_X * far;
         (sim, at)
     }
 
@@ -135,5 +137,22 @@ mod tests {
         let (mut sim, at) = beside(1.0);
         sim.entities.animals[0].stamina = 0.0;
         assert!(!goes((sim, at), 1.5).1);
+    }
+
+    #[test]
+    fn a_player_who_runs_after_it_catches_it_but_not_at_once() {
+        let (mut sim, _) = beside(8.0);
+        let mut seconds = 0.0;
+        loop {
+            let to = sim.entities.animals[0].pos - sim.entities.me.player.pos;
+            if to.with_y(0.0).length() < 2.0 {
+                break;
+            }
+            sim.entities.me.player.yaw = heading::yaw(to);
+            sim.tick(&Input { walk: Vec2::Y, run: true, ..Input::default() });
+            seconds += TICK;
+            assert!(seconds < 20.0, "it's {} away", to.length());
+        }
+        assert!(seconds > 4.0, "after {seconds} s");
     }
 }
