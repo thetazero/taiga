@@ -2,7 +2,15 @@
 
 use crate::Block;
 
+/// How far lava gets from the heart that it comes from, along x and z, before it's rock.
+pub const REACH: f32 = 30.0;
+
 impl Block {
+    /// Whether lava runs into it: what's not solid goes, and water turns it to rock there.
+    pub fn lets_lava_in(self) -> bool {
+        !self.is_solid() && !self.is_lava()
+    }
+
     pub fn is_lava(self) -> bool {
         self == Block::Lava
     }
@@ -32,6 +40,16 @@ mod tests {
         let lava = Block::Lava;
         assert!(lava.burns_bodies() && lava.glow() == 1.0 && !lava.is_solid());
         assert!(!lava.is_campfire() && !Block::Obsidian.burns_bodies() && Block::LitCampfire.burns_bodies());
+    }
+
+    #[test]
+    fn it_runs_into_all_but_what_is_solid() {
+        for block in [Block::Air, Block::Water, Block::TallGrass1, Block::Torch] {
+            assert!(block.lets_lava_in(), "{block:?}");
+        }
+        for block in [Block::Lava, Block::Basalt, Block::LavaHeart, Block::StoneBricks] {
+            assert!(!block.lets_lava_in(), "{block:?}");
+        }
     }
 
     #[test]

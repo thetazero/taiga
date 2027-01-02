@@ -13,6 +13,7 @@ use crate::heat::Far;
 use crate::ice::Melting;
 use crate::land::{Land, LandNews, Made};
 use crate::lava::Plume;
+use crate::lava_flow::LavaFlow;
 use crate::pace::Pace;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
@@ -92,8 +93,10 @@ pub struct World {
     pub(crate) animal_beds: PlaceSet<IVec3>,
     /// Where there are heaps of bones in loaded chunks: see `skeletons`.
     pub(crate) bones: PlaceSet<IVec3>,
-    /// The same of pale hearts: see `hearts`.
+    /// The same of hearts of mines and of volcanoes: see `hearts` and `lava_flow`.
     pub(crate) hearts: PlaceSet<IVec3>,
+    /// How lava flows. It's found again when a world is loaded.
+    pub(crate) lava: LavaFlow,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -171,6 +174,7 @@ const _: fn(World) = |world| {
         animal_beds: _,
         bones: _,
         hearts: _,
+        lava: _,
         covering: _,
     } = world;
 };
@@ -230,6 +234,7 @@ impl World {
             animal_beds: PlaceSet::default(),
             bones: PlaceSet::default(),
             hearts: PlaceSet::default(),
+            lava: LavaFlow::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             dark: Default::default(),
@@ -319,7 +324,7 @@ impl World {
             self.melting.remove(&p);
         }
         self.touch_water(p, self.at(p), block);
-        let seen_from_afar = |b: Block| b.is_water() || (b.is_solid() && !b.is_snow());
+        let seen_from_afar = |b: Block| b.is_water() || b.is_lava() || (b.is_solid() && !b.is_snow());
         if self.at(p).is_none_or(|b| b != block && seen_from_afar(b)) || seen_from_afar(block) {
             let pos = ChunkPos::of_block(p.x, p.z);
             // Flowing water changes all the time.
@@ -349,6 +354,7 @@ impl World {
         self.drop_grass_top(p);
         self.lower_sticks(p);
         self.quench(p, block);
+        self.stir_lava(p);
         // Half a bed is no bed.
         if let Some(other) = bed.filter(|&other| self.at(other).is_some_and(|b| b.to_other_half().is_some())) {
             self.set(other, self.left_without(other));

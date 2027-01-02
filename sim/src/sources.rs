@@ -196,7 +196,7 @@ fn place(item: Item) -> Option<Place> {
         Item::Block(Block::CopperOre | Block::Stone | Block::Granite | Block::Slate | Block::Limestone) => {
             Place::Underground
         }
-        Item::Block(Block::Basalt | Block::Obsidian | Block::BlackSand) => Place::Volcanoes,
+        Item::Block(Block::Basalt | Block::Scoria | Block::Obsidian | Block::BlackSand) => Place::Volcanoes,
         Item::Block(Block::Clay | Block::Gravel) | Item::Reeds => Place::Shores,
         Item::Rock => Place::Gravel,
         Item::Mushroom | Item::Block(Block::DeadLog) => Place::Woods,

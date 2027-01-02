@@ -7,7 +7,13 @@ impl Block {
     pub fn is_stone(self) -> bool {
         matches!(
             self,
-            Block::Stone | Block::Granite | Block::Slate | Block::Limestone | Block::Basalt | Block::Obsidian
+            Block::Stone
+                | Block::Granite
+                | Block::Slate
+                | Block::Limestone
+                | Block::Basalt
+                | Block::Scoria
+                | Block::Obsidian
         )
     }
 

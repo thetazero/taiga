@@ -39,16 +39,30 @@ impl World {
         }
     }
 
+    /// Where the hearts of volcanoes are, or those of mines.
+    pub(crate) fn hearts_of(&self, volcanoes: bool) -> Vec<IVec3> {
+        let is_one = |p: &IVec3| (self.at(*p) == Some(Block::LavaHeart)) == volcanoes;
+        self.hearts.iter().copied().filter(is_one).collect()
+    }
+
+    /// And what lava still has to run down.
     pub(crate) fn find_hearts(&mut self, pos: ChunkPos, chunk: &Chunk) {
-        let hearts = chunk.filled().filter(|(_, block)| block.is_heart());
-        self.hearts.extend(hearts.map(|(i, _)| Chunk::cell(pos, i)));
+        let mut lava = Vec::new();
+        for (i, block) in chunk.filled() {
+            if block.is_heart() {
+                self.hearts.extend([Chunk::cell(pos, i)]);
+            } else if block.is_lava() {
+                lava.push(Chunk::cell(pos, i));
+            }
+        }
+        self.find_loose_lava(lava);
     }
 }
 
 impl Sim {
     /// Have hearts go dark or wake, and make miners.
     pub(crate) fn tick_hearts(&mut self) {
-        let mut hearts: Vec<_> = self.world.hearts.iter().copied().collect();
+        let mut hearts: Vec<_> = self.world.hearts_of(false);
         hearts.sort_unstable_by_key(|p| p.to_array());
         for p in hearts {
             let was = self.world.at(p) == Some(Block::PaleHeart);

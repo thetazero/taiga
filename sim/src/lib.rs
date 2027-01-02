@@ -77,6 +77,7 @@ pub mod kills;
 pub mod ladders;
 pub mod land;
 pub mod lava;
+mod lava_flow;
 mod limits;
 mod lists;
 pub mod litter;
@@ -570,6 +571,9 @@ impl Sim {
         self.burn();
         self.tick_torches();
         lap.end(&metrics::THINGS);
+        if self.is_due(Job::Lava) {
+            self.flow_lava();
+        }
         if self.is_due(Job::Heat) {
             self.pass_heat(Job::Heat.seconds());
         } else {
