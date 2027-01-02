@@ -1532,7 +1532,8 @@ impl Animal {
         let climbs = self.kind == Kind::Squirrel && (self.climb.is_some() || self.on_ground);
         let swims = self.kind.swims() && self.leap.is_none() || self.kind == Kind::Beaver;
         let moves = walks || sits || climbs || swims;
-        let is_timed = self.raids.is_some() || self.warned.is_some() || self.bites.is_some();
+        let is_timed =
+            self.raids.is_some() || self.warned.is_some() || self.bites.is_some() || self.lunges_at.is_some();
         self.goes_on.filter(|_| moves && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
     }
 

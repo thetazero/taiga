@@ -11,7 +11,7 @@ use glam::Vec3;
 
 /// How fast a wolf leaps, along and up, in blocks per second, and how many seconds after it began to crouch.
 const LEAPS: (f32, f32) = (10.5, 4.0);
-const LEAPS_AFTER: f32 = 0.45;
+pub const LEAPS_AFTER: f32 = 0.45;
 /// For how many seconds they turn after whom they mean.
 const AIMS: [f32; 2] = [0.32, 0.45];
 /// How near they get before they begin, in blocks.
@@ -201,6 +201,29 @@ mod tests {
             let aside = Input { walk: Vec2::X, hop: true, ..Input::default() };
             let steps = meets(kind, |time| if time > 0.35 { aside } else { Input::default() });
             assert_eq!(steps, (0.0, true), "{kind:?}");
+        }
+    }
+
+    /// They only decide every few ticks what to do, and go on with it in between, but not with this.
+    #[test]
+    fn hungry_ones_lunge_by_themselves_and_as_fast_as_they_should() {
+        for kind in [Kind::Wolf, Kind::Bear] {
+            let mut sim = made::sim(1, 1);
+            sim.animals.spawning = false;
+            made::settle(&mut sim);
+            sim.entities.me.player.look_along(Vec3::NEG_Z);
+            sim.add_wild(kind, sim.entities.me.player.pos + Vec3::NEG_Z * 5.0, 0.2);
+            let lands = kind.lunge().unwrap().times().1;
+            let (mut took, mut hurt) = (0, false);
+            for _ in 0..(5.0 / TICK) as u32 {
+                sim.tick(&Input::default());
+                hurt |= sim.entities.me.player.health < 95.0;
+                if hurt {
+                    break;
+                }
+                took += u32::from(sim.entities.animals[0].attack.is_some());
+            }
+            assert!(hurt && took as f32 * TICK < lands + 0.1, "{kind:?}: {} s", took as f32 * TICK);
         }
     }
 
