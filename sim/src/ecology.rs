@@ -187,12 +187,21 @@ impl Animal {
         }
     }
 
-    /// Whether players have to be told now that it's starving: once, until it has eaten well over that.
-    pub(crate) fn starts_starving(&mut self) -> bool {
-        let below = if self.told_starving { RECOVERED } else { STARVING };
-        let starves = self.life.tame && !self.is_dead() && self.food < below;
-        !std::mem::replace(&mut self.told_starving, starves) && starves
+    /// Whether it has so little food in it, if it's tame, that players are told of it along with one that's starving.
+    fn runs_low(&self) -> bool {
+        self.life.tame && !self.is_dead() && self.food < RECOVERED
     }
+}
+
+/// Which players have to be told of now, as they're starving: each once, until it has eaten well over that. Those of a herd
+/// run out of food soon after each other, so with the first come all that are nearly there.
+pub(crate) fn start_starving(all: &mut [Animal]) -> impl Iterator<Item = &Animal> {
+    all.iter_mut().for_each(|a| a.told_starving &= a.runs_low());
+    let starts = all.iter().any(|a| a.runs_low() && a.food < STARVING && !a.told_starving);
+    all.iter_mut().filter(move |a| starts && a.runs_low() && !a.told_starving).map(|a| {
+        a.told_starving = true;
+        &*a
+    })
 }
 
 /// What's around the animals.
@@ -703,6 +712,20 @@ mod tests {
     }
 
     #[test]
+    fn a_herd_that_runs_out_of_food_together_is_told_of_once() {
+        let tame = Life { tame: true, ..Life::default() };
+        let mut herd: Vec<_> = (0..12).map(|i| one(Kind::Deer, 0.21 + 0.003 * i as f32, tame)).collect();
+        let told: Vec<_> = (0..40)
+            .map(|_| {
+                herd.iter_mut().for_each(|deer| deer.food -= 0.0024);
+                start_starving(&mut herd).count()
+            })
+            .filter(|&told| told > 0)
+            .collect();
+        assert_eq!(told, [12]);
+    }
+
+    #[test]
     fn neither_a_mother_nor_her_newborn_is_called_starving_before_she_had_time_to_eat() {
         for kind in Kind::ALL.into_iter().filter(|k| k.is_tamable() && k.nests().is_none()) {
             let young = &kind.species().young;
@@ -715,7 +738,7 @@ mod tests {
             let mut e = Ecology::on(made::land(1));
             for _ in 0..4 {
                 e.live(&mut all, &around(), SUMMER);
-                assert!(!all.iter_mut().any(Animal::starts_starving), "{kind:?} {:?}", all.each_ref().map(|a| a.food));
+                assert_eq!(start_starving(&mut all).count(), 0, "{kind:?}");
             }
         }
     }

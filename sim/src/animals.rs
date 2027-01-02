@@ -15,7 +15,7 @@ use crate::damage::{Actor, Harm};
 use crate::death::Death;
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::eating::{Larder, Mouthful, eat_prey, eat_unseen};
-use crate::ecology::{Around, Ecology, HUNGRY, HUNTS_FROM, Newborn, appetite, feast};
+use crate::ecology::{Around, Ecology, HUNGRY, HUNTS_FROM, Newborn, appetite, feast, start_starving};
 use crate::falling::{GRAVITY, height_for};
 use crate::feeding::TREE;
 use crate::fires::Fire;
@@ -3488,9 +3488,8 @@ impl Sim {
     /// Everyone is told of tame ones that start starving, while there's still time to feed them.
     pub(crate) fn tell_who_starves(&mut self) {
         let names = &self.around.names;
-        let starving = self.entities.animals.iter_mut().filter_map(|animal| {
-            animal.starts_starving().then(|| (names.get(&animal.life.id).map(String::as_str), animal.kind))
-        });
+        let starving = start_starving(&mut self.entities.animals)
+            .map(|animal| (names.get(&animal.life.id).map(String::as_str), animal.kind));
         let told = animals_starve(&starving.collect::<Vec<_>>());
         self.around.to_say.extend(told);
     }
