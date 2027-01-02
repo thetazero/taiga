@@ -10,6 +10,7 @@ use crate::body::{Body, GAP};
 use crate::chat::called;
 use crate::chunk::HEIGHT;
 use crate::death::Death;
+use crate::footwork::Footwork;
 use crate::hands::{Did, march};
 use crate::heat::Here;
 use crate::key::Me;
@@ -81,19 +82,20 @@ pub struct Motion {
     came_down: f32,
     crouched: f32,
     hold: Option<Hold>,
+    feet: Footwork,
 }
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
         let Entity { pos, velocity, on_ground, .. } = player.entity;
-        let Player { fell, crashed, rise, stood, came_down, crouched, hold, .. } = *player;
-        Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold }
+        let Player { fell, crashed, rise, stood, came_down, crouched, hold, feet, .. } = *player;
+        Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold, feet }
     }
 
     pub(crate) fn give(self, player: &mut Player) {
-        let Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold } = self;
+        let Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold, feet } = self;
         (player.pos, player.velocity, player.on_ground) = (pos, velocity, on_ground);
-        (player.crashed, player.stood, player.came_down) = (crashed, stood, came_down);
+        (player.crashed, player.stood, player.came_down, player.feet) = (crashed, stood, came_down, feet);
         (player.fell, player.rise, player.crouched, player.hold) = (fell, rise, crouched, hold);
     }
 }
@@ -104,9 +106,10 @@ impl Motion {
     }
 
     fn is_finite(&self) -> bool {
-        let Self { pos, velocity, fell, crashed, rise, stood, came_down, crouched, .. } = self;
+        let Self { pos, velocity, fell, crashed, rise, stood, came_down, crouched, feet, .. } = self;
         pos.raw().is_finite()
             && velocity.is_finite()
+            && feet.is_finite()
             && (fell + crashed + rise + stood + came_down + crouched).is_finite()
     }
 
