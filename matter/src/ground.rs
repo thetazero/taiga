@@ -33,11 +33,10 @@ impl Block {
         })
     }
 
-    /// Whether it's ground that burrows are dug in. Fields aren't.
+    /// Whether it's ground that burrows are dug in. Fields aren't, nor is black sand, where nothing lives.
     pub fn is_diggable(self) -> bool {
         use Block::*;
-        (self.earth().is_some() && !self.is_tilled())
-            || matches!(self, BogMoss | Peat | Mud | Clay | Gravel | BlackSand)
+        (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud | Clay | Gravel)
     }
 
     /// What it is once it's dug, if burrows are dug in it.
