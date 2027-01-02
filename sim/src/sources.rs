@@ -86,6 +86,7 @@ impl Source {
 pub enum Place {
     FarNorth,
     Underground,
+    Volcanoes,
     /// Of lakes and rivers.
     Shores,
     DryGround,
@@ -100,6 +101,7 @@ impl Place {
         match self {
             Place::FarNorth => "in the far north",
             Place::Underground => "underground",
+            Place::Volcanoes => "on volcanoes",
             Place::Shores => "by lakes and rivers",
             Place::DryGround => "on dry ground",
             Place::Gravel => "on gravel",
@@ -194,6 +196,7 @@ fn place(item: Item) -> Option<Place> {
         Item::Block(Block::CopperOre | Block::Stone | Block::Granite | Block::Slate | Block::Limestone) => {
             Place::Underground
         }
+        Item::Block(Block::Basalt | Block::Obsidian | Block::BlackSand) => Place::Volcanoes,
         Item::Block(Block::Clay | Block::Gravel) | Item::Reeds => Place::Shores,
         Item::Rock => Place::Gravel,
         Item::Mushroom | Item::Block(Block::DeadLog) => Place::Woods,
