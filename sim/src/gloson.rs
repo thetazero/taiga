@@ -45,6 +45,8 @@ const PAST: f32 = 7.0;
 const SAW_UP: f32 = 1.3;
 /// How hard she throws them: along, and up, in blocks per second.
 const THROWS: (f32, f32) = (6.0, 5.0);
+/// For how many seconds a stick that was just snatched doesn't break: whoever clicks fast to get it would break it at once.
+const HOLDS: f32 = 1.0;
 /// Seconds that she runs away once her stick is gone.
 const FLEES: f32 = 12.0;
 
@@ -287,13 +289,14 @@ impl Sim {
         (sow.rune_stick, sow.charge, sow.foe, sow.hunts) = (false, None, None, None);
         (sow.fear, sow.flees_from) = (FLEES, self.entities.me.player.pos);
         self.entities.me.inventory.add(Item::RuneStick, 1);
+        self.entities.me.hands.until_breaks = HOLDS;
         self.make_noise(Sound::Bellow, at);
         self.make_noise(Sound::PickUp(Material::Wood), at);
     }
 
     /// Break the one in hand, which clears the sky.
     pub(crate) fn break_runes(&mut self) {
-        if self.entities.me.inventory.take(Item::RuneStick, 1) {
+        if self.entities.me.hands.until_breaks <= 0.0 && self.entities.me.inventory.take(Item::RuneStick, 1) {
             self.entities.me.hands.swing = Some(0.0);
             self.conjure("clear");
             let at = self.entities.me.player.eye(1.0);
@@ -497,6 +500,26 @@ mod tests {
         assert!(has(&sim) == 1 && !sim.entities.animals[0].rune_stick);
         assert!(!ticks(&mut sim, 4.0, is_hurt));
         assert!(sim.entities.animals[0].pos.distance(sim.entities.me.player.pos) > 9.0);
+    }
+
+    #[test]
+    fn a_stick_that_was_just_snatched_does_not_break() {
+        let mut sim = beside(9.0);
+        sim.entities.me.inventory = crate::Inventory::default();
+        assert!(ticks(&mut sim, 3.0, |sim| sim.entities.animals[0].holds_stick_loosely()));
+        sim.snatch(0);
+        assert_eq!(sim.entities.me.inventory.held(), Some(Item::RuneStick));
+        sim.entities.animals.clear();
+        sim.entities.me.player.look_along(Vec3::Y);
+        let has = |sim: &Sim| sim.entities.me.inventory.count(Item::RuneStick);
+        let click = |sim: &mut Sim| {
+            [true, false].map(|use_held| sim.use_hands(&crate::Input { use_held, ..Default::default() }));
+        };
+        click(&mut sim);
+        assert_eq!(has(&sim), 1);
+        (0..(HOLDS * TICK_RATE) as u32).for_each(|_| sim.use_hands(&crate::Input::default()));
+        click(&mut sim);
+        assert_eq!(has(&sim), 0);
     }
 
     #[test]

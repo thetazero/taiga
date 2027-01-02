@@ -68,6 +68,8 @@ pub struct Hands {
     /// Whether the button was down.
     pub(crate) use_held: bool,
     pub(crate) until_next_use: f32,
+    /// Seconds until a rune stick that they just snatched can be broken.
+    pub(crate) until_breaks: f32,
     /// What the other button is for.
     pub(crate) arm: Arm,
     /// Seconds until a shield can be raised again, after it took a hit.
@@ -107,6 +109,7 @@ impl Hands {
     /// Leave out what only the server goes by, and changes all the time.
     pub(crate) fn thin(&mut self) {
         (self.until_next_use, self.until_dig_sound, self.limits) = (0.0, 0.0, Limits::default());
+        self.until_breaks = 0.0;
         self.arm.until_next_hit = 0.0;
     }
 
@@ -610,6 +613,7 @@ impl Sim {
         self.entities.me.hands.picking &= input.use_held && !pressed;
         self.entities.me.hands.feeding &= input.use_held && !pressed;
         self.entities.me.hands.until_next_use -= TICK;
+        self.entities.me.hands.until_breaks = (self.entities.me.hands.until_breaks - TICK).max(0.0);
         if did.used.is_some_and(|used| self.use_as_told(used, from)) {
             self.entities.me.hands.until_next_use = PLACE_INTERVAL;
             return;
