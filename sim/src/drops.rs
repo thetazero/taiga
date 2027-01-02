@@ -215,8 +215,11 @@ impl Turn<'_> {
         Stack::all(item, count).into_iter().for_each(|stack| self.drop_stack(stack, from));
     }
 
-    /// The same, for what may not be new.
+    /// The same, for what may not be new. Nothing comes out if it's empty.
     pub(crate) fn drop_stack(&mut self, stack: Stack, from: impl Into<Point>) {
+        if stack.is_empty() {
+            return;
+        }
         let from = from.into();
         let n = self.entities.drops.len() as i32;
         let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
@@ -311,5 +314,18 @@ impl Sim {
                 i += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_lies_there_where_there_is_none() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.turn().drop_item(Item::Stick, 0, Vec3::ZERO);
+        sim.turn().drop_stack(Stack::new(Item::Bone, 0), Vec3::ZERO);
+        assert!(sim.entities.drops.is_empty());
     }
 }
