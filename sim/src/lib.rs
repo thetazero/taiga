@@ -66,6 +66,7 @@ pub mod heat;
 mod herding;
 mod hindsight;
 pub mod hitboxes;
+mod hound;
 pub mod ice;
 pub mod inventory;
 mod jobs;

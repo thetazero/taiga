@@ -243,6 +243,11 @@ impl Setting {
         thing
     }
 
+    /// What's in a slot is taken away.
+    pub(crate) fn take_off_table(&mut self, p: IVec3, slot: usize) -> Option<Stack> {
+        self.remove_thing(p, slot)?.take_up().take(1).pop()
+    }
+
     /// A piece of food is eaten off a table.
     pub(crate) fn lose_from_table(&mut self, p: IVec3) {
         let is_food = |thing: &Option<Thing>| thing.as_ref().is_some_and(|t| t.stored.item().is_food());

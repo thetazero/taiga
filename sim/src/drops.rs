@@ -7,7 +7,7 @@ use crate::noise::hash01;
 use crate::player::HEIGHT;
 use crate::players::{Person, PlayerId};
 use crate::water::FULL;
-use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, Stack, TICK, Turn, World, is_entity};
+use crate::{Block, Entities, Entity, ON_CURSOR, Player, Point, Sim, Stack, TICK, Turn, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +43,9 @@ pub struct Drop {
     /// By whom, until it's loaded from a save.
     #[serde(skip)]
     pub(crate) thrown_by: Option<PlayerId>,
+    /// The `id` of the hound that has it in its mouth: see `hound`.
+    #[serde(skip)]
+    pub(crate) held_by: Option<u32>,
     /// Seconds it has been lying where it's loaded. Less than 0 is until it can be picked up, if it was thrown.
     pub(crate) age: f32,
     /// Whether it came to rest this tick.
@@ -91,6 +94,7 @@ impl Drop {
             points: None,
             flying: false,
             thrown_by: None,
+            held_by: None,
             age: 0.0,
             landed: false,
         }
@@ -180,6 +184,8 @@ impl Drop {
     /// Whether another can be in one heap with it.
     fn goes_with(&self, other: &Drop) -> bool {
         self.stack.joins(&other.stack)
+            && self.held_by.is_none()
+            && other.held_by.is_none()
             && self.points.is_none()
             && other.points.is_none()
             && self.is_at_rest()
@@ -246,6 +252,7 @@ impl Sim {
         let velocity = self.entities.me.player.look_direction() * THROWN + Vec3::Y * 2.0;
         for drop in &mut self.entities.drops[first..] {
             drop.velocity += velocity;
+            drop.thrown_by = Some(self.entities.me.id);
             drop.age = -STAYS;
         }
     }
@@ -283,7 +290,20 @@ impl Sim {
             }
         });
         self.tick_flying();
-        for drop in self.entities.drops.iter_mut().filter(|d| !d.flying) {
+        let Entities { animals, drops, .. } = &mut self.entities;
+        for drop in drops.iter_mut().filter(|d| !d.flying) {
+            let holder = drop.held_by.and_then(|id| animals.by_id(id)).filter(|a| !a.is_dead());
+            if let Some(holder) = holder {
+                drop.hold_still();
+                drop.velocity = Vec3::ZERO;
+                // Across its mouth.
+                (drop.pos, drop.yaw) = (holder.jaws(), holder.yaw);
+                (drop.points, drop.landed) = (None, false);
+                // It's in reach once it has been there for a moment, and doesn't get old.
+                drop.age = (drop.age + TICK).min(SETTLES);
+                continue;
+            }
+            drop.held_by = None;
             let was_at_rest = drop.is_at_rest();
             drop.step(&self.around.world);
             // Only what just landed can be new to a heap.
