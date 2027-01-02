@@ -569,7 +569,7 @@ mod tests {
     fn hands_and_feet_are_on_the_ladder() {
         for on in FLAT_SIDES {
             let wall = Vec3::new(3.5, 9.0, 7.5) + on.as_vec3() * 0.5;
-            let hold = Hold { top: wall.into(), on, firm: 1.0, picks: false, climbed: 0.0 };
+            let hold = Hold { top: wall.into(), on, firm: 1.0, picks: false, ledge: false, climbed: 0.0 };
             for feet in (0..160).map(|i| 5.0 + i as f32 / 40.0) {
                 let mut pose = Pose { pos: Vec3::new(3.3, feet, 7.6), ..Pose::STANDS };
                 pose.climb(&hold, 2.0, Vec3::ZERO, [0.0; 2]);

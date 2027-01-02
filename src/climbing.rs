@@ -89,8 +89,14 @@ mod tests {
 
     #[test]
     fn hands_do_not_go_over_the_end() {
-        let hold =
-            Hold { top: Vec3::new(0.5, 5.0, 0.0).into(), on: IVec3::NEG_Z, firm: 1.0, picks: false, climbed: 0.0 };
+        let hold = Hold {
+            top: Vec3::new(0.5, 5.0, 0.0).into(),
+            on: IVec3::NEG_Z,
+            firm: 1.0,
+            picks: false,
+            ledge: false,
+            climbed: 0.0,
+        };
         for feet in (0..500).map(|i| i as f32 / 100.0) {
             assert!(feet + hand(&hold, Vec3::Y * feet, Vec3::ZERO, 1.65, false).0 < 5.0, "at {feet}");
         }
@@ -99,8 +105,14 @@ mod tests {
 
     #[test]
     fn on_rock_they_go_sideways_too() {
-        let ladder =
-            Hold { top: Vec3::new(0.5, 5.0, 0.0).into(), on: IVec3::NEG_Z, firm: 1.0, picks: false, climbed: 0.0 };
+        let ladder = Hold {
+            top: Vec3::new(0.5, 5.0, 0.0).into(),
+            on: IVec3::NEG_Z,
+            firm: 1.0,
+            picks: false,
+            ledge: false,
+            climbed: 0.0,
+        };
         let rock = Hold { picks: true, ..ladder };
         let at = Vec3::new(0.7, 2.0, 0.4);
         let before = |hold: Hold, yet: Vec3| climbed(&hold, at - yet, yet) < climbed(&hold, at, Vec3::ZERO);
