@@ -319,7 +319,9 @@ mod tests {
         assert!(ticks(&mut sim, 6.0, |sim| holds(sim).is_some()));
         let has = |sim: &Sim| sim.entities.me.inventory.count(AXE);
         assert_eq!(has(&sim), 0);
-        assert!(ticks(&mut sim, 1.0, |sim| sim.entities.drops[0].age > 0.0 || has(sim) > 0) || holds(&sim).is_some());
+        // Not in the moment that it takes it.
+        ticks(&mut sim, 1.0, |_| false);
+        assert!(holds(&sim).is_some());
         sim.entities.me.player.pos = sim.entities.animals[0].jaws();
         assert!(ticks(&mut sim, 1.0, |sim| has(sim) == 1));
     }
