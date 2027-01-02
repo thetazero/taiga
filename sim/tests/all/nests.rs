@@ -17,6 +17,7 @@ const MOTHER: Life = Life {
     milk: 0.0,
     shorn: 0.0,
     saddled: false,
+    stays: false,
     hearts: 0.0,
     rested: 0.0,
     stunted: 0.0,

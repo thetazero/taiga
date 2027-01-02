@@ -101,6 +101,7 @@ pub mod players;
 pub mod populations;
 pub mod rails;
 mod raptors;
+pub mod rarogs;
 pub mod rate;
 mod reeds;
 pub mod regions;
@@ -307,6 +308,8 @@ pub struct Setting {
     pub torches: Places<IVec3, torches::Placed>,
     /// What was sown, and bushes that were planted.
     pub crops: Places<IVec3, Crop>,
+    /// The eggs of raróg that lie somewhere, and for how many seconds each has been hot: see `rarogs`.
+    pub rarog_eggs: Places<IVec3, f32>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: Places<IVec3, food::Stored>,
     /// How warm the water is in pots over fires, and in those that are still warm from one. In others, it's as warm as the air.
@@ -442,6 +445,7 @@ impl Sim {
             blown: Places::default(),
             torches: Places::default(),
             crops: Places::default(),
+            rarog_eggs: Places::default(),
             crates: Places::default(),
             pots: Places::default(),
             chests: Places::default(),
@@ -575,6 +579,7 @@ impl Sim {
         lap.end(&metrics::HEAT);
         if self.is_due(Job::Crops) {
             self.tick_crops(Job::Crops.seconds());
+            self.tick_rarog_eggs(Job::Crops.seconds());
         }
         if self.is_due(Job::Roofed) {
             self.tick_roofed();
@@ -805,7 +810,7 @@ impl Sim {
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().map(|p| {
             let (pos, heat) = (p.player.head(), heat::PLAYER_HEAT);
-            Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false, waits: false }
+            Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false }
         });
         let burrows: PlaceSet<IVec3> =
             self.animals.burrows.iter().filter(|b| !b.tunnel).flat_map(|b| b.way.iter().copied()).collect();
@@ -813,7 +818,15 @@ impl Sim {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);
             let is_turn = a.id.wrapping_add(self.ticks / Job::Heat.ticks()).is_multiple_of(ROOM_TURNS);
-            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow, waits: !is_turn }
+            Warm {
+                pos,
+                heat: a.kind.heat() * a.life.size(a.kind),
+                flame: None,
+                smoke: 0.0,
+                in_burrow,
+                waits: !is_turn,
+                moves: false,
+            }
         });
         let colds = self.entities.animals.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
         let fires = self.all_fires().map(Warm::from);

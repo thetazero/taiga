@@ -66,6 +66,8 @@ pub struct Life {
     pub shorn: f32,
     /// Whether it has a saddle on: see `riding`.
     pub saddled: bool,
+    /// Whether its owner told it to stay where it is: see `rarogs`.
+    pub stays: bool,
 }
 
 impl Default for Life {
@@ -82,6 +84,7 @@ impl Default for Life {
             milk: 0.0,
             shorn: 0.0,
             saddled: false,
+            stays: false,
         }
     }
 }
@@ -264,7 +267,8 @@ impl Animal {
         let young = &self.kind.species().young;
         // Only food limits how many eggs tame geese lay.
         let has_rested = self.life.rested >= young.every || (self.life.tame && self.kind == Kind::Goose);
-        self.food >= young.fat
+        self.kind.multiplies()
+            && self.food >= young.fat
             && has_rested
             && self.life.may_breed(self.kind)
             && !self.hibernating

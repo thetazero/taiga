@@ -6,7 +6,7 @@ use crate::death::Hazard;
 use crate::newcomers::Body;
 use crate::players::Person;
 use crate::young::Life;
-use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts};
+use crate::{Block, Entity, Player, PlayerId, Point, Sim, Whereabouts};
 use serde::{Deserialize, Serialize};
 
 /// How long what's after a command can be, in bytes. Two IDs fit, and all that can be typed.
@@ -134,7 +134,21 @@ pub(crate) fn kind(name: &str) -> Result<Kind, String> {
     if name.len() > LONGEST {
         return Err("That's too long for a name.".into());
     }
-    Kind::named(&plain(name)).ok_or_else(|| format!("There's no animal called {}.", name.trim()))
+    let name = plain(name);
+    Kind::ALL
+        .into_iter()
+        .find(|kind| unaccented(kind.name()) == unaccented(&name))
+        .ok_or_else(|| format!("There's no animal called {name}."))
+}
+
+/// As it's typed on a keyboard that doesn't have all letters.
+fn unaccented(name: &str) -> String {
+    name.replace('ó', "o")
+}
+
+/// Whether someone wants the egg of a raróg by this name, and not an animal.
+pub(crate) fn is_rarog_egg(name: &str) -> bool {
+    unaccented(&plain(name)) == unaccented(Block::RarogEgg.name())
 }
 
 /// Whom to move, and to whom: both names, one after the other, or only the latter to move whoever says so. Names may have
@@ -214,13 +228,16 @@ impl Sim {
         }
     }
 
-    /// Have a grown, well fed wild animal appear where the player is, whatever is there.
+    /// Have a grown, well fed wild animal appear where the player is, whatever is there. A raróg is theirs: there are no wild ones.
     pub(crate) fn spawn(&mut self, kind: Kind) {
         let Body { life, food, .. } = Body::usual(kind, &mut self.animals.random);
         // Some never age.
         let life = if kind.species().lives.is_finite() { life } else { Life::default() };
         let mut animal = Animal::at(kind, self.entities.me.player.pos);
         (animal.life, animal.health, animal.food) = (life, life.health(kind), food);
+        if kind == Kind::Rarog {
+            (animal.life.tame, animal.life.owner) = (true, Some(self.entities.me.id));
+        }
         self.entities.animals.push(animal);
     }
 
@@ -359,7 +376,12 @@ mod tests {
             sim.spawn(kind);
             let [animal] = &sim.entities.animals[..] else { panic!("there's one {kind:?}") };
             let whole = animal.life.health(kind);
-            assert!(animal.kind == kind && !animal.is_young() && !animal.life.tame && animal.formed() == 1.0);
+            assert!(
+                animal.kind == kind
+                    && !animal.is_young()
+                    && animal.life.tame == (kind == Kind::Rarog)
+                    && animal.formed() == 1.0
+            );
             assert!(whole.is_finite() && animal.health == whole && animal.life.age.is_finite(), "{kind:?}");
             assert!(animal.food > 0.5, "a hungry {kind:?}");
             assert!(animal.pos.distance(sim.entities.me.player.pos) < 0.1, "{kind:?}");
@@ -373,6 +395,7 @@ mod tests {
     fn animals_are_found_by_name() {
         assert!(Kind::ALL.into_iter().all(|named| kind(named.name()) == Ok(named)));
         assert_eq!(kind(" Great  TIT "), Ok(Kind::GreatTit));
+        assert!(kind("rarog") == Ok(Kind::Rarog) && is_rarog_egg("Rarog egg") && !is_rarog_egg("rarog"));
         assert!(kind("frog").is_err() && kind("").is_err() && kind(&"a".repeat(1000)).is_err());
     }
 }

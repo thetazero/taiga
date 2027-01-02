@@ -38,6 +38,7 @@ mod moose;
 mod owl;
 mod perch;
 mod pike;
+mod rarog;
 mod rat;
 pub mod report;
 mod robin;
@@ -100,6 +101,7 @@ kinds! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    Rarog = rarog;
 }
 
 /// How cold those that live in caves stand it: it never gets that cold there.
@@ -612,6 +614,8 @@ pub struct Species {
     pub lives: f32,
     pub hibernates: Option<Hibernation>,
     pub(crate) away: Away,
+    /// Whether there are any in the world, and not only those that `/spawn` makes.
+    pub(crate) in_world: bool,
     pub(crate) bones: u32,
     pub(crate) fat: Fat,
     /// Its skin, and how many it gives: fur, of those that have the thickest.
@@ -670,6 +674,7 @@ impl Species {
         lives: 6.0,
         hibernates: None,
         away: Away::Numbers(Numbers::DEFAULT),
+        in_world: true,
         bones: 1,
         fat: Fat { least: 0, if_fat: 0.0 },
         skin: None,
@@ -881,7 +886,7 @@ mod tests {
 
     #[test]
     fn everything_can_eat_and_have_young() {
-        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
+        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker && k.species().in_world) {
             let species = kind.species();
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey(..)));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");

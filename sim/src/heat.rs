@@ -91,6 +91,9 @@ pub(crate) struct Warm {
     /// It's an animal whose turn it isn't. It warms the room that it's in like any other, but where there was none before,
     /// nobody looks for one yet, as that takes long.
     pub waits: bool,
+    /// It's a fire that goes places. Outdoors, it only warms whoever is near: the land it comes past isn't simulated for that,
+    /// which takes long.
+    pub moves: bool,
 }
 
 /// How warm it is where a player is, and why.
@@ -244,7 +247,7 @@ impl Heat {
                 if w.smoke > 0.0 {
                     room.add_smoke(w.pos, w.smoke);
                 }
-            } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
+            } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT && !w.moves {
                 // Torches hardly matter to what's around them.
                 open_fires.push(w.pos);
             }
@@ -383,6 +386,12 @@ impl Heat {
     fn chill(&mut self, p: IVec3, outdoors: f32) {
         let room = self.heated.room_temperature(p).unwrap_or(outdoors);
         self.blocks.change(&mut self.heated.blocks, p, |temperature| temperature.min(room).min(outdoors));
+    }
+
+    /// How many sections are simulated.
+    #[cfg(test)]
+    pub(crate) fn simulated(&self) -> usize {
+        self.blocks.count()
     }
 
     /// Make what was just put in a cell this warm.
@@ -654,7 +663,7 @@ mod tests {
                 &sim,
                 60,
                 &[],
-                &[Warm { pos, heat: 20.0, flame: None, smoke: 0.0, in_burrow, waits: false }],
+                &[Warm { pos, heat: 20.0, flame: None, smoke: 0.0, in_burrow, waits: false, moves: false }],
             );
             assert_eq!(heat.notes.iter().map(|n| n.heat).collect::<Vec<_>>(), [20.0]);
             let wall = pos + IVec3::X * 2;
@@ -671,7 +680,7 @@ mod tests {
                 &sim,
                 600,
                 &[],
-                &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }],
+                &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false }],
             );
             heat.heated.rooms[0].temperature
         };
@@ -690,7 +699,7 @@ mod tests {
             &sim,
             60,
             &[],
-            &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }],
+            &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false }],
         );
         assert_eq!(Some(feels(&sim, &heat)), heat.heated.room_temperature(pos));
         sim.world.wet(pos);
@@ -725,7 +734,7 @@ mod tests {
     fn what_was_heated_is_simulated_until_it_has_cooled_down() {
         let (sim, pos) = closed();
         let mut heat = Heat::default();
-        let warm = Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+        let warm = Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false };
         pass(&mut heat, &sim, 3, &[pos], &[warm]);
         assert!(!heat.blocks.sections.is_empty());
         // Nobody is there anymore, but a wall is still hot.
@@ -744,7 +753,7 @@ mod tests {
     fn where_heat_makes_no_noticeable_difference_only_the_room_is_simulated() {
         let (sim, pos) = closed();
         let simulated = |heat: f32| {
-            let warm = Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+            let warm = Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false };
             let mut heat = Heat::default();
             pass(&mut heat, &sim, 60, &[], &[warm]);
             (heat.heated.rooms.len(), !heat.blocks.sections.is_empty())
@@ -775,7 +784,15 @@ mod tests {
     fn heat_goes_through_open_doors_from_room_to_room() {
         let warmth = |doors: &[bool]| {
             let (sim, rooms) = row(doors);
-            let warm = Warm { pos: rooms[0], heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+            let warm = Warm {
+                pos: rooms[0],
+                heat: 200.0,
+                flame: None,
+                smoke: 0.0,
+                in_burrow: false,
+                waits: false,
+                moves: false,
+            };
             let mut heat = Heat::default();
             pass(&mut heat, &sim, 120, &rooms[..1], &[warm]);
             let outdoors = sim.weather().outdoors(rooms[0].as_vec3());
@@ -798,7 +815,8 @@ mod tests {
                 sim.world.set(room + c, if is_wall { Block::Planks } else { Block::Air });
             }
         }
-        let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
+        let warm =
+            Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false, moves: false };
         let mut heat = Heat::default();
         for _ in 0..6 {
             pass(&mut heat, &sim, 1, &rooms[..1], &[warm]);
@@ -816,7 +834,15 @@ mod tests {
             if chimney {
                 (2..40).for_each(|y| sim.world.set(rooms[1] + IVec3::Y * y, Block::Air));
             }
-            let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 2.0, in_burrow: false, waits: false };
+            let warm = Warm {
+                pos: rooms[0],
+                heat: 0.0,
+                flame: None,
+                smoke: 2.0,
+                in_burrow: false,
+                waits: false,
+                moves: false,
+            };
             let mut heat = Heat::default();
             pass(&mut heat, &sim, 100, &rooms[..1], &[warm]);
             rooms.iter().map(|&p| heat.heated.room_at(p).map_or(0.0, |r| r.smoke)).collect::<Vec<_>>()
@@ -855,7 +881,8 @@ mod tests {
             let is_wall = c.y == -2 || c.y == 2 || [c.x, c.z].iter().any(|&i| i == -5 || i == 4);
             sim.world.set(pos + c, if is_wall { Block::Planks } else { Block::Air });
         }
-        let body = Warm { pos, heat: PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+        let body =
+            Warm { pos, heat: PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false };
         let warmth = |simulated: &[IVec3]| {
             let mut heat = Heat::default();
             heat.blocks.cover(&mut heat.heated.blocks, &sim.world, &[], simulated, &[], &[], &sim.weather());
@@ -890,7 +917,7 @@ mod tests {
         for s in [section_of(pos), far] {
             assert!(heat.restore(s, vec![taiga_chunks::chunk_manager::heated::pack(15.0); CELLS], &[]));
         }
-        let warm = Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+        let warm = Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false };
         pass(&mut heat, &sim, 3, &[], &[warm]);
         assert!(heat.heated.room_temperature(pos).expect("it's a room") > 10.0, "it's still as warm as it was");
         pass(&mut heat, &sim, 65, &[], &[warm]);
@@ -902,7 +929,7 @@ mod tests {
     fn what_is_extra_is_how_much_warmer_it_is_than_if_nothing_were_heated() {
         let (sim, pos) = closed();
         let mut heat = Heat::default();
-        let warm = Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+        let warm = Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false };
         let is_right = |heat: &Heat| {
             for c in cells(-2, 3) {
                 let p = pos + c;
@@ -928,7 +955,7 @@ mod tests {
     #[test]
     fn it_comes_to_the_same_however_much_of_it_each_tick_does() {
         let (sim, pos) = closed();
-        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }];
+        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false, moves: false }];
         let after = |ticks: usize| {
             let mut heat = Heat::default();
             for _ in 0..5 {

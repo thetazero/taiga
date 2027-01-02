@@ -509,6 +509,9 @@ pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] 
         [sim.held_flame(), -sim.entities.me.inventory.pale_light()].map(|bright| (sim.eye(t) - eye).extend(bright));
     let flames = torch_tips(sim, false, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness()));
     let mut others: Vec<_> = flames.chain(lanterns(sim, t).map(|(at, bright)| (at - eye).extend(-bright))).collect();
+    let rarogs =
+        sim.entities.animals.iter().filter_map(|a| sim.rarog_flames(a).map(|(up, high)| (a.drawn_at(t) + up, high)));
+    others.extend(rarogs.map(|(at, high)| (at - eye).extend(high)));
     others.sort_by(|a, b| a.truncate().length().total_cmp(&b.truncate().length()));
     let mut torches = [Vec4::ZERO; TORCHES];
     let own = own.into_iter().filter(|light| playing && light.w != 0.0);

@@ -886,6 +886,9 @@ impl Server {
         }
         let known = self.known();
         match order {
+            Order::Spawn if ops::is_rarog_egg(who) => {
+                self.sim.as_player(player, Sim::spawn_rarog_egg);
+            }
             Order::Spawn => {
                 let kind = ops::kind(who)?;
                 self.sim.as_player(player, |sim| sim.spawn(kind));

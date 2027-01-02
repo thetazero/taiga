@@ -1,6 +1,7 @@
 //! All that burns: campfires, steam engines, locomotives, torches and candles. Whatever fires do to something goes by this: their
 //! heat, the smoke in rooms and past racks, what animals fear, what calms bees, and how they're drawn.
 
+use crate::animals::{Animal, Kind};
 use crate::engines::Engine;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::paths::center;
@@ -21,6 +22,8 @@ pub enum Burns {
     Torch(TorchKind),
     /// In someone's hand.
     Held(TorchKind),
+    /// It's alive: see `rarogs`.
+    Rarog,
 }
 
 /// Something that burns, or a campfire that's down to coals.
@@ -46,9 +49,9 @@ pub struct Fire {
 }
 
 impl Fire {
-    /// Whether it's more than a torch or a candle.
+    /// Whether it's more than a torch, a candle or a raróg.
     pub(crate) fn is_big(&self) -> bool {
-        !matches!(self.what, Burns::Torch(_) | Burns::Held(_))
+        !matches!(self.what, Burns::Torch(_) | Burns::Held(_) | Burns::Rarog)
     }
 
     /// Whether wolves and bears stay away from it. The flame of a candle is too small, and coals have none.
@@ -87,36 +90,50 @@ pub(crate) struct Ember {
 
 impl From<Fire> for Warm {
     fn from(fire: Fire) -> Self {
-        Self { pos: fire.pos, heat: fire.heat, flame: Some(fire.at), smoke: fire.smoke, in_burrow: false, waits: false }
+        Self {
+            pos: fire.pos,
+            heat: fire.heat,
+            flame: Some(fire.at),
+            smoke: fire.smoke,
+            in_burrow: false,
+            waits: false,
+            moves: fire.what == Burns::Rarog,
+        }
     }
 }
 
 impl Sim {
     /// All that burns, and coals.
     pub fn all_fires(&self) -> impl Iterator<Item = Fire> {
-        self.fires_with(&self.entities.me, &self.entities.sleds)
+        self.fires_with(&self.entities.me, &self.entities.sleds, self.entities.animals.iter())
     }
 }
 
 impl Turn<'_> {
     pub(crate) fn all_fires(&self) -> impl Iterator<Item = Fire> {
-        self.fires_with(self.entities.me, self.entities.sleds)
+        self.fires_with(self.entities.me, self.entities.sleds, self.entities.animals.iter())
     }
 }
 
 impl Setting {
     /// All that burns, also what these have.
-    fn fires_with(&self, players: &Players, sleds: &[Sled]) -> impl Iterator<Item = Fire> {
+    fn fires_with<'a>(
+        &self,
+        players: &Players,
+        sleds: &[Sled],
+        animals: impl Iterator<Item = &'a Animal>,
+    ) -> impl Iterator<Item = Fire> {
+        let rarogs = animals.filter(|a| a.kind == Kind::Rarog).filter_map(|rarog| self.burning_rarog(rarog));
         let campfires = self.fires.keys().map(|&p| self.campfire(p));
         let engines =
             self.engines.iter().filter(|(_, engine)| engine.burns()).map(|(&p, engine)| self.engine(p, engine));
-        campfires.chain(engines).chain(Self::locomotives(sleds)).chain(self.all_torches(players))
+        campfires.chain(engines).chain(Self::locomotives(sleds)).chain(self.all_torches(players)).chain(rarogs)
     }
 }
 
 impl Setting {
     /// One that smokes from its own cell, and has its flames in the middle of that.
-    fn fire_in(what: Burns, pos: IVec3) -> Fire {
+    pub(crate) fn fire_in(what: Burns, pos: IVec3) -> Fire {
         let at = Point::from(pos.as_vec3() + 0.5);
         Fire { what, pos, at, bottom: center(pos), smokes: pos, flames: 1.0, is_there: true, heat: 0.0, smoke: 0.0 }
     }
@@ -220,14 +237,13 @@ impl Setting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Kind;
     use crate::bellows::{BLOWN, Blow, SETTLES};
     use crate::block::EngineSize;
     use crate::heat::{PLAYER_HEAT, TORCH_HEAT};
     use crate::sleds::SledKind;
     use crate::torches::Placed;
     use crate::trains::Motor;
-    use crate::{Animal, COALS, Sled, made};
+    use crate::{COALS, Sled, made};
 
     /// High up, where there's only air.
     const AT: IVec3 = IVec3::new(4, 300, 4);

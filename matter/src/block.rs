@@ -781,6 +781,9 @@ blocks! {
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
+    /// It glows while it's hot enough to hatch: see `rarogs` in `sim`.
+    RarogEgg = "raróg egg",
+    HotRarogEgg = "hot raróg egg",
     /// Candles on walls, as torches are.
     CandleNorth = "candle on a wall to the north",
     CandleEast = "candle on a wall to the east",
@@ -1192,8 +1195,16 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        let other = if self == Block::PaleLantern { 0.35 } else { self.fire() };
+        let other = match self {
+            Block::PaleLantern => 0.35,
+            Block::HotRarogEgg => 0.2,
+            _ => self.fire(),
+        };
         kind.map_or(other, |kind| 0.8 * kind.brightness())
+    }
+
+    pub fn is_rarog_egg(self) -> bool {
+        matches!(self, Block::RarogEgg | Block::HotRarogEgg)
     }
 
     /// The color of its light, if it gives any.
@@ -1439,6 +1450,7 @@ impl Block {
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => self.height(),
             None if self.is_chair() => SEAT,
+            None if self.is_rarog_egg() => 0.5,
             None if matches!(self, Block::PaleLantern | Block::PotOfWater) => 13.0 / 16.0,
             None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
             None if self.is_low_ice() => self.height(),
@@ -1873,6 +1885,7 @@ impl Block {
             || self.is_roots()
             || self.is_low_ice()
             || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::PaleLantern)
+            || self.is_rarog_egg()
             || self.is_pot()
             || self.torch().is_some()
             || self.rails().is_some()
@@ -1906,6 +1919,7 @@ impl Block {
             && !self.is_chair()
             && (!self.holds_things() || self.heats_through())
             && !matches!(self, Block::Pot | Block::PaleLantern)
+            && !self.is_rarog_egg()
             && self.ingots().is_none()
             && !self.has_slots()
             && !self.is_beehive()

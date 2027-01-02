@@ -200,6 +200,7 @@ const _: fn(Sim) = |sim| {
         most_public: _,
         // Not at all.
         crops: _,
+        rarog_eggs: _,
         embers: _,
         searched: _,
         away: _,

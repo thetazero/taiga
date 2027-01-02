@@ -140,6 +140,8 @@ pub(crate) enum AnimalClick {
     PutSaddleOn(usize),
     TakeSaddleOff(usize),
     Mount(usize),
+    /// Tell it to stay, or else to come along again: see `rarogs`.
+    TellToStay(usize),
 }
 
 impl Sim {
@@ -194,6 +196,7 @@ impl Sim {
             .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
             .or_else(|| self.to_shear().map(AnimalClick::Shear))
             .or_else(|| self.to_saddle())
+            .or_else(|| self.to_tell().map(AnimalClick::TellToStay))
     }
 
     /// Put the saddle in hand on the animal that's looked at, get on it if it has one, or in a crouch, take that off.
@@ -220,6 +223,7 @@ impl Sim {
             AnimalClick::PutSaddleOn(i) => self.put_saddle_on(i),
             AnimalClick::TakeSaddleOff(i) => self.take_saddle_off(i),
             AnimalClick::Mount(i) => self.get_on(i),
+            AnimalClick::TellToStay(i) => self.tell_to_stay(i),
         }
     }
 
@@ -344,25 +348,11 @@ impl Turn<'_> {
             (animal.store, animal.no_store_until) = (None, 0);
             return None;
         }
-        let (kind, pos) = (animal.kind, animal.pos);
-        let far = |at: Point| (at - pos).with_y(0.0).length();
-        let in_reach = |at: Point| far(at) < EATS_FROM && (at.y - pos.y).abs() < 2.0;
-        let lying = self.entities.drops.iter().position(|d| d.is_at_rest() && kind.likes(d.item()) && in_reach(d.pos));
-        if let Some(i) = lying {
-            animal.turn_to((self.entities.drops[i].pos - pos).with_y(0.0));
-            self.eat_from(animal, Larder::Lying(i));
+        if self.eat_in_reach(animal) {
             return Some(Vec3::ZERO);
         }
-        let middle = |p: IVec3| p.as_vec3() + 0.5;
+        let kind = animal.kind;
         let holds = |p: &IVec3| self.crates.get(p).is_some_and(|s| kind.likes(s.item()));
-        let stores = || self.crates.keys().copied().filter(holds);
-        let nearest = stores().filter(|p| in_reach(middle(*p).into()));
-        let nearest = nearest.min_by(|a, b| far(middle(*a).into()).total_cmp(&far(middle(*b).into())));
-        if let Some(p) = nearest {
-            animal.turn_to((middle(p) - pos).with_y(0.0));
-            self.eat_from(animal, Larder::Stored(Holder::Block(p)));
-            return Some(Vec3::ZERO);
-        }
         if goes_for_fodder(animal.food, animal.pull.is_some()) <= FINDS_FODDER {
             (animal.store, animal.no_store_until) = (None, 0);
         }
@@ -382,6 +372,30 @@ impl Turn<'_> {
             (animal.store, animal.no_store_until) = (None, self.ticks + GIVES_UP);
         }
         None
+    }
+
+    /// The same of what's in reach from where it is. Returns whether there's any.
+    pub(crate) fn eat_in_reach(&mut self, animal: &mut Animal) -> bool {
+        let (kind, pos) = (animal.kind, animal.pos);
+        let far = |at: Point| (at - pos).with_y(0.0).length();
+        let in_reach = |at: Point| far(at) < EATS_FROM && (at.y - pos.y).abs() < 2.0;
+        let lying = self.entities.drops.iter().position(|d| d.is_at_rest() && kind.likes(d.item()) && in_reach(d.pos));
+        if let Some(i) = lying {
+            animal.turn_to((self.entities.drops[i].pos - pos).with_y(0.0));
+            self.eat_from(animal, Larder::Lying(i));
+            return true;
+        }
+        let middle = |p: IVec3| p.as_vec3() + 0.5;
+        let holds = |p: &IVec3| self.crates.get(p).is_some_and(|s| kind.likes(s.item()));
+        let stores = || self.crates.keys().copied().filter(holds);
+        let nearest = stores().filter(|p| in_reach(middle(*p).into()));
+        let nearest = nearest.min_by(|a, b| far(middle(*a).into()).total_cmp(&far(middle(*b).into())));
+        if let Some(p) = nearest {
+            animal.turn_to((middle(p) - pos).with_y(0.0));
+            self.eat_from(animal, Larder::Stored(Holder::Block(p)));
+            return true;
+        }
+        false
     }
 
     /// Whether a tame animal is on its way to fodder: some near it, or if it gets to none of that and is very hungry, a
@@ -646,7 +660,7 @@ mod tests {
     fn only_those_that_get_tame_are_fed() {
         let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
         let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
-        assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Wolf, Kind::Goose, Kind::Sheep, Kind::Moose]);
+        assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Wolf, Kind::Goose, Kind::Sheep, Kind::Moose, Kind::Rarog]);
         assert!(fed.iter().all(|kind| kind.is_tamable() && kind.likes(kind.fodder())));
         assert!(!Kind::Wolf.likes(Item::Fiber) && !Kind::Deer.likes(Kind::Wolf.fodder()));
     }

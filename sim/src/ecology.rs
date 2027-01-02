@@ -189,7 +189,8 @@ impl Animal {
 
     /// Whether it has so little food in it, if it's tame, that players are told of it along with one that's starving.
     fn runs_low(&self) -> bool {
-        self.life.tame && !self.is_dead() && self.food < RECOVERED
+        // Those that have no young don't starve: see `wastes_away`.
+        self.life.tame && self.kind.multiplies() && !self.is_dead() && self.food < RECOVERED
     }
 }
 
@@ -543,9 +544,9 @@ impl Ecology {
     }
 }
 
-/// All that time passes for: those that are real, and the dragons that are away.
+/// All that time passes for: those that are real and need food, and the dragons that are away.
 fn living<'a>(all: &'a mut [Animal], away: &'a mut [Animal]) -> Vec<&'a mut Animal> {
-    all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies()).chain(away).collect()
+    all.iter_mut().filter(|a| !a.is_dead() && a.kind.species().endures.is_finite()).chain(away).collect()
 }
 
 fn hibernate(animal: &mut Animal, time: f64) {

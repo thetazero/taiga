@@ -5,7 +5,7 @@ use glam::Vec2;
 use taiga_sim::animals::Kind;
 use taiga_sim::chat::type_message;
 use taiga_sim::ops::{self, Names, Order};
-use taiga_sim::{Action, Forced};
+use taiga_sim::{Action, Block, Forced};
 
 const WEATHER: &str = "/weather ";
 /// How many letters show. If there are more, it's the end of them.
@@ -91,7 +91,8 @@ impl Command {
             Order::Teleport | Order::Ban | Order::Op => known,
             Order::Kill | Order::Kick => here,
             Order::Spawn => {
-                kinds = Kind::ALL.map(|kind| kind.name().to_string()).into();
+                let egg = Block::RarogEgg.name();
+                kinds = Kind::ALL.iter().map(|kind| kind.name()).chain([egg]).map(String::from).collect();
                 &kinds
             }
             Order::Unban => banned,

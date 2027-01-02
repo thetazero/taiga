@@ -7,7 +7,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::Tree;
 use crate::herding;
 use crate::noise::Random;
-use crate::paths::{Aim, LOOKS_QUICKLY, along};
+use crate::paths::{Aim, LOOKS_QUICKLY, MOST, along};
 use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::species::{Call, Home, Moves, Wings};
@@ -411,6 +411,11 @@ impl Animal {
 
     /// A flight to somewhere, if it gets there: in an arc, if that's free.
     pub(crate) fn plan_flight(&self, world: &World, to: Point) -> Option<Flight> {
+        self.plan_flight_within(world, to, MOST)
+    }
+
+    /// The same, where it looks at so many cells at most for a way around what's in the way of that.
+    pub(crate) fn plan_flight_within(&self, world: &World, to: Point, most: usize) -> Option<Flight> {
         let (from, end) = (self.middle(), self.middle_at(to));
         let highest = if self.kind == Kind::Eagle { 10.0 } else { 4.0 };
         let next = |at: &Point| {
@@ -423,12 +428,17 @@ impl Animal {
         arc.push(end);
         let mut legs = std::iter::once(&from).chain(&arc).zip(&arc);
         let is_free = legs.all(|(a, b)| world.is_open(*a, *b, self.size()));
-        let path = if is_free { Some(arc) } else { self.way_by_air(world, end) };
+        let path = if is_free { Some(arc) } else { world.paths().way_by_air(from, self.size(), end, most) };
         Some(Flight::along(to, from, path?, false))
     }
 
     /// Fly for a tick.
     pub(crate) fn fly(&mut self, world: &World) {
+        self.fly_within(world, MOST);
+    }
+
+    /// The same, where it looks at so many cells at most if something gets in its way.
+    pub(crate) fn fly_within(&mut self, world: &World, most: usize) {
         let Some(mut flight) = self.flight.take() else { return };
         // Where it walked to is far off once it lands.
         self.route = None;
@@ -438,7 +448,7 @@ impl Animal {
             flight.time = 0.0;
             // Something may be in its way by now.
             if !world.is_open(middle, flight.next(middle), self.size()) {
-                let Some(other) = self.plan_flight(world, flight.to) else {
+                let Some(other) = self.plan_flight_within(world, flight.to, most) else {
                     // It comes down here.
                     return self.step(world, Vec3::ZERO, false);
                 };
@@ -773,7 +783,7 @@ impl Turn<'_> {
 
 impl Setting {
     /// Now and then.
-    fn call(&mut self, bird: &mut Animal) {
+    pub(crate) fn call(&mut self, bird: &mut Animal) {
         bird.until_voice -= bird.since_it_decided();
         let Some(Call { sound, every: (least, most), hours }) = &bird.kind.species().calls else { return };
         if !hours.has(self.time) {

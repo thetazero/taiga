@@ -13,6 +13,7 @@ const YOUNG: Life = Life {
     milk: 0.0,
     shorn: 0.0,
     saddled: false,
+    stays: false,
     hearts: 0.0,
     rested: 0.0,
     stunted: 0.0,
@@ -26,6 +27,7 @@ const MOTHER: Life = Life {
     milk: 0.0,
     shorn: 0.0,
     saddled: false,
+    stays: false,
     hearts: 0.0,
     rested: 0.0,
     stunted: 0.0,
@@ -66,8 +68,8 @@ fn wait(sim: &mut Sim, seconds: f32) {
 
 #[test]
 fn the_young_follow_their_mother() {
-    // Those of cave spiders stay in the nest, and those of dragons in the lair. Frost walkers have none.
-    let without = [Kind::Beaver, Kind::CaveSpider, Kind::IceDragon, Kind::FrostWalker];
+    // Those of cave spiders stay in the nest, and those of dragons in the lair. Frost walkers and raróg have none.
+    let without = [Kind::Beaver, Kind::CaveSpider, Kind::IceDragon, Kind::FrostWalker, Kind::Rarog];
     for kind in Kind::ALL.into_iter().filter(|k| !k.swims() && !k.flies() && !without.contains(k)) {
         let (mut sim, middle) = flat(if matches!(kind, Kind::Rat | Kind::Wolf) { 19.0 } else { 12.0 }, true);
         add(&mut sim, kind, middle + Vec3::X * 12.0, MOTHER);

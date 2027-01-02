@@ -503,6 +503,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.is_pot() => Earthenware,
         _ if block.forge_door().is_some() => Clay,
         Block::PaleLantern => Stone,
+        _ if block.is_rarog_egg() => Char,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
         Block::Campfire => Campfire,
@@ -1129,6 +1130,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::PaleLantern),
         ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
+    ),
+    (
+        Item::Block(Block::RarogEgg),
+        ["", "   XX   ", "  XxxX  ", " XxffxX ", " xXxxfx ", " xffxxX ", "  xxXx  ", "   xx   "],
     ),
     // Without its lid.
     (Item::Block(Block::PotOfWater), ["", " H[[[[H ", " HH[[HH ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
