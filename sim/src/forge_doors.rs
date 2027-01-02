@@ -10,11 +10,11 @@ mod tests {
 
     /// Look somewhere and click, with nine of this in hand, or nothing.
     fn click(sim: &mut Sim, at: Vec3, held: Option<Item>) {
-        sim.inventory = Default::default();
-        held.into_iter().for_each(|item| _ = sim.inventory.add(item, 9));
+        sim.entities.me.inventory = Default::default();
+        held.into_iter().for_each(|item| _ = sim.entities.me.inventory.add(item, 9));
         // Until the last click is over.
         (0..TICK_RATE as u32 / 2).for_each(|_| sim.tick(&Input::default()));
-        sim.player.look_at(at);
+        sim.entities.me.player.look_at(at);
         sim.tick(&Input { use_held: true, ..Input::default() });
     }
 
@@ -22,7 +22,7 @@ mod tests {
     fn a_forge_with_a_door_is_lit_and_shut_and_melts_copper() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        let fire = sim.player.pos.floor().as_ivec3() + IVec3::NEG_Z * 2;
+        let fire = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::NEG_Z * 2;
         for p in (0..27).map(|i| IVec3::new(i % 3, i / 3 % 3, i / 9) - 1) {
             sim.world.set(fire + p, Block::Clay);
         }
@@ -30,7 +30,7 @@ mod tests {
         let parts = [(fire, Block::Campfire), (door, Block::ForgeDoor), (cast, Block::Cast), (bellows, Block::Bellows)];
         parts.into_iter().for_each(|(p, block)| sim.world.set(p, block));
         // From closer up, the clay over the door is in the way.
-        sim.player.pos += Vec3::Z * 1.5;
+        sim.entities.me.player.pos += Vec3::Z * 1.5;
 
         let middle = |p: IVec3| p.as_vec3() + 0.5;
         click(&mut sim, middle(door), None);
@@ -59,7 +59,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         sim.animals.spawning = false;
         sim.collapses = false;
-        let at = sim.player.pos.floor().as_ivec3();
+        let at = sim.entities.me.player.pos.floor().as_ivec3();
         // Its walls are over the doorways, too.
         let is_wall = |p: &IVec3| mine.find(|b| b.is_bricks()).contains(p);
         let to_wall = |way: IVec3| (4..10).find(|&k| is_wall(&(from + way * k + IVec3::Y * 3))).expect("a wall");
@@ -109,7 +109,7 @@ mod tests {
                 let door = door.filter_map(|p| Some((p, sim.world.at(p)?.toggled()?))).next().unwrap();
                 sim.world.set(door.0, door.1);
             }
-            let head = sim.player.eye(1.0).floor().as_ivec3();
+            let head = sim.entities.me.player.eye(1.0).floor().as_ivec3();
             if blocked {
                 let up = IVec3::new(head.x, fires[0].y, head.z);
                 let shaft = (3..9).map(|y| up + IVec3::Y * y).find(|&p| {
@@ -120,7 +120,7 @@ mod tests {
             }
             (0..(250.0 / TICK) as u32).any(|_| {
                 sim.tick(&Input::default());
-                sim.heat.chokes(head)
+                sim.world.chokes(head)
             })
         };
         assert_eq!([true, false].map(chokes), [true, false], "blocked, and as they built it");

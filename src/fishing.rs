@@ -9,7 +9,7 @@ use crate::models::Model;
 use crate::perspective::Viewpoint;
 use crate::textures;
 use glam::{Quat, Vec3};
-use taiga_sim::{Block, Line, Sim, TICK};
+use taiga_sim::{Bait, Block, Line, Sim, TICK};
 
 /// How far its tip is from where it's held, in blocks.
 pub const TIP: f32 = 43.0 * FINE;
@@ -43,7 +43,7 @@ fn paint_float(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
 /// The player's line, if it's out, as seen from their own eyes, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex> {
     let from = || hand::in_world(sim, view.eye, hand::rod_tip(sim, t), view.wider, t);
-    let line = sim.line.as_ref().filter(|_| sim.death.is_none());
+    let line = sim.entities.me.line.as_ref().filter(|_| sim.entities.me.death.is_none());
     line.map(|line| paint_line(sim, lights, line, from(), t)).unwrap_or_default()
 }
 
@@ -51,7 +51,7 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
 pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -> Vec<Vertex> {
     const PIECES: u32 = 10;
     let mut out = Vec::new();
-    let mut pos = line.previous_pos.lerp(line.pos, t).near(from);
+    let mut pos = line.drawn_at(t).near(from);
     let lit = Lit::at(sim, lights, pos.floor().as_ivec3(), pos + Vec3::Y * 0.3);
     // Nothing weighs it down once the bait is gone, so it lies flat.
     let turn = if line.on.is_none() && !line.caught { Quat::from_rotation_z(1.45) } else { Quat::IDENTITY };
@@ -61,7 +61,7 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
         None => {}
     }
     paint_float(&mut out, lit, |p| pos + turn * p);
-    if let Some((item, _)) = line.on.filter(|_| !line.floats) {
+    if let Some(Bait { item, .. }) = line.on.filter(|_| !line.floats) {
         // It hangs from it.
         Model::of(item).paint(&mut out, lit, |p| pos - Vec3::Y * (0.2 + BLOCK / 2.0) + p * BLOCK);
     }

@@ -13,7 +13,8 @@ use crate::climate::{YEAR, daylight, hour, season};
 use crate::noise::Random;
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::{Creature, WALK_NOISE};
-use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};
+use crate::species::Sings;
+use crate::{DAY, Material, Point, Season, Setting, Sound, TICK};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -102,7 +103,7 @@ pub(crate) struct Sung {
     song: Song,
     at: Point,
     /// Of who sings it.
-    tag: u32,
+    id: u32,
     /// Seconds until it's over.
     left: f32,
     /// Whether the others have yet to hear it.
@@ -117,43 +118,33 @@ pub(crate) enum Warning {
 }
 
 impl Kind {
+    /// How it sings, if it's a songbird.
+    fn song(self) -> Option<&'static Sings> {
+        self.species().sings.as_ref()
+    }
+
     /// About how long a song is, in seconds.
     fn sings_for(self) -> f32 {
-        match self {
-            Kind::Warbler => 3.0,
-            Kind::Chaffinch => 2.6,
-            _ => 2.3,
-        }
+        self.song().map_or(0.0, |song| song.lasts)
     }
 
-    /// How many tunes one has. Warblers and robins never sing the same twice anyway.
+    /// How many tunes one has.
     fn tunes(self, who: u32) -> u32 {
-        match self {
-            Kind::GreatTit => 3 + who % 2,
-            Kind::Chaffinch => 2 + who % 2,
-            _ => 1,
-        }
+        self.song().map_or(1, |Sings { tunes: (least, most), .. }| least + who % (most - least + 1))
     }
 
-    /// How many hours after sunrise one starts to sing, and after sunset it stops. Those with bigger eyes are first.
+    /// How many hours after sunrise one starts to sing, and after sunset it stops.
     fn sings(self) -> (f32, f32) {
-        match self {
-            Kind::Robin => (-0.9, 0.7),
-            Kind::GreatTit => (-0.3, -0.5),
-            Kind::Warbler => (-0.1, -0.3),
-            _ => (0.1, -0.6),
-        }
+        self.song().map_or((0.0, 0.0), |song| (song.from_sunrise, song.from_sunset))
     }
 
     /// How much it sings in a season, of what it does in spring.
     fn in_season(self, time: f64) -> f32 {
-        match (season(time), self) {
-            (Season::Spring, _) => 1.0,
-            (Season::LateSummer, _) => 0.6,
-            // Robins keep a place for themselves in autumn, too.
-            (Season::Autumn, Kind::Robin) => 0.5,
-            (Season::Autumn, _) => 0.25,
-            (Season::Winter, _) => 0.04,
+        match season(time) {
+            Season::Spring => 1.0,
+            Season::LateSummer => 0.6,
+            Season::Autumn => self.song().map_or(0.0, |song| song.in_autumn),
+            Season::Winter => 0.04,
         }
     }
 }
@@ -231,7 +222,7 @@ impl Singer {
     }
 }
 
-impl Sim {
+impl Setting {
     /// From a tree, if it's time to.
     pub(crate) fn sing(&mut self, bird: &mut Animal, aloft: bool) {
         bird.until_voice -= bird.since_it_decided();
@@ -258,14 +249,14 @@ impl Sim {
         let (length, heat) = (song.kind.sings_for(), bird.singer.heat);
         let pause = PAUSE / urge * (1.0 - 0.6 * heat);
         bird.until_voice = length + pause * self.animals.voices.between(PAUSES.0, PAUSES.1);
-        self.animals.sung.push(Sung { song, at: bird.pos, tag: bird.tag, left: length, new: true });
+        self.animals.sung.push(Sung { song, at: bird.pos, id: bird.id, left: length, new: true });
         self.make_noise(Sound::Song(song), bird.pos + Vec3::Y * 0.3);
     }
 
     fn next_song(&mut self, bird: &mut Animal) -> Song {
-        let (kind, seed, singer) = (bird.kind, self.world.seed(), &mut bird.singer);
-        singer.pick_tune(kind, seed, bird.pos, &mut self.animals.voices);
-        let way = way(seed, kind, singer.tune, bird.pos, self.time);
+        let (kind, at, seed, singer) = (bird.kind, bird.pos, self.world.seed(), &mut bird.singer);
+        singer.pick_tune(kind, seed, at, &mut self.animals.voices);
+        let way = way(seed, kind, singer.tune, at, self.time);
         Song { kind, who: singer.who, tune: singer.tune, way, heat: (singer.heat * 100.0) as u8 }
     }
 
@@ -284,7 +275,7 @@ impl Sim {
         singer.scolded = (singer.scolded - since / USED_TO).max(0.0);
         singer.heat = (singer.heat - since / CALMS).max(0.0);
         // Each at another time, or as soon as it decides after that.
-        let looks = self.ticks.wrapping_add(bird.tag) % LOOKS <= went_on;
+        let looks = self.ticks.wrapping_add(bird.id) % LOOKS <= went_on;
         if !looks || bird.asleep || bird.flight.is_some() {
             return;
         }
@@ -320,7 +311,9 @@ impl Sim {
             self.animals.warnings.push(Warning::Scold(eye));
         }
     }
+}
 
+impl Setting {
     /// What songbirds make of what they heard in this tick.
     pub(crate) fn hear_songs(&mut self, all: &mut [Animal]) {
         let mut sung = std::mem::take(&mut self.animals.sung);
@@ -357,14 +350,9 @@ impl Sim {
     fn hear_song(&mut self, all: &mut [Animal], sung: &Sung) {
         let far = |a: &Animal| a.pos.distance(sung.at);
         let hears = |a: &&mut Animal| {
-            a.kind == sung.song.kind
-                && a.tag != sung.tag
-                && far(a) < HEARS
-                && !a.is_dead()
-                && !a.asleep
-                && !a.is_young()
+            a.kind == sung.song.kind && a.id != sung.id && far(a) < HEARS && !a.is_dead() && !a.asleep && !a.is_young()
         };
-        let food = all.iter().find(|a| a.tag == sung.tag).map_or(0.0, |a| a.food);
+        let food = all.iter().find(|a| a.id == sung.id).map_or(0.0, |a| a.food);
         let Some(bird) = all.iter_mut().filter(hears).min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
         let close = far(bird) < TOO_CLOSE;
         // One that wouldn't sing now hardly answers either.
@@ -420,7 +408,7 @@ mod tests {
 
     #[test]
     fn they_sing_most_at_dawn_little_in_winter_and_not_at_night_or_when_hungry() {
-        for kind in Kind::SONGBIRDS {
+        for kind in Kind::songbirds() {
             let on = |day: f64, hour: f64, food| {
                 let mut bird = Animal::at(kind, Vec3::ZERO);
                 bird.food = food;
@@ -454,30 +442,32 @@ mod tests {
         sim.animals.spawning = false;
         crate::made::settle(&mut sim);
         sim.time = (23.0 + 7.0 / 24.0) * DAY;
-        let near = sim.player.pos.xz();
+        let near = sim.entities.me.player.pos.xz();
         let mut columns = (0..1600).map(|i| near + Vec2::new((i % 40) as f32 - 20.0, (i / 40) as f32 - 20.0));
-        let top = columns.find_map(|at| sim.world.treetop(at).filter(|t| t.distance(sim.player.pos) > 12.0)).unwrap();
+        let top = columns
+            .find_map(|at| sim.world.treetop(at).filter(|t| t.distance(sim.entities.me.player.pos) > 12.0))
+            .unwrap();
         for (i, food) in [0.9, 0.8].into_iter().enumerate() {
             let mut bird = Animal::at(Kind::Robin, top);
-            (bird.food, bird.tag) = (food, 1000 + i as u32);
-            sim.animals.all.push(bird);
+            (bird.food, bird.id) = (food, 1000 + i as u32);
+            sim.entities.animals.push(bird);
         }
         let mut hottest = 0;
         for _ in 0..600 * 60 {
-            if sim.animals.all.iter().any(|b| b.flight.is_some()) {
+            if sim.entities.animals.iter().any(|b| b.flight.is_some()) {
                 break;
             }
-            for bird in &mut sim.animals.all {
+            for bird in &mut sim.entities.animals {
                 (bird.until_flight, bird.until_nest) = (100.0, 100.0);
             }
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&crate::Input::default());
             let heat = |s: Sound| if let Sound::Song(song) = s { song.heat } else { 0 };
             hottest = sim.noises.iter().map(|n| heat(n.sound)).fold(hottest, u8::max);
         }
         assert!(hottest >= 60, "{hottest}");
         // The weaker one.
-        assert_eq!(sim.animals.all.iter().map(|b| b.flight.is_some()).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(sim.entities.animals.iter().map(|b| b.flight.is_some()).collect::<Vec<_>>(), [false, true]);
     }
 
     #[test]

@@ -25,20 +25,20 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     // One that was just thrown or shot would be all that's seen.
     let seen = |d: &&Drop| {
-        let far = d.previous_pos.lerp(d.pos, t).distance(eye);
-        let length = if d.item == Item::Arrow { bow::LENGTH } else { spear::LENGTH };
+        let far = d.drawn_at(t).distance(eye);
+        let length = if d.item() == Item::Arrow { bow::LENGTH } else { spear::LENGTH };
         far < SEEN && !(d.flying && far < length + JUST_THROWN)
     };
-    for drop in sim.drops.iter().filter(seen) {
+    for drop in sim.entities.drops.iter().filter(seen) {
         paint_one(&mut out, sim, lights, drop, t);
     }
     out
 }
 
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: f32) {
-    let pos = drop.previous_pos.lerp(drop.pos, t).raw();
+    let pos = drop.drawn_at(t).raw();
     let lit = Lit::at(sim, lights, pos.floor().as_ivec3(), pos + Vec3::Y * 0.1);
-    if drop.item.is_spear() {
+    if drop.item().is_spear() {
         let (way, tip) = match drop.points {
             Some(way) if drop.flying => (way, pos),
             Some(way) => (way, pos + way * STUCK),
@@ -50,19 +50,19 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
             }
         };
         let turn = Quat::from_rotation_arc(Vec3::Y, way);
-        spear::paint(out, lit, drop.item, |p| tip + turn * p);
+        spear::paint(out, lit, drop.item(), |p| tip + turn * p);
         return;
     }
     // Those that just lie there are pictures.
-    if let Some(way) = drop.points.filter(|_| drop.item == Item::Arrow) {
+    if let Some(way) = drop.points.filter(|_| drop.item() == Item::Arrow) {
         let tip = if drop.flying { pos } else { pos + way * STUCK };
         let turn = Quat::from_rotation_arc(Vec3::Y, way);
         bow::paint_arrow(out, lit, |p| tip + turn * p);
         return;
     }
-    let model = Model::of(drop.item);
+    let model = Model::of(drop.item());
     // A heap looks like one.
-    let shown = match drop.batch.count {
+    let shown = match drop.count() {
         1 => 1,
         2..=4 => 2,
         5..=9 => 3,

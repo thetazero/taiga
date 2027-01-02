@@ -252,8 +252,9 @@ mod tests {
             for place in 0..env("PLACES", "5").parse().unwrap() {
                 let mut sim = Sim::new(1 + place, 4);
                 sim.time = YEAR;
-                (sim.player.pos.x, sim.player.pos.z) = ((place as f32 * 3000.0 + 100.0).into(), z.into());
-                let middle = ChunkPos::containing(sim.player.pos);
+                (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) =
+                    ((place as f32 * 3000.0 + 100.0).into(), z.into());
+                let middle = ChunkPos::containing(sim.entities.me.player.pos);
                 for _ in 0..2 {
                     sim.world.stream(&[middle]);
                     while !sim.world.is_settled() {

@@ -35,7 +35,7 @@ pub fn main() -> Result<(), String> {
         println!(
             "{round:5} {:5.1} {:8}  {average:26.1} {:7.1} {:5.1} {:8.1}",
             sim.hour(),
-            sim.animals.all.len(),
+            sim.entities.animals.len(),
             at(0.5),
             at(0.95),
             at(1.0)

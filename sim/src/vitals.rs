@@ -1,12 +1,7 @@
-use crate::animals::{KILLED_BY_BEAR, KILLED_BY_MOOSE, KILLED_BY_WOLVES};
-use crate::bees::STUNG;
-use crate::cave_life::KILLED_BY_BEETLE;
-use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
-use crate::dragons::KILLED_BY_DRAGON;
-use crate::skeletons::{KILLED_BY_SKELETON, KILLED_BY_SMITH};
-use crate::spiders::KILLED_BY_SPIDER;
-use crate::{Block, Item, TICK};
+use crate::death::Hazard;
+use crate::{Block, DAY, Item, TICK};
 use serde::{Deserialize, Serialize};
+use taiga_matter::bodies::SAFE_FALL;
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
@@ -22,36 +17,6 @@ const BODY_HEAT: f32 = HEAT_LOSS * (BODY - COMFORTABLE);
 /// conducts it, as flesh is in the way of either.
 const WATER_TAKES: f32 = 5.0;
 
-pub(crate) const FROZE: &str = "You froze to death.";
-pub(crate) const BURNED: &str = "You burned to death.";
-pub(crate) const CHOKED: &str = "You choked on smoke.";
-pub(crate) const SUFFOCATED: &str = "You suffocated.";
-pub(crate) const FELL: &str = "You fell to your death.";
-pub(crate) const CRASHED: &str = "You skied into something.";
-pub(crate) const CRUSHED: &str = "You were crushed.";
-pub(crate) const STARVED: &str = "You starved.";
-/// Only animals do.
-pub(crate) const AGED: &str = "You died of old age.";
-
-/// What the player died of, from a save or a server. If it's no longer in the game, they froze.
-pub(crate) fn death_named(death: &str) -> &'static str {
-    let attacked = [
-        KILLED_BY_WOLVES,
-        KILLED_BY_BEAR,
-        KILLED_BY_MOOSE,
-        KILLED_BY_DRAGON,
-        KILLED_BY_SPIDER,
-        KILLED_BY_BEETLE,
-        KILLED_BY_SKELETON,
-        KILLED_BY_SMITH,
-        KILLED_BY_PLAYER,
-        KILLED_BY_OWN,
-        STUNG,
-    ];
-    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRASHED, CRUSHED].into_iter().chain(attacked);
-    deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
-}
-
 /// How much health standing in a fire takes, per second.
 const BURNING_HURTS: f32 = 10.0;
 /// The same in lava. Nobody gets out of that alive but who's right at its edge.
@@ -60,8 +25,12 @@ const LAVA_HURTS: f32 = 40.0;
 const SUFFOCATING_HURTS: f32 = 10.0;
 /// The same for breathing smoke.
 const SMOKE_HURTS: f32 = 2.0;
-/// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
-pub(crate) const SAFE_FALL: f32 = 4.0;
+/// The same for drowning, once out of breath.
+const DROWNING_HURTS: f32 = 10.0;
+/// How many seconds a breath lasts with the head under water, and how many of those come back in each second out of it.
+pub const BREATH: f32 = 20.0;
+const CATCHES_BREATH: f32 = 5.0;
+/// How much health each block takes that someone falls farther than `SAFE_FALL`.
 const FALL_HURTS: f32 = 7.0;
 /// The same as `SAFE_FALL` for a crash.
 const SAFE_CRASH: f32 = 1.0;
@@ -81,30 +50,57 @@ pub(crate) fn crash_damage(crashed: f32) -> f32 {
     (crashed - SAFE_CRASH).max(0.0) * FALL_HURTS
 }
 
-/// What hurts anyone who's in a fire, which takes this much, has their head in a block, or breathes smoke: how much health each takes, per second,
-/// and what players die of then.
-pub(crate) fn dangers(burning: f32, smothered: bool, smoke: bool) -> impl Iterator<Item = (f32, &'static str)> {
-    let all =
-        [(burning > 0.0, burning, BURNED), (smothered, SUFFOCATING_HURTS, SUFFOCATED), (smoke, SMOKE_HURTS, CHOKED)];
-    all.into_iter().filter(|d| d.0).map(|(_, rate, death)| (rate, death))
+/// What's dangerous where anyone is, player or animal.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Dangers {
+    /// How much health a fire or lava that they're in takes, per second: 0 if they're in none.
+    pub burning: f32,
+    /// Their head is in a block.
+    pub smothered: bool,
+    /// They breathe smoke.
+    pub smoke: bool,
+    /// Their head is under water, and they can't breathe there.
+    pub under_water: bool,
 }
 
-/// How many kcal a player who's full has, and how many just living takes, per second: that's 17,280 in a day. A
-/// year has only 24 days, so in each they eat for more than a week.
-const FULL: f32 = 18_000.0;
-const LIVING: f32 = 18.0;
+impl Dangers {
+    /// What of it hurts them: how much health each takes, per second, and what it is. `without_air` is for how many seconds they
+    /// haven't breathed, which changes over these `seconds`.
+    pub fn harms(self, without_air: &mut f32, seconds: f32) -> impl Iterator<Item = (f32, Hazard)> + use<> {
+        let passes = if self.under_water { seconds } else { -CATCHES_BREATH * seconds };
+        *without_air = (*without_air + passes).clamp(0.0, BREATH);
+        let all = [
+            (self.burning > 0.0, self.burning, Hazard::Fire),
+            (self.smothered, SUFFOCATING_HURTS, Hazard::Buried),
+            (self.smoke, SMOKE_HURTS, Hazard::Smoke),
+            (self.under_water && *without_air >= BREATH, DROWNING_HURTS, Hazard::Water),
+        ];
+        all.into_iter().filter(|d| d.0).map(|(_, rate, hazard)| (rate, hazard))
+    }
+}
 
-/// Each 0 to 100, in percent. Food is how full they are, of `FULL`.
+/// How many kcal a player who's full has, and how many just living takes, per second: that's 2,000 in a day.
+const FULL: f32 = 2000.0;
+const LIVING: f32 = 2000.0 / DAY as f32;
+/// The most that a player eats in a bite, in percent of `FULL`, unless a single piece is more.
+const BITE: f32 = 10.0;
+
+/// The most health, warmth and food that a player can have.
+pub const MOST: f32 = 100.0;
+
+/// What of a player isn't seen. Warmth and food are 0 to 100, in percent. Their health is in their `Entity`. Food is how full
+/// they are, of `FULL`.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Vitals {
-    pub health: f32,
     pub warmth: f32,
     pub food: f32,
+    /// For how many seconds they haven't breathed, up to `BREATH`. Whoever joins has just taken a breath: it isn't saved.
+    pub without_air: f32,
 }
 
 impl Default for Vitals {
     fn default() -> Self {
-        Self { health: 100.0, warmth: 100.0, food: 100.0 }
+        Self { warmth: MOST, food: MOST, without_air: 0.0 }
     }
 }
 
@@ -119,10 +115,16 @@ pub fn warming_in_water(water: f32) -> f32 {
     BODY_HEAT - HEAT_LOSS * WATER_TAKES * (BODY - water)
 }
 
+/// How many whole pieces with so many kcal each fit in so many percent of `FULL`.
+fn pieces_in(percent: f32, kcal: f32) -> u32 {
+    // Float sums fall a little short.
+    (percent / Vitals::filled_by(kcal) + 0.01) as u32
+}
+
 impl Vitals {
     /// Whether something to eat or drink does them any good now.
-    pub(crate) fn have_use_for(&self, item: Item) -> bool {
-        if item.heals().is_some() { self.health < 100.0 } else { self.food < 99.0 }
+    pub(crate) fn have_use_for(&self, health: f32, item: Item) -> bool {
+        if item.heals().is_some() { health < MOST } else { self.food < 99.0 }
     }
 
     /// How much fuller so many kcal make a player, in percent.
@@ -130,27 +132,36 @@ impl Vitals {
         kcal / FULL * 100.0
     }
 
+    /// How many pieces with so many kcal each they have room for.
+    pub(crate) fn fits(&self, kcal: f32) -> u32 {
+        pieces_in(100.0 - self.food, kcal)
+    }
+
+    /// How many pieces with so many kcal each they eat in a bite, if they have that many: at least one.
+    pub(crate) fn bite(&self, kcal: f32) -> u32 {
+        self.fits(kcal).min(pieces_in(BITE, kcal)).max(1)
+    }
+
     /// `warming` is how fast warmth changes, per second, and `exertion` is how many calories moving takes, compared to just
     /// living. Returns what hurts the player now: how much health each takes, and what they die of if that's too much.
     pub(crate) fn tick(
         &mut self,
+        health: &mut f32,
         warming: f32,
-        burning: f32,
-        smoke: bool,
-        smothered: bool,
+        dangers: Dangers,
         exertion: f32,
-    ) -> Vec<(f32, &'static str)> {
-        self.warmth = (self.warmth + warming * TICK).clamp(0.0, 100.0);
+    ) -> Vec<(f32, Hazard)> {
+        self.warmth = (self.warmth + warming * TICK).clamp(0.0, MOST);
         // Moving and being cold take energy.
         let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
         self.food = (self.food - Self::filled_by(LIVING) * effort * TICK).max(0.0);
 
-        let harms = [(self.warmth <= 0.0, 1.5, FROZE), (self.food <= 0.0, 0.4, STARVED)];
-        let harms = harms.into_iter().filter(|h| h.0).map(|(_, rate, death)| (rate, death));
-        let harms = dangers(burning, smothered, smoke).chain(harms);
-        let harms: Vec<_> = harms.map(|(rate, death)| (rate * TICK, death)).collect();
+        let harms = [(self.warmth <= 0.0, 1.5, Hazard::Cold), (self.food <= 0.0, 0.4, Hazard::Hunger)];
+        let harms = harms.into_iter().filter(|h| h.0).map(|(_, rate, hazard)| (rate, hazard));
+        let harms = dangers.harms(&mut self.without_air, TICK).chain(harms);
+        let harms: Vec<_> = harms.map(|(rate, hazard)| (rate * TICK, hazard)).collect();
         if harms.is_empty() && self.warmth > 40.0 && self.food > 25.0 {
-            self.health = (self.health + 0.5 * TICK).min(100.0);
+            *health = (*health + 0.5 * TICK).min(MOST);
         }
         harms
     }
@@ -162,8 +173,16 @@ mod tests {
     use crate::{Cure, Meat, Piece};
 
     #[test]
+    fn a_bite_is_up_to_a_tenth_of_the_bar_and_no_more_than_there_is_room_for() {
+        let bite = |food, kcal| Vitals { food, ..Vitals::default() }.bite(kcal);
+        assert_eq!([10.0, 20.0, 47.0, 60.0, 120.0, 1000.0].map(|kcal| bite(50.0, kcal)), [20, 10, 4, 3, 1, 1]);
+        assert_eq!(bite(95.0, 10.0), 10, "room for only 10 cones");
+        assert_eq!(bite(98.0, 60.0), 1, "a piece is never cut up");
+    }
+
+    #[test]
     fn no_piece_of_meat_is_more_than_a_player_can_eat() {
-        let most = Meat::Game(Piece::Large).food(Cure::Roast);
+        let most = Meat::Game(Piece::Large).food(Cure::Smoked);
         assert!(Vitals::filled_by(most) < 60.0);
     }
 
@@ -171,26 +190,39 @@ mod tests {
     fn farther_falls_hurt_more_and_kill() {
         let hurt = [5.0, 8.0, 12.0, 16.0, 20.0].map(fall_damage);
         assert!(hurt[0] > 0.0 && hurt.is_sorted_by(|a, b| a < b), "{hurt:?}");
-        let health = Vitals::default().health;
+        let health = MOST;
         assert!(hurt[3] < health && hurt[4] >= health, "{hurt:?}");
-        assert_eq!(death_named(FELL), FELL, "it's saved by its name");
-        assert_eq!(death_named(KILLED_BY_SKELETON), KILLED_BY_SKELETON);
     }
 
     #[test]
     fn hunger_hurts_and_stops_healing() {
         let lives = |food| {
-            let mut vitals = Vitals { health: 50.0, food, ..Vitals::default() };
-            let hurt_by: Vec<_> = vitals.tick(0.0, 0.0, false, false, 0.0).into_iter().map(|h| h.1).collect();
-            (hurt_by, vitals.health > 50.0)
+            let (mut health, mut vitals) = (50.0, Vitals { food, ..Vitals::default() });
+            let harms = vitals.tick(&mut health, 0.0, Dangers::default(), 0.0);
+            let hurt_by: Vec<_> = harms.into_iter().map(|h| h.1).collect();
+            (hurt_by, health > 50.0)
         };
-        assert_eq!((lives(0.0), lives(100.0)), ((vec![STARVED], false), (vec![], true)));
+        assert_eq!((lives(0.0), lives(100.0)), ((vec![Hazard::Hunger], false), (vec![], true)));
+    }
+
+    #[test]
+    fn a_breath_runs_out_under_water_and_soon_comes_back() {
+        let mut without_air = 0.0;
+        let mut drowns = |under_water: bool, seconds: f32| {
+            let here = Dangers { under_water, ..Dangers::default() };
+            let harms: Vec<_> = here.harms(&mut without_air, seconds).collect();
+            harms == [(DROWNING_HURTS, Hazard::Water)]
+        };
+        assert_eq!([(true, BREATH - 1.0), (true, 1.0), (true, 9.0)].map(|(u, s)| drowns(u, s)), [false, true, true]);
+        // A gulp of air is only worth a few more seconds.
+        assert_eq!([(false, 1.0), (true, 4.0), (true, 1.0)].map(|(u, s)| drowns(u, s)), [false, false, true]);
+        assert!(!drowns(false, BREATH / CATCHES_BREATH) && without_air == 0.0);
     }
 
     #[test]
     fn a_full_player_lives_for_as_long_as_their_kcal_last() {
         let mut vitals = Vitals::default();
-        (0..60 * 100).for_each(|_| _ = vitals.tick(0.0, 0.0, false, false, 0.0));
+        (0..60 * 100).for_each(|_| _ = vitals.tick(&mut 100.0, 0.0, Dangers::default(), 0.0));
         let used = (100.0 - vitals.food) / Vitals::filled_by(1.0);
         assert!((used / (6000.0 * TICK * LIVING) - 1.0).abs() < 0.01, "{used}");
         assert_eq!(Vitals::filled_by(FULL), 100.0);

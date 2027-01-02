@@ -3,7 +3,6 @@
 //! that's small only has to be put in one of them: what `is_plant` is worth having, unless it's in `is_junk`.
 
 use crate::bees::out_of_combs;
-use crate::food::Batch;
 use crate::hands::all_drops;
 use crate::{Block, Sim, World};
 use glam::IVec3;
@@ -49,7 +48,7 @@ impl Sim {
                 continue;
             }
             // More combs than it looks like.
-            let combs = if block.is_hive() { self.break_hive(p) } else { None };
+            let combs = if block.is_hive() { self.turn().break_hive(p) } else { None };
             if block.is_small_bed() {
                 self.lose_eggs(p);
             }
@@ -57,8 +56,9 @@ impl Sim {
                 self.use_up_bone(p);
             }
             let given = combs.map_or_else(|| all_drops(block, p, self.ticks), |combs| out_of_combs(combs).into());
+            let given = self.with_its_eggs(p, block, given);
             for (item, count) in given {
-                self.drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
+                self.turn().drop_item(item, count, p.as_vec3() + 0.5);
             }
         }
     }
@@ -148,8 +148,8 @@ mod tests {
         sim.drop_broken();
         let bush = Block::BlueberryBush.harvest().expect("it's a bush")[0].0;
         for item in [Item::Nugget(Metal::Copper), bush, Item::Block(Block::Campfire)] {
-            assert_eq!(sim.drops.iter().filter(|d| d.item == item).count(), 1, "{item:?}");
+            assert_eq!(sim.entities.drops.iter().filter(|d| d.item() == item).count(), 1, "{item:?}");
         }
-        assert!(sim.drops.len() > 3, "the berries too");
+        assert!(sim.entities.drops.len() > 3, "the berries too");
     }
 }

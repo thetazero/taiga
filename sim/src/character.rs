@@ -265,7 +265,7 @@ mod tests {
             // As their client is told.
             let told = sim.looks().remove(0).person();
             assert_eq!(told.character, character);
-            assert_eq!(sim.character, Character::default());
+            assert_eq!(sim.entities.me.character, Character::default());
         }
     }
 }

@@ -2,7 +2,8 @@
 //! it. Where there's nothing, there's `Mouthful::NOTHING`. No other module can make any other `Mouthful`, so nothing is fed by
 //! what isn't there.
 //!
-//! What a small animal eats is often left as it was, as it eats so little of it: see `Kind::uses_up`.
+//! What an animal eats only some of is as likely gone as much of it was eaten, or else left as it was. Small ones waste less of
+//! a plant: see `Kind::uses_up`.
 
 use crate::animals::{Animal, Kind};
 use crate::ecology::finds;
@@ -14,7 +15,7 @@ use crate::lodges::{GNAWED, Lodge};
 use crate::populations::Populations;
 use crate::regions::Regions;
 use crate::regions::bank::BRANCHES_FEED;
-use crate::{Block, Flat, Inventory, Item, Sim, World};
+use crate::{Block, Flat, Inventory, Item, Setting, Turn, World};
 use glam::IVec3;
 
 /// How many kcal something ate.
@@ -33,6 +34,11 @@ impl Mouthful {
         Self(self.0 + more.0)
     }
 
+    /// At most so many kcal of it, where the rest is left.
+    pub fn up_to(self, kcal: f32) -> Self {
+        Self(self.0.min(kcal))
+    }
+
     /// Out of nowhere.
     #[cfg(test)]
     pub fn of(kcal: f32) -> Self {
@@ -43,7 +49,7 @@ impl Mouthful {
 /// Where a piece of food is that rats steal, or that's there for tame animals.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Larder {
-    /// Which of `Sim::drops`.
+    /// Which of `Entities::drops`.
     Lying(usize),
     /// Also a chest on a sled.
     Stored(Holder),
@@ -86,7 +92,7 @@ pub(crate) fn eat_unseen(populations: &mut Populations, kind: Kind, at: Flat, wa
 impl Line {
     /// A fish eats what's on the hook.
     pub(crate) fn eat_bait(&mut self) -> Mouthful {
-        Mouthful(self.on.take_if(|_| !self.caught).map_or(0.0, |(bait, _)| bait.feeds()))
+        Mouthful(self.on.take_if(|_| !self.caught).map_or(0.0, |bait| bait.item.feeds()))
     }
 }
 
@@ -96,7 +102,7 @@ pub(crate) fn eat_from_bank(regions: &mut Regions, region: usize) -> Mouthful {
 }
 
 impl World {
-    /// Eat a plant that was found, which is then gone if it's `used_up`, or one cone.
+    /// Eat a plant that was found, wild or a crop, which is then gone if it's `used_up`, or one cone.
     pub(crate) fn eat_plant(&mut self, p: IVec3, used_up: bool) -> Mouthful {
         if !self.has_plant(p, f32::INFINITY) {
             return Mouthful::NOTHING;
@@ -136,20 +142,14 @@ impl World {
     }
 }
 
-impl Sim {
-    /// Eat a whole crop.
-    pub(crate) fn eat_crop(&mut self, p: IVec3) -> Mouthful {
-        let Some(crop) = self.world.at(p).filter(|b| b.is_edible_crop()) else { return Mouthful::NOTHING };
-        let left = self.world.left_without(p);
-        self.world.set(p, left);
-        Mouthful(crop.worth())
-    }
-
+impl Setting {
     /// Eat a comb out of a nest of bees or a beehive.
     pub(crate) fn eat_comb(&mut self, p: IVec3) -> Mouthful {
         Mouthful(self.take_comb(p) as f32 * Item::Honey.feeds())
     }
+}
 
+impl Turn<'_> {
     /// Eat from a piece of food, which is then gone if it's `used_up`.
     pub(crate) fn eat_piece(&mut self, larder: Larder, used_up: bool) -> Mouthful {
         let Some(item) = self.piece_in(larder) else { return Mouthful::NOTHING };
@@ -167,7 +167,7 @@ impl Sim {
     /// What `eat_piece` eats.
     pub(crate) fn piece_in(&self, larder: Larder) -> Option<Item> {
         match larder {
-            Larder::Lying(i) => self.drops.get(i).map(|d| d.item),
+            Larder::Lying(i) => self.entities.drops.get(i).map(|d| d.item()),
             Larder::Stored(holder) => self.held_in(holder),
             Larder::Chest(p) => self.chests.get(&p)?.food(),
             Larder::Table(p) => self.tables.get(&p)?.food(),
@@ -187,9 +187,9 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::{Batch, Stored};
+    use crate::food::Stored;
     use crate::places::same;
-    use crate::{Berry, made};
+    use crate::{Berry, Stack, made};
     use glam::Vec3;
 
     /// What someone gets who eats there twice, where there's only enough for one.
@@ -203,10 +203,14 @@ mod tests {
     fn a_crop_is_eaten_once() {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
-        assert_eq!(sim.eat_crop(p), Mouthful::NOTHING);
+        assert_eq!(sim.world.eat_plant(p, true), Mouthful::NOTHING);
         sim.world.set(p - IVec3::Y, Block::Soil);
         sim.world.set(p, Block::Barley1);
-        assert_eq!(twice(|| sim.eat_crop(p)), Mouthful(Block::Barley1.worth()));
+        let crop = Mouthful(Block::Barley1.worth());
+        assert_eq!(sim.world.eat_plant(p, false), crop, "a small one leaves it there");
+        assert_eq!(twice(|| sim.world.eat_plant(p, true)), crop);
+        let left = [p - IVec3::Y, p].map(|p| sim.world.at(p));
+        assert_eq!(left, [Some(Block::Soil), Some(Block::Air)], "bare tilled soil is left");
     }
 
     #[test]
@@ -239,19 +243,17 @@ mod tests {
     fn a_piece_of_food_is_eaten_once_wherever_it_is() {
         let mut sim = made::sim(1, 1);
         let p = IVec3::new(0, 100, 0);
-        let (item, batch) = (Item::Berries(Berry::Blueberry), Batch { rot: 0.0, count: 1 });
-        let mut stored = Stored::new(item);
-        stored.pile.add(batch);
-        sim.crates.insert(p, stored);
-        sim.drops.clear();
-        sim.drop_item(item, batch, Vec3::ZERO);
+        let item = Item::Berries(Berry::Blueberry);
+        sim.crates.insert(p, Stored::of(Stack::new(item, 1)));
+        sim.entities.drops.clear();
+        sim.turn().drop_item(item, 1, Vec3::ZERO);
         for larder in [Larder::Lying(0), Larder::Stored(Holder::Block(p))] {
-            assert_eq!(sim.eat_piece(larder, false), Mouthful(item.feeds()), "a small one leaves it there");
-            assert_eq!(twice(|| sim.eat_piece(larder, true)), Mouthful(item.feeds()), "{larder:?}");
+            assert_eq!(sim.turn().eat_piece(larder, false), Mouthful(item.feeds()), "a small one leaves it there");
+            assert_eq!(twice(|| sim.turn().eat_piece(larder, true)), Mouthful(item.feeds()), "{larder:?}");
         }
-        assert_eq!([Larder::Chest(p), Larder::Table(p)].map(|l| sim.eat_piece(l, true)), [Mouthful::NOTHING; 2]);
-        sim.inventory.add(item, 1);
-        assert_eq!(twice(|| eat_from_hand(&mut sim.inventory, item)), Mouthful(item.feeds()));
+        assert_eq!([Larder::Chest(p), Larder::Table(p)].map(|l| sim.turn().eat_piece(l, true)), [Mouthful::NOTHING; 2]);
+        sim.entities.me.inventory.add(item, 1);
+        assert_eq!(twice(|| eat_from_hand(&mut sim.entities.me.inventory, item)), Mouthful(item.feeds()));
     }
 
     #[test]

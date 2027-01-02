@@ -10,7 +10,7 @@ use crate::animals::Kind;
 use crate::save::SavedNumbers;
 
 /// How many kcal are in a block of branches.
-pub(crate) const BRANCHES_FEED: f32 = 14600.0;
+pub(crate) const BRANCHES_FEED: f32 = 1622.0;
 /// How many blocks beavers bank for each of them, at most: about what one needs in a winter.
 pub(crate) const STORES: f32 = 2.3;
 

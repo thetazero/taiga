@@ -73,7 +73,7 @@ impl Sim {
         let is_miner =
             |a: &&Animal| a.kind == Kind::Skeleton && a.pos.distance(Point::from(heart.as_vec3() + 0.5)) < NEAR;
         let lying = self.world.bones.iter().filter(|&&p| off(p, heart).as_vec3().length() < NEAR);
-        self.animals.living().filter(is_miner).count() + lying.count()
+        self.entities.living().filter(is_miner).count() + lying.count()
     }
 
     /// Somewhere next to one where bones can lie, by luck.
@@ -110,7 +110,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
         (sim.collapses, sim.flows) = (false, false);
-        let heart = sim.player.pos.floor().as_ivec3().with_y(40);
+        let heart = sim.entities.me.player.pos.floor().as_ivec3().with_y(40);
         for p in cells_between(heart - 6, heart + 6) {
             let off = p - heart;
             let is_open = off.x.abs() <= 4 && off.z.abs() <= 4 && (0..4).contains(&off.y);
@@ -121,10 +121,10 @@ mod tests {
             sim.world.set(fire, Block::LitCampfire);
             sim.fires.insert(fire, 900.0);
         }
-        sim.player.pos = Point::from(heart.as_vec3() + Vec3::Y * 60.0);
+        sim.entities.me.player.pos = Point::from(heart.as_vec3() + Vec3::Y * 60.0);
         let went_dark = (0..(seconds / TICK) as u32).any(|_| {
-            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
-            sim.player.velocity = Vec3::ZERO;
+            (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
+            sim.entities.me.player.velocity = Vec3::ZERO;
             sim.tick(&Input::default());
             sim.world.at(heart) == Some(Block::DarkHeart)
         });
