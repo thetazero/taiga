@@ -21,6 +21,7 @@ use crate::heading;
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::senses::Creature;
+use crate::species::Bed;
 use crate::{Block, ChunkPos, Point, Setting, Sim, TICK_RATE, Turn, World};
 use glam::{IVec3, Vec3};
 
@@ -40,12 +41,11 @@ const SNOWED_IN: i32 = 2;
 impl Kind {
     /// Whether it sleeps in such a bed.
     fn fits_in(self, bed: Block) -> bool {
-        match self {
-            Kind::Goose => bed.is_small_bed(),
-            // Not on the eggs of a goose.
-            Kind::Hare => bed == Block::SmallBed,
-            Kind::Deer | Kind::Sheep | Kind::Moose => bed.large_bed().is_some(),
-            _ => false,
+        match self.species().tame.as_ref().and_then(|tame| tame.bed) {
+            Some(Bed::Small) => bed == Block::SmallBed,
+            Some(Bed::Nest) => bed.is_small_bed(),
+            Some(Bed::Large) => bed.large_bed().is_some(),
+            None => false,
         }
     }
 

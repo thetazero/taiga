@@ -12,6 +12,7 @@ use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::ranks::Sorts;
 use crate::senses::Creature;
+use crate::species::Home;
 use crate::sun::{beam, sun};
 use crate::torus::off;
 use crate::{Block, Point, Setting, Sim, TICK, Turn, World};
@@ -47,10 +48,13 @@ const TRIES: usize = 4;
 const ONWARD: f32 = 12.0;
 
 impl Kind {
-    pub(crate) const IN_CAVES: [Kind; 4] = [Kind::Bat, Kind::Beetle, Kind::Salamander, Kind::CaveSpider];
+    #[cfg(test)]
+    pub(crate) fn in_caves() -> impl Iterator<Item = Kind> {
+        Self::ALL.into_iter().filter(|kind| kind.lives_in_caves())
+    }
 
     pub(crate) fn lives_in_caves(self) -> bool {
-        Self::IN_CAVES.contains(&self)
+        self.species().home == Home::Cave
     }
 }
 
@@ -461,7 +465,7 @@ mod tests {
     /// Do that for one of each kind that lives in caves, at the same hour, with none of the others there.
     fn for_each(sim: &mut Sim, at: Point, check: impl Fn(&mut Sim, Kind)) {
         let time = sim.time;
-        for kind in Kind::IN_CAVES {
+        for kind in Kind::in_caves() {
             (sim.entities.animals, sim.time) = ([Animal::at(kind, at)].into(), time);
             check(sim, kind);
         }
