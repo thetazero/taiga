@@ -60,7 +60,7 @@ fn is_swiped(way: Vec3, off: Vec3) -> bool {
 impl Turn<'_> {
     /// Another animal than the one whose turn it is.
     fn animal(&self, id: u32) -> Option<&Animal> {
-        self.entities.animals.position(id).and_then(|i| self.entities.animals.get(i))
+        self.entities.animals.iter().find(|a| a.id == id)
     }
 
     /// Where someone is that one goes for: the nearest of them to this point, where they stand, and whether they stand up to
