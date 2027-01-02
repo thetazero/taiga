@@ -1,9 +1,9 @@
 //! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, if it's part
 //! of a game, and others through `net`. `Host` is one without a game.
 //!
-//! Whoever joins from elsewhere loads first. They're told of all that's around them, as fast as they take it in, and say
-//! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
-//! only then does the client show the world. See `Connection::load`.
+//! Whoever joins from elsewhere loads first. They're told of what's nearest to them, as fast as they take it in, and say
+//! so. Meanwhile, nothing happens to their player. Once they have that, they're told so, and play from then on: only then
+//! does the client show the world. They're told of the rest while they play. See `Connection::load`.
 
 use crate::chat::{Said, called, checked_message, died};
 use crate::chunk::SIZE;
@@ -42,11 +42,17 @@ const MAX_UNSEEN: u64 = 120;
 /// would have to wait for those.
 const CHUNKS: usize = 4;
 const BUSY: u64 = 45;
-/// How many ticks apart those get one chunk anyway, or they'd walk out of what they know.
-const TRICKLE: u64 = 12;
+/// How many ticks apart those get one chunk anyway, or they'd walk out of what they know. If that's only as news is long on its
+/// way, whoever just joined has all that's around them within half a minute. A chunk is 1 to 2 kB.
+const TRICKLE: u64 = 2;
+/// The same for what land looks like from afar, which nobody can walk out of.
+const FAR_TRICKLE: u64 = 12;
 /// The same while they load, when there's nothing else to wait for it, and how much news can be on its way then.
 const LOADS: usize = 32;
 const LOADS_AHEAD: u64 = 8;
+/// Whoever plays is told what land looks like from afar as fast as while they load, or whoever just joined would see no horizon
+/// for a minute. But only so much news with that is on its way at once, or all else would wait for it on a slow connection.
+const FAR_AHEAD: usize = 4;
 /// Steps that are there before they're needed make up for others that come late. If there were some to spare for this many
 /// ticks, from here or from afar, they're taken too. More than so many are never left.
 const SPARE_TICKS: (u32, u32) = (8, 45);
@@ -516,12 +522,25 @@ fn name_of(sim: &Sim, player: PlayerId) -> String {
     sim.someone(player).map_or_else(String::new, |someone| called(someone.character).into())
 }
 
+/// How many chunks to tell a friend of at once, and in the time of how many what land looks like from afar: in the news with this
+/// number, when they've yet to take in so much, and so much that told a lot of the latter. `sees_it` is
+/// whether any of that is to be seen from where they are.
+fn at_once(loading: bool, told: u64, unseen: u64, far_ahead: usize, sees_it: bool) -> (usize, usize) {
+    if loading {
+        (LOADS, LOADS)
+    } else if told > 1 && unseen > BUSY {
+        (usize::from(told.is_multiple_of(TRICKLE)), usize::from(told.is_multiple_of(FAR_TRICKLE)))
+    } else {
+        (CHUNKS, if sees_it && far_ahead < FAR_AHEAD { LOADS } else { CHUNKS })
+    }
+}
+
 /// What a server knows of a client.
 struct Connection {
     client: ClientId,
     player: PlayerId,
     news: Sender<News>,
-    /// Whether they don't have all that they need yet.
+    /// Whether they don't have what they need to play yet.
     loading: bool,
     teller: Teller,
     /// What the player does that's yet to be done, and how much news they had seen then.
@@ -539,6 +558,8 @@ struct Connection {
     /// How much news there was, and how much of that the client has taken in.
     told: u64,
     seen: Option<u64>,
+    /// The numbers of the news they've yet to take in that told a lot of what land looks like from afar.
+    far_ahead: VecDeque<u64>,
     /// How many ticks a second they were last told that there are.
     told_rate: Option<u32>,
     /// What else to tell.
@@ -573,6 +594,7 @@ impl Connection {
             questions: Vec::new(),
             told: 0,
             seen: None,
+            far_ahead: VecDeque::new(),
             told_rate: None,
             not_saved: None,
             finished: None,
@@ -625,15 +647,15 @@ impl Connection {
         }
     }
 
-    /// Whether they're to be told nothing yet, as they're still taking in what they need: either enough of it is on its way,
-    /// or all of it.
+    /// Whether they're to be told nothing yet, as they're still taking in what they need: either a lot is on its way, or
+    /// all that they need.
     fn takes_in(&self, sim: &Sim) -> bool {
-        self.loading && self.unseen() > 0 && (self.unseen() >= LOADS_AHEAD || self.teller.has_all(sim))
+        self.loading && self.unseen() > 0 && (self.unseen() >= LOADS_AHEAD || self.teller.has_enough(sim))
     }
 
-    /// Whether they're yet to take in all that's around them. Here, all of it is shared, and shown as it comes.
+    /// Whether they're yet to take in what's nearest to them. Here, everything is shared, and shown as it comes.
     fn lacks(&self, sim: &Sim) -> bool {
-        self.client != HERE && (self.unseen() > 0 || !self.teller.has_all(sim))
+        self.client != HERE && (self.unseen() > 0 || !self.teller.has_enough(sim))
     }
 
     /// How far they are, of 100, if they aren't done with loading.
@@ -651,12 +673,15 @@ impl Connection {
         }
         let loading = self.load(sim);
         self.told += 1;
+        let seen = self.seen.unwrap_or(0);
+        self.far_ahead.retain(|told| *told > seen);
         let most = match self.client {
-            HERE => usize::MAX,
-            _ if self.loading => LOADS,
-            _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
-            _ => CHUNKS,
+            HERE => (usize::MAX, usize::MAX),
+            _ => at_once(self.loading, self.told, self.unseen(), self.far_ahead.len(), self.teller.lacks_far()),
         };
+        if most.1 == LOADS {
+            self.far_ahead.push_back(self.told);
+        }
         let noises = noises.iter().filter(|noise| noise.foretold != Some(self.player)).copied().collect();
         let mut news = self.teller.tell_with(sim, noises, most, (self.client != HERE).then_some(roll));
         (news.heard, news.loading) = (self.heard, loading);
@@ -1036,7 +1061,7 @@ impl Server {
                 // Also if they were only cut off: they may have missed it.
                 self.sim.tell_again_who_starves();
                 self.heed_op(player);
-                // Until they have all that's around them, even if it's loaded here.
+                // Until they have what's nearest to them, even if it's loaded here.
                 let death = self.sim.as_player(player, |sim| {
                     sim.come_back();
                     sim.entities.me.arriving = true;
@@ -1320,6 +1345,26 @@ mod tests {
         // Someone else still loads, and then gives up.
         assert_eq!(logged("Zoë left.", 0, false), "Zoë left. Playing now: 0.");
         assert_eq!(logged("", 0, true), "The world waits until someone's there.");
+    }
+
+    #[test]
+    fn who_keeps_up_soon_sees_the_horizon_and_who_does_not_is_told_less() {
+        assert_eq!(at_once(true, 5, 5, 5, false), (LOADS, LOADS));
+        // They just got in.
+        assert_eq!(at_once(false, 20, 3, 3, true), (CHUNKS, LOADS));
+        // Others went somewhere, out of sight.
+        assert_eq!(at_once(false, 20, 3, 3, false), (CHUNKS, CHUNKS));
+        assert_eq!(at_once(false, 20, 5, FAR_AHEAD, true), (CHUNKS, CHUNKS));
+        let busy = [0, TRICKLE, TRICKLE + 1].map(|more| at_once(false, FAR_TRICKLE * 9 + more, BUSY + 1, 0, true));
+        assert_eq!(busy, [(1, 1), (1, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn who_is_far_away_has_all_around_them_within_half_a_minute() {
+        // So much is always on its way if it takes a second there and back.
+        let told: usize = (0..1800).map(|told| at_once(false, told, 60, 0, true).0).sum();
+        let needed = crate::ChunkPos::new(0, 0).within(LOAD_RADIUS).len();
+        assert!(told >= needed, "{told} of {needed}");
     }
 
     #[test]

@@ -203,7 +203,7 @@ impl Sim {
             (sim.entities.me.player, sim.entities.me.treks) = (sim.entities.me.player.moved(to), Default::default());
             if is_here {
                 sim.arrive();
-                // Until they've been told of all that's around them.
+                // Until they've been told of what's nearest to them.
                 sim.entities.me.arriving = true;
             }
         });

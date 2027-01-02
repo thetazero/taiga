@@ -39,9 +39,9 @@ use crate::water::{Flowing, Surface};
 use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::{
-    Animal, Block, Boat, Character, Chest, ChunkPos, Drop, Entities, FADES, Hands, Inventory, Land, Line, List, Noise,
-    OpenChest, Person, Player, Point, Rules, Setting, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables,
-    torches, water,
+    Animal, Block, Boat, Character, Chest, ChunkPos, Drop, Entities, FADES, FAR_VIEW, Hands, Inventory, Land, Line,
+    List, Noise, OpenChest, Person, Player, Point, Rules, Setting, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World,
+    food, tables, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -424,7 +424,7 @@ pub struct News {
     pub(crate) sent_away: Option<String>,
     /// What was said since the last time.
     pub(crate) said: Vec<Said>,
-    /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
+    /// How far the client is with loading, of 100. None once it has enough to play, and the player is there.
     pub(crate) loading: Option<u8>,
     /// How many ticks a second the server runs, if that's news.
     pub(crate) ticks_per_second: Option<u32>,
@@ -481,20 +481,30 @@ pub struct Teller {
     roll: RollTold,
 }
 
+/// How far around the player a client needs the chunks before they can play, in chunks. The rest comes while they do, nearest
+/// first, and faster than anyone runs.
+const NEEDED: i32 = 2;
+
 impl Teller {
-    /// How many chunks around the player the client has, and how many there are to be. With those, and how much snow and
-    /// ice there is all over the world, it has all that it needs.
+    /// How many of the chunks that the client needs to play it has, and how many those are. With them, and how much snow and
+    /// ice there is all over the world, it has enough.
     pub fn loaded(&self, sim: &Sim) -> (usize, usize) {
         let center = ChunkPos::containing(sim.entities.me.player.pos);
-        let needed = center.within(sim.world.load_radius());
+        let needed = center.within(NEEDED.min(sim.world.load_radius()));
         (needed.iter().filter(|pos| self.chunks.contains_key(pos)).count(), needed.len())
     }
 
     /// Whether it does.
-    pub fn has_all(&self, sim: &Sim) -> bool {
+    pub fn has_enough(&self, sim: &Sim) -> bool {
         let (has, all) = self.loaded(sim);
         let world = &sim.world;
         has == all && (world.covering.is_none() || world.cover.is_known()) && self.cover.has_all(&world.cover)
+    }
+
+    /// Whether it's yet to be told what some land looks like that the player can see from afar. Land around others is told of
+    /// too, but there's no hurry.
+    pub(crate) fn lacks_far(&self) -> bool {
+        self.land.lacks_within(FAR_VIEW / SIZE)
     }
 
     /// The client is told nothing in this tick.
@@ -505,11 +515,18 @@ impl Teller {
     /// Tell the client of the player whose turn it is. `noises` is what's been heard since the last time, and `most` is how
     /// many chunks it can be told of that it doesn't have yet.
     pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize) -> News {
-        self.tell_with(sim, noises, most, None)
+        self.tell_with(sim, noises, (most, most), None)
     }
 
-    /// The same, with what's known of the animals elsewhere, if the client is.
-    pub(crate) fn tell_with(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize, roll: Option<&Roll>) -> News {
+    /// The same, with what's known of the animals elsewhere, if the client is. The second of `most` is in the time of how many
+    /// chunks it can be told what land looks like from afar.
+    pub(crate) fn tell_with(
+        &mut self,
+        sim: &Sim,
+        noises: Vec<Noise>,
+        (most, far): (usize, usize),
+        roll: Option<&Roll>,
+    ) -> News {
         // Those on sleds are told of with them.
         let chest = sim.entities.me.open_chest.and_then(|open| match open {
             OpenChest::At(p) => Some((p, sim.chests.get(&p)?.clone())),
@@ -528,7 +545,7 @@ impl Teller {
             &mut self.land,
             chunks.iter().map(|chunk| chunk.pos),
             here,
-            most.saturating_mul(SUMMARIES),
+            far.saturating_mul(SUMMARIES),
         );
         News {
             heard: 0,
