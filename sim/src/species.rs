@@ -752,6 +752,11 @@ impl Kind {
         self.species().young.every > 0.0
     }
 
+    /// Whether it gets hungry, heals and grows old. Frost walkers don't.
+    pub(crate) fn lives_on_food(self) -> bool {
+        !self.species().eats.is_empty()
+    }
+
     pub(crate) fn eats(self, food: Food) -> bool {
         self.species().eats.contains(&food)
     }

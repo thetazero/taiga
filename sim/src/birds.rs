@@ -199,6 +199,11 @@ struct Perch<'a> {
     rival: Option<Point>,
 }
 
+/// Which way to go from something, more or less, in radians.
+pub(crate) fn away_from(pos: Point, from: Point, random: &mut Random) -> f32 {
+    pos.angle_from(from) + random.between(-ASIDE, ASIDE)
+}
+
 impl World {
     /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
@@ -308,7 +313,7 @@ impl World {
         let (least, most) = if from.is_some() { FLEES } else { FLIES };
         let mut place = || {
             let angle = match from {
-                Some(from) => pos.angle_from(from) + random.between(-ASIDE, ASIDE),
+                Some(from) => away_from(pos, from, random),
                 None => random.between(0.0, std::f32::consts::TAU),
             };
             let at = pos.xz() + Vec2::from_angle(angle) * random.between(least, most);

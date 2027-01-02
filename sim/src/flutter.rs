@@ -2,6 +2,7 @@
 //! last, until they're out of breath. Then they can only run, which they aren't good at, so that a player can catch one.
 
 use crate::animals::{Animal, Kind, STAMINA};
+use crate::birds;
 use crate::noise::Random;
 use crate::paths::Aim;
 use crate::senses::Creature;
@@ -16,8 +17,6 @@ const COSTS: f32 = 0.7;
 const RUNS: f32 = 0.5;
 /// As in `birds`: it's no good at landing, and comes down hard.
 pub(crate) const LANDS: (f32, f32) = (4.0, 2.0);
-/// How far to a side of straight away from what scared it, in radians.
-const ASIDE: f32 = 0.9;
 /// How many places it considers.
 const PLACES: u32 = 20;
 /// How many blocks up it gets, which is over a fence and onto a ledge, and down.
@@ -45,7 +44,7 @@ impl World {
     /// Somewhere on the ground for it to land, about so far off, away from something.
     fn lands_at(&self, pos: Point, from: Point, far: f32, random: &mut Random) -> Option<Point> {
         (0..PLACES).find_map(|_| {
-            let angle = pos.angle_from(from) + random.between(-ASIDE, ASIDE);
+            let angle = birds::away_from(pos, from, random);
             let at = pos.xz() + Vec2::from_angle(angle) * far * random.between(0.8, 1.0);
             self.place_to_stand(at.with_y(0.0)).filter(|to| (-DOWN..=UP).contains(&(*to - pos).y))
         })

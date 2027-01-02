@@ -178,7 +178,7 @@ pub(crate) type NestPlace<'a> = dyn Fn(Kind, Flat, &[IVec3], &mut Random) -> Opt
 impl Animal {
     /// What it dies of now, if it starved or is too old.
     pub(crate) fn wastes_away(&self) -> Option<Hazard> {
-        if self.is_dead() || !self.kind.multiplies() {
+        if self.is_dead() || !self.kind.lives_on_food() {
             None
         } else if self.life.is_over(self.kind) {
             Some(Hazard::Age)
@@ -545,7 +545,7 @@ impl Ecology {
 
 /// All that time passes for: those that are real, and the dragons that are away.
 fn living<'a>(all: &'a mut [Animal], away: &'a mut [Animal]) -> Vec<&'a mut Animal> {
-    all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies()).chain(away).collect()
+    all.iter_mut().filter(|a| !a.is_dead() && a.kind.lives_on_food()).chain(away).collect()
 }
 
 fn hibernate(animal: &mut Animal, time: f64) {
@@ -898,6 +898,20 @@ mod tests {
         fed.unsated = true;
         pass(&mut Ecology::on(made::land(1)), std::slice::from_mut(&mut fed), SUMMER, 1.0);
         assert!(!fed.unsated, "it was fed something else");
+    }
+
+    #[test]
+    fn one_that_has_no_young_gets_hungry_and_heals_too() {
+        let mut all = vec![one(Kind::Skvader, 1.0, Life::default())];
+        all[0].health /= 2.0;
+        let health = all[0].health;
+        let mut ecology = Ecology::on(made::land(1));
+        pass(&mut ecology, &mut all, SUMMER, 1.0);
+        assert!(all[0].food < 1.0 && all[0].health > health);
+        all[0].life.rested = 100.0;
+        assert!(!all[0].may_have_young());
+        all[0].food = 0.0;
+        assert_eq!(all[0].wastes_away(), Some(Hazard::Hunger));
     }
 
     #[test]
