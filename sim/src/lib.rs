@@ -149,6 +149,7 @@ pub mod torches;
 pub mod trains;
 pub mod trapdoors;
 mod trees;
+pub mod tulikettu;
 mod turn;
 pub mod turning;
 mod turns;
@@ -349,6 +350,7 @@ pub struct Setting {
     moved: wind::Moved,
     /// See `drifted`.
     drifted: wind::Drifted,
+    sparks: tulikettu::Sparks,
     /// Axles and the wheels on them.
     pub shafts: Vec<turning::Shaft>,
     /// Steam engines, by the block that their axle is in.
@@ -463,6 +465,7 @@ impl Sim {
             past: hindsight::Hindsight::default(),
             moved: wind::Moved::default(),
             drifted: wind::Drifted::default(),
+            sparks: tulikettu::Sparks::default(),
             shafts: Vec::new(),
             engines: Places::default(),
             ticks: 0,
@@ -554,6 +557,7 @@ impl Sim {
         self.each(Self::tick_fishing);
         lap.end(&metrics::HANDS);
         self.tick_animals();
+        self.light_up_sky();
         lap.end(&metrics::ANIMALS);
         self.heard = self.noises.len();
         self.tick_bolts();

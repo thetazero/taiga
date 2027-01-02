@@ -143,7 +143,7 @@ const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
 const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
-const STAMINA: f32 = 6.0;
+pub(crate) const STAMINA: f32 = 6.0;
 /// How fast it runs once it's tired, in blocks per second, and birds that are on foot.
 const TIRED: f32 = 4.6;
 /// A wolf this close to whom it's after growls; farther off, it howls.
@@ -484,6 +484,9 @@ pub struct Animal {
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop.
     pub stands: f32,
+    /// How bright a tulikettu makes the sky, 0 to 1.
+    #[serde(skip)]
+    pub(crate) lights: f32,
 }
 
 /// For how many seconds after a hit it can be seen.
@@ -1508,7 +1511,7 @@ impl Animal {
     }
 
     /// Run from a point, to the best place around. See `run_from` for those that don't look for one.
-    fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
+    pub(crate) fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
             return self.flee_to_water(world, self.pos - from, speed, random);
         }
@@ -2046,6 +2049,8 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
+            } else if animal.kind == Kind::Tulikettu {
+                turn.tick_tulikettu(animal, &feared);
             } else if animal.fights() {
                 if animal.kind == Kind::IceDragon {
                     turn.tick_dragon(animal, &feared, for_dragons, dragons);
