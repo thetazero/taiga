@@ -53,16 +53,31 @@ pub(super) fn add_things(blocks: &mut Blocks, link: &Link) {
     }
 }
 
-/// Lava stands in cracks in the roof, and shines through, over stairs too. Once all is dug, so that nobody walks into it.
+/// Lava stands in cracks in the roofs of ways and rooms, and shines through. Once all is dug, so that nobody walks into it.
 pub(super) fn add_lights(blocks: &mut Blocks, plan: &Plan) {
     for p in plan.links.iter().flat_map(|link| link.path.iter().skip(LIGHTS / 2).step_by(LIGHTS)) {
         // It's a block higher over stairs.
-        let Some(roof) = (HIGH..HIGH + 2).map(|y| *p + IVec3::Y * y).find(|&p| !blocks.is_air(p)) else { continue };
-        let is_rock = |p: IVec3| matches!(blocks.all.get(&p), None | Some(Block::Basalt | Block::BasaltBricks));
-        let is_by_room = plan.rooms.iter().any(|room| (0..3).any(|y| room.has(roof + IVec3::Y * y)));
-        if is_rock(roof) && is_rock(roof + IVec3::Y) && !is_by_room {
-            blocks.set(roof, Block::Lava);
-            blocks.set(roof + IVec3::Y, Block::Basalt);
+        let roof = (HIGH..HIGH + 2).map(|y| *p + IVec3::Y * y).find(|&p| !blocks.is_air(p));
+        let is_by_room = |p: IVec3| plan.rooms.iter().any(|room| (0..4).any(|y| room.has(p + IVec3::Y * y)));
+        if let Some(roof) = roof.filter(|&p| !is_by_room(p)) {
+            add_light(blocks, roof);
+        }
+    }
+    for room in plan.rooms.iter().filter(|room| !room.kind.is_open) {
+        let (roof, by) = (room.middle() + IVec3::Y * room.size.y, room.size / 4);
+        for (x, z) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+            add_light(blocks, roof + IVec3::new(x * by.x, 0, z * by.z));
+        }
+    }
+}
+
+/// It's a block higher than the roof, or whoever jumps there, or from something, would get burned.
+fn add_light(blocks: &mut Blocks, roof: IVec3) {
+    let crack = [0, 1, 2].map(|y| roof + IVec3::Y * y);
+    let is_rock = |p: &IVec3| matches!(blocks.all.get(p), None | Some(Block::Basalt | Block::BasaltBricks));
+    if crack.iter().all(is_rock) {
+        for (p, block) in crack.into_iter().zip([Block::Air, Block::Lava, Block::Basalt]) {
+            blocks.set(p, block);
         }
     }
 }

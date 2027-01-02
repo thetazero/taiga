@@ -152,7 +152,7 @@ fn from_middle(room: &Room, p: IVec3) -> IVec2 {
     IVec2::new(off.dot(room.way), off.dot(side_of(room.way)))
 }
 
-/// Walls, a floor and a roof of bricks, with lava in cracks in the roof.
+/// Walls, a floor and a roof of bricks.
 fn build(blocks: &mut Blocks, room: &Room) {
     for off in room.cells(1) {
         let is_in = off.cmpge(IVec3::ZERO).all() && off.cmplt(room.size).all();
@@ -161,12 +161,6 @@ fn build(blocks: &mut Blocks, room: &Room) {
         } else {
             blocks.wall(room.low + off, Block::BasaltBricks);
         }
-    }
-    let (at, by) = (room.middle() + IVec3::Y * room.size.y, room.size / 4);
-    for (x, z) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
-        let p = at + size(x * by.x, 0, z * by.z);
-        blocks.set(p, Block::Lava);
-        blocks.set(p + IVec3::Y, Block::Basalt);
     }
 }
 

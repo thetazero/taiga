@@ -162,6 +162,10 @@ mod tests {
                     }
                 }
             }
+            // Nor does one get burned by the lights in a roof: a jump takes one's head a bit over 3 blocks up.
+            let burns = |p: &&IVec3| (2..=3).any(|y| blocks.get(&(**p + IVec3::Y * y)).is_some_and(|b| b.is_lava()));
+            let burning: Vec<_> = seen.iter().filter(burns).collect();
+            assert!(burning.is_empty(), "{burning:?}");
             let is_by = |p: IVec3| WAYS.iter().any(|way| (-2..=1).any(|y| seen.contains(&(p + *way + IVec3::Y * y))));
             let things = forge.find(|b| b.is_bone_heap() || b.is_chest());
             let lost: Vec<_> = things.into_iter().filter(|p| !is_by(*p)).collect();
