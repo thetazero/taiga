@@ -7,6 +7,7 @@ use crate::held::{self, Held, Pose};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::perspective::Viewpoint;
+use crate::strikes::Strike;
 use crate::textures::{self, FUR, TANNED, WARM_FUR, WOOLEN};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
@@ -93,6 +94,7 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
         let is_it = sim.entities.me.hands.eats_from_off_hand == off_hand && item.is_none_or(Item::is_eaten);
         if is_it { (sim.entities.me.hands.at_mouth(t), sim.entities.me.hands.chew(t)) } else { (0.0, 0.0) }
     };
+    let strike = Strike::of(sim.entities.me.hands.stroke(t));
     let off_hand = sim.entities.me.inventory.off_hand();
     let eaten = eats(true, off_hand);
     let climbs = grip(sim, true, wider, t);
@@ -109,7 +111,8 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
             sleeve,
             lit,
             Moves {
-                swing: sim.entities.me.hands.off_hand_swing(t),
+                swing: if strike.is_some() { 0.0 } else { sim.entities.me.hands.off_hand_swing(t) },
+                strike: strike.filter(|_| sim.entities.me.hands.both_strike()),
                 eats: eaten,
                 climbs,
                 sways: sways + rests,
@@ -127,7 +130,8 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
     let aim = if held == Some(Item::Bow) { sim.entities.me.hands.draw(t) } else { sim.entities.me.hands.aim(t) };
     let (climbs, sways) = (grip(sim, false, wider, t), sways(sim, hands, false, t));
     let moves = Moves {
-        swing: sim.entities.me.hands.swing(t),
+        swing: if strike.is_some() { 0.0 } else { sim.entities.me.hands.swing(t) },
+        strike,
         aim,
         eats: eats(false, held),
         guards: guards(false),
@@ -250,6 +254,8 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
 #[derive(Clone, Copy, Default)]
 struct Moves {
     swing: f32,
+    /// Instead of that, with what has its own way to strike.
+    strike: Option<Strike>,
     /// How far it's raised to throw what's in hand, or a bow is drawn.
     aim: f32,
     /// How far it's raised to the mouth, and how far that bites.
@@ -264,7 +270,7 @@ struct Moves {
 
 /// The right arm, in a sleeve this wide and of this, and what's in its hand.
 fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit: Lit, moves: Moves) {
-    let Moves { swing, aim, eats: (at_mouth, bite), guards, climbs, sways } = moves;
+    let Moves { swing, strike, aim, eats: (at_mouth, bite), guards, climbs, sways } = moves;
     let (hand, turn) = swung(swing);
     // Slowly at first and at last.
     let at_mouth = climbing::smooth(at_mouth);
@@ -278,9 +284,11 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     let hand = hand + if held == Some(Item::Bow) { SHOOTS * raised } else { RAISED * aim };
     let guards = climbing::smooth(guards);
     let hand = if held.is_some_and(Item::is_shield) { hand + SHIELD_DOWN } else { hand };
-    let hand = hand.lerp(GUARDS, guards) + sways;
+    let hand = hand.lerp(GUARDS, guards);
+    let (much, along) = strike.map_or((0.0, Vec3::NEG_Z), |strike| (strike.much, strike.along));
+    let hand = strike.map_or(hand, |strike| hand.lerp(strike.hand, much)) + sways;
     // It lets go to hit something.
-    let busy = at_mouth.max(struck(swing));
+    let busy = at_mouth.max(struck(swing)).max(much);
     let hand = climbs.map_or(hand, |(at, firm)| hand.lerp(at, firm * (1.0 - busy)));
     let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));
@@ -304,7 +312,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     let pose = match held {
         Held::Torch(..) => Pose::turned(turn * torch_pose()),
         Held::Spear(_) => {
-            let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
+            let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim).lerp(along, much);
             Pose::turned(Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, way.normalize())))
         }
         Held::Bow => {
@@ -324,6 +332,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
         Held::Long(_) => {
             let flip = Mat3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
             let turn = turn * rotate_y(118.0) * Mat3::from_rotation_z(0.25) * flip;
+            let turn = strike.map_or(turn, |strike| strike.turned(turn));
             Pose { turn, at: turn * Vec3::new(0.32, 0.32, 0.0) * 0.62, scale: 0.62 }
         }
         Held::Flat(_) => Pose { turn: turn * rotate_y(-20.0), at: turn * Vec3::new(-0.03, 0.15, -0.03), scale: 0.3 },

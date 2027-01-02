@@ -113,7 +113,9 @@ impl Ahead {
         for struck in &self.struck {
             let is_it = |a: &&mut crate::Animal| a.id == struck.id && struck.id != 0;
             // As the server has it, it would have been later, and it would flash again.
-            sim.entities.animals.iter_mut().filter(is_it).for_each(|a| a.since_hit = struck.since);
+            sim.entities.animals.iter_mut().filter(is_it).for_each(|a| {
+                (a.since_hit, a.was_struck) = (struck.since, a.can_flinch());
+            });
         }
         self.shown = self.flying.len();
         sim.entities.drops.extend(self.flying.iter().map(|(_, drop)| drop.clone()));

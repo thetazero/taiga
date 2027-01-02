@@ -2,7 +2,7 @@
 
 use crate::bees::out_of_combs;
 use crate::block::Stairs;
-use crate::blows::{Arm, Blow, Moved, SWING, go_on};
+use crate::blows::{Arm, Blow, Moved, SWING, Stroke, go_on};
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
@@ -119,6 +119,17 @@ impl Hands {
     pub fn swing(&self, t: f32) -> f32 {
         let uses = || self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING);
         self.arm.swing(t).unwrap_or_else(uses)
+    }
+
+    /// How the arm strikes someone, or the air, if it does, and how many seconds it has, `t` (0 to 1) of the way from the last tick
+    /// to this one.
+    pub fn stroke(&self, t: f32) -> Option<(Stroke, f32)> {
+        self.arm.stroke(t)
+    }
+
+    /// Whether the other arm does the same.
+    pub fn both_strike(&self) -> bool {
+        self.arm.both_swing()
     }
 
     /// The same, of the other arm.

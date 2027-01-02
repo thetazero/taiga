@@ -6,6 +6,7 @@ use crate::held::{self, Held};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex};
 use crate::perspective::Viewpoint;
+use crate::strikes::{Strike, Way};
 use crate::{climbing, fishing, textures, thermal};
 use glam::{IVec3, Mat3, Quat, Vec2, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
@@ -55,6 +56,9 @@ const IN_SNOW: f32 = 0.03;
 const HOLDS: f32 = 0.6;
 const HOLDS_UP: f32 = 1.25;
 const STRIKES: f32 = 1.4;
+/// From how far up and until how far down they chop, and how far to each side they slash, in radians.
+const CHOPS: (f32, f32) = (2.4, 0.5);
+const SLASHES: f32 = 1.1;
 const THROWS: f32 = 2.6;
 /// How far the arm is raised to hold up a shield, and how far to the middle.
 const GUARDS: f32 = 1.3;
@@ -131,7 +135,15 @@ impl Pose {
             Some(_) => HOLDS,
             None => 0.0,
         };
-        let strikes = [hands.swing(t), hands.off_hand_swing(t)].map(|swing| hand::struck(swing) * STRIKES);
+        let strike = Strike::of(hands.stroke(t));
+        let strikes = match strike {
+            Some(strike) => {
+                let raised =
+                    strike.much * if strike.way == Way::Chop { mix(CHOPS.0, CHOPS.1, strike.swept) } else { STRIKES };
+                [raised, if hands.both_strike() { raised } else { 0.0 }]
+            }
+            None => [hands.swing(t), hands.off_hand_swing(t)].map(|swing| hand::struck(swing) * STRIKES),
+        };
         let (aim, draw) = match who.inventory.held() {
             Some(Item::Bow) => (0.0, (hands.draw(t) * 4.0).min(1.0)),
             _ => (hands.aim(t), 0.0),
@@ -155,6 +167,10 @@ impl Pose {
             guards[i] = up;
             arms[i] = mix(arms[i], GUARDS, up);
             inwards[i] = mix(inwards[i], GUARDS_INWARDS, up);
+        }
+        if let Some(strike) = strike.filter(|strike| strike.way == Way::Slash) {
+            // Across.
+            inwards[0] += mix(-SLASHES, SLASHES, strike.swept) * strike.side * strike.much;
         }
         let mut pos = player.drawn_at(t).raw();
         let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
@@ -444,7 +460,8 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
         Held::Spear(_) => {
             // It goes straight ahead as it's thrown, or stabs.
             let (aim, swing) = if is_left { (0.0, 0.0) } else { (who.hands.aim(t), who.hands.swing(t)) };
-            let ahead = aim.max(hand::struck(swing));
+            let strike = Strike::of(who.hands.stroke(t)).filter(|_| !is_left);
+            let ahead = aim.max(strike.map_or(hand::struck(swing), |strike| strike.much));
             let way = (turn * Vec3::Y).lerp(pose.turn * Vec3::Z, ahead);
             held::Pose::turned(Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y))))
         }
