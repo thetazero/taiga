@@ -199,7 +199,7 @@ impl Kind {
     /// Where it nests, if it does.
     pub fn nests(self) -> Option<Site> {
         match self.species().young.eggs {
-            Eggs::Nest(site) => Some(site),
+            Eggs::Nest(site, _) => Some(site),
             Eggs::None | Eggs::Faked => None,
         }
     }

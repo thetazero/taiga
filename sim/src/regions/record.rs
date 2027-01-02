@@ -47,7 +47,7 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 ///   all banks were full, for each band.
 /// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
 /// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them,
-///   not counting that those that hibernate use less. `tools/region-numbers.py` needs those.
+///   not counting that those that hibernate use less. `Numbers::burns` is from those.
 /// - `grows.csv`: how much of each food source grows in a year in each band, in kcal, if it's all eaten as it grows.
 /// - `land.csv`: how much of each square is land.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
@@ -91,7 +91,7 @@ pub fn record(folder: &Path, origin: Origin, years: usize, trials: bool) -> Resu
     for day in 0..=years * YEAR_DAYS {
         for (k, kind) in KINDS.iter().enumerate() {
             let regions = world.all.iter().filter(|r| r.has_any(k)).count();
-            writeln!(populations, "{day},{},{:.0},{regions}", kind.name, world.count(k))?;
+            writeln!(populations, "{day},{},{:.0},{regions}", kind.saved_as, world.count(k))?;
         }
         let homes = dragons_in(&colony, |square| square);
         writeln!(populations, "{day},{DRAGON},{},{}", colony.all().len(), homes.len())?;
@@ -132,7 +132,7 @@ pub fn record(folder: &Path, origin: Origin, years: usize, trials: bool) -> Resu
                 writeln!(
                     changes,
                     "{day},{row},{},{:.0},{grew:.1},{starved:.1},{eaten:.1},{froze:.1}",
-                    kind.name, counts[k]
+                    kind.saved_as, counts[k]
                 )?;
             }
             year[band].add(&today);
@@ -141,14 +141,20 @@ pub fn record(folder: &Path, origin: Origin, years: usize, trials: bool) -> Resu
         if day % YEAR_DAYS == YEAR_DAYS - 1 {
             for (k, kind) in KINDS.iter().enumerate() {
                 let (lived, burnt) = year.iter().fold((0.0, 0.0), |(l, b), t| (l + t.lived[k], b + t.burnt[k]));
-                writeln!(burns, "{},{},{:.3}", day / YEAR_DAYS, kind.name, burnt / lived.max(1e-9))?;
+                writeln!(burns, "{},{},{:.3}", day / YEAR_DAYS, kind.saved_as, burnt / lived.max(1e-9))?;
             }
             for (band, tally) in year.iter_mut().enumerate() {
                 write_eaten(&mut eaten, day / YEAR_DAYS, band * BAND, tally)?;
                 *tally = Tally::none();
                 for (kind, kcal) in KINDS.iter().zip(&mut by_dragons[band]).filter(|(_, kcal)| **kcal > 0.0) {
                     let row = band * BAND;
-                    writeln!(eaten, "{},{row},{DRAGON},{},{:.0}", day / YEAR_DAYS, kind.name, std::mem::take(kcal))?;
+                    writeln!(
+                        eaten,
+                        "{},{row},{DRAGON},{},{:.0}",
+                        day / YEAR_DAYS,
+                        kind.saved_as,
+                        std::mem::take(kcal)
+                    )?;
                 }
             }
         }
@@ -195,7 +201,7 @@ fn write_places(table: &mut Table, first: &str, world: &Regions) -> Result<()> {
     for (k, kind) in KINDS.iter().enumerate() {
         for region in world.all.iter().filter(|r| r.has_any(k)) {
             let (x, z) = (region.square % squares, region.square / squares);
-            writeln!(table, "{first}{},{x},{z},{:.2}", kind.name, region.count(k))?;
+            writeln!(table, "{first}{},{x},{z},{:.2}", kind.saved_as, region.count(k))?;
         }
     }
     Ok(())
@@ -220,8 +226,8 @@ fn write_food(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
 fn write_eaten(table: &mut Table, year: usize, row: usize, tally: &Tally) -> Result<()> {
     for (eater, ate) in KINDS.iter().zip(&tally.ate) {
         for (what, kcal) in ate.iter().enumerate().filter(|(_, kcal)| **kcal > 0.0) {
-            let food = if what < FOOD { FOODS[what].0 } else { KINDS[what - FOOD].name };
-            writeln!(table, "{year},{row},{},{food},{kcal:.0}", eater.name)?;
+            let food = if what < FOOD { FOODS[what].0 } else { KINDS[what - FOOD].saved_as };
+            writeln!(table, "{year},{row},{},{food},{kcal:.0}", eater.saved_as)?;
         }
     }
     Ok(())
@@ -236,7 +242,7 @@ fn write_herds(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
         let mut full = region.clone();
         full.has[..FOOD].copy_from_slice(&region.full);
         let (could, hunted) = (full.feeds(herd.kind, world.winter), feeds - good);
-        let (name, tag, size) = (KINDS[herd.kind].name, herd.tag, herd.size);
+        let (name, tag, size) = (KINDS[herd.kind].saved_as, herd.tag, herd.size);
         let (x, z) = (square % squares, square / squares);
         let rates = format!("{feeds:.4},{could:.4},{hunted:.4}");
         writeln!(table, "{day},{name},{tag},{size:.0},{x},{z},{chunks},{rates}")?;
@@ -257,7 +263,7 @@ fn try_refill(folder: &Path, mut world: Regions) -> Result<()> {
         }
         for &k in &hunted {
             let count: f32 = near.iter().map(|&i| &world.all[i]).filter(|r| r.has_any(k)).map(|r| r.count(k)).sum();
-            writeln!(table, "{day},{},{count:.1}", KINDS[k].name)?;
+            writeln!(table, "{day},{},{count:.1}", KINDS[k].saved_as)?;
         }
         world.pass();
     }

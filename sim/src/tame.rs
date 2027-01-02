@@ -40,6 +40,7 @@ use crate::paths::{self, Aim, Through};
 use crate::places::same;
 use crate::senses::Creature;
 use crate::sleds::Puller;
+use crate::species::Likes;
 use crate::stats::Stat;
 use crate::tally::Why;
 use crate::young::Life;
@@ -71,28 +72,28 @@ const HONKS: f32 = 60.0;
 impl Kind {
     /// Whether it gets tame when it's fed often enough.
     pub fn is_tamable(self) -> bool {
-        matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare | Kind::Wolf)
-    }
-
-    /// How far ahead of its middle the nose of one that can be tame is at most, when it's grown, in blocks.
-    fn nose(self) -> f32 {
-        if self == Kind::Moose { 2.2 } else { 1.2 }
+        self.species().tame.is_some()
     }
 
     /// What players see that it wants when it's hungry.
     pub fn fodder(self) -> Item {
-        if self == Kind::Wolf { Item::Meat(Meat::Game(Piece::Medium), Cure::Raw) } else { Item::Fiber }
+        match self.species().tame.as_ref().map(|tame| tame.likes) {
+            Some(Likes::Meat) => Item::Meat(Meat::Game(Piece::Medium), Cure::Raw),
+            Some(Likes::Hay | Likes::HayAndBrowse) | None => Item::Fiber,
+        }
     }
 
     /// Whether it can be fed an item. Fiber is hay.
     pub fn likes(self, item: Item) -> bool {
-        if self == Kind::Wolf {
-            return matches!(item, Item::Meat(..));
-        }
-        let any =
+        let Some(tame) = &self.species().tame else { return false };
+        let hay =
             matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries(_) | Item::DriedBerries(_));
-        let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
-        self.is_tamable() && any || matches!(self, Kind::Deer | Kind::Moose) && browses
+        let browse = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
+        match tame.likes {
+            Likes::Meat => matches!(item, Item::Meat(..)),
+            Likes::Hay => hay,
+            Likes::HayAndBrowse => hay || browse,
+        }
     }
 }
 
@@ -113,7 +114,8 @@ impl Animal {
     /// How near it comes to who holds out something to eat, from its middle to theirs, in blocks: its nose mustn't touch
     /// them, but they have to reach it.
     pub fn comes_to(&self) -> f32 {
-        COMES_TO.max(self.kind.nose() * self.life.size(self.kind) + NOSE_OFF)
+        let nose = self.kind.species().tame.as_ref().map_or(0.0, |tame| tame.nose);
+        COMES_TO.max(nose * self.life.size(self.kind) + NOSE_OFF)
     }
 
     /// Whether it keeps away from fires and torches. Tame ones live with people who have those.

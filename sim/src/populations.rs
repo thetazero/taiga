@@ -694,7 +694,7 @@ impl Sim {
     /// they'd eat it bare first, and starve.
     pub(crate) fn halve_animals(&mut self, those: impl Fn(Kind) -> bool) {
         if let Some(saved) = &mut self.populations.saved {
-            let halved = |name: &str| KINDS.iter().position(|k| k.name == name).is_some_and(|k| those(REAL[k]));
+            let halved = |name: &str| KINDS.iter().position(|k| k.saved_as == name).is_some_and(|k| those(REAL[k]));
             let halved_kinds: Vec<_> = saved.kinds.iter().map(|name| halved(name)).collect();
             for region in &mut saved.regions {
                 let counts = region.animals.iter_mut().zip(&halved_kinds).filter(|(_, halved)| **halved);
@@ -2159,7 +2159,7 @@ mod tests {
                 (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
         if let Ok(name) = std::env::var("HERD") {
-            let its = nobody.herds.iter().filter(|h| KINDS[h.kind].name == name);
+            let its = nobody.herds.iter().filter(|h| KINDS[h.kind].saved_as == name);
             let start = sim.entities.me.player.pos.xz();
             let spots = its.filter_map(|h| Some((h.size, nobody.herd_spot(h.tag)?)));
             let near = spots.min_by(|a, b| a.1.distance(start).total_cmp(&b.1.distance(start)));
@@ -2210,7 +2210,7 @@ mod tests {
         let start = std::time::Instant::now();
         println!(
             "caves: day, then of each of {:?} how many there are and would be if nobody was there",
-            Kind::IN_CAVES
+            Kind::in_caves().collect::<Vec<_>>()
         );
         println!(
             "{:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} | {:>7}",
@@ -2254,8 +2254,8 @@ mod tests {
                     });
                     stands / f32::max(borne, 1.0)
                 };
-                let caves = Kind::IN_CAVES.map(|k| format!("{:.0},{:.0}", real(&sim, k), would_be(&sim, &nobody, k)));
-                println!("caves,{:.2},{}", sim.time / DAY, caves.join(","));
+                let caves = Kind::in_caves().map(|k| format!("{:.0},{:.0}", real(&sim, k), would_be(&sim, &nobody, k)));
+                println!("caves,{:.2},{}", sim.time / DAY, caves.collect::<Vec<_>>().join(","));
                 let sum = |of: &dyn Fn(Kind) -> f32| kinds.iter().map(|k| of(*k)).sum::<f32>();
                 println!(
                     "{:>5.2} {:>6.0} {:>6.0} {:>6.0} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",

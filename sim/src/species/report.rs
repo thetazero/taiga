@@ -1,7 +1,7 @@
 //! What eats what, how it has young and what's faked, as a table and as a flowchart: `taiga ecology`.
 
+use super::Kind;
 use super::{Eggs, Food, Hours, Site, Species};
-use crate::animals::Kind;
 use crate::regions::kinds::FOODS;
 use std::fmt::Write;
 
@@ -69,15 +69,15 @@ fn young(species: &Species) -> String {
         return "none".into();
     }
     let what = match y.eggs {
-        Eggs::Nest(_) => "an egg",
+        Eggs::Nest(..) => "an egg",
         Eggs::None | Eggs::Faked => "one",
     };
     let nest = match y.eggs {
-        Eggs::Nest(Site::Ground) => "; nests on the ground",
-        Eggs::Nest(Site::Shore) => "; nests on the shore",
-        Eggs::Nest(Site::Branch) => "; nests on branches",
-        Eggs::Nest(Site::Treetop) => "; nests in treetops",
-        Eggs::Nest(Site::Lair) => "; nests in its lair",
+        Eggs::Nest(Site::Ground, _) => "; nests on the ground",
+        Eggs::Nest(Site::Shore, _) => "; nests on the shore",
+        Eggs::Nest(Site::Branch, _) => "; nests on branches",
+        Eggs::Nest(Site::Treetop, _) => "; nests in treetops",
+        Eggs::Nest(Site::Lair, _) => "; nests in its lair",
         Eggs::None | Eggs::Faked => "",
     };
     let (fat, costs) = (y.fat * 100.0, y.costs * 100.0);

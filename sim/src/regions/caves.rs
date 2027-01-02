@@ -5,8 +5,9 @@
 //! those that walk, or through the air. What it takes them is only told by how far one way out is from the other, and those that
 //! walk need one land under both. Nothing gets into or out of a cave without a way out.
 
-use super::kinds::{Goes, KINDS, Layer, layer_of};
+use super::kinds::{KINDS, Layer, layer_of};
 use super::parts::Part;
+use super::real::REAL;
 use super::{FOOD, Food, NONE, Region, Regions, SIDE, Shared, Spot, chunk, index, most, square_of};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::dark::Hole;
@@ -33,7 +34,7 @@ pub(crate) fn is_dusk(time: f64) -> bool {
 }
 
 fn reach(kind: usize) -> f32 {
-    if KINDS[kind].goes == Goes::Flies { FLIES } else { WALKS }
+    if REAL[kind].flies() { FLIES } else { WALKS }
 }
 
 /// How many chunks so much floor would fill.
@@ -161,7 +162,7 @@ impl Doors {
         let (x, z) = cell_of(here.at);
         let around = (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
         let around = around.map(|(x, z)| (x.rem_euclid(CELLS), z.rem_euclid(CELLS)));
-        let flies = KINDS[kind].goes == Goes::Flies;
+        let flies = REAL[kind].flies();
         let gets_to = move |there: &Door| {
             let land = |door: &Door| door.land.map(|land| self.lands[land as usize]);
             let walks = || land(here).is_some() && land(here) == land(there);
