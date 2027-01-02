@@ -690,6 +690,8 @@ impl Species {
         assert!(!self.wary.is_nan(), "it isn't said how `wary` it is");
         assert!(!self.keen.is_nan(), "it isn't said how `keen` it is");
         assert!(!self.eats.is_empty() || self.endures == f32::INFINITY, "it isn't said what it `eats`");
+        let bites = self.hunts.is_some() || !matches!(self.fights, Fights::Never);
+        assert!(!bites || self.bite.is_some(), "it hunts or fights, but has no `bite`");
         if let Away::Numbers(away) = &self.away {
             assert!(!away.saved_as.is_empty(), "it has no `saved_as`");
             assert!(!away.kcal.is_nan(), "it has no `kcal`");
