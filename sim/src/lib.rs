@@ -627,8 +627,8 @@ impl Sim {
             smoke: self.world.chokes(self.entities.me.player.head()),
             // Nobody sleeps in a flooded bed, and `player` is still where they went to bed from.
             under_water: self.entities.me.sleep.is_none()
-                && !self.is_in_boat()
-                && self.entities.me.player.is_head_under_water(&self.world),
+                && self.entities.me.player.is_head_under_water(&self.world)
+                && !self.is_in_boat(),
         };
         // They last as long as they're of use.
         if wears && self.felt() < vitals::COMFORTABLE {
@@ -656,7 +656,7 @@ impl Sim {
     }
 
     /// Whether the player sits or stands in a boat.
-    fn is_in_boat(&self) -> bool {
+    pub(crate) fn is_in_boat(&self) -> bool {
         let id = self.entities.me.id;
         self.entities.me.player.aboard || self.entities.boats.iter().any(|boat| boat.rowers.iter().any(|r| r.0 == id))
     }
