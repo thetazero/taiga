@@ -4,6 +4,17 @@ use crate::Block;
 
 /// How far lava gets from the heart that it comes from, along x and z, before it's rock.
 pub const REACH: f32 = 30.0;
+/// How hot it is, in degrees, and how hot right by its heart, up to so many blocks from that. Past the second of these, it's as
+/// hot as anywhere. The first melts copper and iron, and the other steel too.
+pub const HOT: f32 = 1250.0;
+const HOTTEST: f32 = 1800.0;
+const BY_HEART: [f32; 2] = [5.0, 9.0];
+
+/// How hot lava is that's so far from the closest heart.
+pub fn temperature(from_heart: f32) -> f32 {
+    let far = ((from_heart - BY_HEART[0]) / (BY_HEART[1] - BY_HEART[0])).clamp(0.0, 1.0);
+    HOTTEST + (HOT - HOTTEST) * far
+}
 
 impl Block {
     /// Whether lava runs into it: what's not solid goes, and water turns it to rock there.
@@ -40,6 +51,15 @@ mod tests {
         let lava = Block::Lava;
         assert!(lava.burns_bodies() && lava.glow() == 1.0 && !lava.is_solid());
         assert!(!lava.is_campfire() && !Block::Obsidian.burns_bodies() && Block::LitCampfire.burns_bodies());
+    }
+
+    #[test]
+    fn it_melts_iron_and_right_by_its_heart_steel() {
+        use crate::metal::Metal;
+        let [iron, steel] = [Metal::Iron, Metal::Steel].map(|metal| metal.melts_at().unwrap());
+        assert!((iron..steel).contains(&HOT) && temperature(f32::INFINITY) == HOT && temperature(12.0) == HOT);
+        assert!(temperature(1.0) > steel && temperature(5.0) > steel);
+        assert!((HOT..HOTTEST).contains(&temperature(7.0)));
     }
 
     #[test]

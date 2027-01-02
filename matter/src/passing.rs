@@ -39,6 +39,8 @@ fn find_material(block: Block) -> Option<Material> {
     let block = block.in_spruce();
     let (conductivity, mass) = match block {
         _ if block.is_water() => (0.6, WATER_MASS),
+        // It moves about in itself.
+        _ if block.is_lava() => (5.0, 250.0),
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         // As clay, but thin, so that they heat up a lot faster than the walls of a forge.
@@ -80,9 +82,9 @@ fn find_material(block: Block) -> Option<Material> {
 }
 
 /// Whether what passes heat to a block doesn't change how warm it is: water is up to `water.rs`, also around something, and a
-/// hot spring is as warm as what comes out of it.
+/// hot spring is as warm as what comes out of it. More lava always comes from below.
 pub fn stays_as_warm(block: Block, is_in_water: bool) -> bool {
-    block.is_water() || is_in_water || block == Block::HotSpring
+    block.is_water() || is_in_water || block == Block::HotSpring || block.is_lava()
 }
 
 /// Whether air and smoke get through a block.

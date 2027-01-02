@@ -74,7 +74,7 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
             if let Some(high) = volcanoes::lava(seed, ox + x, oz + z, top) {
                 chunk.fill((x, z), top + 1..=high, Block::Lava);
             }
-            for (y, block) in (top + 1..).zip(volcanoes::stands(seed, ox + x, oz + z)) {
+            for (y, block) in (top + 1..).zip(volcanoes::stands(seed, ox + x, oz + z, top)) {
                 chunk.lay(x, y, z, block);
             }
             if let Some([low, high]) = boulder {

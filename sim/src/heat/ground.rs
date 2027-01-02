@@ -169,7 +169,8 @@ impl World {
 
     /// The same, by how warm it is outdoors there.
     pub(super) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
-        self.chunks.unheated_by(outdoors, p)
+        // Hearts make lava hot, and `chunks` doesn't know those.
+        self.temperature_in_lava(p).unwrap_or_else(|| self.chunks.unheated_by(outdoors, p))
     }
 
     /// The ground in a loaded chunk gets as warm as it should be. `past` is all that matters.
