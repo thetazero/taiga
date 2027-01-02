@@ -68,6 +68,8 @@ pub struct Hands {
     /// Whether the button was down.
     pub(crate) use_held: bool,
     pub(crate) until_next_use: f32,
+    /// Seconds until a rune stick that they just snatched can be broken.
+    pub(crate) until_breaks: f32,
     /// What the other button is for.
     pub(crate) arm: Arm,
     /// Seconds until a shield can be raised again, after it took a hit.
@@ -107,6 +109,7 @@ impl Hands {
     /// Leave out what only the server goes by, and changes all the time.
     pub(crate) fn thin(&mut self) {
         (self.until_next_use, self.until_dig_sound, self.limits) = (0.0, 0.0, Limits::default());
+        self.until_breaks = 0.0;
         self.arm.until_next_hit = 0.0;
     }
 
@@ -292,6 +295,7 @@ enum Click {
     Eat(Item),
     ThrowAway(Item),
     PutOn(Item),
+    BreakRunes,
     /// Hold up a shield: see `shields`.
     Guard,
     Till(Item, IVec3),
@@ -609,6 +613,7 @@ impl Sim {
         self.entities.me.hands.picking &= input.use_held && !pressed;
         self.entities.me.hands.feeding &= input.use_held && !pressed;
         self.entities.me.hands.until_next_use -= TICK;
+        self.entities.me.hands.until_breaks = (self.entities.me.hands.until_breaks - TICK).max(0.0);
         if did.used.is_some_and(|used| self.use_as_told(used, from)) {
             self.entities.me.hands.until_next_use = PLACE_INTERVAL;
             return;
@@ -617,6 +622,10 @@ impl Sim {
             input.use_held && self.entities.me.hands.until_next_use <= 0.0 && !self.entities.me.hands.pressed_to_eat;
         if (pressed || again) && !self.entities.me.hands.arm.guard.holds() {
             self.entities.me.hands.until_next_use = PLACE_INTERVAL;
+            let way = (self.entities.me.player.yaw, self.entities.me.player.pitch);
+            if pressed && self.standing(from, way, |sim| sim.snatch_seen(ago)) {
+                return;
+            }
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
         }
@@ -1136,6 +1145,7 @@ impl Sim {
             _ if worn_in(item).is_some() => Click::PutOn(item),
             _ if let Some(click) = self.click_at_water(item) => click,
             Item::Rotten => Click::ThrowAway(item),
+            Item::RuneStick => Click::BreakRunes,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
             _ if let Some(sown) = item.sows() => Click::Sow(item, target?.pos, sown),
             Item::Bone => Click::Fertilize(target?.pos),
@@ -1279,6 +1289,7 @@ impl Sim {
                 let all = self.entities.me.inventory.count(item);
                 self.entities.me.inventory.take(item, all);
             }
+            Click::BreakRunes => self.break_runes(),
             Click::PutOn(item) => {
                 self.entities.me.inventory.put_on(item);
             }

@@ -20,6 +20,7 @@ mod chaffinch;
 mod chipmunk;
 mod deer;
 mod eagle;
+mod gloson;
 mod goose;
 mod great_tit;
 mod grouse;
@@ -107,6 +108,7 @@ looks! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    Gloson = gloson;
     IceDragon = dragons;
     CaveSpider = spiders;
     FrostWalker = walker;
@@ -145,6 +147,8 @@ pub enum Shows {
     Grown,
     /// An udder, which hangs lower the fuller it is.
     WithMilk,
+    /// What a gloson has in her mouth, until it's snatched.
+    WithStick,
 }
 
 /// Where a part is while it's asleep, besides being lower like all of it.
@@ -192,6 +196,10 @@ impl Part {
 
     const fn milk(self) -> Part {
         Part { shows: Shows::WithMilk, ..self }
+    }
+
+    const fn stick(self) -> Part {
+        Part { shows: Shows::WithStick, ..self }
     }
 
     /// It's so much lower asleep.

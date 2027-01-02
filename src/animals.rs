@@ -195,6 +195,7 @@ fn is_shown(animal: &Animal, part: &Part) -> bool {
         Shows::Always => true,
         Shows::Grown => !animal.is_young(),
         Shows::WithMilk => animal.life.milk > 0.0,
+        Shows::WithStick => animal.rune_stick,
     }
 }
 

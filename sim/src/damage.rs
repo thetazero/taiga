@@ -233,7 +233,12 @@ impl Sim {
     /// The animal that a click is for, by where it is in `entities.animals`: not one behind a sled or a boat, which can still
     /// be hit.
     pub fn animal_in_reach(&self) -> Option<usize> {
-        let (who, distance) = self.victim_at(0)?;
+        self.animal_seen(0)
+    }
+
+    /// The same by where everyone was so many ticks ago.
+    pub(crate) fn animal_seen(&self, ago: u32) -> Option<usize> {
+        let (who, distance) = self.victim_at(ago)?;
         let is_behind = self.sled_before(None, distance).is_some() || self.boat_before(None, distance).is_some();
         self.entities.animals.position(who.as_animal().filter(|_| !is_behind)?)
     }

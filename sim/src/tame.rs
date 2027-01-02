@@ -140,6 +140,8 @@ pub(crate) enum AnimalClick {
     PutSaddleOn(usize),
     TakeSaddleOff(usize),
     Mount(usize),
+    /// The rune stick of a gloson.
+    Snatch(usize),
 }
 
 impl Sim {
@@ -194,6 +196,7 @@ impl Sim {
             .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
             .or_else(|| self.to_shear().map(AnimalClick::Shear))
             .or_else(|| self.to_saddle())
+            .or_else(|| self.to_snatch(0).map(AnimalClick::Snatch))
     }
 
     /// Put the saddle in hand on the animal that's looked at, get on it if it has one, or in a crouch, take that off.
@@ -220,6 +223,7 @@ impl Sim {
             AnimalClick::PutSaddleOn(i) => self.put_saddle_on(i),
             AnimalClick::TakeSaddleOff(i) => self.take_saddle_off(i),
             AnimalClick::Mount(i) => self.get_on(i),
+            AnimalClick::Snatch(i) => self.snatch(i),
         }
     }
 
