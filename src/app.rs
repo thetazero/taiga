@@ -1493,6 +1493,10 @@ impl App {
             self.client.act(Action::Look { right: laps::turn(trial.options.walks, passed), up: 0.0 });
         }
         let input = self.input();
+        let paused = in_menu && self.client.can_pause();
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.feel.paused = paused;
+        }
         let mut feel = self.screen.as_mut().map(|screen| &mut screen.renderer.feel);
         self.client.frame(input, in_menu, passed, |sim| {
             self.audio.play(sim);

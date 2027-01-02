@@ -99,7 +99,7 @@ impl Hold {
             KeyCode::KeyD => Hold::Right,
             KeyCode::Space => Hold::Jump,
             KeyCode::ShiftLeft => Hold::Run,
-            KeyCode::AltLeft => Hold::Hop,
+            KeyCode::KeyC if on == On::Playing => Hold::Crouch,
             KeyCode::Tab => Hold::List,
             _ => return None,
         })
@@ -167,7 +167,7 @@ impl Once {
             (On::Playing, KeyV) => Once::Spectate,
             (_, KeyT) => Once::See(Sight::Thermal),
             (_, KeyG) => Once::See(Sight::Stress),
-            (_, KeyC) => Once::See(Sight::Flow),
+            (_, KeyB) => Once::See(Sight::Flow),
             (_, F5) => Once::TurnView,
             (_, KeyF) => Once::SwapHands,
             (_, KeyQ) => Once::Throw,
@@ -181,7 +181,7 @@ impl Once {
 
     /// As one is let go after a tap.
     fn of_tap(on: On, key: KeyCode) -> Option<Self> {
-        (on == On::Playing && CTRL.contains(&key)).then_some(Once::GetOut)
+        (on == On::Playing && (CTRL.contains(&key) || key == KeyCode::KeyC)).then_some(Once::GetOut)
     }
 
     /// Whether it's done again and again while the key is held.
@@ -200,6 +200,8 @@ struct Press {
     is_over: bool,
     /// Whether it changed what something else does, so that it isn't a tap.
     is_combined: bool,
+    /// Whether it's Shift, pressed by someone who walked aside or back: that's a sidestep, as only who goes forward means to run.
+    is_aside: bool,
     /// Whether it's F3, and wasn't typed.
     is_for_debug: bool,
 }
@@ -210,7 +212,11 @@ pub struct Presses(HashMap<Source, Press>);
 
 impl Presses {
     pub fn press(&mut self, source: Source, button: Button, on: On) {
-        self.0.insert(source, Press { button, on, is_over: false, is_combined: false, is_for_debug: false });
+        let goes_aside = [Hold::Left, Hold::Right, Hold::Back].into_iter().any(|way| self.holds(way));
+        // A key that's held may be pressed again and again.
+        let is_new = !self.0.contains_key(&source);
+        let is_aside = is_new && Hold::of(on, button) == Some(Hold::Run) && goes_aside && !self.holds(Hold::Forward);
+        self.0.insert(source, Press { button, on, is_over: false, is_combined: false, is_aside, is_for_debug: false });
     }
 
     /// Returns what a tap of it does, if that's what it was, and whether it was F3, to be let go of.
@@ -237,7 +243,7 @@ impl Presses {
 
     pub fn holds(&self, what: Hold) -> bool {
         let mut held = self.0.values().filter(|p| !p.is_over || what.goes_on());
-        held.any(|p| Hold::of(p.on, p.button) == Some(what))
+        held.any(|p| Hold::of(p.on, p.button) == Some(what) || (what == Hold::Hop && p.is_aside))
     }
 
     /// F3 was pressed for what it shows, or something along with it.
@@ -306,6 +312,42 @@ mod tests {
         }
         // It was to throw all of something.
         assert_eq!(lets_go(On::Playing, |all| assert!(all.with_ctrl())), None);
+    }
+
+    #[test]
+    fn c_does_what_ctrl_does() {
+        for key in [CTRL, KeyCode::KeyC] {
+            let mut presses = Presses::default();
+            press(&mut presses, key, On::Playing);
+            assert!(presses.holds(Hold::Crouch), "{key:?}");
+            assert_eq!(presses.release(source(key)).0, Some(Once::GetOut), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn shift_sidesteps_for_who_walks_aside_and_runs_for_who_goes_forward() {
+        for (keys, hops) in [
+            (vec![KeyCode::KeyA], true),
+            (vec![KeyCode::KeyS, KeyCode::KeyD], true),
+            (vec![KeyCode::KeyW], false),
+            (vec![KeyCode::KeyW, KeyCode::KeyA], false),
+            (vec![], false),
+        ] {
+            let mut presses = Presses::default();
+            keys.iter().for_each(|&key| press(&mut presses, key, On::Playing));
+            press(&mut presses, KeyCode::ShiftLeft, On::Playing);
+            assert!(presses.holds(Hold::Run));
+            assert_eq!(presses.holds(Hold::Hop), hops, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn who_runs_and_turns_aside_does_not_sidestep() {
+        let mut presses = Presses::default();
+        [KeyCode::KeyW, KeyCode::ShiftLeft, KeyCode::KeyA].map(|key| press(&mut presses, key, On::Playing));
+        presses.release(source(KeyCode::KeyW));
+        press(&mut presses, KeyCode::ShiftLeft, On::Playing);
+        assert!(presses.holds(Hold::Run) && !presses.holds(Hold::Hop));
     }
 
     #[test]

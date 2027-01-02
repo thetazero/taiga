@@ -121,6 +121,11 @@ impl Hands {
         self.arm.swing(t).unwrap_or_else(uses)
     }
 
+    /// Whether they only just hit someone, and can't yet again.
+    pub fn hit_lately(&self) -> bool {
+        self.arm.until_next_hit > 0.0
+    }
+
     /// Seconds since the arm began to swing, if it does. At the tick in which it hits, that's 0.
     pub fn swings_for(&self) -> Option<f32> {
         self.arm.swings_for()

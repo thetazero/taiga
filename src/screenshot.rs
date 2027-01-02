@@ -150,9 +150,9 @@ pub struct Options {
     /// ahead meanwhile, in blocks per second. If they ride, that goes by itself. At 0, a friend who rides goes on instead.
     frames: Option<(f32, f32)>,
     /// How many ticks pass from each of those to the next, for a clip that's longer, with fewer frames per second.
+    frame_ticks: Option<u32>,
     /// What the player does in `frames`, tick by tick, as they see it. Empty if it's only looked on.
     acts: Vec<Input>,
-    frame_ticks: Option<u32>,
     /// Whether nobody notices who's looking, as when spectating.
     unnoticed: bool,
     /// The inventory's recipe book, and where the cursor is, in pixels.

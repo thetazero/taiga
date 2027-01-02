@@ -5,18 +5,21 @@ use crate::hud::{Color, Painter};
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::{BONES, EMBERS, FUR, PALE_GLOW, SNOW};
-use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+use glam::{IVec3, Mat3, Mat4, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 use taiga_sim::animals::Kind;
 use taiga_sim::noise::hash01;
-use taiga_sim::{Animal, Block, Item, Material, Point, Sim, Sound, Tool};
+use taiga_sim::{Animal, Item, Material, Point, Sim, Sound, Tool};
 
 /// How stiff the springs are that hold the view in place, and how fast they come to rest.
 const STIFF: f32 = 420.0;
 const DAMPS: f32 = 24.0;
 /// No step of theirs is longer, in seconds, or they'd fly apart on slow computers.
 const STEP: f32 = 1.0 / 120.0;
+
+/// How fast the view gets to how it is in a climb, and back, per second. Anything sudden there is jarring.
+const CLIMB_EASES: f32 = 7.0;
 
 /// Seconds that each way to strike is seen to take, and for how long the blade stops in whoever it hits.
 const SLASHES: f32 = 0.38;
@@ -38,9 +41,8 @@ const MARKS_KILL: f32 = 0.5;
 /// Seconds for which it's shown from where the player was hit, and for which all of the view is red.
 const TELLS: f32 = 1.1;
 const REDDENS: f32 = 0.22;
-/// From how far off a hit can be the player's own, in blocks, and how long after they struck, in seconds.
+/// From how far off a hit can be the player's own, in blocks.
 const OWN_REACH: f32 = 5.5;
-const OWN_FOR: f32 = 0.35;
 /// The same animal isn't seen to be hit again sooner than that: a client hears twice of its player's own hits.
 const AGAIN: f32 = 0.3;
 
@@ -117,6 +119,8 @@ impl Way {
 
 struct Strike {
     way: Way,
+    /// What with.
+    item: Option<Item>,
     /// From which side it comes: 1 is from the right, and -1 from the left.
     side: f32,
     time: f32,
@@ -230,6 +234,7 @@ struct Before {
     stood: bool,
     hopped: bool,
     pulled_up: bool,
+    slid: bool,
 }
 
 #[derive(Default)]
@@ -239,10 +244,15 @@ pub struct Feel {
     roll: Spring,
     dip: Spring,
     wider: Spring,
+    /// How much the view is that of someone who climbs over a ledge, 0 to 1.
+    climbs: f32,
     strike: Option<Strike>,
     /// Whether the last slash came from the right, so that the next one comes from the left.
     from_right: bool,
-    since_strike: f32,
+    /// Seconds since a hit of the player's was felt. One swing can hit several, but is only felt once.
+    since_landed: f32,
+    /// Whether time stands still.
+    pub paused: bool,
     /// Seconds until a mark at the crosshair is gone, and whether that's for a kill.
     marks: f32,
     kills: bool,
@@ -301,9 +311,20 @@ impl Feel {
         self.bits.drain(..over);
     }
 
+    /// Snow is thrown up there, if there's any.
+    fn snow(&mut self, sim: &Sim, count: u32, at: Point, way: Vec3, wide: f32) {
+        let here = at.floor().as_ivec3();
+        if [here, here - IVec3::Y]
+            .into_iter()
+            .any(|p| sim.world.at(p).is_some_and(|block| block.lying_snow().is_some()))
+        {
+            self.burst(Of::Snow, count, at, way, wide);
+        }
+    }
+
     /// The arm begins to strike.
-    fn begin_strike(&mut self, sim: &Sim, hits: bool) {
-        let digs = !hits && sim.victim_in_reach().is_none() && sim.target().is_some();
+    fn begin_strike(&mut self, sim: &Sim) {
+        let digs = sim.victim_in_reach().is_none() && sim.target().is_some();
         let way = Way::of(sim.entities.me.inventory.held());
         // Only swords aren't dug with.
         let Some(way) = way.filter(|way| !digs || *way == Way::Slash) else {
@@ -315,7 +336,7 @@ impl Feel {
         };
         self.from_right = !self.from_right && way == Way::Slash;
         let side = if self.from_right { 1.0 } else { -1.0 };
-        self.strike = Some(Strike { way, side, time: 0.0, stops: 0.0 });
+        self.strike = Some(Strike { way, item: sim.entities.me.inventory.held(), side, time: 0.0, stops: 0.0 });
         let (loud, pitch) = [(1.0, 1.0), (1.0, 0.7), (0.7, 1.4)][way as usize];
         self.sound(Sound::Swing, loud, pitch);
         // The body goes along.
@@ -329,30 +350,29 @@ impl Feel {
         }
     }
 
-    /// The player hit that one.
-    fn land(&mut self, sim: &Sim, victim: &Animal, kills: bool) {
-        if self.strike.as_ref().is_none_or(|strike| strike.time > 0.1) {
-            self.begin_strike(sim, true);
-        }
-        self.since_strike = 0.0;
+    /// The player hit that one. `is_felt` is whether that was felt already, so that it only shows.
+    fn land(&mut self, sim: &Sim, victim: &Animal, kills: bool, is_felt: bool) {
         (self.marks, self.kills) = (if kills { MARKS_KILL } else { MARKS }, kills);
         let more = if kills { 1.6 } else { 1.0 };
         let way = self.strike.as_ref().map(|strike| (strike.way, strike.side));
-        if let Some(strike) = &mut self.strike {
-            strike.stops = STOPS[strike.way as usize] * more;
-        }
-        match way {
-            Some((Way::Slash, side)) => {
-                self.yaw.speed += 1.1 * side * more;
-                self.roll.speed += 1.0 * side * more;
-                self.pitch.speed -= 0.4 * more;
+        if !is_felt {
+            self.since_landed = 0.0;
+            if let Some(strike) = &mut self.strike {
+                strike.stops = STOPS[strike.way as usize] * more;
             }
-            Some((Way::Chop, _)) => self.pitch.speed -= 2.4 * more,
-            _ => self.pitch.speed += 0.9 * more,
+            match way {
+                Some((Way::Slash, side)) => {
+                    self.yaw.speed += 1.1 * side * more;
+                    self.roll.speed += 1.0 * side * more;
+                    self.pitch.speed -= 0.4 * more;
+                }
+                Some((Way::Chop, _)) => self.pitch.speed -= 2.4 * more,
+                _ => self.pitch.speed += 0.9 * more,
+            }
+            self.wider.speed -= 60.0 * more;
+            let heavy = way.is_some_and(|(way, _)| way == Way::Chop);
+            self.sound(Sound::Hit, more.min(1.3), if kills || heavy { 0.75 } else { 1.0 });
         }
-        self.wider.speed -= 60.0 * more;
-        let heavy = way.is_some_and(|(way, _)| way == Way::Chop);
-        self.sound(Sound::Hit, more.min(1.3), if kills || heavy { 0.75 } else { 1.0 });
         // Where the blade met it, on this side of it.
         let eye = sim.entities.me.player.eye(1.0);
         let to = victim.middle() - eye;
@@ -371,7 +391,7 @@ impl Feel {
         let me = &sim.entities.me.player;
         let eye = me.eye(1.0);
         // Whoever strikes, or else who's nearest.
-        let near = sim.entities.animals.near(me.pos, 7.0).filter(|a| !a.is_dead() && a.kind.bite() > 0.0);
+        let near = sim.entities.animals.near(me.pos, 7.0).filter(|a| may_hurt(a, (a.pos - me.pos).length()));
         let far = |a: &Animal| (a.pos - me.pos).length() + if a.attack.is_some() { 0.0 } else { 5.0 };
         let from = near.min_by(|a, b| far(a).total_cmp(&far(b))).map(|a| (a.middle() - eye).normalize_or_zero());
         let much = (0.6 + lost / 25.0).clamp(0.6, 1.8);
@@ -422,6 +442,9 @@ impl Feel {
 
     /// Each frame, after so many seconds.
     pub fn pass(&mut self, sim: &Sim, seconds: f32) {
+        if self.paused {
+            return;
+        }
         let me = &sim.entities.me;
         let player = &me.player;
         let now = Before {
@@ -432,6 +455,7 @@ impl Feel {
             stood: player.on_ground,
             hopped: player.feet.is_hopping(),
             pulled_up: player.hold.as_ref().is_some_and(|hold| hold.ledge),
+            slid: player.feet.is_sliding(),
         };
         let has_body = me.sleep.is_none() && me.death.is_none() && !player.is_spectating();
         // Nothing just happened in a world that they only came to.
@@ -440,9 +464,11 @@ impl Feel {
         for left in [&mut self.marks, &mut self.reddens, &mut self.until_spray, &mut self.until_scrape] {
             *left = (*left - seconds).max(0.0);
         }
-        self.since_strike += seconds;
+        self.since_landed += seconds;
         self.from = self.from.map(|(from, left)| (from, left - seconds)).filter(|(_, left)| *left > 0.0);
-        self.strike = self.strike.take().and_then(|mut strike| {
+        // It isn't gone on with by what's taken in hand next.
+        let held = me.inventory.held();
+        self.strike = self.strike.take().filter(|strike| strike.item == held).and_then(|mut strike| {
             let middle = mix(SWEEPS.0, SWEEPS.1, 0.3) * strike.way.takes();
             if strike.stops > 0.0 && strike.time >= middle {
                 strike.stops -= seconds;
@@ -456,8 +482,7 @@ impl Feel {
             // One that's seen to take longer than it does is finished first.
             let is_free = self.strike.as_ref().is_none_or(|strike| strike.time > 0.55 * strike.way.takes());
             if begins && is_free {
-                self.since_strike = 0.0;
-                self.begin_strike(sim, false);
+                self.begin_strike(sim);
             }
             if now.since_hurt < before.since_hurt && now.since_hurt < 0.2 {
                 self.hurt(sim, before.health - now.health);
@@ -472,28 +497,29 @@ impl Feel {
             // Ahead of their feet, and out to both sides, or they'd never see it.
             for side in [-1.0, 1.0] {
                 let at = player.pos + ahead * 1.3 + right * 0.35 * side + Vec3::Y * 0.1;
-                self.burst(Of::Snow, 2, at, player.velocity + right * 1.6 * side + Vec3::Y * 2.2, 0.9);
+                self.snow(sim, 2, at, player.velocity + right * 1.6 * side + Vec3::Y * 2.2, 0.9);
             }
         }
         if slides && self.until_scrape <= 0.0 {
             self.until_scrape = 0.2;
             self.sound(Sound::Slide, 1.0, 1.0);
         }
-        // Pulled up by one hand and then the other.
-        let pull = player.hold.as_ref().filter(|hold| hold.ledge && has_body);
-        let pulls = pull.map_or(0.0, |hold| (hold.top - player.pos).y.clamp(0.0, 1.3) / 1.3);
+        // They look down a little at the edge that they climb over, and slowly up again.
+        let climbs = if now.pulled_up && has_body { 1.0 } else { 0.0 };
+        self.climbs += (climbs - self.climbs) * (1.0 - (-CLIMB_EASES * seconds).exp());
         let sideways = if now.hopped { player.velocity.dot(right).clamp(-10.0, 10.0) / 10.0 } else { 0.0 };
-        self.roll.pass(seconds, (pulls * TAU).sin() * 0.11 - 0.09 * sideways + if slides { 0.07 } else { 0.0 });
-        self.pitch.pass(seconds, if pull.is_some() { -0.5 * smooth(pulls * 1.6) } else { 0.0 });
+        self.roll.pass(seconds, 0.03 * self.climbs - 0.09 * sideways + if slides { 0.07 } else { 0.0 });
+        self.pitch.pass(seconds, -0.14 * self.climbs);
         self.yaw.pass(seconds, 0.0);
-        self.dip.pass(seconds, if slides { 0.25 } else { 0.0 });
+        self.dip.pass(seconds, 0.0);
         self.wider.pass(seconds, if slides || now.hopped { 9.0 } else { 0.0 });
 
         for bit in &mut self.bits {
             bit.age += seconds;
             bit.velocity.y -= FALLS * seconds;
+            // Through thin snow and grass too.
             let next = bit.at + bit.velocity * seconds;
-            if sim.world.at(next.floor().as_ivec3()).is_some_and(|block| block == Block::Air) {
+            if sim.world.at(next.floor().as_ivec3()).is_some_and(|block| !block.is_solid()) {
                 bit.at = next;
             } else {
                 bit.velocity = Vec3::ZERO;
@@ -509,24 +535,21 @@ impl Feel {
         if now.stood && !before.stood && before.falls > 3.0 {
             self.dip.speed += (before.falls * 0.65).min(9.0);
             self.pitch.speed -= (before.falls * 0.06).min(1.2);
-            self.burst(Of::Snow, (before.falls * 1.5) as u32, feet, Vec3::Y * 0.5, before.falls.min(12.0) * 0.25);
+            self.snow(sim, (before.falls * 1.5) as u32, feet, Vec3::Y * 0.5, before.falls.min(12.0) * 0.25);
         }
         if now.hopped && !before.hopped {
             self.sound(Sound::Dodge, 1.0, 1.0);
-            self.burst(Of::Snow, 14, feet, player.velocity * -0.25 + Vec3::Y, 2.0);
+            self.snow(sim, 14, feet, player.velocity * -0.25 + Vec3::Y, 2.0);
+        }
+        if now.slid && !before.slid {
+            // Only for a moment, or they'd not hit what's at the crosshair.
+            self.dip.speed += 5.0;
         }
         if now.pulled_up && !before.pulled_up {
             self.sound(Sound::Grab, 1.0, 1.0);
-            self.pitch.speed -= 3.0;
-            self.dip.speed += 2.5;
             if let Some(hold) = &player.hold {
-                self.burst(Of::Snow, 12, hold.top + Vec3::Y * 0.05, hold.on.as_vec3() * -1.0, 1.2);
+                self.snow(sim, 12, hold.top + Vec3::Y * 0.05, hold.on.as_vec3() * -1.0, 1.2);
             }
-        }
-        if before.pulled_up && !now.pulled_up {
-            // Up and over.
-            self.pitch.speed += 1.0;
-            self.dip.speed -= 1.5;
         }
     }
 
@@ -545,9 +568,10 @@ impl Feel {
                 continue;
             }
             let to = animal.middle() - eye;
-            let strikes = self.since_strike < OWN_FOR || sim.entities.me.hands.swings_for().is_some();
-            if strikes && to.length() < OWN_REACH && to.normalize_or_zero().dot(looks) > 0.5 {
-                self.land(sim, animal, dies);
+            if sim.entities.me.hands.hit_lately() && to.length() < OWN_REACH && to.normalize_or_zero().dot(looks) > 0.5
+            {
+                // A server tells later that it died of it.
+                self.land(sim, animal, dies, self.since_landed < 0.1 || (dies && ago < 1.0));
             } else {
                 self.burst(Of::kind(animal.kind), 14, animal.middle(), Vec3::Y * 1.5, 2.2);
             }
@@ -649,6 +673,15 @@ impl Feel {
     }
 }
 
+/// Whether it may be who just hurt someone this far off: it strikes, or it's one that goes for people, and close.
+fn may_hurt(animal: &Animal, far: f32) -> bool {
+    let fights = matches!(
+        animal.kind,
+        Kind::Wolf | Kind::Bear | Kind::Moose | Kind::Skeleton | Kind::CaveSpider | Kind::FrostWalker | Kind::IceDragon
+    );
+    !animal.is_dead() && !animal.life.tame && (animal.attack.is_some() || (fights && far < 3.0))
+}
+
 /// A face on the screen, whichever way around its corners go.
 fn both_sides(ui: &mut Painter, corners: [Vec2; 4], color: Color) {
     let [a, b, c, d] = corners;
@@ -699,6 +732,15 @@ mod tests {
         (0..30).for_each(|_| feel.pass(&sim, 1.0 / 60.0));
         assert_eq!(feel.view().turned(), Mat4::IDENTITY);
         assert!(feel.sounds.is_empty() && feel.bits.is_empty() && feel.blow().is_none());
+    }
+
+    #[test]
+    fn only_who_may_have_done_it_is_blamed() {
+        let at = |kind| Animal::at(kind, Point::ZERO);
+        assert!(may_hurt(&at(Kind::Wolf), 2.0) && !may_hurt(&at(Kind::Wolf), 6.0) && !may_hurt(&at(Kind::Hare), 1.0));
+        let mut tame = at(Kind::Wolf);
+        tame.life.tame = true;
+        assert!(!may_hurt(&tame, 1.0));
     }
 
     #[test]
