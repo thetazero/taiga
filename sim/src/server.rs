@@ -1030,6 +1030,8 @@ impl Server {
                     self.take_out(i);
                 }
                 self.sim.join(player);
+                // Also if they were only cut off: they may have missed it.
+                self.sim.tell_again_who_starves();
                 self.heed_op(player);
                 // Until they have all that's around them, even if it's loaded here.
                 let death = self.sim.as_player(player, |sim| {
@@ -1217,9 +1219,6 @@ impl Server {
             self.tell_door();
         }
         joined.iter().for_each(|what| self.log(what));
-        if !joined.is_empty() {
-            self.sim.tell_again_who_starves();
-        }
         said.into_iter().for_each(|said| self.say(said));
         let mut noises = Vec::new();
         if self.sim.is_alone() && self.here().is_some_and(|here| here.paused) && !self.sim.has_steps() {

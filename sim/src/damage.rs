@@ -595,7 +595,7 @@ mod tests {
             sim.tell_who_starves();
             std::mem::take(&mut sim.to_say)
         };
-        let all = [0.3, 0.24, 0.26, 0.24, 0.4, 0.24].map(&mut told);
+        let all = [0.3, 0.19, 0.21, 0.19, 0.3, 0.19].map(&mut told);
         let starving = vec!["Bella is starving.".to_string()];
         let none = Vec::new;
         // Not after each bite, and not of the wild one.

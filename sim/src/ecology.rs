@@ -41,12 +41,13 @@ pub(crate) const HUNTS_FROM: f32 = 0.5;
 /// Once it caught something, it goes on until it has this much, or those that live on small prey would never be fat enough
 /// to have young.
 pub(crate) const PECKISH: f32 = 0.85;
-/// With less than this, it also hunts what it can't finish, and no longer heals. Players are told that a tame one of any
-/// kind is starving.
+/// With less than this, it also hunts what it can't finish, and no longer heals.
 const FAMISHED: f32 = 0.25;
-/// Once it has this much again, players are told if it's starving another time. It's more than a few bites over `FAMISHED`,
-/// or they'd hear it all the time of one that finds just enough to live.
-const RECOVERED: f32 = 0.3;
+/// With less than this, players are told that a tame one is starving. One that just had young, or was just born, has more.
+const STARVING: f32 = 0.2;
+/// Once it has this much again, they're told if it's starving another time. It's more than a few bites over `STARVING`, or
+/// they'd hear it all the time of one that finds just enough to live.
+const RECOVERED: f32 = 0.25;
 /// Animals that don't hunt only heal with more food in them than this. With less, they're glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
 /// How many wolves share what one catches, as far as it knows.
@@ -188,7 +189,7 @@ impl Animal {
 
     /// Whether players have to be told now that it's starving: once, until it has eaten well over that.
     pub(crate) fn starts_starving(&mut self) -> bool {
-        let below = if self.told_starving { RECOVERED } else { FAMISHED };
+        let below = if self.told_starving { RECOVERED } else { STARVING };
         let starves = self.life.tame && !self.is_dead() && self.food < below;
         !std::mem::replace(&mut self.told_starving, starves) && starves
     }
@@ -699,6 +700,24 @@ mod tests {
         assert!(deliver(&mut all).is_none(), "she got thin");
         (all[0].food, all[0].life.tame) = (0.9, false);
         assert!(deliver(&mut all).is_none(), "she's wild again");
+    }
+
+    #[test]
+    fn neither_a_mother_nor_her_newborn_is_called_starving_before_she_had_time_to_eat() {
+        for kind in Kind::ALL.into_iter().filter(|k| k.is_tamable() && k.nests().is_none()) {
+            let young = &kind.species().young;
+            let tame = |id, mother, age| Life { id, mother, age, tame: true, ..Life::default() };
+            // She had it as soon as she was fat enough.
+            let mut all = [
+                one(kind, young.fat - young.costs, tame(1, 0, Life::default().age)),
+                one(kind, kind.born_with(), tame(2, 1, 0.0)),
+            ];
+            let mut e = Ecology::on(made::land(1));
+            for _ in 0..4 {
+                e.live(&mut all, &around(), SUMMER);
+                assert!(!all.iter_mut().any(Animal::starts_starving), "{kind:?} {:?}", all.each_ref().map(|a| a.food));
+            }
+        }
     }
 
     #[test]
