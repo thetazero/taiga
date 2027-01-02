@@ -13,6 +13,7 @@ use crate::climate::{YEAR, daylight, hour, season};
 use crate::noise::Random;
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::{Creature, WALK_NOISE};
+use crate::species::Sings;
 use crate::{DAY, Material, Point, Season, Setting, Sound, TICK};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -117,43 +118,33 @@ pub(crate) enum Warning {
 }
 
 impl Kind {
+    /// How it sings, if it's a songbird.
+    fn song(self) -> Option<&'static Sings> {
+        self.species().sings.as_ref()
+    }
+
     /// About how long a song is, in seconds.
     fn sings_for(self) -> f32 {
-        match self {
-            Kind::Warbler => 3.0,
-            Kind::Chaffinch => 2.6,
-            _ => 2.3,
-        }
+        self.song().map_or(0.0, |song| song.lasts)
     }
 
-    /// How many tunes one has. Warblers and robins never sing the same twice anyway.
+    /// How many tunes one has.
     fn tunes(self, who: u32) -> u32 {
-        match self {
-            Kind::GreatTit => 3 + who % 2,
-            Kind::Chaffinch => 2 + who % 2,
-            _ => 1,
-        }
+        self.song().map_or(1, |Sings { tunes: (least, most), .. }| least + who % (most - least + 1))
     }
 
-    /// How many hours after sunrise one starts to sing, and after sunset it stops. Those with bigger eyes are first.
+    /// How many hours after sunrise one starts to sing, and after sunset it stops.
     fn sings(self) -> (f32, f32) {
-        match self {
-            Kind::Robin => (-0.9, 0.7),
-            Kind::GreatTit => (-0.3, -0.5),
-            Kind::Warbler => (-0.1, -0.3),
-            _ => (0.1, -0.6),
-        }
+        self.song().map_or((0.0, 0.0), |song| (song.from_sunrise, song.from_sunset))
     }
 
     /// How much it sings in a season, of what it does in spring.
     fn in_season(self, time: f64) -> f32 {
-        match (season(time), self) {
-            (Season::Spring, _) => 1.0,
-            (Season::LateSummer, _) => 0.6,
-            // Robins keep a place for themselves in autumn, too.
-            (Season::Autumn, Kind::Robin) => 0.5,
-            (Season::Autumn, _) => 0.25,
-            (Season::Winter, _) => 0.04,
+        match season(time) {
+            Season::Spring => 1.0,
+            Season::LateSummer => 0.6,
+            Season::Autumn => self.song().map_or(0.0, |song| song.in_autumn),
+            Season::Winter => 0.04,
         }
     }
 }
@@ -417,7 +408,7 @@ mod tests {
 
     #[test]
     fn they_sing_most_at_dawn_little_in_winter_and_not_at_night_or_when_hungry() {
-        for kind in Kind::SONGBIRDS {
+        for kind in Kind::songbirds() {
             let on = |day: f64, hour: f64, food| {
                 let mut bird = Animal::at(kind, Vec3::ZERO);
                 bird.food = food;

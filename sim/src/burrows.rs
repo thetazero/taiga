@@ -11,14 +11,14 @@ use crate::noise::Random;
 use crate::paths::{Aim, Through, center};
 use crate::places::{Places, same};
 use crate::ranks::Sorts;
+use crate::species::{Hole, Home};
 use crate::torus::{near, off};
 use crate::{Block, DAY, FLAT_SIDES, Item, Point, Setting, Sim, Sound, Turn, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use std::ops::Deref;
 
-/// How far off animals look for a burrow of their kind, in blocks, and how many share one.
+/// How far off animals look for a burrow of their kind, in blocks.
 const FINDS: f32 = 40.0;
-const FAMILY: usize = 5;
 /// How far off they dig a new one, how many places they consider, and how long it gets, in blocks.
 const NEARBY: f32 = 9.0;
 const PLACES: u32 = 24;
@@ -46,32 +46,40 @@ const SPARES: f32 = 3.0;
 impl Kind {
     /// Those that fit within a block.
     pub(crate) fn burrows(self) -> bool {
-        matches!(self, Kind::Hare | Kind::Rat | Kind::Chipmunk)
+        matches!(self.species().home, Home::Burrow(_))
     }
 
     /// Whether there are holes that it digs to sleep in.
     pub(crate) fn digs_holes(self) -> bool {
-        self.burrows() || self == Kind::Bear
+        self.hole().is_some()
     }
 
     /// Bears only dig a den for the winter.
     pub(crate) fn sleeps_in_burrow(self, hibernating: bool) -> bool {
-        self.burrows() || (self == Kind::Bear && hibernating)
+        self.burrows() || (self.hole().is_some() && hibernating)
+    }
+
+    /// What it digs to sleep in, if it does.
+    fn hole(self) -> Option<Hole> {
+        match self.species().home {
+            Home::Burrow(hole) | Home::Den(hole) => Some(hole),
+            Home::Open | Home::Snow | Home::Lodge | Home::Cave => None,
+        }
     }
 
     /// How many blocks high its burrow is.
     fn headroom(self) -> i32 {
-        if self == Kind::Bear { 2 } else { 1 }
+        self.hole().map_or(1, |hole| hole.headroom)
     }
 
     /// How many blocks of what it dug are heaped up by the entrance. The rest is strewn around it.
     fn heaps(self) -> usize {
-        if self == Kind::Bear { 6 } else { 2 }
+        self.hole().map_or(0, |hole| hole.heaps)
     }
 
     /// How many share a burrow.
     fn family(self) -> usize {
-        if self == Kind::Bear { 1 } else { FAMILY }
+        self.hole().map_or(1, |hole| hole.family)
     }
 }
 

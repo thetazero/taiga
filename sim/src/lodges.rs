@@ -31,6 +31,7 @@ use crate::players::Crowd;
 use crate::ranks::Sorts;
 use crate::regions::bank::{BRANCHES_FEED, STORES};
 use crate::senses::Creature;
+use crate::species::Home;
 use crate::torus::settle_chunk;
 use crate::turn::AllOthers;
 use crate::{
@@ -1293,7 +1294,7 @@ fn takes_from(log: Point) -> impl Iterator<Item = IVec3> {
 impl Kind {
     /// Whether it spends the winter in a lodge.
     pub(crate) fn has_lodge(self) -> bool {
-        self == Kind::Beaver
+        self.species().home == Home::Lodge
     }
 }
 

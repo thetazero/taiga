@@ -160,11 +160,8 @@ impl Damage {
 
 /// How much of a push an animal gets: heavy ones hardly budge.
 fn budges(animal: &Animal) -> f32 {
-    match animal.kind {
-        Kind::Bear | Kind::Moose => 0.4,
-        Kind::IceDragon => 0.4 / animal.life.size(animal.kind),
-        _ => 1.0,
-    }
+    let budges = animal.kind.species().budges;
+    if animal.kind == Kind::IceDragon { budges / animal.life.size(animal.kind) } else { budges }
 }
 
 impl Sim {

@@ -10,6 +10,7 @@ use crate::animals::{Animal, Kind, RESTLESS};
 use crate::death::Hazard;
 use crate::ecology::HEALS;
 use crate::paths;
+use crate::species::Home;
 use crate::vitals::COMFORTABLE;
 use crate::{DAY, Point, Setting, Sim, TICK, TICK_RATE, Turn};
 
@@ -59,7 +60,7 @@ impl Kind {
 
     /// Whether it goes somewhere warmer when it's too cold for it.
     fn shelters(self) -> bool {
-        self.sleeps_in_burrow(false) || self == Kind::Grouse
+        matches!(self.species().home, Home::Burrow(_) | Home::Snow)
     }
 
     /// Whether those that are only numbers sit out the cold somewhere: in a burrow, a den, a lodge, snow, or under the ice.

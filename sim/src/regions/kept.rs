@@ -6,9 +6,7 @@ use super::bank::STORES;
 use super::herds::{Herd, day_of, is_in_herds};
 use super::kinds::{BEAVER, FOOD, FOODS, KINDS, Layer, SALMON, layer_of};
 use super::reading::seen_in;
-use super::real::REAL;
 use super::{CHUNKS, Region, Regions, YEAR_DAYS, each_piece};
-use crate::animals::Kind;
 use crate::ranks::Sorts;
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
@@ -50,11 +48,7 @@ fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f3
 /// loaded. It's `None` for those that every save has. Those that live in herds come as whole herds instead: see
 /// `Regions::add_new_herds`.
 fn belong(kind: usize, region: &Region, grows: f32) -> Option<f32> {
-    match REAL[kind] {
-        // They live alone and eat what grows everywhere, so an old world has room for as many as a new one.
-        Kind::Moose => Some(region.count_in_new(kind, grows)),
-        _ => None,
-    }
+    KINDS[kind].joins_old_worlds.then(|| region.count_in_new(kind, grows))
 }
 
 impl Regions {
@@ -104,7 +98,7 @@ impl Regions {
             bank: Some(region.bank),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
-            kind: KINDS[herd.kind].name.into(),
+            kind: KINDS[herd.kind].saved_as.into(),
             tag: herd.tag,
             size: herd.size,
             route: herd.route.iter().map(|&r| self.firsts[r as usize]).collect(),
@@ -115,7 +109,7 @@ impl Regions {
         real.sort_unstable();
         SavedNumbers {
             foods: FOODS.iter().map(|f| f.0.into()).collect(),
-            kinds: KINDS.iter().map(|k| k.name.into()).collect(),
+            kinds: KINDS.iter().map(|k| k.saved_as.into()).collect(),
             regions: regions.collect(),
             herds: herds.collect(),
             real,
@@ -131,8 +125,8 @@ impl Regions {
 
     /// Have what a save has, in a new world with the same seed where nothing is loaded yet.
     pub(crate) fn restore(&mut self, saved: &SavedNumbers) {
-        let foods = known(&saved.foods, &FOODS, |f| f.0);
-        let kinds = known(&saved.kinds, &KINDS, |k| k.name);
+        let foods = known(&saved.foods, &*FOODS, |f| f.0);
+        let kinds = known(&saved.kinds, &KINDS, |k| k.saved_as);
         let of = |layer: Layer, chunk: u32| {
             let all = (CHUNKS * CHUNKS) as u32;
             Some(self.region_of(layer, ((chunk % all) as usize, (chunk / all) as u8))? as u32)
@@ -148,7 +142,7 @@ impl Regions {
         regions.sort_by_rank(|(at, _)| *at);
         let herds = saved.herds.iter().filter_map(|herd| {
             // Salmon used to be in herds. They're also counted where they are.
-            let kind = KINDS.iter().position(|k| k.name == herd.kind).filter(|k| is_in_herds(*k))?;
+            let kind = KINDS.iter().position(|k| k.saved_as == herd.kind).filter(|k| is_in_herds(*k))?;
             let layer = layer_of(kind);
             let at = of(layer, *herd.route.get(herd.along as usize)?)?;
             let route: Option<Vec<_>> = herd.route.iter().map(|&chunk| of(layer, chunk)).collect();
@@ -304,6 +298,7 @@ mod tests {
     use super::super::{CAVES, SIDE, SQUARES, index};
     use super::*;
     use crate::DAY;
+    use crate::animals::Kind;
     use crate::chunk::ChunkPos;
     use crate::regions::GOOD_LAND;
     use crate::regions::lie::Fits;
@@ -503,8 +498,8 @@ mod tests {
 
     #[test]
     fn a_new_animal_has_a_heuristic_for_old_worlds() {
-        // Every save has the kinds up to sheep, or they aren't numbers. Never raise this: a new animal needs a heuristic in
-        // `belong`, or, if it lives in herds, in `herds::ALL_HABITS`.
+        // Every save has the kinds up to sheep, or they aren't numbers. Never raise this: a new animal needs
+        // `Numbers::joins_old_worlds`, or else `Species::herds`.
         let is_new = |kind: &Kind| *kind as u8 > Kind::Sheep as u8;
         for kind in Kind::ALL.into_iter().filter(is_new) {
             let has_one = |k| is_in_herds(k) || belong(k, &GOOD_LAND.all[0], 1.0).is_some();

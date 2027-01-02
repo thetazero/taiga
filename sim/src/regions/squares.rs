@@ -54,8 +54,8 @@ impl Regions {
         world.all = numbers.regions.iter().map(|_| Region::none(Layer::Land)).collect();
         world.firsts = vec![NONE; world.all.len()];
         world.of_chunk = [(); 2].map(|()| vec![NONE; (CHUNKS * CHUNKS) as usize]);
-        let foods = known(&numbers.foods, &FOODS, |f| f.0);
-        let kinds = known(&numbers.kinds, &KINDS, |k| k.name);
+        let foods = known(&numbers.foods, &*FOODS, |f| f.0);
+        let kinds = known(&numbers.kinds, &KINDS, |k| k.saved_as);
         for (&(&square, _), saved) in all.iter().zip(read?) {
             world.add_square(square as usize, &saved, &foods, &kinds)?;
         }
