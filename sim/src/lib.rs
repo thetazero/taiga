@@ -309,7 +309,7 @@ pub struct Setting {
     /// What was sown, and bushes that were planted.
     pub crops: Places<IVec3, Crop>,
     /// The eggs of raróg that lie somewhere, and for how many seconds each has been hot: see `rarogs`.
-    pub(crate) rarog_eggs: Places<IVec3, f32>,
+    pub rarog_eggs: Places<IVec3, f32>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: Places<IVec3, food::Stored>,
     /// How warm the water is in pots over fires, and in those that are still warm from one. In others, it's as warm as the air.

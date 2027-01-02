@@ -20,7 +20,7 @@ const HEAT: f32 = 0.5 * FIRE_HEAT;
 const LOWEST: f32 = 0.3;
 /// How far its owner gets before it flies after them, and how far from them it comes down at most, in blocks.
 const LEFT_BEHIND: f32 = 5.0;
-const BESIDE: i32 = 2;
+const BESIDE: i32 = 3;
 /// How many ticks it waits if there's nowhere to come down.
 const TRIES_AGAIN: u32 = TICK_RATE as u32;
 
@@ -53,8 +53,9 @@ impl Setting {
 }
 
 impl World {
-    /// Where a bird comes down beside someone: the nearest place to it that isn't right where they are.
-    fn place_beside(&self, feet: Point, bird: Point) -> Option<Point> {
+    /// Where a bird comes down beside someone who looks this way: ahead of them, where they see it, if there's room.
+    fn place_beside(&self, feet: Point, looks: Vec3) -> Option<Point> {
+        let ahead = feet + looks.with_y(0.0).normalize_or_zero() * BESIDE as f32;
         let middle = feet.floor().as_ivec3();
         let ways =
             (-BESIDE..=BESIDE).flat_map(|x| (-BESIDE..=BESIDE).map(move |z| (x, z))).filter(|&way| way != (0, 0));
@@ -66,7 +67,7 @@ impl World {
         let places = cells
             .filter(fits)
             .map(|p| Point::from(p.as_vec3() + Vec3::new(0.5, self.standing_height(p.x, p.y, p.z), 0.5)));
-        places.min_by(|a, b| a.distance(bird).total_cmp(&b.distance(bird)))
+        places.min_by(|a, b| a.distance(ahead).total_cmp(&b.distance(ahead)))
     }
 }
 
@@ -87,7 +88,12 @@ impl Turn<'_> {
             && self.ticks >= bird.looked[Aim::Perch as usize]
         {
             bird.looked[Aim::Perch as usize] = self.ticks + TRIES_AGAIN;
-            if let Some(to) = self.world.place_beside(owner.pos, bird.pos)
+            if let Some(to) = bird
+                .life
+                .owner
+                .and_then(|id| self.entities.me.someone(id))
+                .map(|o| o.player.look_direction())
+                .and_then(|looks| self.world.place_beside(owner.pos, looks))
                 && self.fly_to(bird, to, 0.0, false)
             {
                 return;
@@ -219,6 +225,9 @@ mod tests {
             }
             let far = sim.entities.animals[0].pos.distance(sim.entities.me.player.pos);
             assert_eq!(far < LEFT_BEHIND, !stays, "{far}");
+            let looks = sim.entities.me.player.look_direction();
+            let beside = sim.entities.animals[0].pos - sim.entities.me.player.pos;
+            assert!(stays || beside.dot(looks) > 1.0, "they see it: {beside}");
         }
     }
 
