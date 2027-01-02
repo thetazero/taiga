@@ -11,6 +11,7 @@ use crate::noise::hash01;
 use crate::torus::off;
 use crate::{Block, Material, Point, Sim, Sound, World};
 use glam::IVec3;
+use taiga_matter::SIDES;
 
 /// Over this, in degrees, it goes dark, and under this it wakes again. A campfire right next to it does it in a few minutes, and two
 /// sooner.
@@ -47,6 +48,11 @@ impl World {
         self.hearts.extend(hearts.map(|(i, _)| Chunk::cell(pos, i)));
     }
 
+    /// Whether all that's beside a cell is loaded.
+    fn knows_beside(&self, p: IVec3) -> bool {
+        SIDES.iter().all(|&side| self.at(p + side).is_some())
+    }
+
     /// Where bones can lie next to one, whether it's on the floor or on a block.
     fn places_for_bones(&self, heart: IVec3) -> Vec<IVec3> {
         let around = (-DRAWS..=DRAWS).flat_map(|x| (-DRAWS..=DRAWS).map(move |z| (x, z)));
@@ -63,6 +69,10 @@ impl Sim {
         for p in hearts {
             let block = self.world.at(p).unwrap_or_default();
             let is_ember = block.is_ember_heart();
+            // What's beside it may be what keeps it dark.
+            if is_ember && !self.world.knows_beside(p) {
+                continue;
+            }
             let [awake, asleep] =
                 if is_ember { [Block::EmberHeart, Block::QuenchedHeart] } else { [Block::PaleHeart, Block::DarkHeart] };
             let was = block == awake;
@@ -145,6 +155,16 @@ mod tests {
         world.prepare(middle.x, middle.y);
         let heart = world.hearts.iter().copied().next().expect("there's one");
         assert!(world.places_for_bones(heart).len() > MOST);
+    }
+
+    #[test]
+    fn what_is_beside_a_heart_is_not_known_at_the_edge_of_loaded_land() {
+        let mut world = World::new(1, 1);
+        world.prepare(8, 8);
+        let mut row = (0..).map(|x| IVec3::new(x, 60, 8));
+        let edge = row.find(|&p| world.at(p + IVec3::X).is_none()).unwrap();
+        assert!(world.at(edge).is_some() && !world.knows_beside(edge));
+        assert!(world.knows_beside(edge - IVec3::X));
     }
 
     #[test]
