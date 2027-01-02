@@ -22,6 +22,8 @@ pub(super) const SPECIES: Species = Species {
     eats: &[grows(Wild::Grass, 0.1), grows(Wild::Twigs, 0.9), Food::Crops],
     efficiency: 0.46,
     endures: 5.5,
+    // It has no burrow to sit out the cold in.
+    stands: -35.0,
     // As a hare has and needs.
     away: Away::AsTheyAre { kcal: 1000.0, needs: 80.0 },
     in_world: false,
