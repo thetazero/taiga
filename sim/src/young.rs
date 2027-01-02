@@ -8,7 +8,8 @@ use crate::hash::HashMap;
 use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::{Animal, DAY, EggOf, Flat, Item, PlayerId, Point, Setting, Turn};
+use crate::species::{Eggs, Fights};
+use crate::{Animal, DAY, Flat, Item, PlayerId, Point, Setting, Turn};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -165,16 +166,7 @@ impl Kind {
 
     /// What players get out of its nests, if it has any.
     pub(crate) fn egg(self) -> Option<Item> {
-        let of = match self {
-            Kind::Jay => EggOf::Jay,
-            Kind::Grouse => EggOf::Grouse,
-            Kind::Goose => EggOf::Goose,
-            Kind::Owl => EggOf::Owl,
-            Kind::Eagle => EggOf::Eagle,
-            Kind::IceDragon => EggOf::Dragon,
-            _ => EggOf::Songbird,
-        };
-        self.nests().map(|_| Item::Egg(of))
+        if let Eggs::Nest(_, of) = self.species().young.eggs { Some(Item::Egg(of)) } else { None }
     }
 
     /// With how much food in it one is sure to be fat enough once winter starts, if it hibernates.
@@ -303,7 +295,7 @@ impl Animal {
     /// Whether others keep away from it. Beetles only fight those that hurt them, and frost walkers are the death of what's
     /// near them without a fight.
     pub(crate) fn is_feared(&self) -> bool {
-        self.fights() && self.kind != Kind::Beetle || self.kind == Kind::FrostWalker
+        self.fights() && self.kind.species().fights == Fights::Always || self.kind == Kind::FrostWalker
     }
 
     /// Width and height.

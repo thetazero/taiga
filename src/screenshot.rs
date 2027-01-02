@@ -28,7 +28,7 @@ use taiga_sim::character::Feature;
 use taiga_sim::chat::Said;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
-use taiga_sim::food::{Batch, Stored};
+use taiga_sim::food::Stored;
 use taiga_sim::kills::{Grip, Kill};
 use taiga_sim::nests::{Egg, Nest};
 use taiga_sim::news::Teller;
@@ -45,7 +45,8 @@ use taiga_sim::trains::{ENGINE, Link, Motor};
 use taiga_sim::worlds::Saved;
 use taiga_sim::young::Life;
 use taiga_sim::{
-    Action, Animal, Block, Character, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Waypoint,
+    Action, Animal, Block, Character, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stack, Stage, TICK,
+    Waypoint,
 };
 use taiga_sim::{NOT_LISTED, Nearby};
 
@@ -108,6 +109,10 @@ pub struct Options {
     grow: Vec<(Block, i32, i32, Stage, i32)>,
     /// How warm the player is, 0 to 100. With `--frames`, they stay that warm, and it shows.
     warmth: Option<f32>,
+    /// For how many more seconds a shield can't be raised, as it took a hit.
+    shield_rests: f32,
+    /// For how many seconds the player hasn't breathed.
+    without_air: f32,
     /// How long the player has slept in the bed they look at, in seconds.
     asleep: Option<f32>,
     /// What the player has, starting with what they hold.
@@ -478,6 +483,8 @@ impl Options {
                     }
                 }
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
+                "--shield-rests" => options.shield_rests = value.parse().ok()?,
+                "--without-air" => options.without_air = value.parse().ok()?,
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--out-for" => options.out_for = Some(value.parse().ok()?),
@@ -610,6 +617,8 @@ impl Options {
                         "command" => Screen::Command(Command::of("/weather s", false, Names::default())),
                         // By an op, whom it can be about.
                         "ops" => Screen::Command(Command::of("/", true, Names::default())),
+                        // By someone with cheats.
+                        "spawn" => Screen::Command(Command::of("/spawn s", false, Names::default())),
                         "teleport" => {
                             let known = ["Aino", "Bo", "Mikko", "Mira", "Zoë"].map(String::from).into();
                             Screen::Command(Command::of("/tp Zoë ", true, Names { known, ..Names::default() }))
@@ -1057,7 +1066,7 @@ pub fn take(options: &mut Options) {
         if sim.world.at(at).is_some_and(Block::has_slots) {
             let free = (0..TABLE_SLOTS).filter(|&slot| sim.tables.get(&at).is_none_or(|laid| laid.0[slot].is_none()));
             for slot in free.take(count as usize).collect::<Vec<_>>() {
-                sim.lay_on_table(at, slot, item, Batch { rot: 0.0, count: 1 }, 0);
+                sim.lay_on_table(at, slot, Stack::new(item, 1));
             }
             continue;
         }
@@ -1065,8 +1074,7 @@ pub fn take(options: &mut Options) {
             ore.charcoal += count;
             continue;
         }
-        let mut stored = Stored::new(item);
-        stored.pile.add(Batch { rot: 0.0, count });
+        let stored = Stored::of(Stack::new(item, count));
         sim.crates.insert(at, stored);
     }
     if let Some(days) = options.dragons_laid {
@@ -1145,6 +1153,8 @@ pub fn take(options: &mut Options) {
             know_weather(&mut sim);
         }
     }
+    sim.entities.me.hands.shield_rests = options.shield_rests;
+    sim.entities.me.vitals.without_air = options.without_air;
     if let Some(warmth) = options.warmth {
         sim.entities.me.vitals.warmth = warmth;
     }
@@ -1714,6 +1724,7 @@ fn some_chat() -> Vec<Said> {
         message("Bo", "At the lake east of the start, by the two big spruces. Bring some wood, it's getting cold"),
         event("A bear killed Bo."),
         event("Wolves killed a tame deer."),
+        event("Bella is starving."),
         event("Ida left."),
         event("Zoë earned an advancement: Copper Age."),
     ]

@@ -69,7 +69,7 @@ fn built_climbed_and_brought_down() {
     sim.world.set(feet + IVec3::new(0, 2, -1), Block::Air);
     ticks(&mut sim, 2, IDLE);
     assert_eq!(ladders(&sim), 4);
-    assert_eq!(sim.entities.drops.iter().filter(|d| d.item == ladder).count(), 1);
+    assert_eq!(sim.entities.drops.iter().filter(|d| d.item() == ladder).count(), 1);
 }
 
 /// Only the player moves.

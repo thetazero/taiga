@@ -76,7 +76,7 @@ fn what_is_thrown_stays_there_and_what_is_carried_is_felt() {
     assert!((4.5..6.5).contains(&far), "it lies {far} blocks away");
     sim.throw(true);
     assert_eq!(sim.entities.me.inventory.count(LOG), 0);
-    assert_eq!(sim.entities.drops.iter().map(|d| d.batch.count).sum::<u32>(), 3);
+    assert_eq!(sim.entities.drops.iter().map(|d| d.count()).sum::<u32>(), 3);
     walk(&mut sim, Vec2::ZERO, 2.5);
     walk(&mut sim, Vec2::Y, 2.5);
     assert_eq!(sim.entities.me.inventory.count(LOG), 3);
