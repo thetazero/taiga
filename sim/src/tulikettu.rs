@@ -1,7 +1,7 @@
 //! Tulikettu, the fire fox. It lets nobody catch up with it, but waits for whoever follows. Its tail throws sparks off the snow
 //! as it runs, and they light up the sky: the farther it runs, the brighter the northern lights are for all around.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Kind, STAMINA};
 use crate::senses::Creature;
 use crate::{Material, Point, Setting, Sim, TICK, Turn, World};
 use glam::Vec3;
@@ -52,13 +52,18 @@ fn ran_over_snow(world: &World, animal: &Animal) -> f32 {
 impl Turn<'_> {
     /// `feared` are all that prey fears, players too.
     pub(crate) fn tick_tulikettu(&mut self, fox: &mut Animal, feared: &[Creature]) {
+        // It never gets tired.
+        fox.stamina = STAMINA;
+        // Even while it's afraid, it keeps ahead of who's close.
+        let far = if fox.fear > 0.0 { WAITS } else { SEES };
         let sees =
-            |c: &Creature| c.as_player().is_some() && c.pos.distance(fox.pos) < SEES && (!fox.asleep || fox.fears(c));
+            |c: &Creature| c.as_player().is_some() && c.pos.distance(fox.pos) < far && (!fox.asleep || fox.fears(c));
         let follower = fox.nearest(feared, sees);
         let others: Vec<_> = feared.iter().filter(|c| c.as_player().is_none()).copied().collect();
-        let Some(follower) = follower.filter(|_| fox.fear <= 0.0 && fox.hears_any(&others).is_none()) else {
+        let Some(follower) = follower.filter(|_| fox.hears_any(&others).is_none()) else {
             return self.tick_prey(fox, &others);
         };
+        fox.fear = (fox.fear - TICK).max(0.0);
         (fox.asleep, fox.doing, fox.is_idle, fox.skipped) = (false, None, false, 0);
         let speed = keeps_ahead(follower.pos.distance(fox.pos), fox.speed());
         if speed > 0.0 {
@@ -151,8 +156,9 @@ mod tests {
         assert_eq!([0.0, LIT].map(|distance| lit_from(1.0, distance)), [1.0, 0.0]);
     }
 
-    /// One on level ground of this, whom the player walks after for some seconds, and how close they got.
-    fn followed(on: Block, seconds: f32) -> (Sim, f32) {
+    /// One on level ground of this, whom the player goes after this fast for some seconds, and how close they got. It may
+    /// have been hit so often that others would be tired.
+    fn followed(on: Block, seconds: f32, speed: f32, was_hit: bool) -> (Sim, f32) {
         let mut sim = made::sim(1, 2);
         (sim.animals.spawning, sim.time) = (false, 14.0 * DAY);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
@@ -161,14 +167,18 @@ mod tests {
             (0..6).for_each(|y| sim.world.set(top + IVec3::new(x, y, z), Block::Air));
         }
         let at = Point::from(top.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        sim.entities.animals = vec![Animal::at(Kind::Tulikettu, at)].into();
+        let mut fox = Animal::at(Kind::Tulikettu, at);
+        if was_hit {
+            (fox.fear, fox.flees_from, fox.stamina) = (6.0, at + Vec3::X, 0.0);
+        }
+        sim.entities.animals = vec![fox].into();
         sim.entities.me.player.pos = at + Vec3::X * 6.0;
         let mut closest = f32::MAX;
         for _ in 0..(seconds * TICK_RATE as f32) as u32 {
             sim.ticks += 1;
             sim.entities.animals.iter_mut().for_each(|a| a.previous_pos = a.pos);
             let way = (sim.entities.animals[0].pos - sim.entities.me.player.pos).with_y(0.0);
-            sim.entities.me.player.pos += way.normalize_or_zero() * 4.5 * TICK;
+            sim.entities.me.player.pos += way.normalize_or_zero() * speed * TICK;
             sim.tick_animals();
             sim.light_up_sky();
             let Sim { entities, around } = &mut sim;
@@ -180,11 +190,17 @@ mod tests {
 
     #[test]
     fn nobody_on_foot_catches_it_and_it_lights_up_the_sky_from_snow_only() {
-        let (sim, closest) = followed(Block::PackedSnow, 3.0);
+        let (sim, closest) = followed(Block::PackedSnow, 3.0, 4.5, false);
         assert!(closest > 3.0, "{closest}");
         assert!(sim.entities.me.player.pos.distance(sim.entities.animals[0].pos) < WAITS + 1.0);
         assert!(sim.fox_fires() > 0.05 && !sim.sparks().is_empty());
-        let (sim, _) = followed(Block::Stone, 1.0);
+        let (sim, _) = followed(Block::Stone, 1.0, 4.5, false);
         assert!(sim.fox_fires() == 0.0 && sim.sparks().is_empty());
+    }
+
+    #[test]
+    fn nobody_who_runs_catches_it_after_hitting_it() {
+        let (_, closest) = followed(Block::PackedSnow, 2.5, 7.0, true);
+        assert!(closest > 3.0, "{closest}");
     }
 }

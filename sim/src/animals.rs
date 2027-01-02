@@ -143,7 +143,7 @@ const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
 const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
-const STAMINA: f32 = 6.0;
+pub(crate) const STAMINA: f32 = 6.0;
 /// How fast it runs once it's tired, in blocks per second, and birds that are on foot.
 const TIRED: f32 = 4.6;
 /// A wolf this close to whom it's after growls; farther off, it howls.
