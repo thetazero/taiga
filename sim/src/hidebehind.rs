@@ -21,6 +21,8 @@ const IN_VIEW: f32 = 0.5;
 /// How close it has to be to laugh, and how far it reaches after that, in blocks, from its middle to their eyes.
 const LAUGHS_AT: f32 = 2.2;
 const REACH: f32 = 3.0;
+/// It comes no closer than this as it does, in blocks, but for how far it slides.
+const BESIDE: f32 = 1.8;
 /// Seconds from its laugh until it strikes: long enough to turn around.
 const LAUGHS: f32 = 0.8;
 /// Seconds until it tries again after it struck, and after they turned around as it laughed.
@@ -190,7 +192,7 @@ impl Turn<'_> {
     /// Keep close until it strikes, in so many seconds.
     fn pounce(&mut self, it: &mut Animal, prey: &Creature, left: f32) {
         let to = (prey.pos - it.pos).with_y(0.0);
-        let way = if to.length() > 1.2 && self.gets_to(it, Aim::Player, prey.pos) {
+        let way = if to.length() > BESIDE && self.gets_to(it, Aim::Player, prey.pos) {
             it.walk(&self.world, SPEED)
         } else {
             Vec3::ZERO

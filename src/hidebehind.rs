@@ -1,5 +1,5 @@
 //! What the hidebehind looks like: as narrow as a trunk, with bark for a coat. Far off, with its arms at its sides, it could be
-//! a dead tree. The nearer it is to a player, the farther it has its claws out.
+//! a dead tree. Near a player, it opens its eyes, and the nearer it is, the farther it has its claws out.
 
 use crate::animals::redness;
 use crate::light::Lights;
@@ -14,9 +14,11 @@ use taiga_sim::{Animal, Block, Sim, TICK};
 /// How high its hips and shoulders are, in sixteenths of a block, which its legs and arms turn around.
 const HIP: f32 = 15.0;
 const SHOULDER: f32 = 29.0;
+/// Closer than this, in blocks, its eyes are open: from farther off, they'd give it away.
+const OPENS_EYES: f32 = 9.0;
 /// So far from someone, in blocks, it starts to raise its arms, and has them all the way up.
 const RAISES: [f32; 2] = [7.0, 2.5];
-/// How far that is, in radians.
+/// How far up that is, in radians.
 const UP: f32 = 1.9;
 /// Seconds that a dead one takes to fall over, and to shrink away in the end.
 const FALLS: f32 = 0.5;
@@ -58,7 +60,7 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, it: &Animal,
     let far =
         sim.everyone().filter(|p| !p.is_dead).map(|p| p.player.pos.distance(it.pos)).fold(f32::INFINITY, f32::min);
     let up = if it.is_dead() { 0.0 } else { raised(far) };
-    if !it.is_dead() {
+    if !it.is_dead() && far < OPENS_EYES {
         for side in [-1.0f32, 1.0] {
             let (a, b) = (side * 0.6, side * 1.7);
             add([a.min(b), 33.1, -2.8], [a.max(b), 34.1, -2.4], PALE_GLOW, 0.0, 0.0);
