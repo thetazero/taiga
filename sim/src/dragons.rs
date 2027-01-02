@@ -124,10 +124,22 @@ pub enum Strike {
     Kick,
     /// Of a skeleton.
     Pick,
+    /// Of a wolf, and of a bear.
+    Leap,
+    Swipe,
 }
 
 impl Strike {
-    pub const ALL: [Strike; 6] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Kick, Strike::Pick];
+    pub const ALL: [Strike; 8] = [
+        Strike::Claws,
+        Strike::Tail,
+        Strike::Ice,
+        Strike::Cold,
+        Strike::Kick,
+        Strike::Pick,
+        Strike::Leap,
+        Strike::Swipe,
+    ];
 
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -137,6 +149,8 @@ impl Strike {
             "cold" => Strike::Cold,
             "pick" => Strike::Pick,
             "kick" => Strike::Kick,
+            "leap" => Strike::Leap,
+            "swipe" => Strike::Swipe,
             _ => return None,
         })
     }
@@ -150,6 +164,8 @@ impl Strike {
             Strike::Cold => (3.0, 0.5, 2.5),
             Strike::Pick => (1.25, 0.55, 0.0),
             Strike::Kick => (0.5, 0.0, 1.3),
+            Strike::Leap => (1.45, 0.8, 0.0),
+            Strike::Swipe => (1.6, 0.7, 0.0),
         }
     }
 
@@ -244,8 +260,8 @@ pub(crate) fn damage(strike: Strike, size: f32) -> f32 {
         Strike::Ice => 14.0 * size.powf(0.5),
         // That's up to how cold it is.
         Strike::Cold => 0.0,
-        // Only miners have one: see `Kind::bite`.
-        Strike::Pick => 0.0,
+        // Dragons have none of these: see `Kind::bite`.
+        Strike::Pick | Strike::Leap | Strike::Swipe => 0.0,
         // Two make a wolf give up.
         Strike::Kick => 20.0 * size,
     }
@@ -258,8 +274,8 @@ pub fn reach(strike: Strike, size: f32) -> f32 {
         Strike::Tail => 1.2 + 0.9 * size,
         Strike::Ice => 24.0 + 7.0 * size,
         Strike::Cold => 6.0 + 3.0 * size,
-        // See `Kind::bite_reach`.
-        Strike::Pick => 0.0,
+        // See `Kind::bite_reach`, and `lunges`.
+        Strike::Pick | Strike::Leap | Strike::Swipe => 0.0,
         Strike::Kick => 2.0 * size,
     }
 }
@@ -711,8 +727,8 @@ impl Turn<'_> {
         let size = dragon.life.size(dragon.kind);
         let hurts = damage(attack.strike, size);
         match attack.strike {
-            // A miner's blow is `swing` in `skeletons.rs`.
-            Strike::Pick => {}
+            // A miner's blow is `swing` in `skeletons.rs`, and the others are in `lunges.rs`.
+            Strike::Pick | Strike::Leap | Strike::Swipe => {}
             Strike::Claws | Strike::Tail => {
                 let is_tail = attack.strike == Strike::Tail;
                 let in_reach = |t: &Target| {
@@ -1400,7 +1416,7 @@ mod tests {
         assert!(
             Strike::ALL
                 .into_iter()
-                .filter(|&s| s != Strike::Pick)
+                .filter(|&s| reach(s, 1.0) > 0.0)
                 .all(|strike| reach(strike, old) > 1.5 * reach(strike, young))
         );
     }

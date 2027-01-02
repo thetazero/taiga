@@ -116,6 +116,12 @@ enum Command {
     },
     /// As many as are missing in the whole world of what a new one has.
     Wild(Kind),
+    /// One wild animal, and whether it's hungry.
+    Animal {
+        at: IVec3,
+        kind: Kind,
+        hungry: bool,
+    },
     /// The year and the day in it, as the game shows them, and the hour, if that's to change too.
     Date(u32, u32, Option<f64>),
 }
@@ -341,6 +347,14 @@ impl Command {
                 Self::Tame { at: place(at)?, kind, young, name: called }
             }
             "wild" => Self::Wild(wild(rest)?),
+            "animal" => {
+                let (at, rest) = word(rest);
+                let (hungry, kind) = match word(rest) {
+                    ("hungry", kind) => (true, kind),
+                    _ => (false, rest),
+                };
+                Self::Animal { at: place(at)?, kind: wild(kind)?, hungry }
+            }
             "date" => {
                 let (date, at) = word(rest);
                 let [year, day] = numbers(date)?;
@@ -598,6 +612,11 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
                 sim.give_name(i, &name);
             }
         }
+        Command::Animal { at, kind, hungry } => {
+            let p = o + at;
+            sim.world.prepare(p.x, p.z);
+            sim.add_wild(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5), if hungry { 0.3 } else { 0.9 });
+        }
         Command::Wild(kind) => {
             let [before, now] = sim.fill_up(kind).ok_or("those aren't counted")?;
             println!("{} on land that isn't loaded: {before:.0} before, {now:.0} now", kind.name());
@@ -749,6 +768,8 @@ mod tests {
         assert_eq!(line("tame 1,0,-2 young deer # a fawn"), young);
         assert!(Command::parse("tame 1,0,-2 bear").is_err(), "bears don't get tame");
         assert_eq!(line("wild great tit # as many as in a new world"), Command::Wild(Kind::GreatTit));
+        let wolf = Command::Animal { at, kind: Kind::Wolf, hungry: true };
+        assert_eq!(line("animal 1,0,-2 hungry wolf"), wolf);
         assert!(Command::parse("wild ice dragon").is_err(), "those come with their lairs");
         assert_eq!(Command::parse("  # nothing"), Ok(None));
         for wrong in ["write 0,0,0 a | b | c | d | e", "write 0,0,0 Привет"] {

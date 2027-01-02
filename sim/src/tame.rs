@@ -183,6 +183,14 @@ impl Sim {
         self.entities.animals.len() - 1
     }
 
+    /// Add a grown wild animal, with this much food, 0 to 1.
+    pub fn add_wild(&mut self, kind: Kind, at: impl Into<Point>, food: f32) {
+        let mut animal = Animal::at(kind, at);
+        animal.life = Life::aged(2.0);
+        (animal.food, animal.health) = (food, animal.life.health(kind));
+        self.entities.animals.push(animal);
+    }
+
     /// What a click does with the animal that's looked at, if anything. The first of these that there is comes first.
     pub(crate) fn click_on_animal(&self) -> Option<AnimalClick> {
         // Whoever has a saddle in hand means that, whatever it pulls.

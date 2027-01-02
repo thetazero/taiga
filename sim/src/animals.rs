@@ -485,6 +485,9 @@ pub struct Animal {
     pub attack: Option<Attack>,
     pub(crate) until_attack: f32,
     pub(crate) footing: Footing,
+    /// Whom it lunges at with that.
+    #[serde(skip)]
+    pub(crate) lunges_at: Option<Who>,
     /// Whether it fights up close, rather than from the air.
     pub(crate) closes_in: bool,
     /// How a spider gets about.
@@ -1371,7 +1374,8 @@ impl Animal {
             Moves::Swims { .. } => self.leap.is_none(),
         };
         let moves = may && self.kind.species().goes_on;
-        let is_timed = self.raids.is_some() || self.warned.is_some() || self.bites.is_some();
+        let is_timed =
+            self.raids.is_some() || self.warned.is_some() || self.bites.is_some() || self.lunges_at.is_some();
         self.goes_on.filter(|_| moves && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
     }
 
@@ -2800,6 +2804,11 @@ impl Turn<'_> {
         pack: &[(u32, Point)],
         prey: &[Creature],
     ) -> Option<u32> {
+        if let Some(attack) = wolf.attack {
+            // That hurts them itself.
+            self.lunge(wolf, attack);
+            return None;
+        }
         if wolf.asleep && wolf.foe.is_none() && wolf.stays_idle(self.ticks) {
             wolf.idle();
             return None;
@@ -2996,6 +3005,10 @@ impl Turn<'_> {
         others: &[Creature],
         game: &[Creature],
     ) -> Option<u32> {
+        if let Some(attack) = bear.attack {
+            self.lunge(bear, attack);
+            return None;
+        }
         let is_calm = bear.foe.is_none() && bear.warned.is_none() && bear.leaves.is_none();
         if is_calm && bear.stays_idle(self.ticks) {
             bear.did_at = self.ticks;
@@ -3131,7 +3144,16 @@ impl Turn<'_> {
         }
         let from = hunter.middle();
         let is_close = from.distance(seen_at) < PREY_REACH && bites_through(&self.world, from, seen_at);
-        let bitten = who.filter(|_| hunter.fear <= 0.0).filter(|who| match who {
+        let wary = who.filter(|who| self.is_wary_of(hunter, *who));
+        if let Some(who) = wary.filter(|_| hunter.fear <= 0.0)
+            && self.begin_lunge(hunter, who, pack)
+        {
+            hunter.step(&self.world, Vec3::ZERO, false);
+            return None;
+        }
+        // Until it's its turn, it goes around them.
+        let waits = wary.is_some() && at.distance(hunter.pos) < hunter.kind.lunges_from();
+        let bitten = who.filter(|_| hunter.fear <= 0.0 && wary.is_none()).filter(|who| match who {
             Who::Animal(_) => is_close,
             Who::Player(id) => self.bite(hunter, *id),
         });
@@ -3146,7 +3168,7 @@ impl Turn<'_> {
         let to = (at - hunter.pos).with_y(0.0);
         let direction = to.normalize_or_zero();
         let is_level = hunter.rise_to_someone(&self.world, at).abs() < 1.0;
-        let mut wanted = if hunter.fear > 0.0 && bites_back {
+        let mut wanted = if (hunter.fear > 0.0 || waits) && bites_back {
             let around = Vec3::new(-direction.z, 0.0, direction.x);
             let around = if hunter.heading.sin() > 0.0 { around } else { -around };
             (around - direction * 0.8) * speed * 0.6

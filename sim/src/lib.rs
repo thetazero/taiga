@@ -81,6 +81,7 @@ mod lists;
 pub mod litter;
 mod load;
 pub mod lodges;
+mod lunges;
 pub mod made;
 pub mod methods;
 pub mod metrics;
@@ -188,6 +189,7 @@ pub use inventory::{
 pub use key::{Key, Me, keep_secret};
 pub use land::Land;
 pub use lists::{banned_file, ops_file};
+pub use lunges::LEAPS_AFTER;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;

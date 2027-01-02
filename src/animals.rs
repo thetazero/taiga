@@ -7,6 +7,7 @@ use crate::thermal;
 use crate::{dragons, skeletons, spiders, walker};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
+use taiga_sim::LEAPS_AFTER;
 use taiga_sim::animals::Kind;
 use taiga_sim::dragons::Strike;
 use taiga_sim::shape::Flap;
@@ -914,6 +915,15 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
 const KICKS: f32 = 1.4;
 const KICKS_OUT: f32 = 0.12;
 
+/// How a wolf crouches before it leaps: how far down its front tips, in radians, and how far down it all is, in blocks. In how
+/// many seconds.
+const CROUCHES: (f32, f32) = (-0.16, 0.16);
+const LEAP_READY: f32 = 0.25;
+/// How far up a bear rears before it swipes, in radians, in how many seconds, and how many it takes to come down.
+const REARS_UP: f32 = 1.05;
+const SWIPE_READY: f32 = 0.4;
+const SWIPE_FALLS: f32 = 0.14;
+
 /// How far one of its legs is out to kick, in radians, forward if that's more than 0: on its left (-1) or right, and in front (-1)
 /// or behind. It kicks with a leg at the end that's nearer to whom it kicks, and on the side that they're on.
 fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
@@ -923,6 +933,34 @@ fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
     let (lasts, ..) = Strike::Kick.times();
     let out = if time < KICKS_OUT { time / KICKS_OUT } else { (lasts - time) / (lasts - KICKS_OUT) };
     if is_it { -end * KICKS * out.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// How far up a wolf's front is as it leaps, in radians, and how far down it is on its legs, in blocks. It gets ready slowly enough
+/// to be seen.
+fn leaps(animal: &Animal, t: f32) -> Option<(f32, f32)> {
+    let attack = animal.attack.filter(|a| a.strike == Strike::Leap && !animal.is_dead())?;
+    let (lasts, lands, _) = attack.strike.times();
+    let time = (attack.time - TICK * (1.0 - t)).max(0.0);
+    if time < LEAPS_AFTER {
+        let ready = (time / LEAP_READY).min(1.0);
+        return Some((CROUCHES.0 * ready, CROUCHES.1 * ready));
+    }
+    if time < lands {
+        return Some((animal.velocity.y.atan2(animal.velocity.with_y(0.0).length()), 0.0));
+    }
+    // It skids.
+    Some((0.0, CROUCHES.1 * (1.0 - (time - lands) / (lasts - lands)).max(0.0)))
+}
+
+/// How a bear rears up to swipe, and comes down fast.
+fn swipes(animal: &Animal, t: f32) -> Option<Rears> {
+    let attack = animal.attack.filter(|a| a.strike == Strike::Swipe && !animal.is_dead())?;
+    let (_, lands, _) = attack.strike.times();
+    let time = (attack.time - TICK * (1.0 - t)).max(0.0);
+    let falls = ((time - lands + SWIPE_FALLS) / SWIPE_FALLS).clamp(0.0, 1.0);
+    let by = crate::climbing::smooth((time / SWIPE_READY).min(1.0)) * (1.0 - falls);
+    // It doesn't chew.
+    Some(Rears { up: 0.0, pitch: REARS_UP * by, hips: HIPS_UP * by, ahead: 0.0, paws: PAWS_UP * by, head_down: 0.0 })
 }
 
 /// Which of `shape` are antlers, which the young don't have.
@@ -1164,7 +1202,7 @@ const HIPS_BACK: f32 = 0.59;
 /// How far its mouth is from the middle of the nest, in blocks.
 const EATS_FROM: f32 = 0.5;
 
-/// How a bear stands to eat from a bees' nest.
+/// How a bear stands to eat from a bees' nest, or to swipe.
 #[derive(Debug)]
 struct Rears {
     /// How far it's up, 0 to 1.
@@ -1450,12 +1488,18 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         }
     };
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
-    let rears = animal.reaches(t).map(|(up, to)| Rears::to(to / size, up));
+    let rears = animal.reaches(t).map(|(up, to)| Rears::to(to / size, up)).or_else(|| swipes(animal, t));
     if let Some(rears) = &rears {
         // Up around its hips, which go up and ahead.
         let hips = Vec3::new(0.0, length, along) / 16.0;
         turn = level * Mat3::from_rotation_x(rears.pitch);
         pos += (level * (hips + Vec3::new(0.0, rears.hips, -rears.ahead)) - turn * hips) * size;
+    }
+    if let Some((pitch, down)) = leaps(animal, t) {
+        // Around its hips.
+        let hips = Vec3::new(0.0, length, along) / 16.0;
+        turn = level * Mat3::from_rotation_x(pitch);
+        pos += (level * hips - turn * hips) * size - Vec3::Y * down * size;
     }
     // It tears at it.
     let chews = rears.as_ref().map_or(0.0, |r| r.up * wave(sim.time + f64::from(t * TICK), 9.0, 0.0));
