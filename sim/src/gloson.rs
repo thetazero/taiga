@@ -6,6 +6,7 @@
 use crate::animals::{Animal, is_clear};
 use crate::climate::is_night;
 use crate::damage::{Actor, Harm};
+use crate::hindsight;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::senses::{Creature, Who};
@@ -29,7 +30,7 @@ const SCRAPE_EVERY: f32 = 0.35;
 const RESTS: f32 = 2.5;
 /// How long she's dazed if she ran into something, and for how many seconds she has to be stuck for that.
 const DAZED: f32 = 5.0;
-const STUCK: f32 = 0.2;
+const STUCK: f32 = 0.35;
 /// Closer than this, she can't turn after them anymore, in blocks.
 const COMMITS: f32 = 6.0;
 /// How near and far someone who crouches is as she turns away from them, in blocks, and by how much, in radians: she passes
@@ -210,7 +211,8 @@ impl Turn<'_> {
         sow.step(&self.world, charge.way * SPEED, true);
         self.hear_steps_of(sow, walked);
         self.saw(sow, &mut charge);
-        let is_stuck = sow.pos.distance(before) < 0.2 * SPEED * TICK;
+        // However she hops at it.
+        let is_stuck = (sow.pos - before).with_y(0.0).length() < 0.2 * SPEED * TICK;
         charge.stuck = if is_stuck { charge.stuck + TICK } else { 0.0 };
         // She has to get going first.
         let hit_something = charge.stuck > STUCK;
@@ -260,9 +262,16 @@ impl Turn<'_> {
 }
 
 impl Sim {
-    /// The gloson that's looked at, if she has her stick.
-    pub(crate) fn to_snatch(&self) -> Option<usize> {
-        self.animal_in_reach().filter(|&i| self.entities.animals[i].rune_stick)
+    /// The gloson that's looked at, if she has her stick, by where she was so many ticks ago.
+    pub(crate) fn to_snatch(&self, ago: u32) -> Option<usize> {
+        self.animal_seen(ago.min(hindsight::MOST)).filter(|&i| self.entities.animals[i].rune_stick)
+    }
+
+    /// Snatch the stick of the one that the player saw before them so many ticks ago, if there was one: she's so fast that
+    /// she's out of reach by now if they see the world late. Returns whether they tried.
+    pub(crate) fn snatch_seen(&mut self, ago: u32) -> bool {
+        let seen = self.to_snatch(ago);
+        seen.inspect(|&i| self.snatch(i)).is_some()
     }
 
     /// Snatch the stick out of her mouth, if she's running and the player stands. Otherwise, she growls.
@@ -421,6 +430,40 @@ mod tests {
             sim.entities.me.player.pos.y += if high == 1 { 1.0 } else { 0.0 };
             assert_eq!(ticks(&mut sim, 4.0, is_hurt), gets_them, "{high}");
         }
+    }
+
+    #[test]
+    fn running_into_a_wall_dazes_her() {
+        for has_wall in [true, false] {
+            let mut sim = beside(9.0);
+            let feet = sim.entities.animals[0].pos.floor().as_ivec3();
+            for (y, z) in (0..4 * i32::from(has_wall)).flat_map(|y| (-6..=6).map(move |z| (y, z))) {
+                sim.world.set(feet + IVec3::new(12, y, z), Block::Stone);
+            }
+            assert!(ticks(&mut sim, 1.0, |sim| sim.entities.animals[0].charge.is_some()));
+            assert!(ticks(&mut sim, 5.0, |sim| sim.entities.animals[0].charge.is_none()));
+            assert_eq!(sim.entities.animals[0].until_attack > RESTS, has_wall);
+        }
+    }
+
+    #[test]
+    fn the_stick_can_be_snatched_where_it_was_seen() {
+        let mut sim = beside(9.0);
+        sim.entities.animals[0].id = 7;
+        let to_her = |sim: &Sim| sim.entities.animals[0].pos.distance(sim.entities.me.player.pos);
+        let near = |sim: &mut Sim| {
+            sim.remember();
+            to_her(sim) < 2.5
+        };
+        sim.entities.me.player.look_along(Vec3::new(-2.5, -0.7, 0.0));
+        assert!(ticks(&mut sim, 4.0, near));
+        // She's past them by the time that the server hears of it.
+        ticks(&mut sim, 0.5, |sim| {
+            sim.remember();
+            false
+        });
+        assert!(!sim.snatch_seen(0) && sim.snatch_seen((0.5 * TICK_RATE) as u32));
+        assert_eq!(sim.entities.me.inventory.count(Item::RuneStick), 1);
     }
 
     fn is_hurt(sim: &mut Sim) -> bool {

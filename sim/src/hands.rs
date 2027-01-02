@@ -618,6 +618,10 @@ impl Sim {
             input.use_held && self.entities.me.hands.until_next_use <= 0.0 && !self.entities.me.hands.pressed_to_eat;
         if (pressed || again) && !self.entities.me.hands.arm.guard.holds() {
             self.entities.me.hands.until_next_use = PLACE_INTERVAL;
+            let way = (self.entities.me.player.yaw, self.entities.me.player.pitch);
+            if pressed && self.standing(from, way, |sim| sim.snatch_seen(ago)) {
+                return;
+            }
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
         }

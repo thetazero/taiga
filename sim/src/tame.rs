@@ -196,7 +196,7 @@ impl Sim {
             .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
             .or_else(|| self.to_shear().map(AnimalClick::Shear))
             .or_else(|| self.to_saddle())
-            .or_else(|| self.to_snatch().map(AnimalClick::Snatch))
+            .or_else(|| self.to_snatch(0).map(AnimalClick::Snatch))
     }
 
     /// Put the saddle in hand on the animal that's looked at, get on it if it has one, or in a crouch, take that off.
