@@ -177,7 +177,7 @@ mod tests {
         let middle = Point::from(top.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         sim.entities.me.player.pos = middle;
         sim.entities.animals = vec![Animal::at(Kind::Squonk, middle + Vec3::X)].into();
-        for _ in 0..3 * TICK_RATE {
+        for _ in 0..3 * TICK_RATE as u32 {
             sim.ticks += 1;
             sim.tick_animals();
         }

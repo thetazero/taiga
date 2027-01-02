@@ -4,11 +4,11 @@ use super::*;
 pub(super) const SPECIES: Species = Species {
     name: "squonk",
     seed: 33,
-    size: (0.55, 0.75),
+    size: (0.7, 0.75),
     hitboxes: Hitboxes::Long(Long {
         body: [-6.0, 6.6],
-        asleep: 8.0,
-        out: &[Out { half: 4.8, up: [3.0, 12.6], along: [-11.6, -6.0], asleep: 9.0 }],
+        asleep: 10.0,
+        out: &[Out { half: 4.8, up: [3.0, 12.6], along: [-11.6, -6.0], asleep: 9.4 }],
     }),
     health: 10.0,
     weight: 1.5,
