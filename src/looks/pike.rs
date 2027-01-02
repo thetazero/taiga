@@ -26,6 +26,7 @@ pub(super) const LOOK: Look = Look {
         part([-0.3, 0.5, 13.0], [0.3, 3.8, 16.1], RUST),
     ],
     legs: Legs::NONE,
+    hips: &[],
     half: 2.1,
     middle: 3.9,
     lies: 0.0,

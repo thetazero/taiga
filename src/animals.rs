@@ -2,8 +2,8 @@
 
 use crate::light::{Level, Lights};
 use crate::looks::{
-    Asleep, CHICK_WIDE, Collar, DARK, FOUR, Floats, Harness, Holds, Legs, Look, Part, Place, Rears, SIX, Shows, Tails,
-    WOOL, look,
+    Asleep, CHICK_WIDE, Collar, DARK, Floats, Harness, Holds, Legs, Look, Part, Place, Rears, SIX, Shows, Tails, WOOL,
+    look,
 };
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
 use crate::textures::{COLLAR, CONE};
@@ -132,7 +132,7 @@ fn is_too_small(size: Vec3, pixel: f32) -> bool {
 
 /// One that stands still, from its feet up, for a picture. A young one is this big, next to a grown one.
 pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
-    let Look { parts, legs: Legs { long: length, thick, aside, along, layer: fur }, .. } = *look(kind);
+    let Look { parts, legs: Legs { long: length, thick, aside, along, layer: fur }, hips, .. } = *look(kind);
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
     let size = young.unwrap_or(1.0) / 16.0;
     let (mut out, mut boxes) = (Vec::new(), Boxes::default());
@@ -146,7 +146,7 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
     for (min, max) in parts.iter().filter_map(|part| part.wool) {
         add(min, max, WOOL);
     }
-    for &(side, end) in &FOUR {
+    for &(side, end) in hips {
         let (x, z, half) = (side * aside, end * along, thick / 2.0);
         add([x - half, 0.0, z - half], [x + half, length + 0.5, z + half], fur);
     }
@@ -589,10 +589,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let pace = if on_trunk { animal.velocity } else { animal.velocity.with_y(0.0) }.length();
     let swing = (pace * 0.2).min(0.8);
-    // Fish have no legs.
-    let hips = if animal.kind.swims() { &[] } else { look.hips };
     let sprawls = look.sprawls;
-    for &(side, end) in hips {
+    for &(side, end) in look.hips {
         // Birds have two, which they sit on and tuck in.
         if animal.kind.flies() && (end > 0.0 || sits || flying || floats) {
             continue;
@@ -612,7 +610,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             continue;
         }
         // The one in the middle of a side goes with the other two across from it.
-        let is_first = if hips.len() == SIX.len() { (side < 0.0) == (end != 0.0) } else { side == end };
+        let is_first = if look.hips.len() == SIX.len() { (side < 0.0) == (end != 0.0) } else { side == end };
         let angle = (animal.walked * 3.5 + if is_first { 0.0 } else { PI }).sin() * swing;
         let kicks = kicks(animal, (side, end), t);
         let angle = if kicks == 0.0 { angle } else { kicks };
