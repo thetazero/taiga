@@ -417,9 +417,10 @@ fn a_gate_opens_and_closes() {
         sim.tick(&Input::default());
         sim.world.at(gate)
     };
+    // Without jumping, or they'd climb over it.
     let walk = |sim: &mut Sim| {
         for _ in 0..90 {
-            sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
+            sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
         }
         sim.entities.me.player.pos.z - gate.z
     };
