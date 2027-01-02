@@ -93,7 +93,7 @@ fn nearest_ways(to: Vec2) -> [IVec3; 4] {
 /// Farther around the pit than the last, always the same way around, and close to it. The more often it was tried, the farther.
 fn by_pit(site: &Site, rooms: &[Room], size: IVec3, n: i32, random: &mut Random) -> Spot {
     let (middle, edge) = pit(site);
-    let turns = if hash(site.seed ^ 0xF04F, middle.x, middle.y) % 2 == 0 { 1.0 } else { -1.0 };
+    let turns = if hash(site.seed ^ 0xF04F, middle.x, middle.y).is_multiple_of(2) { 1.0 } else { -1.0 };
     let half = size.x.max(size.z) as f32 / 2.0;
     let far = edge + WALL + half + random.between(0.0, 3.0 + n as f32 / 4.0);
     let (last, clear) = match rooms.last() {

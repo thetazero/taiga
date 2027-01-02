@@ -53,17 +53,16 @@ pub(super) fn add_things(blocks: &mut Blocks, link: &Link) {
     }
 }
 
-/// Lava stands in cracks in the roof, and shines through. Once all is dug, so that nobody walks into it.
+/// Lava stands in cracks in the roof, and shines through, over stairs too. Once all is dug, so that nobody walks into it.
 pub(super) fn add_lights(blocks: &mut Blocks, plan: &Plan) {
-    for link in &plan.links {
-        for i in (LIGHTS / 2..link.path.len()).step_by(LIGHTS).filter(|&i| is_plain(link, i)) {
-            let p = link.path[i] + IVec3::Y * HIGH;
-            let is_roof = |p: IVec3| matches!(blocks.all.get(&p), Some(Block::Basalt | Block::BasaltBricks));
-            let is_under_room = plan.rooms.iter().any(|room| room.has(p + IVec3::Y * 2));
-            if is_roof(p) && is_roof(p + IVec3::Y) && !is_under_room {
-                blocks.set(p, Block::Lava);
-                blocks.set(p + IVec3::Y, Block::Basalt);
-            }
+    for p in plan.links.iter().flat_map(|link| link.path.iter().skip(LIGHTS / 2).step_by(LIGHTS)) {
+        // It's a block higher over stairs.
+        let Some(roof) = (HIGH..HIGH + 2).map(|y| *p + IVec3::Y * y).find(|&p| !blocks.is_air(p)) else { continue };
+        let is_rock = |p: IVec3| matches!(blocks.all.get(&p), None | Some(Block::Basalt | Block::BasaltBricks));
+        let is_by_room = plan.rooms.iter().any(|room| (0..3).any(|y| room.has(roof + IVec3::Y * y)));
+        if is_rock(roof) && is_rock(roof + IVec3::Y) && !is_by_room {
+            blocks.set(roof, Block::Lava);
+            blocks.set(roof + IVec3::Y, Block::Basalt);
         }
     }
 }

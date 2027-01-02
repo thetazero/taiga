@@ -179,10 +179,15 @@ mod tests {
             let (island, above) = forge.rooms.split_last().unwrap();
             assert!(island.0 == "island" && above.iter().all(|r| r.1.y > island.1.y), "{:?}", forge.rooms);
             assert!(above.iter().all(|r| (r.1.xz() - middle).as_vec2().length() > forge.volcano.pit));
-            // There's air of it both in the rock and in the pit, over the lake.
-            let is_window = |p: &IVec3| ((p.xz() - middle).as_vec2().length() - forge.volcano.pit).abs() < 1.5;
-            let windows = forge.find(|b| b == Block::Air).into_iter().filter(|p| is_window(p) && p.y > island.1.y + 5);
-            assert!(windows.count() > 10, "{middle}");
+            // Between a sill and a lintel.
+            let blocks: HashMap<_, _> = forge.blocks().collect();
+            let is_window = |p: &IVec3| {
+                let over = [1, 2, 3].map(|y| blocks.get(&(*p + IVec3::Y * y)).copied().unwrap_or_default());
+                over == [Block::Air, Block::Air, Block::Obsidian]
+            };
+            let windows: Vec<_> = forge.find(|b| b == Block::Obsidian).into_iter().filter(is_window).collect();
+            let is_by_pit = |p: &IVec3| (p.xz() - middle).as_vec2().length() < forge.volcano.pit + 12.0;
+            assert!(!windows.is_empty() && windows.iter().all(is_by_pit), "{middle} {windows:?}");
         }
     }
 
