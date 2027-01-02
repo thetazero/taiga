@@ -9,7 +9,7 @@ use crate::body::{
 };
 use crate::burrows::{Burrows, toward};
 use crate::cave_life;
-use crate::chat::animal_starves;
+use crate::chat::animals_starve;
 use crate::climate::{Season, season};
 use crate::damage::{Actor, Harm};
 use crate::death::Death;
@@ -3487,12 +3487,12 @@ impl Sim {
 
     /// Everyone is told of tame ones that start starving, while there's still time to feed them.
     pub(crate) fn tell_who_starves(&mut self) {
-        for animal in &mut self.entities.animals {
-            if animal.starts_starving() {
-                let name = self.around.names.get(&animal.life.id).map(String::as_str);
-                self.around.to_say.push(animal_starves(name, animal.kind));
-            }
-        }
+        let names = &self.around.names;
+        let starving = self.entities.animals.iter_mut().filter_map(|animal| {
+            animal.starts_starving().then(|| (names.get(&animal.life.id).map(String::as_str), animal.kind))
+        });
+        let told = animals_starve(&starving.collect::<Vec<_>>());
+        self.around.to_say.extend(told);
     }
 
     /// Have those that are starving told of once more, for someone who just joined.
