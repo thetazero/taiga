@@ -30,7 +30,7 @@ They type these in the game, and Tab finishes names, also of animals:
 |---|---|
 | `/tp Zoë Max` | Moves Zoë to where Max is, or was when they left. Either can be offline. `/tp Max` moves you. Also for everyone, in a world with cheats |
 | `/kill Zoë` | The same goes for this. Only for who's online |
-| `/spawn moose` | Puts a wild one where you look. Also for everyone, in a world with cheats |
+| `/spawn moose` | Puts a wild one where you stand. Also for everyone, in a world with cheats |
 | `/kick Zoë` | They can come back |
 | `/ban Zoë`, `/unban Zoë` | Also offline |
 | `/op Zoë`, `/deop Zoë` | Also offline |

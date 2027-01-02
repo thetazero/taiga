@@ -888,7 +888,7 @@ impl Server {
         match order {
             Order::Spawn => {
                 let kind = ops::kind(who)?;
-                self.sim.as_player(player, |sim| sim.spawn(kind)).unwrap_or(Ok(()))?;
+                self.sim.as_player(player, |sim| sim.spawn(kind));
             }
             Order::Teleport => {
                 let (who, to) = ops::pair(who, player, &known)?;
