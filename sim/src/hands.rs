@@ -292,6 +292,7 @@ enum Click {
     Eat(Item),
     ThrowAway(Item),
     PutOn(Item),
+    BreakRunes,
     /// Hold up a shield: see `shields`.
     Guard,
     Till(Item, IVec3),
@@ -1136,6 +1137,7 @@ impl Sim {
             _ if worn_in(item).is_some() => Click::PutOn(item),
             _ if let Some(click) = self.click_at_water(item) => click,
             Item::Rotten => Click::ThrowAway(item),
+            Item::RuneStick => Click::BreakRunes,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
             _ if let Some(sown) = item.sows() => Click::Sow(item, target?.pos, sown),
             Item::Bone => Click::Fertilize(target?.pos),
@@ -1279,6 +1281,7 @@ impl Sim {
                 let all = self.entities.me.inventory.count(item);
                 self.entities.me.inventory.take(item, all);
             }
+            Click::BreakRunes => self.break_runes(),
             Click::PutOn(item) => {
                 self.entities.me.inventory.put_on(item);
             }

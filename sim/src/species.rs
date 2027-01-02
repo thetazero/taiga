@@ -28,6 +28,7 @@ mod chipmunk;
 mod deer;
 mod eagle;
 mod frost_walker;
+mod gloson;
 mod goose;
 mod great_tit;
 mod grouse;
@@ -100,6 +101,7 @@ kinds! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    Gloson = gloson;
 }
 
 /// How cold those that live in caves stand it: it never gets that cold there.
@@ -881,7 +883,7 @@ mod tests {
 
     #[test]
     fn everything_can_eat_and_have_young() {
-        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
+        for kind in Kind::ALL.into_iter().filter(|k| k.species().endures.is_finite()) {
             let species = kind.species();
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey(..)));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");

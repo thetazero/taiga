@@ -21,6 +21,7 @@ use crate::fires::Fire;
 use crate::food::Holder;
 use crate::forage::{Plant, eaten_at_once};
 use crate::geese::{Flock, Plan, Raft};
+use crate::gloson;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::herding::{Gathering, Headway};
@@ -484,6 +485,10 @@ pub struct Animal {
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop.
     pub stands: f32,
+    /// Whether a gloson still has the rune stick in her mouth.
+    pub rune_stick: bool,
+    #[serde(skip)]
+    pub(crate) charge: Option<gloson::Charge>,
 }
 
 /// For how many seconds after a hit it can be seen.
@@ -757,7 +762,7 @@ impl Animal {
             .iter()
             .chain(&grips)
             .chain(&[self.bed.is_some(), self.too_warm, self.raids.is_some(), self.raids.is_some_and(|r| r.eats)])
-            .chain(&[life.saddled])
+            .chain(&[life.saddled, self.rune_stick])
             .enumerate()
             .map(|(i, is)| i32::from(*is) << i)
             .sum();
@@ -860,6 +865,7 @@ impl Animal {
             },
             crawl: Crawl::held(Vec3::from_array(up.map(fine))),
             stands: fine(stands),
+            rune_stick: is(14),
             raids: is(11).then(|| Raid {
                 nest: IVec3::new(nest_x, nest_y, nest_z),
                 eats: is(12),
@@ -904,6 +910,7 @@ impl Animal {
             // Birds don't all call at once.
             until_voice: if kind.flies() { UNTIL_CALL * pos.xz().luck(0xCA11) } else { 0.0 },
             stands: walker::TALL,
+            rune_stick: kind == Kind::Gloson,
             ..Self::default()
         }
     }
@@ -1508,7 +1515,7 @@ impl Animal {
     }
 
     /// Run from a point, to the best place around. See `run_from` for those that don't look for one.
-    fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
+    pub(crate) fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
             return self.flee_to_water(world, self.pos - from, speed, random);
         }
@@ -2046,6 +2053,8 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
+            } else if animal.kind == Kind::Gloson {
+                turn.tick_gloson(animal, &feared);
             } else if animal.fights() {
                 if animal.kind == Kind::IceDragon {
                     turn.tick_dragon(animal, &feared, for_dragons, dragons);
@@ -3622,7 +3631,7 @@ mod tests {
         assert_eq!(large, [1, 3, 14].map(|count| game(Piece::Large, count)));
         assert_eq!(gives(Kind::Chipmunk).0, game(Piece::Small, 1).0);
         assert_eq!(gives(Kind::Salmon), (Item::Meat(Meat::Fish(Piece::Medium), Cure::Raw), 8));
-        assert!(Kind::ALL.into_iter().all(|kind| kind.has_meat() != (kind == Kind::FrostWalker)));
+        assert!(Kind::ALL.into_iter().all(|kind| kind.has_meat() == !matches!(kind, Kind::FrostWalker | Kind::Gloson)));
     }
 
     #[test]
@@ -3638,7 +3647,9 @@ mod tests {
 
     #[test]
     fn the_young_give_as_much_less_meat_as_they_are_smaller() {
-        for kind in Kind::ALL.into_iter().filter(|&kind| !matches!(kind, Kind::IceDragon | Kind::FrostWalker)) {
+        for kind in
+            Kind::ALL.into_iter().filter(|&kind| !matches!(kind, Kind::IceDragon | Kind::FrostWalker | Kind::Gloson))
+        {
             let kcal = |age| {
                 let (item, count) = kind.meat(&Life { age, ..Life::default() });
                 item.kcal().expect("it's food") * count as f32

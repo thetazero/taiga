@@ -58,6 +58,7 @@ pub mod forage;
 pub mod forge_doors;
 mod geese;
 mod giants;
+mod gloson;
 pub mod grass;
 pub mod hands;
 pub mod hardcore;

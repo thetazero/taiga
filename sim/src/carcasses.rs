@@ -45,10 +45,11 @@ impl World {
 }
 
 impl Animal {
-    /// How many seconds are left until it's gone, if it's dead. Nothing is left of a frost walker, which is only snow.
+    /// How many seconds are left until it's gone, if it's dead. Nothing is left of a frost walker, which is only snow,
+    /// or of a ghost.
     pub fn gone_in(&self) -> f32 {
         let lasts = match self.kind {
-            Kind::FrostWalker => 0.0,
+            Kind::FrostWalker | Kind::Gloson => 0.0,
             _ if self.eaten => EATEN,
             _ => LASTS,
         };
@@ -135,7 +136,7 @@ mod tests {
 
     #[test]
     fn every_animal_leaves_something() {
-        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
+        for kind in Kind::ALL.into_iter().filter(|k| k.has_meat()) {
             for age in [0.0, 1000.0] {
                 let mut animal = Animal::at(kind, Vec3::ZERO);
                 animal.life.age = age;

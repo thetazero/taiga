@@ -132,6 +132,8 @@ pub enum Item {
     Honey,
     /// Heals whoever drinks it. It's only ever found.
     WeakPotion,
+    /// Out of the mouth of a gloson. Breaking it clears the sky.
+    RuneStick,
     /// What those combs are built of.
     Wax,
     /// Of clay, to be fired into a pot.
@@ -234,6 +236,7 @@ impl Item {
             Item::Skis,
             Item::Honey,
             Item::WeakPotion,
+            Item::RuneStick,
             Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,

@@ -259,6 +259,8 @@ taiga_chunks::saved! {
         /// What players call it. Empty if they don't call it anything.
         name: String,
         carries: Option<Name>,
+        /// If it's a gloson.
+        rune_stick: bool,
         /// If it's a carcass.
         dead_for: f32,
         cut: f32,

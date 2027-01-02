@@ -218,6 +218,7 @@ impl Item {
             Item::Noodles(of, noodles) => food(noodles.name(of), noodles.weight(of), noodles.food(of), noodles.keeps()),
             Item::Honey => food("honey", 0.05, 133.0, Forever),
             Item::WeakPotion => About { heals: Some(30.0), ..thing("weak health potion", 0.1) },
+            Item::RuneStick => thing("rune stick", 0.2),
             Item::Wax => thing("wax", 0.02),
             Item::UnfiredPot => made("unfired pot"),
             Item::Bucket => made("copper bucket"),

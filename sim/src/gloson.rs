@@ -1,0 +1,367 @@
+//! Gloson, a ghost sow with a saw for a back. At night she runs at players, to get between their legs and saw them apart.
+//! Once she's close, she can't turn anymore, so they can step aside. In a crouch, their legs are closed, and she turns away.
+//! She has a rune stick in her mouth, and only as she runs does she hold it so loosely that it can be snatched. Without it,
+//! she's only shy. Whoever breaks the stick clears the sky around them.
+
+use crate::animals::{Animal, is_clear};
+use crate::climate::is_night;
+use crate::damage::{Actor, Harm};
+use crate::paths::{Aim, Through};
+use crate::places::PlaceSet;
+use crate::senses::{Creature, Who};
+use crate::{Block, Item, Material, PlayerId, Point, Sim, Sound, TICK, Turn, World};
+use glam::{IVec3, Mat3, Vec3};
+
+/// Blocks per second as she charges. Players run at 7.
+pub(crate) const SPEED: f32 = 9.5;
+/// How fast she goes to where she charges from, in blocks per second.
+const TROTS: f32 = 4.0;
+/// How far off she charges from, in blocks, and for how many seconds she tries to get that far off before she charges anyway.
+const RUN_UP: [f32; 2] = [8.0, 17.0];
+const TRIES: f32 = 5.0;
+/// Seconds that she scrapes the ground before she runs, how often that's heard, and how long she rests after a run.
+const SCRAPES: f32 = 1.1;
+const SCRAPE_EVERY: f32 = 0.35;
+const RESTS: f32 = 2.5;
+/// How long she's dazed if she ran into something, and for how many seconds she has to be stuck for that.
+const DAZED: f32 = 5.0;
+const STUCK: f32 = 0.2;
+/// Closer than this, she can't turn after them anymore, in blocks.
+const COMMITS: f32 = 6.0;
+/// How near and far someone who crouches is as she turns away from them, in blocks, and by how much, in radians: she passes
+/// too far off for them to get at her.
+const TURNS_AWAY: [f32; 2] = [5.0, 10.0];
+const AWAY_BY: f32 = 0.9;
+/// How far she runs on past them, in blocks.
+const PAST: f32 = 7.0;
+/// How far apart their feet are in height at most for her back to get at someone, in blocks.
+const SAW_UP: f32 = 1.3;
+/// How hard she throws them: along, and up, in blocks per second.
+const THROWS: (f32, f32) = (6.0, 5.0);
+/// Seconds that she runs away once her stick is gone.
+const FLEES: f32 = 12.0;
+
+/// Her run at someone.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Charge {
+    /// Seconds until she runs.
+    scrapes: f32,
+    /// Which way she runs.
+    way: Vec3,
+    /// How many seconds she still runs.
+    left: f32,
+    /// Whether she can't turn anymore.
+    committed: bool,
+    /// For how many seconds something has been in her way.
+    stuck: f32,
+    /// Whom she has met in this run.
+    met: Vec<Who>,
+}
+
+impl Charge {
+    fn new() -> Self {
+        let left = (RUN_UP[1] + PAST) / SPEED;
+        Self { scrapes: SCRAPES, way: Vec3::ZERO, left, committed: false, stuck: 0.0, met: Vec::new() }
+    }
+
+    fn runs(&self) -> bool {
+        self.scrapes <= 0.0
+    }
+
+    /// Turn to someone who's that way, or away from them if they crouch.
+    fn aim(&mut self, to: Vec3, crouches: bool) {
+        let far = to.length();
+        if self.committed || far <= 0.0 {
+            return;
+        }
+        self.way = to / far;
+        self.left = (far + PAST) / SPEED;
+        if crouches && (TURNS_AWAY[0]..TURNS_AWAY[1]).contains(&far) {
+            self.way = Mat3::from_rotation_y(AWAY_BY) * self.way;
+            self.committed = true;
+        }
+        self.committed |= far < COMMITS;
+    }
+}
+
+/// Whether she'd start to run at someone this far off, having tried to get farther off for so many seconds.
+fn charges_from(far: f32, tried: f32) -> bool {
+    far < RUN_UP[1] && (far >= RUN_UP[0] || tried > TRIES)
+}
+
+impl Animal {
+    /// Whether her stick can be snatched now.
+    fn holds_stick_loosely(&self) -> bool {
+        self.rune_stick && self.charge.as_ref().is_some_and(Charge::runs)
+    }
+}
+
+impl World {
+    /// Whether she can run straight from one point to another: nothing's in the way, and there's ground all along.
+    fn has_clear_run(&self, from: Point, to: Point) -> bool {
+        let (knee, way) = (Vec3::Y * 0.7, to - from);
+        let steps = way.length().ceil().max(1.0);
+        let holds = |p: IVec3| self.at(p).is_some_and(Block::is_solid) || self.snow_on(p) > 0;
+        let has_ground = |i: i32| {
+            let p = (from + way * (i as f32 / steps)).floor().as_ivec3();
+            (0..=2).any(|down| holds(p - IVec3::Y * down))
+        };
+        (0..=steps as i32).all(has_ground) && is_clear(self, from + knee, to + knee)
+    }
+}
+
+impl Turn<'_> {
+    /// `feared` are all that prey fears, players too.
+    pub(crate) fn tick_gloson(&mut self, sow: &mut Animal, feared: &[Creature]) {
+        sow.until_attack -= TICK;
+        let players = || feared.iter().filter(|c| c.as_player().is_some());
+        let is_out = sow.rune_stick && is_night(self.time);
+        let hunted = sow.hunts;
+        let target = sow.nearest(feared, |c| c.as_player().is_some() && sow.tracks(c, hunted)).filter(|_| is_out);
+        sow.hunts = target.map(|c| c.who);
+        if let Some(charge) = sow.charge.take() {
+            // Whoever she runs at, she still does if she doesn't hear them anymore.
+            let at = target.or_else(|| players().find(|c| Some(c.who) == sow.foe.map(|f| f.who)).copied());
+            return self.charge_on(sow, charge, at);
+        }
+        let Some(target) = target else {
+            // At night, as long as she has her stick, she's afraid of nobody.
+            return self.tick_prey(sow, if is_out { &[] } else { feared });
+        };
+        (sow.asleep, sow.doing, sow.is_idle, sow.skipped) = (false, None, false, 0);
+        let to = (target.pos - sow.pos).with_y(0.0);
+        let is_clear = self.world.has_clear_run(sow.pos, target.pos);
+        let rested = sow.until_attack <= 0.0;
+        if rested && is_clear && charges_from(to.length(), -sow.until_attack) {
+            sow.route = None;
+            sow.anger_at(target.who, target.pos, SCRAPES + Charge::new().left);
+            sow.charge = Some(Charge::new());
+            self.make_noise(Sound::Grunt, sow.middle());
+            sow.step(&self.world, Vec3::ZERO, false);
+        } else if rested && is_clear {
+            let way = if to.length() < RUN_UP[0] {
+                sow.flee(&self.around.world, target.pos, TROTS, &mut self.around.animals.random)
+            } else {
+                to.normalize_or_zero() * TROTS
+            };
+            sow.step(&self.world, way, sow.hops);
+        } else if rested {
+            // To where she sees them from.
+            let goal = || PlaceSet::from_iter([self.world.cell_under(target.pos)]);
+            self.finds_way(sow, Aim::Foe, (Through::Nothing, true), goal);
+            let way = sow.walk(&self.world, TROTS);
+            sow.step(&self.world, way, sow.hops);
+        } else {
+            sow.step(&self.world, Vec3::ZERO, false);
+            sow.turn_to(to);
+        }
+    }
+
+    fn charge_on(&mut self, sow: &mut Animal, mut charge: Charge, at: Option<Creature>) {
+        (sow.asleep, sow.doing, sow.is_idle, sow.skipped) = (false, None, false, 0);
+        let to = at.map(|c| (c.pos - sow.pos).with_y(0.0));
+        if !charge.runs() {
+            let before = charge.scrapes;
+            charge.scrapes -= TICK;
+            if (before / SCRAPE_EVERY).ceil() != (charge.scrapes / SCRAPE_EVERY).ceil()
+                && let Some(material) = Material::underfoot(&self.world, sow.pos)
+            {
+                self.make_noise(Sound::Dig(material), sow.pos);
+            }
+            sow.step(&self.world, Vec3::ZERO, false);
+            if let Some(to) = to {
+                sow.turn_to(to);
+                charge.way = to.normalize_or_zero();
+            }
+            sow.charge = Some(charge);
+            return;
+        }
+        if let (Some(to), Some(at)) = (to, at) {
+            let crouches = at.as_player().is_some_and(|id| self.has_legs_closed(id));
+            charge.aim(to, crouches);
+        }
+        charge.left -= TICK;
+        let (walked, before) = (sow.walked, sow.pos);
+        sow.step(&self.world, charge.way * SPEED, sow.hops);
+        self.hear_steps_of(sow, walked);
+        self.saw(sow, &mut charge);
+        let is_stuck = sow.pos.distance(before) < 0.2 * SPEED * TICK;
+        charge.stuck = if is_stuck { charge.stuck + TICK } else { 0.0 };
+        // She has to get going first.
+        let hit_something = charge.stuck > STUCK;
+        if hit_something {
+            self.make_noise(Sound::Strike, sow.middle());
+        }
+        if hit_something || charge.left <= 0.0 {
+            sow.until_attack = if hit_something { DAZED } else { RESTS };
+            sow.foe = None;
+        } else {
+            sow.charge = Some(charge);
+        }
+    }
+
+    fn has_legs_closed(&self, id: PlayerId) -> bool {
+        self.entities.me.someone(id).is_some_and(|p| p.player.is_crouched())
+    }
+
+    /// Saw whoever she runs into, animals too, each once in a run.
+    fn saw(&mut self, sow: &mut Animal, charge: &mut Charge) {
+        let wide = sow.size().0;
+        let meets = |pos: Point, other: f32| {
+            (pos - sow.pos).with_y(0.0).length() < (wide + other) / 2.0 + 0.15 && (pos.y - sow.pos.y).abs() < SAW_UP
+        };
+        let animals = self.entities.animals.iter().filter(|a| !a.is_dead() && meets(a.pos, a.size().0));
+        let mut met: Vec<_> = animals.map(|a| Who::Animal(a.id)).collect();
+        let players = self.entities.me.those_up().filter(|p| meets(p.player.pos, crate::player::WIDTH));
+        met.extend(players.map(|p| Who::Player(p.id)));
+        for who in met {
+            if charge.met.contains(&who) {
+                continue;
+            }
+            charge.met.push(who);
+            // She doesn't get between their legs.
+            if matches!(who, Who::Player(id) if self.has_legs_closed(id)) {
+                continue;
+            }
+            let hurts = sow.kind.species().bite.map_or(0.0, |bite| bite.hurts);
+            let push = charge.way * THROWS.0 + Vec3::Y * THROWS.1;
+            self.hurt(Actor::Animal(&mut *sow), who, Harm::bite(hurts, push));
+        }
+    }
+}
+
+impl Sim {
+    /// The gloson that's looked at, if she has her stick.
+    pub(crate) fn to_snatch(&self) -> Option<usize> {
+        self.animal_in_reach().filter(|&i| self.entities.animals[i].rune_stick)
+    }
+
+    /// Snatch the stick out of her mouth, if she's running and the player stands. Otherwise, she growls.
+    pub(crate) fn snatch(&mut self, i: usize) {
+        self.entities.me.hands.swing = Some(0.0);
+        let stands = !self.entities.me.player.is_crouched();
+        let sow = &mut self.entities.animals[i];
+        let at = sow.middle();
+        if !(stands && sow.holds_stick_loosely()) {
+            self.make_noise(Sound::BearGrowl, at);
+            return;
+        }
+        (sow.rune_stick, sow.charge, sow.foe, sow.hunts) = (false, None, None, None);
+        (sow.fear, sow.flees_from) = (FLEES, self.entities.me.player.pos);
+        self.entities.me.inventory.add(Item::RuneStick, 1);
+        self.make_noise(Sound::Bellow, at);
+        self.make_noise(Sound::PickUp(Material::Wood), at);
+    }
+
+    /// Break the one in hand, which clears the sky.
+    pub(crate) fn break_runes(&mut self) {
+        if self.entities.me.inventory.take(Item::RuneStick, 1) {
+            self.entities.me.hands.swing = Some(0.0);
+            self.conjure("clear");
+            let at = self.entities.me.player.eye(1.0);
+            self.make_noise(Sound::Snap, at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animals::Kind;
+    use crate::{DAY, TICK_RATE, made};
+
+    #[test]
+    fn she_takes_a_run_up_unless_she_cant() {
+        assert_eq!([3.0, 9.0, 30.0].map(|far| charges_from(far, 0.0)), [false, true, false]);
+        assert!(charges_from(3.0, TRIES + 1.0));
+    }
+
+    #[test]
+    fn she_follows_who_steps_aside_only_until_shes_close() {
+        let mut charge = Charge::new();
+        charge.aim(Vec3::X * 12.0, false);
+        charge.aim(Vec3::Z * 12.0, false);
+        assert_eq!(charge.way, Vec3::Z);
+        charge.aim(Vec3::Z * (COMMITS - 0.5), false);
+        charge.aim(Vec3::X * 4.0, false);
+        assert_eq!(charge.way, Vec3::Z);
+    }
+
+    #[test]
+    fn she_passes_who_crouches_out_of_their_reach() {
+        for far in [TURNS_AWAY[0] + 0.1, TURNS_AWAY[1] - 0.1] {
+            let mut charge = Charge::new();
+            charge.aim(Vec3::X * far, true);
+            let passes = far * (1.0 - charge.way.x.powi(2)).sqrt();
+            assert!(passes > 3.5, "{passes}");
+        }
+    }
+
+    /// Her on level ground at night, and the player this far off.
+    fn beside(far: f32) -> Sim {
+        let mut sim = made::sim(1, 2);
+        // At midnight.
+        (sim.animals.spawning, sim.time) = (false, 1.0 * DAY);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        for (x, z) in (-22..=22).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+            sim.world.set(top + IVec3::new(x, -1, z), Block::Stone);
+            (0..6).for_each(|y| sim.world.set(top + IVec3::new(x, y, z), Block::Air));
+        }
+        let at = Point::from(top.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        sim.entities.animals = vec![Animal::at(Kind::Gloson, at)].into();
+        sim.entities.me.player.pos = at + Vec3::X * far;
+        sim
+    }
+
+    fn ticks(sim: &mut Sim, seconds: f32, mut each: impl FnMut(&mut Sim) -> bool) -> bool {
+        (0..(seconds * TICK_RATE) as u32).any(|_| {
+            sim.ticks += 1;
+            sim.entities.animals.iter_mut().for_each(|a| a.previous_pos = a.pos);
+            sim.tick_animals();
+            each(sim)
+        })
+    }
+
+    fn is_hurt(sim: &mut Sim) -> bool {
+        sim.entities.me.player.health < 100.0
+    }
+
+    #[test]
+    fn she_saws_who_stands_but_not_who_crouches_or_by_day() {
+        assert!(ticks(&mut beside(9.0), 4.0, is_hurt));
+        let mut sim = beside(9.0);
+        sim.entities.me.player.crouched = 1.0;
+        assert!(!ticks(&mut sim, 4.0, is_hurt));
+        let mut sim = beside(9.0);
+        sim.time += DAY / 2.0;
+        assert!(!ticks(&mut sim, 4.0, is_hurt));
+    }
+
+    #[test]
+    fn her_stick_can_only_be_snatched_as_she_runs_and_then_she_leaves_them_alone() {
+        let mut sim = beside(9.0);
+        let has = |sim: &Sim| sim.entities.me.inventory.count(Item::RuneStick);
+        sim.snatch(0);
+        assert_eq!(has(&sim), 0);
+        assert!(ticks(&mut sim, 3.0, |sim| sim.entities.animals[0].holds_stick_loosely()));
+        sim.snatch(0);
+        assert!(has(&sim) == 1 && !sim.entities.animals[0].rune_stick);
+        assert!(!ticks(&mut sim, 4.0, is_hurt));
+        assert!(sim.entities.animals[0].pos.distance(sim.entities.me.player.pos) > 9.0);
+    }
+
+    #[test]
+    fn breaking_the_stick_clears_the_sky() {
+        let mut sim = made::sim(1, 1);
+        sim.keep_weather();
+        sim.conjure("storm");
+        sim.entities.me.inventory.add(Item::RuneStick, 1);
+        sim.break_runes();
+        sim.time += 20.0;
+        sim.world.time = sim.time;
+        sim.world.keep_up_weather();
+        assert_eq!(sim.entities.me.inventory.count(Item::RuneStick), 0);
+        let clouds = sim.weather().at(sim.entities.me.player.pos).clouds;
+        assert!(clouds < 0.1, "{clouds}");
+    }
+}

@@ -1092,6 +1092,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::WeakPotion,
         ["  bBBb  ", "   WW   ", "   WW   ", "  WWWW  ", " WrrrrW ", " WrRrrW ", " WrrrrW ", "  WWWW  "],
     ),
+    (Item::RuneStick, ["      bB", "     bFB", "    bBB ", "   bFB  ", "  bBB   ", " bFB    ", "bBB     ", "BB      "]),
     (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
     (
         Item::Berries(Berry::Blueberry),
