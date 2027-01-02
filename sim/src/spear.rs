@@ -50,7 +50,7 @@ impl Sim {
     fn take_spear(&mut self, item: Item) -> Option<Drop> {
         let spear = self.entities.me.inventory.take_used(item)?;
         let eye = self.entities.me.player.eye(1.0);
-        let mut spear = Drop::at(item, spear, eye);
+        let mut spear = Drop::at(spear, eye);
         spear.velocity = self.entities.me.player.look_direction() * SPEED;
         spear.points = Some(self.entities.me.player.look_direction());
         spear.flying = true;
@@ -82,17 +82,15 @@ impl Sim {
     /// Move for a tick, past where everyone was so many ticks `ago`. Returns whether it's still whole.
     fn fly(&mut self, drop: &mut Drop, ago: u32) -> bool {
         let Some((victim, direction)) = self.fly_on(drop, ago) else { return true };
-        let is_arrow = drop.item == Item::Arrow;
-        let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
+        let is_arrow = drop.item() == Item::Arrow;
+        let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item().sharpness() };
         // Whoever let it go may have left by now.
         let by = drop.thrown_by.unwrap_or(self.entities.me.id);
         let at = self.someone(by).map_or(drop.pos, |p| p.player.pos);
         self.turn().hurt(Actor::Player(by), victim, Harm::weapon(damage, at, direction).flying(direction));
         drop.bounce_off(direction);
         // Arrows don't wear.
-        let Some(most) = drop.item.durability() else { return true };
-        drop.batch.worn += 1;
-        let is_whole = drop.batch.worn < most;
+        let is_whole = !drop.stack.wear(1);
         if !is_whole {
             self.make_noise(Sound::Snap, drop.pos);
         }
@@ -111,7 +109,7 @@ impl Sim {
             if drop.velocity.length() < SLOW {
                 // Its head still points ahead, but an arrow floats up.
                 drop.flying = false;
-                drop.points = drop.points.filter(|_| drop.item.is_spear());
+                drop.points = drop.points.filter(|_| drop.item().is_spear());
                 return None;
             }
         } else {

@@ -112,7 +112,7 @@ fn a_full_crate_breaks_as_it_is_taken_off() {
     click(&mut sim);
     let on_sled =
         |sim: &Sim| sim.entities.sleds[0].crates.iter().flatten().filter_map(|l| l.stored.clone()).collect::<Vec<_>>();
-    assert_eq!(on_sled(&sim)[0].pile.count(), 9);
+    assert_eq!(on_sled(&sim)[0].count(), 9);
 
     // It's all saved.
     let loaded = common::load(&sim.save(), 4).expect("it loads");
@@ -128,7 +128,7 @@ fn a_full_crate_breaks_as_it_is_taken_off() {
         + taiga_sim::Sled::turn(sim.entities.sleds[0].yaw) * sim.entities.sleds[0].crate_at(i);
     sim.entities.me.player.look_at(at + Vec3::Y * 0.5);
     dig(&mut sim, 60);
-    let had = |item| sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    let had = |item| sim.entities.drops.iter().filter(|d| d.item() == item).map(|d| d.count()).sum::<u32>();
     assert_eq!([LOG, CRATE].map(|item| had(item) + sim.entities.me.inventory.count(item)), [9, 1]);
     assert!(sim.crates.is_empty() && sim.entities.sleds[0].crates.iter().all(Option::is_none));
 
@@ -136,7 +136,7 @@ fn a_full_crate_breaks_as_it_is_taken_off() {
     dig(&mut sim, 60);
     walk(&mut sim, Vec2::ZERO, 1.0);
     assert!(sim.entities.sleds.is_empty());
-    let dropped = sim.entities.drops.iter().filter(|d| d.item == Item::Sled).count() as u32;
+    let dropped = sim.entities.drops.iter().filter(|d| d.item() == Item::Sled).count() as u32;
     assert_eq!(dropped + sim.entities.me.inventory.count(Item::Sled), 1);
 }
 

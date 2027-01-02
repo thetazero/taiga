@@ -490,7 +490,7 @@ mod tests {
         let (mut sim, p) = with_eggs();
         sim.world.loosen(p);
         sim.drop_broken();
-        let lying = |item| sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+        let lying = |item| sim.entities.drops.iter().filter(|d| d.item() == item).map(|d| d.count()).sum::<u32>();
         assert_eq!([Item::Block(Block::SmallBed), Item::Egg(EggOf::Goose)].map(lying), [1, 2]);
         // Not in another that's put there at once.
         sim.world.set(p, Block::SmallBed);

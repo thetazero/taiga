@@ -3,10 +3,10 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::block::EngineSize;
-use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
+use taiga_sim::food::{CRATE_HOLDS, Stored};
 use taiga_sim::sleds::{Loaded, SledKind};
 use taiga_sim::trains::{Link, Motor};
-use taiga_sim::{Action, Block, Input, Item, Player, Sim, Sled};
+use taiga_sim::{Action, Block, Input, Item, Player, Sim, Sled, Stack};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const ENGINE: Item = Item::Block(Block::MediumEngine);
@@ -67,8 +67,7 @@ fn put_train(sim: &mut Sim, at: IVec3, cars: usize) {
             car.motor = Some(Motor::new(EngineSize::Medium.holds()));
         } else {
             for place in &mut car.crates {
-                let mut stored = Stored::new(LOG);
-                stored.pile.add(Batch::new((CRATE_HOLDS / LOG.weight()) as u32));
+                let stored = Stored::of(Stack::new(LOG, (CRATE_HOLDS / LOG.weight()) as u32));
                 *place = Some(Loaded { stored: Some(stored), chest: None, ..Default::default() });
             }
         }

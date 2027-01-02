@@ -296,8 +296,7 @@ mod tests {
             let mut sim = driving(&[Kind::Deer; 4][..count], SledKind::Sled);
             // As much as a few thousand kg.
             sim.entities.sleds[0].crates[2] = crate::sleds::Loaded::of(Block::Crate);
-            let mut stored = crate::food::Stored::new(Item::Block(Block::Stone));
-            stored.pile.add(crate::food::Batch::new(2000));
+            let stored = crate::food::Stored::of(crate::Stack::new(Item::Block(Block::Stone), 2000));
             sim.entities.sleds[0].crates[2].as_mut().unwrap().stored = Some(stored);
             -drive(&mut sim, 0.0, 2.0).z
         });

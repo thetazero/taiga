@@ -5,7 +5,6 @@ use crate::animals::{Animal, Kind};
 use crate::chunk::ChunkPos;
 use crate::digging::Dug;
 use crate::ecology::KNOWS_CAVE;
-use crate::food::Batch;
 use crate::hash::HashMap;
 use crate::jobs::Job;
 use crate::noise::Random;
@@ -562,7 +561,7 @@ impl Turn<'_> {
             }
         }
         for &ground in dug.iter().skip(mound.len()) {
-            self.drop_item(Item::Block(ground), Batch::new(1), p.as_vec3() + 0.5);
+            self.drop_item(Item::Block(ground), 1, p.as_vec3() + 0.5);
         }
     }
 

@@ -2,8 +2,8 @@
 
 use crate::common::{self, hold};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
-use taiga_sim::{Action, Block, Input, Item, Player, Point, Sim, Sled};
+use taiga_sim::food::{CRATE_HOLDS, Stored};
+use taiga_sim::{Action, Block, Input, Item, Player, Point, Sim, Sled, Stack};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const RAILS: Item = Item::Block(Block::Rails);
@@ -48,8 +48,7 @@ fn lay(sim: &mut Sim, first: IVec3, count: i32, rails: Block) {
 fn load(sled: &mut Sled) {
     let holds = sled.kind.holds();
     for place in &mut sled.crates[..holds] {
-        let mut stored = Stored::new(LOG);
-        stored.pile.add(Batch::new((CRATE_HOLDS / LOG.weight()) as u32));
+        let stored = Stored::of(Stack::new(LOG, (CRATE_HOLDS / LOG.weight()) as u32));
         *place = Some(taiga_sim::sleds::Loaded { stored: Some(stored), chest: None, ..Default::default() });
     }
 }
@@ -211,7 +210,7 @@ fn rails_fall_off_what_is_dug_away_and_break_under_what_is_too_heavy() {
     let left = [first - IVec3::Y, first].map(|p| sim.world.at(p));
     assert_eq!(left, [Some(Block::Air); 2]);
     let dropped = |sim: &Sim| {
-        let lying: u32 = sim.entities.drops.iter().filter(|d| d.item == RAILS).map(|d| d.batch.count).sum();
+        let lying: u32 = sim.entities.drops.iter().filter(|d| d.item() == RAILS).map(|d| d.count()).sum();
         lying + sim.entities.me.inventory.count(RAILS)
     };
     assert_eq!(dropped(&sim), 1);

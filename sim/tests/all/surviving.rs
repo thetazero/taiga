@@ -1,9 +1,9 @@
 use crate::common::{self, BERRIES, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::food::{Batch, Stored};
+use taiga_sim::food::Stored;
 use taiga_sim::litter::Litter;
 use taiga_sim::torches::{Placed, TorchKind};
-use taiga_sim::{Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
+use taiga_sim::{Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Stack, Weather};
 
 const EVENING: f32 = 18.0;
 
@@ -94,8 +94,7 @@ fn rain_ruins_food_that_hangs_in_the_open_but_does_not_put_out_fires() {
     for p in racks {
         open_above(&mut sim, p);
         sim.world.set(p, Block::Rack);
-        let mut grain = Stored::new(Item::Grain);
-        grain.pile.add(Batch::new(5));
+        let grain = Stored::of(Stack::new(Item::Grain, 5));
         sim.crates.insert(p, grain);
     }
     sim.world.set(racks[1] + IVec3::Y * 2, Block::Planks);
@@ -118,8 +117,8 @@ fn rain_ruins_food_that_hangs_in_the_open_but_does_not_put_out_fires() {
     assert!(sim.rain() > 0.9 && sim.fires.contains_key(&fire));
     assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));
     let [open, roofed] = racks.map(|p| &sim.crates[&p]);
-    assert!(open.pile.rot() > 0.2 && open.dried == 0.0, "{open:?}");
-    assert!(roofed.pile.rot() < 0.1 && roofed.dried > 0.0, "{roofed:?}");
+    assert!(open.rot() > 0.2 && open.dried == 0.0, "{open:?}");
+    assert!(roofed.rot() < 0.1 && roofed.dried > 0.0, "{roofed:?}");
 }
 
 #[test]
@@ -792,7 +791,7 @@ fn doors_are_two_blocks_high() {
     assert_eq!(door(&sim), [Block::Air; 2]);
     wait(&mut sim, 2.0);
     let lying: u32 =
-        sim.entities.drops.iter().filter(|d| d.item == Item::Block(Block::Door)).map(|d| d.batch.count).sum();
+        sim.entities.drops.iter().filter(|d| d.item() == Item::Block(Block::Door)).map(|d| d.count()).sum();
     assert_eq!(sim.entities.me.inventory.count(Item::Block(Block::Door)) + lying, 1);
 }
 

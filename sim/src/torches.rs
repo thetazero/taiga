@@ -4,9 +4,8 @@
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
-use crate::food::Batch;
 use crate::jobs::Job;
-use crate::{Block, Inventory, Item, OFF_HAND, Sim, Sound, TICK, Target, Turn, World};
+use crate::{Block, Inventory, Item, OFF_HAND, Sim, Sound, Stack, TICK, Target, Turn, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::torches::*;
@@ -27,8 +26,13 @@ pub struct Placed {
 
 impl Placed {
     /// How often it has been used, as a tool.
-    pub(crate) fn uses(self) -> u32 {
+    fn uses(self) -> u32 {
         (self.kind.lasts() - 1).min((self.kind.lasts() as f32 - self.left).max(0.0) as u32)
+    }
+
+    /// As it's carried, once it's out.
+    pub(crate) fn stack(self) -> Stack {
+        Stack::new(self.kind.item(false), 1).used(self.uses())
     }
 
     /// How high its flame is, 0 to 1.
@@ -95,7 +99,7 @@ impl Sim {
             .into_iter()
             .filter(|&on| on != IVec3::ZERO && self.world.holds_torch(pos, on))
             .find_map(|on| Torch { kind, lit, on }.block())?;
-        let uses = self.entities.me.inventory.take_used(item)?.worn;
+        let uses = self.entities.me.inventory.take_used(item)?.worn();
         self.world.set(pos, block);
         self.torches.insert(pos, Placed { kind, left: (kind.lasts() - uses) as f32, lit });
         Some((pos, block))
@@ -115,8 +119,7 @@ impl Turn<'_> {
     /// The torch that was here falls down, and goes out.
     pub(crate) fn drop_torch(&mut self, pos: IVec3) {
         if let Some(torch) = self.torches.remove(&pos) {
-            let batch = Batch { worn: torch.uses(), ..Batch::new(1) };
-            self.drop_item(torch.kind.item(false), batch, pos.as_vec3() + 0.5);
+            self.drop_stack(torch.stack(), pos.as_vec3() + 0.5);
         }
     }
 }
@@ -182,7 +185,7 @@ impl Sim {
             self.entities.me.inventory.add(Item::BirchBark, BARK);
         } else {
             let at = self.entities.me.player.pos + Vec3::Y * 0.5;
-            self.turn().drop_item(Item::BirchBark, Batch::new(BARK), at);
+            self.turn().drop_item(Item::BirchBark, BARK, at);
         }
     }
 

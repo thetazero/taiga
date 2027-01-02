@@ -283,8 +283,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::damage::{Actor, Harm};
-    use crate::food::{Batch, Holder, Stored};
-    use crate::{Action, Animal, Berry, Bush, Input, Metal, Move, PlayerId, made};
+    use crate::food::{Holder, Stored};
+    use crate::{Action, Animal, Berry, Bush, Input, Metal, Move, PlayerId, Stack, made};
     use glam::Vec3;
 
     #[test]
@@ -459,7 +459,7 @@ mod tests {
         let holder = Holder::Block(glam::IVec3::ZERO);
         let mut cast = Stored { smelted: 2, ..Stored::new(ingot) };
         // One of them was put there as it is.
-        cast.pile.add(Batch::new(3));
+        cast.add(Stack::new(cast.item(), 3));
         sim.crates.insert(glam::IVec3::ZERO, cast);
         let mut smelted = || {
             assert!(sim.take_stored(holder, 1));

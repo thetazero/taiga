@@ -2,7 +2,7 @@
 
 use crate::body::{Body, GAP, InSnow, STEP, columns_between, risen};
 use crate::falling::height_for;
-use crate::food::{Batch, Holder, Stored};
+use crate::food::{Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::jobs::Job;
@@ -1472,7 +1472,7 @@ impl Sim {
         let from = boat.place(Vec3::new(0.0, 0.5, boat.along(s)));
         match part {
             BoatPart::Fitting(s, n) => match self.entities.boats[i].sections[s].room[n].take() {
-                Some(Fitting::Seat) => self.turn().drop_item(Item::Seat, Batch::new(1), from),
+                Some(Fitting::Seat) => self.turn().drop_item(Item::Seat, 1, from),
                 Some(Fitting::Crate(loaded)) => self.spill_loaded(loaded, from),
                 None => return false,
             },
@@ -1487,7 +1487,7 @@ impl Sim {
                     Item::Ribs => boat.sections[s].width -= count as usize,
                     _ => boat.sections[s].hull = None,
                 }
-                self.turn().drop_item(item, Batch::new(count), from);
+                self.turn().drop_item(item, count, from);
             }
         }
         self.block_noise(Sound::Break, Block::Planks, from.floor().as_ivec3());
@@ -1498,6 +1498,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Stack;
     use crate::TICK_RATE;
     use crate::food::CRATE_HOLDS;
 
@@ -1509,8 +1510,7 @@ mod tests {
 
     fn full_crate() -> Option<Fitting> {
         let log = Item::Block(Block::SpruceLog);
-        let mut stored = Stored::new(log);
-        stored.pile.add(Batch::new((CRATE_HOLDS / log.weight()) as u32));
+        let stored = Stored::of(Stack::new(log, (CRATE_HOLDS / log.weight()) as u32));
         Some(Fitting::Crate(Loaded { stored: Some(stored), ..Default::default() }))
     }
 

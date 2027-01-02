@@ -1,10 +1,9 @@
 //! What the player carries.
 
 use crate::chests::CHEST_SLOTS;
-use crate::food::{Batch, CHEST_HOLDS};
-use crate::{CLOTHES, FUR_CLOTHES, Item, Metal, Need, Recipe, Tool};
+use crate::food::CHEST_HOLDS;
+use crate::{CLOTHES, FUR_CLOTHES, Item, Metal, Need, Recipe, Stack, Tool};
 use serde::{Deserialize, Serialize};
-use taiga_matter::pile::Stack;
 
 /// How many slots are at hand, on the keys 1 to 0.
 pub const HOTBAR: usize = 10;
@@ -26,7 +25,7 @@ pub const CHEST_FROM: usize = ON_CURSOR + 1;
 const WITH_CURSOR: usize = ON_CURSOR + 1;
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
-/// except for tools, clothes and armor, which have one each. None are ever zero.
+/// except for tools, clothes, armor, and torches that have burned, which have one each. None are ever empty.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inventory {
     #[serde(with = "crate::wire::array")]
@@ -34,7 +33,7 @@ pub struct Inventory {
     /// Which slot of the hotbar is in hand.
     selected: usize,
     /// What there was no slot for. It's dropped in the next tick.
-    spilled: Vec<(Item, Batch)>,
+    spilled: Vec<Stack>,
     /// How many of the slots things get to by themselves.
     size: usize,
     /// The weight of what fits in it, if it's the open chest.
@@ -89,7 +88,7 @@ impl Inventory {
 
     /// Only what it is, and how many.
     pub fn at(&self, slot: usize) -> Option<(Item, u32)> {
-        self.stack(slot).map(|s| (s.item, s.count()))
+        self.stack(slot).map(|s| (s.item(), s.count()))
     }
 
     /// The same of all of them, with what's on the cursor.
@@ -104,7 +103,7 @@ impl Inventory {
 
     /// Whether there's some of an item in one of its own slots.
     fn has_in(&self, slot: usize, item: Item) -> bool {
-        self.slots[slot].as_ref().is_some_and(|s| s.item == item)
+        self.slots[slot].as_ref().is_some_and(|s| s.item() == item)
     }
 
     /// The first slot with some, other than the cursor.
@@ -129,79 +128,65 @@ impl Inventory {
     }
 
     pub fn count(&self, item: Item) -> u32 {
-        self.stacks().filter(|s| s.item == item).map(Stack::count).sum()
+        self.stacks().filter(|s| s.item() == item).map(Stack::count).sum()
     }
 
     /// To where there is some already, or else to the first empty slot. If there's none, it's dropped.
     pub fn add(&mut self, item: Item, count: u32) {
-        self.add_batch(item, Batch::new(count));
+        Stack::all(item, count).into_iter().for_each(|stack| self.add_stack(stack));
     }
 
-    /// The same, for what may not be fresh or new.
-    pub(crate) fn add_batch(&mut self, mut item: Item, mut batch: Batch) {
-        if item.is_food() && batch.rot >= 1.0 {
-            (item, batch.rot) = (item.gone_bad(), 0.0);
-        }
-        if item.is_single() {
-            while batch.count > 0
-                && let Some(i) = self.empty()
-            {
-                self.add_in(i, item, Batch { count: 1, ..batch });
-                batch.count -= 1;
+    /// The same, for what may not be fresh or new. What has gone bad is added as what it is now.
+    pub(crate) fn add_stack(&mut self, mut stack: Stack) {
+        for stack in stack.take_bad().into_iter().chain([stack]).filter(|s| !s.is_empty()) {
+            match self.place_for(&stack) {
+                Some(slot) => self.add_to(slot, stack),
+                None => self.spilled.push(stack),
             }
-        } else if let Some(i) = self.find(item).or_else(|| self.empty()) {
-            return self.add_in(i, item, batch);
-        }
-        if batch.count > 0 {
-            self.spilled.push((item, batch));
         }
     }
 
-    /// Add to one of its own slots, which has to accept it.
-    fn add_in(&mut self, slot: usize, item: Item, batch: Batch) {
-        match &mut self.slots[slot] {
-            Some(stack) => stack.pile.add_of(item, batch),
-            None => self.slots[slot] = (batch.count > 0).then(|| Stack::new(item, batch)),
-        }
-    }
-
-    /// Take as much as that from one of its own slots, or all of it, the most worn and the oldest first.
-    fn take_in(&mut self, slot: usize, most: u32) -> Vec<Batch> {
-        let Some(stack) = &mut self.slots[slot] else { return Vec::new() };
-        let taken = stack.pile.take(most);
-        self.slots[slot].take_if(|s| s.pile.is_empty());
-        taken
+    /// The slot that something gets to by itself, if there's one.
+    fn place_for(&self, stack: &Stack) -> Option<usize> {
+        let joins = |&i: &usize| self.slots[i].as_ref().is_some_and(|s| s.joins(stack));
+        (0..ALL_SLOTS).find(joins).or_else(|| self.empty())
     }
 
     /// Add what lay in the world, if there's room for it. Returns whether there was.
-    pub(crate) fn pick_up(&mut self, item: Item, batch: Batch) -> bool {
-        let room = self.has_room_for(item);
+    pub(crate) fn pick_up(&mut self, stack: Stack) -> bool {
+        let room = self.fits(&stack);
         if room {
-            self.add_batch(item, batch);
+            self.add_stack(stack);
         }
         room
     }
 
-    pub(crate) fn spilled(&self) -> &[(Item, Batch)] {
+    pub(crate) fn spilled(&self) -> &[Stack] {
         &self.spilled
     }
 
-    pub(crate) fn take_spilled(&mut self) -> Vec<(Item, Batch)> {
+    pub(crate) fn take_spilled(&mut self) -> Vec<Stack> {
         std::mem::take(&mut self.spilled)
     }
 
+    /// Whether there's room for a new one.
     pub(crate) fn has_room_for(&self, item: Item) -> bool {
-        (!item.is_single() && self.find(item).is_some()) || self.empty().is_some()
+        self.fits(&Stack::new(item, 1))
     }
 
-    /// Put an item in an empty slot. Returns whether that was possible.
-    pub(crate) fn put(&mut self, slot: usize, item: Item, count: u32) -> bool {
-        let fits = fits_in(slot, item) && (count == 1 || !item.is_single());
-        let possible = count > 0 && fits && self.slots.get(slot).is_some_and(Option::is_none);
-        if possible {
-            self.add_in(slot, item, Batch::new(count));
+    /// Whether there's room for something that may not be new.
+    pub(crate) fn fits(&self, stack: &Stack) -> bool {
+        self.place_for(stack).is_some()
+    }
+
+    /// Put something in an empty slot. Returns it if that isn't possible.
+    pub(crate) fn put_stack(&mut self, slot: usize, stack: Stack) -> Option<Stack> {
+        let is_free = self.slots.get(slot).is_some_and(Option::is_none);
+        if stack.is_empty() || !is_free || !fits_in(slot, stack.item()) {
+            return Some(stack);
         }
-        possible
+        self.slots[slot] = Some(stack);
+        None
     }
 
     /// What's in hand, if it's better to hit with than bare hands.
@@ -241,8 +226,7 @@ impl Inventory {
 
     /// The same, of what's in a slot.
     pub fn condition_in(&self, slot: usize) -> Option<f32> {
-        let durability = self.stack(slot)?.item.durability()?;
-        Some(1.0 - self.uses_in(slot) as f32 / durability as f32)
+        self.stack(slot)?.condition()
     }
 
     /// How often the tool that's being used has been.
@@ -250,16 +234,16 @@ impl Inventory {
         self.in_use(tool).map_or(0, |i| self.uses_in(i))
     }
 
-    /// How often what's in a slot has been used. Of several torches, one has.
+    /// How often what's in a slot has been used.
     pub(crate) fn uses_in(&self, slot: usize) -> u32 {
-        self.stack(slot).map_or(0, |s| s.pile.worn())
+        self.stack(slot).map_or(0, Stack::worn)
     }
 
-    /// Returns whether there's something in the slot that wears.
+    /// Returns whether there's one of something in the slot that wears.
     pub fn set_worn_in(&mut self, slot: usize, uses: u32) -> bool {
-        let Some(stack) = self.slots.get_mut(slot).and_then(Option::as_mut) else { return false };
-        let Some(durability) = stack.item.durability() else { return false };
-        stack.pile.set_worn(uses.min(durability - 1));
+        let wears = |stack: &Stack| stack.count() == 1 && stack.condition().is_some();
+        let Some(stack) = self.slots.get_mut(slot).and_then(|s| s.take_if(|s| wears(s))) else { return false };
+        self.slots[slot] = Some(stack.used(uses));
         true
     }
 
@@ -268,88 +252,88 @@ impl Inventory {
         if self.count(item) < count {
             return false;
         }
-        self.take_batches(item, count);
+        self.take_some(item, count);
         true
     }
 
     /// Take as much of something as that, or all there is.
-    pub(crate) fn take_batches(&mut self, item: Item, most: u32) -> Vec<Batch> {
+    pub(crate) fn take_some(&mut self, item: Item, most: u32) -> Vec<Stack> {
         let (mut taken, mut more) = (Vec::new(), most);
-        while let Some(i) = self.in_use(item).filter(|_| more > 0) {
-            let here = self.take_in(i, more);
-            more -= here.iter().map(|b| b.count).sum::<u32>();
-            taken.extend(here);
+        while let Some(stack) = self.in_use(item).and_then(|i| self.take_from(i, more)) {
+            more -= stack.count();
+            taken.push(stack);
         }
         taken
     }
 
-    /// Take as much as that of what's in a slot, or all of it, the most worn and the oldest first. Returns what it is.
-    pub(crate) fn take_from(&mut self, slot: usize, most: u32) -> Option<(Item, Vec<Batch>)> {
-        if let Some(i) = slot.checked_sub(CHEST_FROM) {
-            return self.chest.as_mut()?.take_from(i, most);
-        }
-        let item = self.slots[slot].as_ref().filter(|_| most > 0)?.item;
-        Some((item, self.take_in(slot, most)))
+    /// Take as much as that of what's in a slot, or all of it, the oldest first.
+    pub(crate) fn take_from(&mut self, slot: usize, most: u32) -> Option<Stack> {
+        self.take_with(slot, |stack| stack.take(most))
+    }
+
+    /// Take some of what's in a slot, if there's any.
+    fn take_with(&mut self, slot: usize, take: impl FnOnce(&mut Stack) -> Stack) -> Option<Stack> {
+        let slot = match slot.checked_sub(CHEST_FROM) {
+            Some(i) => &mut self.chest.as_mut()?.slots[i],
+            None => &mut self.slots[slot],
+        };
+        let taken = take(slot.as_mut()?);
+        slot.take_if(|s| s.is_empty());
+        Some(taken).filter(|s| !s.is_empty())
     }
 
     /// Take all there is, also what there was no slot for.
-    pub(crate) fn take_all(&mut self) -> Vec<(Item, Batch)> {
+    pub(crate) fn take_all(&mut self) -> Vec<Stack> {
         let mut all = self.take_spilled();
-        for stack in self.slots.iter_mut().filter_map(Option::take) {
-            all.extend(stack.pile.batches().iter().map(|&batch| (stack.item, batch)));
-        }
+        all.extend(self.slots.iter_mut().filter_map(Option::take));
         all
     }
 
     /// Add something to a slot that accepts it.
-    pub(crate) fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>) {
+    pub(crate) fn add_to(&mut self, slot: usize, stack: Stack) {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
             if let Some(chest) = &mut self.chest {
-                chest.add_to(i, Item::put_out(item), batches);
+                chest.add_to(i, put_out(stack));
             }
             return;
         }
-        batches.into_iter().for_each(|batch| self.add_in(slot, item, batch));
+        match &mut self.slots[slot] {
+            Some(same) => same.add(stack),
+            empty => *empty = Some(stack),
+        }
     }
 
     /// Let food go bad for a while.
     pub fn spoil(&mut self, temperature: f32, dt: f32) {
         let mut bad = Vec::new();
-        for slot in 0..WITH_CURSOR {
-            let Some(stack) = &mut self.slots[slot] else { continue };
-            stack.pile.spoil(stack.item, temperature, dt);
-            bad.push((Item::Rotten, stack.pile.take_bad_bait()));
-            let (item, count) = (stack.item, stack.pile.rotten());
-            if item.is_food() && count > 0 {
-                // The oldest, which are the bad ones.
-                self.take_in(slot, count);
-                bad.push((item.gone_bad(), count));
-            }
+        for slot in &mut self.slots {
+            let Some(stack) = slot else { continue };
+            stack.spoil(temperature, dt);
+            bad.extend(stack.take_bad());
+            slot.take_if(|s| s.is_empty());
         }
-        for (item, count) in bad {
-            self.add(item, count);
-        }
+        bad.into_iter().for_each(|stack| self.add_stack(stack));
     }
 
-    /// How old the food in a slot is, the oldest first, if it goes bad.
-    pub fn ages_in(&self, slot: usize) -> &[Batch] {
-        self.stack(slot).filter(|s| s.item.goes_bad()).map_or(&[], |s| s.pile.batches())
+    /// How much of the food in a slot is how bad, the worst first, if it goes bad.
+    pub fn ages_in(&self, slot: usize) -> &[(u32, f32)] {
+        self.stack(slot).filter(|s| s.item().goes_bad()).map_or(&[], Stack::ages)
     }
 
     /// How bad the oldest food in a slot is, 0 to 1.
     pub fn rot_in(&self, slot: usize) -> f32 {
-        self.stack(slot).map_or(0.0, |s| s.pile.rot())
+        self.stack(slot).map_or(0.0, Stack::rot)
     }
 
     /// How bad the oldest of a food is, 0 to 1.
     pub fn rot(&self, item: Item) -> f32 {
-        self.stacks().filter(|s| s.item == item).map(|s| s.pile.rot()).fold(0.0, f32::max)
+        self.stacks().filter(|s| s.item() == item).map(Stack::rot).fold(0.0, f32::max)
     }
 
     /// Some of the food that's fresh isn't, in whichever slots it is.
-    pub(crate) fn set_old(&mut self, item: Item, mut old: Batch) {
-        for stack in self.slots.iter_mut().flatten().filter(|s| s.item == item) {
-            old.count -= stack.pile.make_old(old);
+    pub(crate) fn set_old(&mut self, item: Item, mut count: u32, rot: f32) {
+        for stack in self.slots.iter_mut().flatten().filter(|s| s.item() == item) {
+            count -= stack.make_old(count, rot);
         }
     }
 
@@ -376,47 +360,41 @@ impl Inventory {
     /// The same, for a slot of the player's and one of the open chest's.
     fn swap_with_chest(&mut self, own: usize, theirs: usize) {
         let Some(chest) = self.chest() else { return };
-        let weight = |slot: usize| self.stack(slot).map_or(0.0, |s| s.pile.weight(Item::put_out(s.item)));
+        let weight = |slot: usize| self.stack(slot).map_or(0.0, |s| put_out(s.clone()).weight());
         let heavier = weight(own) - weight(theirs);
         if heavier > 0.0 && chest.weight() + heavier > chest.holds + 0.001 {
             return;
         }
         let (put, taken) = (self.take_from(own, u32::MAX), self.take_from(theirs, u32::MAX));
         for (to, moved) in [(theirs, put), (own, taken)] {
-            if let Some((item, batches)) = moved {
-                self.add_to(to, item, batches);
+            if let Some(stack) = moved {
+                self.add_to(to, stack);
             }
         }
     }
 
-    /// Whether some of an item can be added to what's in a slot.
-    fn accepts(&self, slot: usize, item: Item) -> bool {
+    /// Whether something can be added to what's in a slot.
+    fn accepts(&self, slot: usize, stack: &Stack) -> bool {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
-            return self.chest().is_some_and(|c| c.accepts(i, Item::put_out(item)));
+            return self.chest().is_some_and(|c| c.accepts(i, &put_out(stack.clone())));
         }
-        fits_in(slot, item) && self.slots[slot].as_ref().is_none_or(|s| s.item == item && !item.is_single())
+        fits_in(slot, stack.item()) && self.slots[slot].as_ref().is_none_or(|s| s.joins(stack))
     }
 
-    /// Move as much as that from a slot to another, or all of it, if it can be added there. What's the most worn or the
-    /// oldest goes last.
+    /// Move as much as that from a slot to another, or all of it, if it can be added there. The oldest goes last.
     fn shift(&mut self, from: usize, to: usize, most: u32) {
         let Some(stack) = self.stack(from) else { return };
-        let (item, mut count) = (stack.item, stack.count().min(most));
-        if from == to || !self.accepts(to, item) {
+        let mut count = stack.count().min(most);
+        if from == to || !self.accepts(to, stack) {
             return;
         }
         if to >= CHEST_FROM && from < CHEST_FROM {
-            let each = stack.pile.weight(Item::put_out(item)) / stack.count() as f32;
+            let each = put_out(stack.clone()).weight() / stack.count() as f32;
             count = count.min(self.room_in_chest(each));
         }
-        let Some(stack) = self.stack_mut(from) else { return };
-        let batches = stack.pile.take_newest(count);
-        let slot = match from.checked_sub(CHEST_FROM) {
-            Some(i) => self.chest.as_mut().map(|chest| &mut chest.slots[i]),
-            None => Some(&mut self.slots[from]),
-        };
-        slot.and_then(|slot| slot.take_if(|s| s.pile.is_empty()));
-        self.add_to(to, item, batches);
+        if let Some(stack) = self.take_with(from, |stack| stack.take_newest(count)) {
+            self.add_to(to, stack);
+        }
     }
 
     /// How many more of what weighs this much the open chest can hold.
@@ -442,12 +420,12 @@ impl Inventory {
     /// Put what the cursor holds in a slot, or only one of it. It's exchanged for something else that's there,
     /// unless it's bait for a fishing rod, which goes on that.
     pub fn put_down(&mut self, slot: usize, one: bool) {
-        let Some((item, count)) = self.on_cursor() else { return };
         if self.put_bait(slot, one) {
             return;
         }
-        if self.accepts(slot, item) {
-            self.shift(ON_CURSOR, slot, if one { 1 } else { count });
+        let Some(stack) = self.stack(ON_CURSOR) else { return };
+        if self.accepts(slot, stack) {
+            self.shift(ON_CURSOR, slot, if one { 1 } else { u32::MAX });
         } else {
             self.swap(ON_CURSOR, slot);
         }
@@ -455,9 +433,9 @@ impl Inventory {
 
     /// Whether what the cursor holds can be spread to a slot, and to this many others.
     pub fn can_spread(&self, slot: usize, others: usize) -> bool {
-        self.on_cursor().is_some_and(|(item, count)| {
-            let has_room = slot < CHEST_FROM || self.room_in_chest(Item::put_out(item).weight()) > 0;
-            others < count as usize && has_room && self.accepts(slot, item)
+        self.stack(ON_CURSOR).is_some_and(|stack| {
+            let has_room = slot < CHEST_FROM || self.room_in_chest(Item::put_out(stack.item()).weight()) > 0;
+            others < stack.count() as usize && has_room && self.accepts(slot, stack)
         })
     }
 
@@ -491,10 +469,8 @@ impl Inventory {
 
     /// Put what the cursor holds back in the slots, if there's room.
     pub(crate) fn clear_cursor(&mut self) {
-        let Some((item, count)) = self.on_cursor() else { return };
-        let same = self.find(item).filter(|_| !item.is_single());
-        if let Some(to) = same.or_else(|| self.empty()) {
-            self.shift(ON_CURSOR, to, count);
+        if let Some(to) = self.stack(ON_CURSOR).and_then(|stack| self.place_for(stack)) {
+            self.shift(ON_CURSOR, to, u32::MAX);
         }
     }
 
@@ -516,12 +492,12 @@ impl Inventory {
         if let Some(to) = worn_in.filter(|&i| self.slots[i].is_none()) {
             return self.swap(from, to);
         }
-        let Some((item, count)) = self.at(from) else { return };
+        let Some(stack) = self.stack(from) else { return };
         let to_hotbar = from >= HOTBAR;
         let mut there = if to_hotbar { 0..HOTBAR } else { HOTBAR..SLOTS };
-        let is_same = |&i: &usize| self.has_in(i, item) && !item.is_single();
+        let is_same = |&i: &usize| self.slots[i].as_ref().is_some_and(|s| s.joins(stack));
         if let Some(to) = there.clone().find(is_same) {
-            return self.shift(from, to, count);
+            return self.shift(from, to, u32::MAX);
         }
         let empty = there.find(|&i| self.slots[i].is_none());
         if let Some(to) = empty.or(to_hotbar.then_some(self.selected)) {
@@ -530,12 +506,12 @@ impl Inventory {
     }
 
     fn send_to_chest(&mut self, from: usize) {
-        let Some((item, count)) = self.at(from) else { return };
+        let Some(stack) = self.stack(from) else { return };
         let out = from >= CHEST_FROM;
         let there = if out { 0..SLOTS } else { CHEST_FROM..CHEST_FROM + CHEST_SLOTS };
-        let same = there.clone().find(|&i| self.at(i).is_some() && self.accepts(i, item));
+        let same = there.clone().find(|&i| self.at(i).is_some() && self.accepts(i, stack));
         if let Some(to) = same.or_else(|| there.clone().find(|&i| self.at(i).is_none())) {
-            self.shift(from, to, count);
+            self.shift(from, to, u32::MAX);
         }
     }
 
@@ -544,12 +520,12 @@ impl Inventory {
     }
 
     pub fn held(&self) -> Option<Item> {
-        self.slots[self.selected].as_ref().map(|s| s.item)
+        self.slots[self.selected].as_ref().map(Stack::item)
     }
 
     /// What's in the other hand.
     pub fn off_hand(&self) -> Option<Item> {
-        self.slots[OFF_HAND].as_ref().map(|s| s.item)
+        self.slots[OFF_HAND].as_ref().map(Stack::item)
     }
 
     /// Whether it's in either hand.
@@ -576,7 +552,7 @@ impl Inventory {
 
     /// How much of the heat that a body would lose it does, with what's worn, 0 to 1.
     pub fn heat_lost(&self) -> f32 {
-        1.0 - self.slots[CLOTHES_FROM..ARMOR].iter().flatten().map(|s| s.item.insulates()).sum::<f32>()
+        1.0 - self.slots[CLOTHES_FROM..ARMOR].iter().flatten().map(|s| s.item().insulates()).sum::<f32>()
     }
 
     /// How much what's worn insulates, compared to the best clothes, 0 to 1.
@@ -593,7 +569,7 @@ impl Inventory {
     pub fn protection(&self) -> f32 {
         let keeps_off = |armor: Item| 1.0 - armor.lets_through();
         let best = Metal::ALL.into_iter().map(|m| keeps_off(Item::Armor(m))).fold(0.0, f32::max);
-        self.slots[ARMOR].as_ref().map_or(0.0, |s| keeps_off(s.item) / best)
+        self.slots[ARMOR].as_ref().map_or(0.0, |s| keeps_off(s.item()) / best)
     }
 
     /// Wear clothes for a second. Returns whether any wore out.
@@ -618,52 +594,46 @@ impl Inventory {
     /// Wear what's in a slot by this much. If that wears it out, it's gone, but for what remains of it and the bait on it, and
     /// another that's carried takes its place, if it was worn or in hand. Returns whether it did.
     pub(crate) fn wear_in(&mut self, slot: usize, by: u32) -> bool {
-        let Some(stack) = &mut self.slots[slot] else { return false };
-        let item = stack.item;
-        let Some(broke) = item.durability().and_then(|lasts| stack.pile.wear(by, lasts)) else { return false };
-        self.slots[slot].take_if(|s| s.pile.is_empty());
+        let Some(stack) = self.slots[slot].as_mut().filter(|_| by > 0) else { return false };
+        if !stack.wear(by) {
+            return false;
+        }
+        let (item, bait) = (stack.item(), stack.bait());
+        self.slots[slot] = None;
         let is_used = slot == self.selected || (OFF_HAND..ON_CURSOR).contains(&slot);
         // The main hand keeps its own.
         let is_spare = |&i: &usize| self.has_in(i, item) && (slot != OFF_HAND || i != self.selected);
-        if is_used
-            && self.slots[slot].is_none()
-            && let Some(spare) = (0..SLOTS).find(is_spare)
-        {
+        if let Some(spare) = (0..SLOTS).find(is_spare).filter(|_| is_used) {
             self.swap(slot, spare);
         }
         // Only now, or it'd be in the way of the spare one.
         if let Some(remains) = item.remains() {
             self.add(remains, 1);
         }
-        if let Some(bait) = broke.bait {
-            self.add_batch(bait.item, bait.batch());
+        if let Some(bait) = bait {
+            self.add_stack(bait.stack());
         }
         true
     }
 
     /// Take the tool or torch that's being used.
-    pub(crate) fn take_used(&mut self, tool: Item) -> Option<Batch> {
-        self.take_batches(tool, 1).pop()
+    pub(crate) fn take_used(&mut self, tool: Item) -> Option<Stack> {
+        self.take_some(tool, 1).pop()
     }
 
-    /// Light one of the torches or candles in a slot. It joins those that burn already. If there are none, it stays
-    /// there, and the others go elsewhere. Returns whether there's one, and room.
+    /// Light one of the torches or candles in a slot. It stays there, and the others go elsewhere. Returns whether there's one,
+    /// and room.
     pub(crate) fn light_torch(&mut self, slot: usize) -> bool {
         let Some((unlit, count)) = self.at(slot) else { return false };
         let Some((kind, false)) = unlit.torch() else { return false };
-        let burning = kind.item(true);
-        let (lit, empty) = (self.find(burning), self.empty());
-        if lit.is_none() && count > 1 && empty.is_none() {
+        let empty = self.empty();
+        if count > 1 && empty.is_none() {
             return false;
         }
-        let Some(one) = self.take_in(slot, 1).pop() else { return false };
-        if let Some(lit) = lit {
-            self.add_in(lit, burning, one);
-        } else {
-            let others = self.slots[slot].replace(Stack::new(burning, one));
-            if let Some(empty) = empty.filter(|_| others.is_some()) {
-                self.slots[empty] = others;
-            }
+        let Some(one) = self.take_from(slot, 1) else { return false };
+        let others = self.slots[slot].replace(one.turned(kind.item(true)));
+        if let Some(empty) = empty.filter(|_| others.is_some()) {
+            self.slots[empty] = others;
         }
         true
     }
@@ -671,12 +641,10 @@ impl Inventory {
     /// Put out all torches and candles.
     pub(crate) fn douse_torches(&mut self) {
         for i in 0..WITH_CURSOR {
-            let Some((item, count)) = self.at(i).filter(|s| s.0.put_out() != s.0) else { continue };
-            let others = self.find(item.put_out()).filter(|_| i != ON_CURSOR);
-            self.slots[i].iter_mut().for_each(|s| s.item = item.put_out());
-            if let Some(to) = others {
-                self.shift(i, to, count);
-            }
+            let Some(lit) = self.slots[i].take_if(|s| s.item().put_out() != s.item()) else { continue };
+            let out = put_out(lit);
+            let same = (0..ALL_SLOTS).find(|&i| self.slots[i].as_ref().is_some_and(|s| s.joins(&out)));
+            self.add_to(same.filter(|_| i != ON_CURSOR).unwrap_or(i), out);
         }
     }
 
@@ -709,21 +677,19 @@ impl Inventory {
             return false;
         }
         let (makes, count) = recipe.makes;
-        let mut made = vec![Batch::new(count)];
+        let mut made = Stack::all(makes, count);
         for (need, count) in recipe.needs {
             let mut left = *count;
             for &item in need.items() {
-                let taken = self.take_batches(item, left);
-                left -= taken.iter().map(|batch| batch.count).sum::<u32>();
+                let taken = self.take_some(item, left);
+                left -= taken.iter().map(Stack::count).sum::<u32>();
                 // It's no fresher for it.
                 if item.salted() == Some(makes) {
-                    made = taken;
+                    made = taken.into_iter().map(|stack| stack.turned(makes)).collect();
                 }
             }
         }
-        for batch in made {
-            self.add_batch(makes, batch);
-        }
+        made.into_iter().for_each(|stack| self.add_stack(stack));
         true
     }
 
@@ -770,6 +736,12 @@ pub fn worn_in(item: Item) -> Option<usize> {
     }
 }
 
+/// It goes out, if it's a torch that burns, as where it's put away.
+pub(crate) fn put_out(stack: Stack) -> Stack {
+    let item = stack.item().put_out();
+    if item == stack.item() { stack } else { stack.turned(item) }
+}
+
 /// Whether something can be in a slot.
 fn fits_in(slot: usize, item: Item) -> bool {
     !(CLOTHES_FROM..ALL_SLOTS).contains(&slot) || worn_in(item) == Some(slot)
@@ -813,8 +785,8 @@ mod tests {
         inventory.lift(0, true);
         inventory.put_down(20, false);
         let mut take = |most| {
-            let (item, batches) = inventory.take_from(20, most).expect("there are some");
-            (item, batches.iter().map(|b| b.count).sum::<u32>(), inventory.slots()[20], inventory.slots()[0])
+            let taken = inventory.take_from(20, most).expect("there are some");
+            (taken.item(), taken.count(), inventory.slots()[20], inventory.slots()[0])
         };
         let rest = Some((Item::Stick, 4));
         assert_eq!(take(1), (Item::Stick, 1, Some((Item::Stick, 3)), rest));
@@ -904,7 +876,7 @@ mod tests {
         ] {
             let mut inventory = Inventory::default();
             for (slot, item) in [(0, held), (OFF_HAND, off_hand)] {
-                assert!(item.is_none_or(|item| inventory.put(slot, item, 1)));
+                assert!(item.is_none_or(|item| inventory.put_stack(slot, Stack::new(item, 1)).is_none()));
             }
             assert_eq!(inventory.second_knife(), second, "{held:?} and {off_hand:?}");
         }

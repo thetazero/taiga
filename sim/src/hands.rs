@@ -6,7 +6,7 @@ use crate::blows::{Arm, Blow, Moved, SWING, go_on};
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
-use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
+use crate::food::{ARMFUL, HANDFUL, Holder};
 use crate::inventory::{Inventory, worn_in};
 use crate::item::{ICE, Item};
 use crate::limits::{Doing, Limits, reaches};
@@ -20,7 +20,7 @@ use crate::sound::Material;
 use crate::stats::{Stat, Stats};
 use crate::tame::AnimalClick;
 use crate::vitals::{MOST, Vitals};
-use crate::{Block, ChunkPos, EggOf, Input, OpenChest, Setting, Sim, Sound, Sown, TICK, Turn};
+use crate::{Block, ChunkPos, EggOf, Input, OpenChest, Setting, Sim, Sound, Sown, Stack, TICK, Turn};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -829,8 +829,8 @@ impl Sim {
             return;
         }
         self.block_noise(Sound::PickUp, block, pos);
-        for (item, batch) in self.turn().gather(pos, block) {
-            self.entities.me.inventory.add_batch(item, batch);
+        for stack in self.turn().gather(pos, block) {
+            self.entities.me.inventory.add_stack(stack);
         }
     }
 
@@ -896,7 +896,7 @@ impl Sim {
         if self.world.buried(pos) == 0
             && let Some(stored) = self.around.crates.get(&pos)
         {
-            self.entities.me.stats.add_of(Stat::Smelted, stored.item.name(), stored.smelted.into());
+            self.entities.me.stats.add_of(Stat::Smelted, stored.item().name(), stored.smelted.into());
         }
     }
 
@@ -920,7 +920,7 @@ impl Turn<'_> {
             return;
         }
         let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
-        self.drop_item(Item::Block(Block::Snow1), Batch::new(1), from);
+        self.drop_item(Item::Block(Block::Snow1), 1, from);
         self.world.bury(pos, buried - 1);
         // So that it's drawn anew.
         self.world.log_change(pos, false);
@@ -931,14 +931,14 @@ impl Turn<'_> {
 
     /// Remove a block, and leave what it gives lying there.
     pub(crate) fn break_block(&mut self, pos: IVec3, block: Block) {
-        for (item, batch) in self.gather(pos, block) {
-            self.drop_item(item, batch, pos.as_vec3() + 0.5);
+        for stack in self.gather(pos, block) {
+            self.drop_stack(stack, pos.as_vec3() + 0.5);
         }
         self.drop_torch(pos);
     }
 
     /// Remove a block. Returns what it gives.
-    pub(crate) fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
+    pub(crate) fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<Stack> {
         // All of grass or reeds, whichever part was cut.
         if let Some(bottom) = self.under_grass_top(pos) {
             pos.y -= 1;
@@ -956,7 +956,7 @@ impl Turn<'_> {
             // More than it looks like.
             given = out_of_combs(combs).into();
         }
-        let given: Vec<_> = given.into_iter().map(|(item, count)| (item, Batch::new(count))).collect();
+        let given: Vec<_> = given.into_iter().flat_map(|(item, count)| Stack::all(item, count)).collect();
         self.spill(pos);
         // Over all of a door.
         let above = self.world.door_at(pos).map_or(pos, |other| pos.max(other)) + IVec3::Y;
@@ -968,7 +968,7 @@ impl Turn<'_> {
         };
         if block.is_ice() {
             let count = self.world.mine_ice(pos).into();
-            return vec![(ICE, Batch::new(count))];
+            return Stack::all(ICE, count);
         }
         if block.is_small_bed() {
             self.lose_eggs(pos);
@@ -988,7 +988,7 @@ impl Turn<'_> {
             if let Some(on_it) = self.world.at(above).filter(comes_off) {
                 let given = self.with_its_eggs(above, on_it, all_drops(on_it, above, self.ticks));
                 for (item, count) in given.into_iter().filter(|_| breaks(on_it)) {
-                    self.drop_item(item, Batch::new(count), above.as_vec3() + 0.5);
+                    self.drop_item(item, count, above.as_vec3() + 0.5);
                 }
                 if on_it.is_small_bed() {
                     self.lose_eggs(above);
@@ -1192,8 +1192,8 @@ impl Sim {
                 self.entities.me.hands.picking = true;
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
-                for (item, batch) in self.turn().gather(pos, block) {
-                    self.entities.me.inventory.add_batch(item, batch);
+                for stack in self.turn().gather(pos, block) {
+                    self.entities.me.inventory.add_stack(stack);
                 }
             }
             Click::Till(hoe, pos) => {
@@ -2096,14 +2096,13 @@ mod tests {
                 chest.items.add(Item::Rock, 3);
                 sim.chests.insert(p, chest);
             } else {
-                let mut stored = crate::food::Stored::new(Item::Rock);
-                stored.pile.add(Batch::new(3));
+                let stored = crate::food::Stored::of(Stack::new(Item::Rock, 3));
                 sim.crates.insert(p, stored);
             }
             // It doesn't go on that.
             sim.entities.sleds.push(crate::Sled::at(p.as_vec3() + Vec3::new(2.0, 0.0, 0.5), 0.0));
             sim.finish_digging(p);
-            let count = |item| sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+            let count = |item| sim.entities.drops.iter().filter(|d| d.item() == item).map(|d| d.count()).sum::<u32>();
             assert_eq!((count(Item::Block(block)), count(Item::Rock)), (1, 3), "{block:?}");
             assert_eq!((sim.world.at(p), sim.entities.sleds[0].crates[0].is_none()), (Some(Block::Air), true));
             assert!(sim.chests.is_empty() && sim.crates.is_empty());
@@ -2122,8 +2121,7 @@ mod tests {
         sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
         sim.world.set(p, Block::Cast);
         for (temperature, stays) in [(5000.0, true), (0.0, false)] {
-            let mut stored = crate::food::Stored::new(Item::Ingot(crate::Metal::Copper));
-            stored.pile.add(Batch::new(2));
+            let mut stored = crate::food::Stored::of(Stack::new(Item::Ingot(crate::Metal::Copper), 2));
             stored.temperature = temperature;
             sim.crates.insert(p, stored);
             for _ in 0..120 {

@@ -4,11 +4,12 @@
 
 use crate::boats::BoatPart;
 use crate::fires::Fire;
+use crate::inventory::put_out;
 use crate::places::PlaceSet;
 use crate::sleds::SledPart;
 use crate::stats::Stat;
 use crate::torus::off;
-use crate::{Block, Boat, Inventory, Item, List, Metal, Point, Setting, Sim, Sled, Turn, Weather, World};
+use crate::{Block, Boat, Inventory, Item, List, Metal, Point, Setting, Sim, Sled, Stack, Turn, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::food::*;
@@ -21,9 +22,7 @@ impl Inventory {
     /// Turn one of an item into what it becomes in a fire. Meat is no fresher for it.
     pub(crate) fn roast(&mut self, item: Item, roast: Item) {
         if matches!(item, Item::Meat(..)) {
-            for batch in self.take_batches(item, 1) {
-                self.add_batch(roast, batch);
-            }
+            self.take_some(item, 1).into_iter().for_each(|stack| self.add_stack(stack.turned(roast)));
         } else if self.take(item, 1) {
             self.add(roast, item.roasts_into());
             if let Some(empty) = item.emptied() {
@@ -47,21 +46,21 @@ impl Inventory {
             return true;
         }
         let joins = |s: &Stored| {
-            let on_charcoal = is_cast && s.item == Item::Charcoal;
-            s.item == item || (on_charcoal && item.melts_into().is_some_and(Metal::needs_charcoal))
+            let on_charcoal = is_cast && s.item() == Item::Charcoal;
+            s.item() == item || (on_charcoal && item.melts_into().is_some_and(Metal::needs_charcoal))
         };
         if !item.goes_in(block, is_driven) || !stored.as_ref().is_none_or(joins) {
             return false;
         }
         let mut all = match stored.take() {
-            Some(stored) if stored.item == item => stored,
-            Some(charcoal) => Stored { charcoal: charcoal.pile.count(), room: charcoal.room, ..Stored::new(item) },
+            Some(stored) if stored.item() == item => stored,
+            Some(charcoal) => Stored { charcoal: charcoal.count(), room: charcoal.room, ..Stored::new(item) },
             None => Stored::new(item),
         };
         // With any bait on it.
-        let each = self.stack(self.selected()).map_or(0.0, |s| s.pile.weight(item) / s.count() as f32);
-        if let Some((_, batches)) = self.take_from(self.selected(), all.room(block, each)) {
-            batches.into_iter().for_each(|batch| all.add(batch));
+        let each = self.stack(self.selected()).map_or(0.0, |s| s.weight() / s.count() as f32);
+        if let Some(stack) = self.take_from(self.selected(), all.room(block, each)) {
+            all.add(put_out(stack));
         }
         *stored = Some(all);
         true
@@ -131,9 +130,10 @@ impl Sim {
         for (&p, laid) in &mut self.around.tables {
             let on = world.at(p);
             let things = laid.0.iter_mut().enumerate().filter_map(|(slot, thing)| Some((slot, thing.as_mut()?)));
-            for (slot, Stored { item, pile, room, .. }) in things.map(|(slot, thing)| (slot, &mut thing.stored)) {
+            for (slot, stored) in things.map(|(slot, thing)| (slot, &mut thing.stored)) {
                 let up = on.map(|on| on.spot(slot).y);
-                pile.spoil(*item, temperature(room, p, up, world, &fires, &weather), dt);
+                let temperature = temperature(&mut stored.room, p, up, world, &fires, &weather);
+                stored.spoil(temperature, dt);
             }
         }
         // There may be no slot for what has gone bad.
@@ -142,27 +142,28 @@ impl Sim {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
                 let temperature = temperature(&mut stored.room, p, None, world, &fires, &weather);
-                stored.pile.spoil(stored.item, temperature, dt);
+                stored.spoil(temperature, dt);
             }
             let at = sled.pos;
             for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
                 let outdoors = temperature(&mut chest.room, p, None, world, &fires, &weather);
                 chest.items.spoil(outdoors, dt);
-                spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, at)));
+                spilled.extend(chest.items.take_spilled().into_iter().map(|stack| (stack, at)));
             }
         }
         for boat in &mut self.entities.boats {
             let p = (boat.pos + Vec3::Y * 0.1).floor().as_ivec3();
             for stored in boat.stored_mut() {
                 let temperature = temperature(&mut stored.room, p, None, world, &fires, &weather);
-                stored.pile.spoil(stored.item, temperature, dt);
+                stored.spoil(temperature, dt);
             }
         }
         for drop in &mut self.entities.drops {
-            drop.spoil(world.temperature(&weather, drop.pos.floor().as_ivec3()), dt);
+            let bad = drop.spoil(world.temperature(&weather, drop.pos.floor().as_ivec3()), dt);
+            spilled.extend(bad.into_iter().map(|stack| (stack, drop.pos + Vec3::NEG_Y)));
         }
-        for (item, batch, at) in spilled {
-            self.turn().drop_item(item, batch, at + Vec3::Y);
+        for (stack, at) in spilled {
+            self.turn().drop_stack(stack, at + Vec3::Y);
         }
     }
 
@@ -199,7 +200,7 @@ impl Sim {
 
     /// How much is in there.
     pub(crate) fn count_in(&self, holder: Holder) -> u32 {
-        self.stored_in(holder).map_or(0, |s| s.pile.count())
+        self.stored_in(holder).map_or(0, Stored::count)
     }
 }
 
@@ -214,14 +215,13 @@ impl Turn<'_> {
     }
 
     fn put_stored(&mut self, holder: Holder, mut stored: Stored) {
-        if stored.pile.count() == 0 {
+        if stored.count() == 0 {
             if stored.charcoal == 0 {
                 return;
             }
             // That's all that's left.
-            let batch = Batch::new(stored.charcoal);
-            stored = Stored { temperature: stored.temperature, room: stored.room, ..Stored::new(Item::Charcoal) };
-            stored.pile.add(batch);
+            let charcoal = Stack::new(Item::Charcoal, stored.charcoal);
+            stored = Stored { temperature: stored.temperature, room: stored.room, ..Stored::of(charcoal) };
         }
         match holder {
             Holder::Block(p) => {
@@ -292,7 +292,7 @@ impl Sim {
 impl Setting {
     /// Some food in a crate or on a rack that rats can get at.
     pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
-        let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.is_food())?;
+        let food = self.crates.get(&p).map(Stored::item).filter(|item| item.is_food())?;
         (!self.world.at(p).is_some_and(Block::is_sturdy_store)).then_some(food)
     }
 }
@@ -305,7 +305,7 @@ impl Turn<'_> {
         {
             return chest.food();
         }
-        Some(self.around.stored_in(self.entities.sleds, self.entities.boats, holder)?.item)
+        Some(self.around.stored_in(self.entities.sleds, self.entities.boats, holder)?.item())
     }
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
@@ -317,7 +317,7 @@ impl Turn<'_> {
             return chest.lose_food();
         }
         if let Some(mut stored) = self.take_all(holder) {
-            stored.pile.take(1);
+            stored.take(1);
             self.put_stored(holder, stored);
         }
     }
@@ -329,24 +329,24 @@ impl Sim {
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
         if !self
             .stored_in(holder)
-            .is_some_and(|s| s.molten().is_none() && self.entities.me.inventory.has_room_for(s.item))
+            .is_some_and(|s| s.molten().is_none() && self.entities.me.inventory.fits(&s.stacks[0]))
         {
             return false;
         }
         let Some(mut stored) = self.turn().take_all(holder) else { return false };
-        let count = if stored.item.is_single() { 1 } else { count };
+        let count = if stored.item().is_single() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.
-        let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
-        let item = stored.item;
-        let smelted = stored.smelted.min(taken.iter().map(|batch| batch.count).sum());
+        let taken = stored.take(stored.rotten().saturating_add(count));
+        let smelted = stored.smelted.min(taken.iter().map(Stack::count).sum());
         stored.smelted -= smelted;
-        self.entities.me.stats.add_of(Stat::Smelted, item.name(), smelted.into());
+        self.entities.me.stats.add_of(Stat::Smelted, stored.item().name(), smelted.into());
         self.turn().put_stored(holder, stored);
-        for batch in taken {
-            let becomes = if item.is_food() && batch.rot >= 1.0 { item.gone_bad() } else { item };
-            if !self.entities.me.inventory.pick_up(becomes, batch) {
-                let at = self.entities.me.player.pos + Vec3::Y * 0.5;
-                self.turn().drop_item(item, batch, at);
+        for mut stack in taken {
+            for stack in stack.take_bad().into_iter().chain([stack]).filter(|s| !s.is_empty()) {
+                if !self.entities.me.inventory.pick_up(stack.clone()) {
+                    let at = self.entities.me.player.pos + Vec3::Y * 0.5;
+                    self.turn().drop_stack(stack, at);
+                }
             }
         }
         true
@@ -364,13 +364,11 @@ impl Turn<'_> {
     }
 
     /// The same, for what was in one.
-    pub(crate) fn spill_stored(&mut self, stored: Stored, from: impl Into<Point>) {
+    pub(crate) fn spill_stored(&mut self, mut stored: Stored, from: impl Into<Point>) {
         let from = from.into();
-        for &batch in stored.pile.batches() {
-            self.drop_item(stored.item, batch, from);
-        }
+        stored.take(u32::MAX).into_iter().for_each(|stack| self.drop_stack(stack, from));
         if stored.charcoal > 0 {
-            self.drop_item(Item::Charcoal, Batch::new(stored.charcoal), from);
+            self.drop_item(Item::Charcoal, stored.charcoal, from);
         }
     }
 }
@@ -392,7 +390,7 @@ mod tests {
             inventory.add(item, count);
             assert!(inventory.store(&mut stored, Some(block), false));
         }
-        stored.map(|s| (s.item, s.pile.count())).expect("there's something in it")
+        stored.map(|s| (s.item(), s.count())).expect("there's something in it")
     }
 
     #[test]
@@ -417,7 +415,7 @@ mod tests {
                 assert_eq!(inventory.count(item), 0);
             }
             let in_cast = in_cast.expect("they're in it");
-            assert_eq!((in_cast.item, in_cast.pile.count(), in_cast.charcoal), (ore, 3, 4));
+            assert_eq!((in_cast.item(), in_cast.count(), in_cast.charcoal), (ore, 3, 4));
             let mut sim = crate::made::sim(1, 1);
             let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
             sim.world.set(p, Block::Cast);
@@ -431,11 +429,11 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
         let mut iron = Stored { charcoal: 2, ..Stored::new(Item::Ingot(Metal::Iron)) };
-        iron.add(Batch::new(3));
+        iron.add(Stack::new(Item::Ingot(Metal::Iron), 3));
         sim.crates.insert(p, iron);
         assert!(sim.take_stored(Holder::Block(p), 3));
         assert_eq!(sim.entities.me.inventory.count(Item::Ingot(Metal::Iron)), 3);
-        assert_eq!((sim.crates[&p].item, sim.crates[&p].pile.count()), (Item::Charcoal, 2));
+        assert_eq!((sim.crates[&p].item(), sim.crates[&p].count()), (Item::Charcoal, 2));
     }
 
     #[test]
@@ -444,11 +442,11 @@ mod tests {
         let [full, empty] = [4, 6].map(|x| IVec3::new(x, 300, 4));
         [full, empty].into_iter().for_each(|p| sim.world.set(p, Block::Pot));
         let mut logs = Stored::new(Item::Block(Block::SpruceLog));
-        logs.add(Batch::new(4));
+        logs.add(Stack::new(logs.item(), 4));
         sim.crates.insert(full, logs);
         sim.spoil_food(1.0);
         assert_eq!([full, empty].map(|p| sim.world.at(p)), [Some(Block::Retort), Some(Block::Pot)]);
-        assert_eq!(sim.crates[&full].pile.count(), 4);
+        assert_eq!(sim.crates[&full].count(), 4);
     }
 
     #[test]
@@ -466,9 +464,9 @@ mod tests {
         }
         assert_eq!(sim.entities.me.inventory.count(raw), 1);
         sim.spoil_food(1.0);
-        assert_eq!(sim.crates[&over_fire].item, raw, "it isn't hot yet");
+        assert_eq!(sim.crates[&over_fire].item(), raw, "it isn't hot yet");
         (0..180).for_each(|_| sim.spoil_food(1.0));
-        assert_eq!([over_fire, elsewhere].map(|p| sim.crates[&p].item), [boiled, raw]);
+        assert_eq!([over_fire, elsewhere].map(|p| sim.crates[&p].item()), [boiled, raw]);
         // More of it is cold.
         assert!(sim.take_stored(Holder::Block(over_fire), POT_HOLDS));
         assert!(sim.entities.me.inventory.count(boiled) == POT_HOLDS && sim.pots[&over_fire] == BOILS);
@@ -495,10 +493,10 @@ mod tests {
             let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
             sim.world.set(p, Block::Crate);
             let mut meat = Stored::new(RAW);
-            meat.add(Batch::new(4));
+            meat.add(Stack::new(RAW, 4));
             sim.crates.insert(p, meat);
             sim.spoil_food(2.0 * DAY as f32);
-            sim.crates[&p].pile.rotten()
+            sim.crates[&p].rotten()
         };
         assert_eq!([rotten(1.5), rotten(14.5)], [4, 0], "in summer and in winter");
     }
@@ -530,7 +528,7 @@ mod tests {
     fn roasting_makes_meat_no_fresher() {
         let roast = RAW.roasted().expect("it can be");
         let mut inventory = Inventory::default();
-        inventory.add_batch(RAW, Batch { rot: 0.5, ..Batch::new(2) });
+        inventory.add_stack(Stack::new(RAW, 2).aged(0.5));
         inventory.roast(RAW, roast);
         assert_eq!([RAW, roast].map(|i| (inventory.count(i), inventory.rot(i))), [(1, 0.5); 2]);
         let kept = [Cure::Roast, Cure::Smoked, Cure::Dried];

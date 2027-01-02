@@ -2,10 +2,9 @@
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::{Body, InSnow};
-use crate::food::Batch;
 use crate::item::Item;
 use crate::metal::Tool;
-use crate::{DAY, Point, Sim, Sound, TICK, World};
+use crate::{DAY, Point, Sim, Sound, Stack, TICK, World};
 use glam::Vec3;
 
 /// Seconds from an animal's death until it's gone: 12 hours, or if a predator ate it, only until it has fallen over.
@@ -98,9 +97,9 @@ impl Sim {
         let temperature = self.world.temperature(&self.weather(), at.floor().as_ivec3());
         for (item, count) in animal.gives() {
             // It has been going bad since it died.
-            let mut batch = Batch::new(count);
-            batch.spoil(item, temperature, animal.dead_for);
-            self.turn().drop_item(item, batch, at + Vec3::Y * 0.2);
+            let mut stack = Stack::new(item, count);
+            stack.spoil(temperature, animal.dead_for);
+            self.turn().drop_stack(stack, at + Vec3::Y * 0.2);
         }
     }
 }

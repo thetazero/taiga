@@ -92,7 +92,7 @@ pub(crate) fn eat_unseen(populations: &mut Populations, kind: Kind, at: Flat, wa
 impl Line {
     /// A fish eats what's on the hook.
     pub(crate) fn eat_bait(&mut self) -> Mouthful {
-        Mouthful(self.on.take_if(|_| !self.caught).map_or(0.0, |(bait, _)| bait.feeds()))
+        Mouthful(self.on.take_if(|_| !self.caught).map_or(0.0, |bait| bait.item.feeds()))
     }
 }
 
@@ -167,7 +167,7 @@ impl Turn<'_> {
     /// What `eat_piece` eats.
     pub(crate) fn piece_in(&self, larder: Larder) -> Option<Item> {
         match larder {
-            Larder::Lying(i) => self.entities.drops.get(i).map(|d| d.item),
+            Larder::Lying(i) => self.entities.drops.get(i).map(|d| d.item()),
             Larder::Stored(holder) => self.held_in(holder),
             Larder::Chest(p) => self.chests.get(&p)?.food(),
             Larder::Table(p) => self.tables.get(&p)?.food(),
@@ -187,9 +187,9 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::{Batch, Stored};
+    use crate::food::Stored;
     use crate::places::same;
-    use crate::{Berry, made};
+    use crate::{Berry, Stack, made};
     use glam::Vec3;
 
     /// What someone gets who eats there twice, where there's only enough for one.
@@ -243,12 +243,10 @@ mod tests {
     fn a_piece_of_food_is_eaten_once_wherever_it_is() {
         let mut sim = made::sim(1, 1);
         let p = IVec3::new(0, 100, 0);
-        let (item, batch) = (Item::Berries(Berry::Blueberry), Batch::new(1));
-        let mut stored = Stored::new(item);
-        stored.pile.add(batch);
-        sim.crates.insert(p, stored);
+        let item = Item::Berries(Berry::Blueberry);
+        sim.crates.insert(p, Stored::of(Stack::new(item, 1)));
         sim.entities.drops.clear();
-        sim.turn().drop_item(item, batch, Vec3::ZERO);
+        sim.turn().drop_item(item, 1, Vec3::ZERO);
         for larder in [Larder::Lying(0), Larder::Stored(Holder::Block(p))] {
             assert_eq!(sim.turn().eat_piece(larder, false), Mouthful(item.feeds()), "a small one leaves it there");
             assert_eq!(twice(|| sim.turn().eat_piece(larder, true)), Mouthful(item.feeds()), "{larder:?}");

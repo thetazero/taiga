@@ -1,7 +1,6 @@
 //! Cutting all that's ripe in front of someone with a scythe.
 
-use crate::food::Batch;
-use crate::{Item, Sim};
+use crate::{Sim, Stack};
 use glam::IVec3;
 use taiga_matter::mowing::in_stroke;
 
@@ -11,7 +10,7 @@ impl Sim {
     pub(crate) fn mow(&mut self, pos: IVec3, reach: i32) {
         // From the ground, whichever part of the grass was aimed at.
         let at = if self.under_grass_top(pos).is_some() { pos - IVec3::Y } else { pos };
-        let mut pile: Vec<(Item, u32)> = Vec::new();
+        let mut pile: Vec<Stack> = Vec::new();
         for p in in_stroke(self.entities.me.player.pos, self.entities.me.player.yaw, reach, at) {
             // The top of grass comes off with what's under it, unless snow hides that.
             let Some(block) = self.world.outermost(p).filter(|b| b.is_mown()) else { continue };
@@ -19,15 +18,15 @@ impl Sim {
                 continue;
             }
             self.count_dug(block, p);
-            for (item, batch) in self.turn().gather(p, block) {
-                match pile.iter_mut().find(|(other, _)| *other == item) {
-                    Some((_, count)) => *count += batch.count,
-                    None => pile.push((item, batch.count)),
+            for stack in self.turn().gather(p, block) {
+                match pile.iter_mut().find(|same| same.joins(&stack)) {
+                    Some(same) => same.add(stack),
+                    None => pile.push(stack),
                 }
             }
         }
-        for (item, count) in pile {
-            self.turn().drop_item(item, Batch::new(count), at.as_vec3() + 0.5);
+        for stack in pile {
+            self.turn().drop_stack(stack, at.as_vec3() + 0.5);
         }
     }
 }
@@ -72,7 +71,7 @@ mod tests {
         let expected = [air, air, air, Sown::Barley.stage(2), little, little, full, full];
         assert_eq!(left.map(|p| sim.world.at(p).unwrap()), expected);
         // The fiber of grass, straw and clover is one pile.
-        let given: Vec<_> = sim.entities.drops.iter().map(|d| (d.item, d.batch.count)).collect();
+        let given: Vec<_> = sim.entities.drops.iter().map(|d| (d.item(), d.count())).collect();
         assert!(given.len() == 2 && given.contains(&(Item::Fiber, 2 + 2 + 18)) && given.contains(&(Item::Grain, 3)));
         let scythe = Item::Tool(Tool::Scythe, Metal::Copper);
         let uses = scythe.durability().unwrap() as f32;

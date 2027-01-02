@@ -873,7 +873,8 @@ mod tests {
 
     #[test]
     fn a_heavy_sled_breaks_thin_ice_and_is_hauled_out_once_it_is_empty() {
-        use crate::food::{Batch, Stored};
+        use crate::Stack;
+        use crate::food::Stored;
         use crate::sleds::{Loaded, Puller};
         let (mut sim, corner, becomes) = around(Block::Air);
         let p = corner + IVec3::new(8, 0, 8);
@@ -898,8 +899,7 @@ mod tests {
         let holes = |sim: &crate::Sim| (-1..=1).filter(|&z| sim.world.at(p + IVec3::Z * z).unwrap().is_water()).count();
         (0..60).for_each(|_| step(&mut sim));
         assert_eq!((holes(&sim), sim.entities.sleds[0].pos.y >= top), (0, true), "it holds an empty one");
-        let mut logs = Stored::new(crate::Item::Block(Block::SpruceLog));
-        logs.pile.add(Batch::new(60));
+        let logs = Stored::of(Stack::new(crate::Item::Block(Block::SpruceLog), 60));
         sim.entities.sleds[0].crates[..4].fill(Some(Loaded { stored: Some(logs), ..Default::default() }));
         (0..60).for_each(|_| step(&mut sim));
         assert!(

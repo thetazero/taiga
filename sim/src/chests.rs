@@ -4,7 +4,7 @@ use crate::fires::Fire;
 use crate::food::{CHEST_HOLDS, temperature};
 use crate::hands::REACH;
 use crate::noise::{Random, place_hash};
-use crate::{Block, Inventory, Item, Point, Setting, Sim, Turn};
+use crate::{Block, Inventory, Item, Point, Setting, Sim, Stack, Turn};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +43,7 @@ impl Chest {
 
     /// Some food that's in it.
     pub(crate) fn food(&self) -> Option<Item> {
-        self.items.stacks().map(|s| s.item).find(|item| item.is_food())
+        self.items.stacks().map(Stack::item).find(|item| item.is_food())
     }
 
     /// Remove a piece of that.
@@ -177,8 +177,8 @@ impl Sim {
             spilled.extend(chest.items.take_spilled().into_iter().map(|s| (p, s)));
             block.is_none_or(|b| b.is_chest()) && !chest.is_empty()
         });
-        for (p, (item, batch)) in spilled {
-            self.turn().drop_item(item, batch, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+        for (p, stack) in spilled {
+            self.turn().drop_stack(stack, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
         }
     }
 }
@@ -209,9 +209,7 @@ impl Turn<'_> {
 
     /// The same, for what was in one.
     pub(crate) fn spill_items(&mut self, mut chest: Chest, from: Point) {
-        for (item, batch) in chest.items.take_all() {
-            self.drop_item(item, batch, from);
-        }
+        chest.items.take_all().into_iter().for_each(|stack| self.drop_stack(stack, from));
     }
 }
 
@@ -248,6 +246,6 @@ mod tests {
     fn what_is_in_an_old_chest_falls_out_of_it_if_it_breaks() {
         let mut sim = with_an_old_chest();
         sim.turn().spill(AT);
-        assert!(sim.entities.drops.iter().any(|drop| drop.item == Item::WeakPotion));
+        assert!(sim.entities.drops.iter().any(|drop| drop.item() == Item::WeakPotion));
     }
 }

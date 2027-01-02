@@ -1,8 +1,7 @@
 //! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
 //! can be carried, but it's harder the more it is.
 
-use crate::{Inventory, Sim};
-use taiga_matter::pile::Stack;
+use crate::{Inventory, Sim, Stack};
 
 /// How much people can carry and pull: twice this is twice the weight for the same trouble, in all that a load does to them.
 /// Animals are as many times as strong as they are.

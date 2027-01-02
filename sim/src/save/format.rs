@@ -159,7 +159,7 @@ taiga_chunks::saved! {
 
     /// In older saves, the food that isn't fresh is in `old`, for all slots together.
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
-    /// Of several torches, one is `worn`. `old` is what of its food isn't fresh.
+    /// In older saves, one of several torches can be `worn`. `old` is what of its food isn't fresh.
     Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, old: Vec<Batch>, }
     /// Or bait on a fishing rod, which may be fresh.
     OldFood { item: Name, rot: f32, count: u32, }

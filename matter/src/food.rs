@@ -134,7 +134,7 @@ impl Item {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Stored {
     /// All of the same item, the most worn first. There's always one, which may be empty.
-    stacks: Vec<Stack>,
+    pub stacks: Vec<Stack>,
     /// How warm the room it's in was when last seen, if it was one with the player or a fire in it.
     pub room: Option<f32>,
     /// How far along smoking it is, 0 to 1.
@@ -210,10 +210,6 @@ impl Stored {
 
     pub fn item(&self) -> Item {
         self.stacks[0].item()
-    }
-
-    pub fn stacks(&self) -> &[Stack] {
-        &self.stacks
     }
 
     pub fn count(&self) -> u32 {

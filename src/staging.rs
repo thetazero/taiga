@@ -4,9 +4,9 @@ use crate::feats::Page;
 use glam::Vec2;
 use taiga_sim::advancements::Feats;
 use taiga_sim::boats::{Boat, Fitting, Hull, Section, WIDEST};
-use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
+use taiga_sim::food::{CRATE_HOLDS, Stored};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Advancements, Block, Input, Item, PlayerId, Sim, Stat, Stats, TICK};
+use taiga_sim::{Advancements, Block, Input, Item, PlayerId, Sim, Stack, Stat, Stats, TICK};
 
 /// What's on the hook of those who fish.
 const BAIT: &str = "small raw meat";
@@ -120,8 +120,7 @@ impl Moored {
 }
 
 pub fn full_crate(item: Item) -> Loaded {
-    let mut stored = Stored::new(item);
-    stored.pile.add(Batch::new((CRATE_HOLDS / item.weight()) as u32));
+    let stored = Stored::of(Stack::new(item, (CRATE_HOLDS / item.weight()) as u32));
     Loaded { stored: Some(stored), chest: None, ..Default::default() }
 }
 

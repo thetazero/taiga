@@ -119,7 +119,7 @@ fn a_nest_comes_down_with_its_tree() {
     wait(&mut sim, 1.1);
     assert!(sim.hives[0].gone && sim.world.at(p) == Some(Block::Air));
     assert_eq!(sim.hives[0].honey, 0.0, "or it would be there again if bees come back");
-    let dropped = |item: Item| sim.entities.drops.iter().any(|d| d.item == item && d.batch.count == 2);
+    let dropped = |item: Item| sim.entities.drops.iter().any(|d| d.item() == item && d.count() == 2);
     assert!(dropped(Item::Honey) && dropped(Item::Wax));
 }
 

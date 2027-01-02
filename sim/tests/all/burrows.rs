@@ -191,7 +191,7 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
         let pos = middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5);
         sim.entities.animals.push(Animal::at(Kind::Rat, pos));
         wait(&mut sim, 60);
-        let left = sim.crates.get(&middle).map_or(0, |s| s.pile.count());
+        let left = sim.crates.get(&middle).map_or(0, |s| s.count());
         assert_eq!(left < 5, gets_in, "{floor:?} {left}");
         assert!(floor == Block::Dirt || (0..3).all(|x| sim.world.at(middle + IVec3::new(x, -1, 0)) == Some(floor)));
     }
@@ -228,9 +228,9 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
         rat.food = food;
         sim.entities.animals.push(rat);
         wait(&mut sim, 60);
-        let left: u32 = sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum();
+        let left: u32 = sim.entities.drops.iter().filter(|d| d.item() == item).map(|d| d.count()).sum();
         assert_eq!(left < 3, eats, "{item:?} {food} {left}");
-        assert_eq!(sim.crates[&store].pile.count(), 5);
+        assert_eq!(sim.crates[&store].count(), 5);
     }
 }
 
@@ -263,7 +263,7 @@ fn rats_go_in_by_the_door_rather_than_dig() {
         sim.animals.spawning = false;
         sim.entities.animals.push(Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(7.5, 0.0, 0.5)));
         wait(&mut sim, 60);
-        assert!(sim.crates.get(&middle).map_or(0, |s| s.pile.count()) < 5, "{has_door}");
+        assert!(sim.crates.get(&middle).map_or(0, |s| s.count()) < 5, "{has_door}");
         let whole = ground.iter().all(|p| matches!(sim.world.at(*p), Some(Block::Dirt | Block::Grass)));
         assert_eq!(whole, has_door);
     }

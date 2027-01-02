@@ -105,7 +105,7 @@ fn is_plain_cube(item: Item) -> bool {
 
 /// How many of `most` things are seen, when that's how many are if it's full. `full` is how full it is, 0 to 1.
 fn seen(stored: &Stored, full: f32, most: u32) -> u32 {
-    ((full * most as f32).ceil() as u32).min(stored.pile.count()).clamp(1, most)
+    ((full * most as f32).ceil() as u32).min(stored.count()).clamp(1, most)
 }
 
 /// The same, in a crate that holds this much. Light things are seen even though a lot more of them would fit.
@@ -115,18 +115,18 @@ fn seen_in_crate(stored: &Stored, holds: f32, most: u32) -> u32 {
 
 /// What each of the things that are seen is. Any that's bad shows, and how far along drying or smoking it is.
 fn kinds(stored: &Stored, seen: u32, becoming: Option<(Item, f32)>) -> Vec<Item> {
-    let (count, rotten) = (stored.pile.count(), stored.pile.rotten());
+    let (count, rotten) = (stored.count(), stored.rotten());
     let item = |i: u32| match becoming {
-        _ if i * count < rotten * seen => stored.item.gone_bad(),
+        _ if i * count < rotten * seen => stored.item().gone_bad(),
         Some((preserved, along)) if (i as f32 + 0.5) < along * seen as f32 => preserved,
-        _ => stored.item,
+        _ => stored.item(),
     };
     (0..seen).map(item).collect()
 }
 
 fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Lit) {
     let along = if along_x { Vec3::X } else { Vec3::Z };
-    let shown = seen(stored, stored.pile.count() as f32 / RACK_HOLDS as f32, HANGING);
+    let shown = seen(stored, stored.count() as f32 / RACK_HOLDS as f32, HANGING);
     for (i, item) in (0u32..).zip(kinds(stored, shown, stored.becoming())) {
         // From the middle out.
         let place = [1.0, 2.0, 0.0, 3.0][i as usize] - 1.5;
@@ -143,7 +143,7 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
 /// Pictures of what's in a pot, flat on the water, two by two.
 fn float(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     let (top, half) = (POT_WATER.0 * PIXEL, POT_WATER.1 * PIXEL);
-    let shown = seen(stored, stored.pile.count() as f32 / POT_HOLDS as f32, FLOATING);
+    let shown = seen(stored, stored.count() as f32 / POT_HOLDS as f32, FLOATING);
     let turn = Mat3::from_rotation_x(-FRAC_PI_2);
     for (i, item) in (0u32..).zip(kinds(stored, shown, None)) {
         let side = |n: u32| (n as f32 - 0.5) * half;
@@ -159,7 +159,7 @@ fn float(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
 
 /// Grain on the lower stone of a mill, around the upper one, and the flour it becomes.
 fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
-    let shown = seen(stored, stored.pile.count() as f32 / MILL_HOLDS as f32, STREWN);
+    let shown = seen(stored, stored.count() as f32 / MILL_HOLDS as f32, STREWN);
     for (i, item) in (0u32..).zip(kinds(stored, shown, stored.grinding())) {
         // On each side in turn.
         let side = Mat3::from_rotation_y((i % 4) as f32 * FRAC_PI_2);
@@ -300,7 +300,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, holds: f32, lit: Lit, place:
     // The middle of a place in a row of them, from the middle of the crate.
     let across = |i: u32, row: u32| ((i as f32 + 0.5) / row as f32 - 0.5) * INSIDE;
     let cell = |i: u32, row: u32| Vec3::new(across(i % row, row), 0.0, across(i / row, row));
-    match Lying::of(stored.item) {
+    match Lying::of(stored.item()) {
         Lying::Loose { row, high, size, patches } => {
             let pitch = INSIDE / row as f32;
             // How high it's heaped at each place.
@@ -319,7 +319,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, holds: f32, lit: Lit, place:
         Lying::Flat { row, high, size } => {
             let each = row * row;
             // The first few are all seen.
-            let shown = seen_in_crate(stored, holds, each * high).max(stored.pile.count().min(each.max(3)));
+            let shown = seen_in_crate(stored, holds, each * high).max(stored.count().min(each.max(3)));
             // Those on top of each other are alike, so that as many are bad as look it.
             let kinds = kinds(stored, shown.min(each), stored.becoming());
             for i in 0..shown {
@@ -347,8 +347,8 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, holds: f32, lit: Lit, place:
         Lying::Stacked { row, high, deep, size } => {
             let spots = stack(row, high, deep);
             let shown = seen_in_crate(stored, holds, spots.len() as u32);
-            let model = Model::of(stored.item);
-            let is_laid = matches!(stored.item, Item::Block(block) if block.is_log());
+            let model = Model::of(stored.item());
+            let is_laid = matches!(stored.item(), Item::Block(block) if block.is_log());
             let lay = if is_laid { Mat3::from_rotation_x(FRAC_PI_2) } else { Mat3::IDENTITY };
             for (i, (spot, shaded)) in (0..shown).zip(spots) {
                 // Those next to each other aren't as high or as big, so that they don't flicker where they overlap.
@@ -408,8 +408,7 @@ fn heap(row: u32, high: u32, count: u32) -> Vec<(u32, u32)> {
 mod tests {
     use super::*;
     use crate::flicker;
-    use taiga_sim::food::Batch;
-    use taiga_sim::{Berry, Vessel};
+    use taiga_sim::{Berry, Stack, Vessel};
 
     #[test]
     fn furniture_is_not_as_small_as_plain_cubes() {
@@ -423,8 +422,7 @@ mod tests {
         let planks = Item::Block(Block::Planks);
         for block in [Block::Crate, Block::StoneCrate, Block::IronBoundCrate] {
             let seen = |count: f32| {
-                let mut stored = Stored::new(planks);
-                stored.pile.add(Batch::new(count as u32));
+                let stored = Stored::of(Stack::new(planks, count as u32));
                 seen_in_crate(&stored, block.capacity(), 20)
             };
             assert!(seen(block.capacity()) == 20 && seen(block.capacity() * 0.7) < 20, "{block:?}");
@@ -498,8 +496,7 @@ mod tests {
             Item::Charcoal,
         ]) {
             for count in [1, 3, 10, 40, 500] {
-                let mut stored = Stored::new(item);
-                stored.pile.add(taiga_sim::food::Batch::new(count));
+                let stored = Stored::of(Stack::new(item, count));
                 let mut out = Vec::new();
                 crate::mesh::crate_or_chest(&mut out, Block::Crate, lit, |p| p);
                 fill(&mut out, &stored, Block::Crate.capacity(), lit, |p| p);

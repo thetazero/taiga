@@ -3,11 +3,11 @@
 use crate::common::{self, load};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
-use taiga_sim::food::{Batch, Stored};
+use taiga_sim::food::Stored;
 use taiga_sim::nests::{Egg, HATCHES, Nest};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::{Placed, TorchKind};
-use taiga_sim::{Animal, Block, Cure, DAY, EggOf, Input, Item, Meat, Piece, Player, Point, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, EggOf, Input, Item, Meat, Piece, Player, Point, Sim, Stack};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;
@@ -45,8 +45,7 @@ fn shelter(sim: &mut Sim, feet: IVec3, fodder: Item) -> IVec3 {
     }
     let crate_at = feet + IVec3::new(1, 0, 1);
     sim.world.set(crate_at, Block::Crate);
-    let mut stored = Stored::new(fodder);
-    stored.pile.add(Batch::new(60));
+    let stored = Stored::of(Stack::new(fodder, 60));
     sim.crates.insert(crate_at, stored);
     crate_at
 }
@@ -148,13 +147,12 @@ fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
     wait(&mut sim, 8.0);
     assert!(sim.entities.animals[0].pos.distance(sim.entities.me.player.pos) < 3.5, "{}", sim.entities.animals[0].pos);
     sim.entities.me.inventory.take(MEAT, 1);
-    let mut stored = Stored::new(MEAT);
-    stored.pile.add(Batch::new(60));
+    let stored = Stored::of(Stack::new(MEAT, 60));
     let crate_at = feet + IVec3::new(2, 0, 6);
     sim.world.set(crate_at, Block::Crate);
     sim.crates.insert(crate_at, stored);
     wait(&mut sim, 15.0);
-    assert!(sim.crates[&crate_at].pile.count() < 60 && sim.entities.animals[0].food > 0.3);
+    assert!(sim.crates[&crate_at].count() < 60 && sim.entities.animals[0].food > 0.3);
 }
 
 #[test]
@@ -215,7 +213,7 @@ fn tame_ones_are_still_there_after_the_player_was_away_and_after_loading() {
 
 /// How much is left in the crate.
 fn fodder(sim: &Sim) -> u32 {
-    sim.crates.values().map(|s| s.pile.count()).sum()
+    sim.crates.values().map(|s| s.count()).sum()
 }
 
 #[test]
@@ -286,7 +284,7 @@ fn winters(
         }
         wait(&mut sim, 4.0);
     }
-    let left = sim.crates.get(&store).map_or(0, |s| s.pile.count());
+    let left = sim.crates.get(&store).map_or(0, |s| s.count());
     (sim.entities.animals.iter().any(|a| a.life.tame), left, sim, feet)
 }
 
@@ -317,7 +315,7 @@ fn a_tame_goose_with_enough_fodder_keeps_laying_and_gives_back_most_of_it() {
         wait(&mut sim, 1.0);
         eggs += sim.animals.ecology.nests.iter_mut().map(|n| std::mem::take(&mut n.eggs).len()).sum::<usize>();
     }
-    let ate = (60 - sim.crates.get(&store).map_or(0, |s| s.pile.count())) as f32 * Item::Fiber.feeds();
+    let ate = (60 - sim.crates.get(&store).map_or(0, |s| s.count())) as f32 * Item::Fiber.feeds();
     let gave = eggs as f32 * Item::RoastEgg(EggOf::Goose).feeds();
     assert!(eggs >= 2 && gave > ate / 2.0 && gave < ate, "{eggs} eggs, {gave} of {ate} kcal");
 }
