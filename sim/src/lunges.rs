@@ -52,6 +52,11 @@ fn stands_up(looks: Vec3, velocity: Vec3, to: Vec3) -> bool {
     looks.with_y(0.0).normalize_or_zero().dot(to) > FACES && -velocity.dot(to) < GIVES_WAY
 }
 
+/// Whether someone who's this far up from them can be lunged at.
+fn is_level(up: f32) -> bool {
+    up.abs() < 1.6
+}
+
 /// Whether a paw that goes this way gets someone who's off by this from the middle of a bear.
 fn is_swiped(way: Vec3, off: Vec3) -> bool {
     off.length() < SWIPES && off.with_y(0.0).normalize_or_zero().dot(way) > 0.4
@@ -73,18 +78,22 @@ impl Turn<'_> {
                 let stands_up = stands_up(player.look_direction(), player.velocity, from - player.pos);
                 Some((someone.nearest(from), player.pos, stands_up && someone.sleep.is_none()))
             }
+            // Animals just bite each other.
             Who::Animal(id) => {
                 let animal = self.animal(id).filter(|a| !a.is_dead())?;
-                let fights = animal.foe.is_some() && !animal.asleep;
-                let stands_up = fights && stands_up(animal.facing(), animal.velocity, from - animal.pos);
-                Some((animal.middle(), animal.pos, stands_up))
+                Some((animal.middle(), animal.pos, false))
             }
         }
     }
 
-    /// Whether someone is to be lunged at, and can't just be bitten, as they stand up to it.
+    /// Whether someone is to be lunged at, and can't just be bitten, as they stand up to it. Not if they're up on something, or
+    /// behind a wall: it has to get to them first. Nor while it climbs up to them, as it only lunges from the ground.
     pub(crate) fn is_wary_of(&self, hunter: &Animal, who: Who) -> bool {
-        hunter.kind.lunge().is_some() && self.lunged_at(who, hunter.middle()).is_some_and(|there| there.2)
+        let from = hunter.middle();
+        let there = self.lunged_at(who, from).filter(|_| hunter.kind.lunge().is_some() && hunter.on_ground);
+        there.is_some_and(|(nearest, at, stands_up)| {
+            stands_up && is_level((at - hunter.pos).y) && bites_through(&self.world, from, nearest)
+        })
     }
 
     /// Begin to go for someone who stands up to it, if it's ready to, close enough, and no other of its `pack` does already: they
@@ -94,7 +103,7 @@ impl Turn<'_> {
         let from = hunter.middle();
         let Some((nearest, at, true)) = self.lunged_at(who, from) else { return false };
         let to = at - hunter.pos;
-        let is_near = to.with_y(0.0).length() < FROM[which(strike)] && to.y.abs() < 1.6;
+        let is_near = to.with_y(0.0).length() < FROM[which(strike)] && is_level(to.y);
         let is_busy = |id: u32| self.animal(id).is_some_and(|a| a.attack.is_some() && !a.is_dead());
         if !is_near || !bites_through(&self.world, from, nearest) || pack.iter().any(|(id, _)| is_busy(*id)) {
             return false;
