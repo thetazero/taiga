@@ -415,7 +415,7 @@ impl Turn<'_> {
         let fire = self.world.fire_at(&animal.body());
         let smoke = self.world.chokes(animal.middle().floor().as_ivec3());
         let dangers = Dangers {
-            burning: self.world.burning_at(&animal.body()),
+            burning: if animal.kind.is_fireproof() { 0.0 } else { self.world.burning_at(&animal.body()) },
             smothered: animal.is_smothered(&self.world),
             smoke,
             under_water: animal.is_short_of_air(&self.world),
@@ -481,6 +481,25 @@ mod tests {
     use crate::{ARMOR, Item};
     use crate::{Block, Input, made};
     use glam::IVec3;
+
+    #[test]
+    fn lava_does_nothing_to_smiths_but_burns_miners() {
+        let mut sim = made::sim(1, 3);
+        sim.animals.spawning = false;
+        made::settle(&mut sim);
+        let at = sim.entities.me.player.pos.floor().as_ivec3();
+        sim.world.set(at, Block::Lava);
+        let is_hurt = |kind: Kind| {
+            let mut animal = Animal::at(kind, Point::from(at.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5)));
+            let was = animal.health;
+            for _ in 0..TICK_RATE as u32 {
+                sim.ticks += 1;
+                sim.turn().endanger(&mut animal);
+            }
+            animal.health < was
+        };
+        assert_eq!([Kind::Smith, Kind::Skeleton].map(is_hurt), [false, true]);
+    }
 
     #[test]
     fn armor_helps_against_physical_damage_only_and_wears_only_from_that() {

@@ -124,10 +124,13 @@ pub enum Strike {
     Kick,
     /// Of a skeleton.
     Pick,
+    /// Of a smith.
+    Hammer,
 }
 
 impl Strike {
-    pub const ALL: [Strike; 6] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Kick, Strike::Pick];
+    pub const ALL: [Strike; 7] =
+        [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Kick, Strike::Pick, Strike::Hammer];
 
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -136,6 +139,7 @@ impl Strike {
             "ice" => Strike::Ice,
             "cold" => Strike::Cold,
             "pick" => Strike::Pick,
+            "hammer" => Strike::Hammer,
             "kick" => Strike::Kick,
             _ => return None,
         })
@@ -149,6 +153,7 @@ impl Strike {
             Strike::Ice => (1.0, 0.55, 2.0),
             Strike::Cold => (3.0, 0.5, 2.5),
             Strike::Pick => (1.25, 0.55, 0.0),
+            Strike::Hammer => (1.9, 0.9, 0.0),
             Strike::Kick => (0.5, 0.0, 1.3),
         }
     }
@@ -240,7 +245,7 @@ pub(crate) fn damage(strike: Strike, size: f32) -> f32 {
         // That's up to how cold it is.
         Strike::Cold => 0.0,
         // Only miners have one: see `Kind::bite`.
-        Strike::Pick => 0.0,
+        Strike::Pick | Strike::Hammer => 0.0,
         // Two make a wolf give up.
         Strike::Kick => 20.0 * size,
     }
@@ -254,7 +259,7 @@ pub fn reach(strike: Strike, size: f32) -> f32 {
         Strike::Ice => 24.0 + 7.0 * size,
         Strike::Cold => 6.0 + 3.0 * size,
         // See `Kind::bite_reach`.
-        Strike::Pick => 0.0,
+        Strike::Pick | Strike::Hammer => 0.0,
         Strike::Kick => 2.0 * size,
     }
 }
@@ -707,7 +712,7 @@ impl Turn<'_> {
         let hurts = damage(attack.strike, size);
         match attack.strike {
             // A miner's blow is `swing` in `skeletons.rs`.
-            Strike::Pick => {}
+            Strike::Pick | Strike::Hammer => {}
             Strike::Claws | Strike::Tail => {
                 let is_tail = attack.strike == Strike::Tail;
                 let in_reach = |t: &Target| {
@@ -1395,7 +1400,7 @@ mod tests {
         assert!(
             Strike::ALL
                 .into_iter()
-                .filter(|&s| s != Strike::Pick)
+                .filter(|&s| !matches!(s, Strike::Pick | Strike::Hammer))
                 .all(|strike| reach(strike, old) > 1.5 * reach(strike, young))
         );
     }

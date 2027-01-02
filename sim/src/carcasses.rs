@@ -52,7 +52,7 @@ impl Animal {
     pub fn gone_in(&self) -> f32 {
         let lasts = match self.kind {
             Kind::FrostWalker => 0.0,
-            Kind::Skeleton => CRUMBLES,
+            Kind::Skeleton | Kind::Smith => CRUMBLES,
             _ if self.eaten => EATEN,
             _ => LASTS,
         };
@@ -77,7 +77,7 @@ impl Sim {
     /// apart before it could be cut up.
     pub fn carcass_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
-        let is_there = |a: &Animal| a.is_dead() && !a.eaten && a.kind != Kind::Skeleton;
+        let is_there = |a: &Animal| a.is_dead() && !a.eaten && !a.kind.rises();
         let dead = self.entities.animals.iter().enumerate().filter(|(_, a)| is_there(a));
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;

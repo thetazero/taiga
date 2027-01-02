@@ -938,7 +938,11 @@ impl Animal {
             (fat, bones, skins, feathers)
         };
         let antlers = (Item::Block(Block::Antlers), u32::from(kind == Kind::Moose && !self.is_young()));
-        let trophy = if self.helmet { (Item::MinersHelmet, 1) } else { antlers };
+        let trophy = match kind {
+            _ if self.helmet => (Item::MinersHelmet, 1),
+            Kind::Smith => (Item::Nugget(crate::Metal::Iron), 2),
+            _ => antlers,
+        };
         let teeth = if kind == Kind::IceDragon { dragons::yields(1, self.life.size(kind), 1) } else { 0 };
         let teeth = (Item::Block(Block::DragonTooth), teeth);
         let [meat, fat, bones] = [kind.meat(&self.life), (Item::Fat, fat), (Item::Bone, bones)];
@@ -971,7 +975,7 @@ impl Animal {
         match self.kind {
             Kind::Moose => self.size().1 * STOOPS,
             // It rises only as far as there's room.
-            Kind::Skeleton => self.tall(),
+            Kind::Skeleton | Kind::Smith => self.tall(),
             _ => self.size().1,
         }
     }
@@ -981,7 +985,7 @@ impl Animal {
         match self.kind {
             Kind::FrostWalker => self.stands * self.formed(),
             // Its bones can be hit before it rises.
-            Kind::Skeleton => self.stands.clamp(skeletons::LIES, skeletons::TALL),
+            Kind::Skeleton | Kind::Smith => self.stands.clamp(skeletons::LIES, skeletons::TALL),
             _ => self.size().1,
         }
     }
@@ -1614,7 +1618,7 @@ impl Others {
         if kind == Kind::Wolf && animal.fights() {
             self.wolves.push((animal.id, animal.pos));
         }
-        if kind == Kind::Skeleton {
+        if kind.rises() {
             self.undead.push((animal.id, animal.pos));
         }
         if animal.is_feared() && (kind == Kind::Wolf || !animal.asleep) {
@@ -1661,7 +1665,7 @@ pub(crate) struct Biter {
 impl Biter {
     /// What it sounds like when it hurts someone.
     pub fn sound(&self) -> Sound {
-        if matches!(self.kind, Kind::Moose | Kind::Skeleton) { Sound::Strike } else { Sound::Bite }
+        if self.kind == Kind::Moose || self.kind.rises() { Sound::Strike } else { Sound::Bite }
     }
 
     pub fn of(animal: &Animal) -> Self {
@@ -1670,7 +1674,7 @@ impl Biter {
             life: animal.life,
             who: Who::Animal(animal.id),
             at: animal.pos,
-            fights: animal.foe.is_some() || animal.kind == Kind::Skeleton,
+            fights: animal.foe.is_some() || animal.kind.rises(),
         }
     }
 }
@@ -1930,7 +1934,7 @@ impl Sim {
             fires: self.burning().collect(),
             ..Others::default()
         };
-        let has_undead = self.entities.living().any(|a| a.kind == Kind::Skeleton);
+        let has_undead = self.entities.living().any(|a| a.kind.rises());
         // Those in the water aren't in reach.
         let swims = |a: &Animal| self.world.is_swimming(a.pos);
         for animal in self.entities.living() {
@@ -2086,7 +2090,7 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
-            } else if animal.kind == Kind::Skeleton {
+            } else if animal.kind.rises() {
                 turn.tick_skeleton(animal, &players, living, undead);
                 turn.hear_paws(animal, walked);
             } else if animal.fights() {
@@ -2157,7 +2161,7 @@ impl Sim {
         let all = &mut self.entities.animals;
         self.around.tend_kills(all);
         let is_gone = |a: &Animal| a.is_dead() && a.gone_in() <= 0.0;
-        let crumbled: Vec<_> = all.extract_if(|a| a.kind == Kind::Skeleton && is_gone(a)).collect();
+        let crumbled: Vec<_> = all.extract_if(|a| a.kind.rises() && is_gone(a)).collect();
         all.retain(|a| !is_gone(a) && !a.fell_apart);
         crumbled.iter().for_each(|miner| self.leave(miner));
         let all = &mut self.entities.animals;

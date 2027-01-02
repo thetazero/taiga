@@ -135,6 +135,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         Block::SpiderEggs => spider_eggs(at),
         Block::BoneHeap => bone_heap(at),
+        Block::AshHeap => bones_on(ash_heap(at).to_vec(), 7, at),
         Block::BonesWithHelmet => {
             let bones = bone_heap(at);
             let helmet = bones.last().map(helmet_on);
@@ -454,6 +455,11 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
 
 /// Bones that lie every way, some on others, and a skull on top.
 fn bone_heap(at: IVec3) -> Vec<Part> {
+    bones_on(Vec::new(), 0, at)
+}
+
+/// The bones of a heap from this one on, on what's already there.
+fn bones_on(mut heap: Vec<Part>, first: u32, at: IVec3) -> Vec<Part> {
     // How big they are, in pixels, and how far from the middle they lie, at most.
     const LONG: Vec3 = Vec3::new(6.0, 1.0, 1.0);
     const SKULL: Vec3 = Vec3::splat(4.0);
@@ -461,8 +467,7 @@ fn bone_heap(at: IVec3) -> Vec<Part> {
     const PLACES: u32 = 4;
     let random = |salt: u32| place_hash01(0xB07E ^ salt << 8, at.x, at.z);
     let from = |salt: u32, size: f32, far: f32| ((16.0 - size) / 2.0 + (random(salt) * 2.0 - 1.0) * far).round();
-    let mut heap: Vec<Part> = Vec::new();
-    for i in 0..11 {
+    for i in first..11 {
         let (size, far) = match i {
             10 => (SKULL, 2.0),
             _ if random(i) < 0.5 => (LONG, 4.5),
@@ -478,6 +483,17 @@ fn bone_heap(at: IVec3) -> Vec<Part> {
         heap.extend((0..PLACES).map(lies).min_by(|a, b| a.min.y.total_cmp(&b.min.y)));
     }
     heap
+}
+
+/// How many parts of a heap of ashes are the ashes: the first ones. Few bones stick out of those.
+pub const ASHES: usize = 3;
+
+fn ash_heap(at: IVec3) -> [Part; ASHES] {
+    let off = |salt: u32| (place_hash01(0xA54E ^ salt << 8, at.x, at.z) * 3.0).floor() - 1.0;
+    let (x, z) = (8.0 + off(0), 8.0 + off(1));
+    // The highest is the narrowest. None is as high as layers of snow are, not to flicker with those.
+    [(6.0, 0.0, 1.0), (4.0, 1.0, 3.0), (2.0, 3.0, 5.0)]
+        .map(|(half, from, to)| Part::pixels([x - half, from, z - half], [x + half, to, z + half]))
 }
 
 /// How many parts of a heap are its helmet: the last ones.

@@ -140,8 +140,8 @@ fn animals(item: Item) -> Vec<Kind> {
         animal.gives().iter().any(|g| g.0 == item && g.1 > 0)
     };
     let all = |age| {
-        // Nobody hunts spiders for their thread, and no miners appear in any world by themselves.
-        let counts = |kind| !matches!(kind, Kind::CaveSpider | Kind::Skeleton);
+        // Nobody hunts spiders for their thread, and no undead appear in any world by themselves.
+        let counts = |kind: Kind| kind != Kind::CaveSpider && !kind.rises();
         Kind::ALL.into_iter().filter(move |&kind| counts(kind) && gives(kind, age)).collect::<Vec<_>>()
     };
     let ages = [1.0, 0.5, 0.25, 0.1, 0.05, 0.02].map(|share| share * GROWN);

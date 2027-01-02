@@ -45,6 +45,7 @@ mod salamander;
 mod salmon;
 mod sheep;
 mod skeleton;
+mod smith;
 mod squirrel;
 mod warbler;
 mod wolf;
@@ -102,6 +103,7 @@ kinds! {
     Sheep = sheep;
     Moose = moose;
     Skeleton = skeleton;
+    Smith = smith;
 }
 
 /// How cold those that live in caves stand it: it never gets that cold there.
