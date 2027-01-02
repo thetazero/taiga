@@ -2963,7 +2963,9 @@ impl Turn<'_> {
         prey: &[Creature],
     ) -> Option<u32> {
         if let Some(attack) = wolf.attack {
-            return self.lunge(wolf, attack);
+            // That hurts them itself.
+            self.lunge(wolf, attack);
+            return None;
         }
         if wolf.asleep && wolf.foe.is_none() && wolf.stays_idle(self.ticks) {
             wolf.idle();
@@ -3162,7 +3164,8 @@ impl Turn<'_> {
         game: &[Creature],
     ) -> Option<u32> {
         if let Some(attack) = bear.attack {
-            return self.lunge(bear, attack);
+            self.lunge(bear, attack);
+            return None;
         }
         let is_calm = bear.foe.is_none() && bear.warned.is_none() && bear.leaves.is_none();
         if is_calm && bear.stays_idle(self.ticks) {

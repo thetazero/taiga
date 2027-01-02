@@ -105,8 +105,8 @@ impl Turn<'_> {
         true
     }
 
-    /// Go on with that for a tick, whatever else happens. Returns which animal it got, if it did.
-    pub(crate) fn lunge(&mut self, hunter: &mut Animal, attack: Attack) -> Option<u32> {
+    /// Go on with that for a tick, whatever else happens.
+    pub(crate) fn lunge(&mut self, hunter: &mut Animal, attack: Attack) {
         let strike = attack.strike;
         let (lasts, lands, _) = strike.times();
         let from = hunter.middle();
@@ -136,8 +136,10 @@ impl Turn<'_> {
         if strike == Strike::Swipe && begins(lands) {
             self.make_noise(Sound::Throw, from);
         }
-        let who = hunter.lunges_at?;
-        there.filter(|there| gets(there.0) && bites_through(&self.world, from, there.0))?;
+        let Some(who) = hunter.lunges_at else { return };
+        if !there.is_some_and(|there| gets(there.0) && bites_through(&self.world, from, there.0)) {
+            return;
+        }
         let shove = if strike == Strike::Swipe { now.way * SHOVES.0 + Vec3::Y * SHOVES.1 } else { Vec3::ZERO };
         if strike == Strike::Leap {
             // It has them, and lets go again.
@@ -145,7 +147,6 @@ impl Turn<'_> {
         }
         let harm = Harm::bite(hunter.kind.bite() * HURTS[which(strike)], shove);
         self.hurt(Actor::Animal(hunter), who, harm);
-        who.as_animal()
     }
 }
 
