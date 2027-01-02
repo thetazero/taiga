@@ -1203,12 +1203,13 @@ mod tests {
             batches: vec![Batch { rot: 0.25, count: 4, ..Batch::default() }],
             ..Stored::default()
         };
+        let older = vec![Batch { rot: 0.5, count: 3, ..Batch::default() }];
         let items = Slots {
             slots: vec![
                 Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9, ..Slot::default() },
-                Slot { slot: 2, item: n("blueberries"), count: 7, ..Slot::default() },
+                Slot { slot: 2, item: n("blueberries"), count: 7, old: older, ..Slot::default() },
             ],
-            old: vec![OldFood { item: n("blueberries"), rot: 0.5, count: 3 }],
+            old: Vec::new(),
         };
         let loaded = Loaded { stored: Some(stored.clone()), ..Loaded::default() };
         let seat = Fitting { seat: true, loaded: None };
