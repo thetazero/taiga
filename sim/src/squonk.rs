@@ -268,8 +268,9 @@ mod tests {
             sim.shed_tears(std::slice::from_ref(&squonk));
         }
         assert!((7..=8).contains(&sim.tears().len()), "{}", sim.tears().len());
-        let is_down = |tear: &Tear| tear.at.raw().z < top.z as f32;
-        let lies = |tear: &Tear| tear.at.y - top.y as f32 + if is_down(tear) { 1.0 } else { 0.0 };
+        let off = |tear: &Tear| tear.at - Point::from(top.as_vec3());
+        let is_down = |tear: &Tear| off(tear).z < 0.0;
+        let lies = |tear: &Tear| off(tear).y + if is_down(tear) { 1.0 } else { 0.0 };
         assert!(sim.tears().iter().all(|tear| lies(tear).abs() < 0.01), "none hang in the air");
         let down = sim.tears().iter().filter(|tear| is_down(tear)).count();
         assert!(down > 0 && down < sim.tears().len());
