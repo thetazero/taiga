@@ -44,7 +44,7 @@ impl Ahead {
             }
             What::Throw(_) | What::Shoot(_) => {
                 if let Some(drop) = sim.spend(blow) {
-                    let sound = if drop.item.is_spear() { Sound::Throw } else { Sound::Shoot };
+                    let sound = if drop.item().is_spear() { Sound::Throw } else { Sound::Shoot };
                     self.noises.push(Noise::new(sound, eye, 1.0));
                     self.flying.push((number, drop));
                 }

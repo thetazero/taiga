@@ -209,7 +209,7 @@ mod tests {
             hold(&mut sim, &HOLDS, Item::Shield.shield_rests() - 1.0 + RAISING + TICK);
             assert_eq!([Vec3::NEG_X, Vec3::X].map(|from| hurts(&mut sim, from)), [10.0, 0.0]);
             let (slot, _) = sim.entities.me.inventory.shield().unwrap();
-            assert_eq!(sim.entities.me.inventory.worn()[slot], 200);
+            assert_eq!(sim.entities.me.inventory.uses_in(slot), 200);
         }
     }
 

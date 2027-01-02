@@ -275,7 +275,8 @@ impl Item {
     pub fn is_single(self) -> bool {
         let is_worn = matches!(self, Item::Skis | Item::MinersHelmet | Item::Armor(_));
         let is_other = is_worn || matches!(self, Item::Bow | Item::FishingRod | Item::Shears);
-        self.tool().is_some() || self.is_shield() || is_other || self.clothes().is_some()
+        let is_lit = self.torch().is_some_and(|(_, lit)| lit);
+        self.tool().is_some() || is_lit || self.is_shield() || is_other || self.clothes().is_some()
     }
 }
 

@@ -1,7 +1,7 @@
 //! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
 //! can be carried, but it's harder the more it is.
 
-use crate::{Inventory, Sim};
+use crate::{Inventory, Sim, Stack};
 
 /// How much people can carry and pull: twice this is twice the weight for the same trouble, in all that a load does to them.
 /// Animals are as many times as strong as they are.
@@ -19,8 +19,7 @@ const DEEPEST: u8 = 4;
 impl Inventory {
     /// The weight of everything in it.
     pub fn weight(&self) -> f32 {
-        let bait = self.bait.iter().flatten().map(|(item, batch)| (*item, batch.count));
-        self.slots().iter().flatten().copied().chain(bait).map(|(item, count)| item.weight() * count as f32).sum()
+        self.stacks().map(Stack::weight).sum()
     }
 
     /// How much of that is too much to not notice.

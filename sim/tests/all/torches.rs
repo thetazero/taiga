@@ -57,7 +57,7 @@ fn off_hand_is_saved_dropped_and_left_alone() {
     assert_eq!(common::load(&sim.save(), 3).unwrap().entities.me.inventory.off_hand(), held);
     sim.respawn();
     assert_eq!(sim.entities.me.inventory.off_hand(), None);
-    assert!(sim.entities.drops.iter().any(|d| Some(d.item) == held));
+    assert!(sim.entities.drops.iter().any(|d| Some(d.item()) == held));
 }
 
 #[test]

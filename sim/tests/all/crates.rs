@@ -41,10 +41,10 @@ fn a_crate_holds_anything_by_weight() {
         hold(&mut sim, item);
         press(&mut sim, 2);
         let stored = &sim.crates[&p];
-        assert_eq!((stored.item, stored.pile.count() + sim.entities.me.inventory.count(item)), (item, many));
+        assert_eq!((stored.item(), stored.count() + sim.entities.me.inventory.count(item)), (item, many));
         let weight = stored.weight();
         assert!(weight <= CRATE_HOLDS + 0.1 && weight > CRATE_HOLDS - item.weight(), "{item:?}: {weight}");
-        assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates[&p].pile.count(), stored.pile.count());
+        assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates[&p].count(), stored.count());
         // However many there are, it's soon emptied.
         sim.entities.me.inventory.select(9);
         press(&mut sim, 700);
@@ -65,10 +65,11 @@ fn tools_stay_as_worn_as_they_are() {
         sim.entities.me.inventory.select(slot);
         press(&mut sim, 2);
     }
-    assert_eq!((&sim.crates[&p].worn[..], sim.crates[&p].pile.count()), (&[40, 25][..], 3));
+    let worn = |sim: &Sim| sim.crates[&p].stacks.iter().map(|s| s.worn()).collect::<Vec<_>>();
+    assert_eq!(worn(&sim), [40, 25, 0]);
     let mut sim = common::load(&sim.save(), 2).expect("it loads");
     sim.collapses = false;
-    assert_eq!(sim.crates[&p].worn, [40, 25]);
+    assert_eq!(worn(&sim), [40, 25, 0]);
 
     // They're taken one by one, the most worn first.
     sim.entities.me.inventory.select(9);

@@ -16,7 +16,7 @@ use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
 use taiga_sim::climate::year_and_day;
-use taiga_sim::food::{Batch, Stored};
+use taiga_sim::food::Stored;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
@@ -918,27 +918,26 @@ fn bar(ui: &mut Painter, at: Vec2, filled: f32, color: Color) {
 }
 
 /// How wide the rows for food of each age are.
-fn ages_width(ages: &[Batch]) -> f32 {
-    let text = |b: &Batch| b.count.to_string().len() as f32 * LETTER;
+fn ages_width(ages: &[(u32, f32)]) -> f32 {
+    let text = |(count, _): &(u32, f32)| count.to_string().len() as f32 * LETTER;
     ages.iter().map(|b| AGE_BAR.x + 6.0 + text(b)).fold(0.0, f32::max)
 }
 
 /// A row for food of each age: how fresh it is, and how many there are.
-fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
-    for (row, batch) in ages.iter().enumerate() {
+fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[(u32, f32)]) {
+    for (row, &(count, rot)) in ages.iter().enumerate() {
         let at = at + Vec2::Y * AGE * row as f32;
-        let left = 1.0 - batch.rot;
+        let left = 1.0 - rot;
         bar(ui, at + Vec2::Y, left, how_good(left));
-        let color = if batch.rot >= 1.0 { RED } else { WHITE };
-        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &batch.count.to_string(), color);
+        let color = if rot >= 1.0 { RED } else { WHITE };
+        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &count.to_string(), color);
     }
 }
 
 /// What's in a crate, a cast, a mill, a retort or a pot, or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
     // Tools wear, and only food goes bad.
-    let worn = stored.wear();
-    let ages = if stored.item.goes_bad() { stored.pile.batches() } else { worn.batches() };
+    let ages = &stored.ages()[..];
     let becoming = match block {
         Block::Rack => stored.becoming(),
         Block::Cast | Block::Retort | Block::PotOfWater => stored.heating(block),
@@ -949,7 +948,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     let charcoal = stored.has_charcoal().filter(|_| block == Block::Cast).map(|has| (Item::Charcoal, has));
     let bars: Vec<_> = charcoal.into_iter().chain(becoming).collect();
     let molten = if stored.molten().is_some() { "molten " } else { "" };
-    let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
+    let title = format!("{} {molten}{}", stored.count(), stored.item().name());
     let left = 30.0;
     let holds = block.is_crate().then(|| (self::title(block), filled(stored.weight(), block.capacity())));
     let holds_wide = holds.as_ref().map_or(0, |(name, (filled, _))| name.len() + 2 + filled.len());
@@ -964,7 +963,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.text(at.x + size.x - 6.0 - filled.len() as f32 * LETTER, at.y + 6.0, &filled, color);
     }
     let at = at + Vec2::Y * down;
-    ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item, [255; 3]);
+    ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item(), [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
     paint_ages(ui, at + Vec2::new(left, 22.0), ages);
     for (i, (item, along)) in bars.into_iter().enumerate() {
@@ -982,13 +981,13 @@ fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     let Some((item, count)) = inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
     let condition = inventory.condition_in(slot);
-    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot(item)));
-    if let Some((bait, batch)) = inventory.bait(slot) {
+    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot_in(slot)));
+    if let Some(bait) = inventory.bait(slot) {
         // Where a rod's picture is empty.
-        ui.item(at + Vec2::splat(1.0), 11.0, bait, stale(batch.rot));
-        amount(ui, Vec2::new(at.x, at.y + 10.0), batch.count, WHITE);
+        ui.item(at + Vec2::splat(1.0), 11.0, bait.item, stale(bait.rot));
+        amount(ui, Vec2::new(at.x, at.y + 10.0), bait.count, WHITE);
     }
-    let rot = inventory.rot(item);
+    let rot = inventory.rot_in(slot);
     let freshness = (rot >= FRESH).then_some(1.0 - rot);
     if let Some(left) = condition.filter(|&left| left < 1.0).or(freshness) {
         ui.rect(at.x + 3.0, at.y + 19.0, 18.0, 3.0, [0, 0, 0, 200]);
@@ -1135,15 +1134,14 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = seen.at(i)
     {
-        let holder = seen.chest().filter(|_| i >= CHEST_FROM).unwrap_or(seen);
         // What's on a fishing rod.
         let bait = seen.bait(i);
-        let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
+        let on_it = bait.map(|b| b.item.name()).or((item == Item::FishingRod).then_some("click it with bait"));
         let fills = fills(item);
         let likes = if let Item::Block(block) = item { block.likes() } else { None };
         let second = on_it.or(likes).map(|text| (text, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
-        let bait = bait.map(|b| b.1);
-        let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
+        let bait = bait.map(|b| (b.count, b.rot));
+        let ages = if bait.is_some() { bait.as_slice() } else { seen.ages_in(i) };
         let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));
         let width = (letters as f32 * LETTER).max(ages_width(ages));
         let top = if second.is_some() { 32.0 } else { 19.0 };

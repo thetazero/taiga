@@ -23,7 +23,6 @@ use crate::digging::Dug;
 use crate::drops::Drop;
 use crate::eating::eat_from_bank;
 use crate::ecology::HUNGRY;
-use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash, place_hash01};
@@ -1110,7 +1109,7 @@ impl Turn<'_> {
     pub(crate) fn drop_log(&mut self, animal: &mut Animal) {
         if let Some(log) = animal.carries.take() {
             let item = if log.cones().is_some() { Item::Cone } else { Item::Block(log) };
-            self.drop_item(item, Batch { rot: 0.0, count: 1 }, animal.middle());
+            self.drop_item(item, 1, animal.middle());
         }
     }
 
@@ -1251,7 +1250,7 @@ impl Turn<'_> {
     /// Get to a log that's lying near its lodge and pick it up, if there's one: how it moves.
     fn collect_log(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
         let middle = self.animals.ecology.lodges.all[i].xz();
-        let is_log = |d: &Drop| matches!(d.item, Item::Block(b) if b.is_log());
+        let is_log = |d: &Drop| matches!(d.item(), Item::Block(b) if b.is_log());
         let wanted = |d: &Drop| is_log(d) && d.is_at_rest() && d.pos.xz().distance(middle) <= (FELLS + 8) as f32;
         let near = |d: &Drop| takes(animal.pos, d.pos, 0.0);
         if let Some(n) = self.entities.drops.iter().position(|d| wanted(d) && near(d)) {
@@ -1259,15 +1258,12 @@ impl Turn<'_> {
             if self.ticks % PICKS_UP > animal.went_on() {
                 return Some(Vec3::ZERO);
             }
-            self.entities.drops[n].batch.count -= 1;
             let at = self.entities.drops[n].cell();
-            if let Item::Block(log) = self.entities.drops[n].item {
+            if let Item::Block(log) = self.entities.drops[n].item() {
                 self.block_noise(Sound::Dig, log, at);
                 animal.carries = Some(log);
             }
-            if self.entities.drops[n].batch.count == 0 {
-                self.entities.drops.remove(n);
-            }
+            self.lose_drop(n);
             return Some(Vec3::ZERO);
         }
         if !self.entities.drops.iter().any(wanted) {
@@ -1832,7 +1828,7 @@ mod tests {
         sim.entities.animals = vec![beaver].into();
         sim.tick(&crate::Input::default());
         assert_eq!(sim.entities.animals[0].carries, None);
-        assert!(sim.entities.drops.iter().any(|d| d.item == Item::Block(Block::BirchLog) && d.batch.count == 1));
+        assert!(sim.entities.drops.iter().any(|d| d.item() == Item::Block(Block::BirchLog) && d.count() == 1));
     }
 
     #[test]

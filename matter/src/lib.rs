@@ -62,6 +62,7 @@ pub mod shields;
 pub mod signs;
 pub mod small;
 pub mod spun;
+pub mod stack;
 pub mod swimming;
 pub mod tables;
 pub mod teeth;
@@ -88,6 +89,7 @@ pub use milk::Vessel;
 pub use nests::EggOf;
 pub use noodles::Noodles;
 pub use point::{Flat, Point};
+pub use stack::{Bait, Stack};
 
 use glam::IVec3;
 

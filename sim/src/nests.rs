@@ -853,8 +853,8 @@ mod tests {
                 (nest.place, nest.eggs) = (Some(p), vec![Egg::default(); 3]);
                 sim.animals.ecology.nests = vec![nest];
                 breaks(&mut sim, p);
-                let eggs = sim.entities.drops.iter().filter(|d| matches!(d.item, Item::Egg(_)));
-                let lying: Vec<_> = eggs.map(|d| (d.item, d.batch.count)).collect();
+                let eggs = sim.entities.drops.iter().filter(|d| matches!(d.item(), Item::Egg(_)));
+                let lying: Vec<_> = eggs.map(|d| (d.item(), d.count())).collect();
                 assert_eq!(lying, [(Item::Egg(egg), 3)], "{kind:?} {way}");
             }
         }

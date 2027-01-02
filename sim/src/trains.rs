@@ -696,7 +696,8 @@ fn together(a: (f32, f32), b: (f32, f32)) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::{Batch, CRATE_HOLDS, Stored};
+    use crate::Stack;
+    use crate::food::{CRATE_HOLDS, Stored};
     use crate::players::PlayerId;
     use crate::sleds::{Loaded, SledKind};
 
@@ -727,8 +728,7 @@ mod tests {
     fn loaded_trains_start_more_slowly() {
         // How far one with four cars gets in 3 seconds, with this many full crates on each.
         let went = |crates: usize| {
-            let mut stored = Stored::new(Item::Rock);
-            stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / Item::Rock.weight()) as u32 });
+            let stored = Stored::of(Stack::new(Item::Rock, (CRATE_HOLDS / Item::Rock.weight()) as u32));
             let mut car = Sled { kind: SledKind::TrainCar, ..Sled::at(Vec3::ZERO, 0.0) };
             car.crates[..crates].fill(Some(Loaded { stored: Some(stored), ..Default::default() }));
             let sleds = [vec![engine_car(Vec3::ZERO)], vec![car; 4]].concat();

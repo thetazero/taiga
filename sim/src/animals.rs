@@ -3663,7 +3663,7 @@ pub(crate) fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
 mod tests {
     use super::*;
 
-    use crate::{DAY, Input, Metal, made};
+    use crate::{DAY, Input, Metal, Stack, made};
 
     /// With no other animals, and the top of the ground in the middle.
     fn at_noon() -> (Sim, IVec3) {
@@ -3860,13 +3860,12 @@ mod tests {
                 chest.items.add(Item::Turnip, 5);
                 sim.chests.insert(p, chest);
             } else {
-                let mut stored = crate::food::Stored::new(Item::Turnip);
-                stored.pile.add(crate::food::Batch { rot: 0.0, count: 5 });
+                let stored = crate::food::Stored::of(Stack::new(Item::Turnip, 5));
                 sim.crates.insert(p, stored);
             }
             let left = |sim: &Sim| match sim.chests.get(&p) {
                 Some(chest) => chest.items.count(Item::Turnip),
-                None => sim.crates[&p].pile.count(),
+                None => sim.crates[&p].count(),
             };
             // It takes a while to eat a piece.
             for _ in 0..10_000 {
@@ -4047,8 +4046,7 @@ mod tests {
             sim.world.set(p + IVec3::new(x, y, z), Block::Stone);
         }
         sim.world.set(p, Block::Crate);
-        let mut stored = crate::food::Stored::new(Item::Turnip);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 5 });
+        let stored = crate::food::Stored::of(Stack::new(Item::Turnip, 5));
         sim.crates.insert(p, stored);
         // Whether it goes for food at any time in so many ticks, and how often it looks for a way.
         let raids = |sim: &mut Sim, rat: &mut Animal, ticks: u32| {
@@ -4070,7 +4068,7 @@ mod tests {
         let mut rat = Animal::at(Kind::Rat, sim.entities.me.player.pos);
         (0..=1).for_each(|y| sim.world.set(p + IVec3::new(-1, y, 0), Block::Stone));
         assert!(!raids(&mut sim, &mut rat, 1).0);
-        sim.turn().drop_item(Item::Turnip, crate::food::Batch { rot: 0.0, count: 1 }, rat.pos + Vec3::NEG_X * 3.0);
+        sim.turn().drop_item(Item::Turnip, 1, rat.pos + Vec3::NEG_X * 3.0);
         assert!(raids(&mut sim, &mut rat, 2 * paths::LOOKS).0);
     }
 
@@ -4084,7 +4082,7 @@ mod tests {
         sim.chests.insert(p, chest);
         sim.turn().dig_out(p);
         assert_eq!((sim.world.at(p), sim.chests.len()), (Some(Block::Air), 0));
-        assert!(sim.entities.drops.iter().any(|d| d.item == Item::Rock && d.batch.count == 7));
+        assert!(sim.entities.drops.iter().any(|d| d.item() == Item::Rock && d.count() == 7));
     }
 
     #[test]
@@ -4423,8 +4421,7 @@ mod tests {
 
     fn fill_crate(sim: &mut Sim, p: IVec3, item: Item) {
         sim.world.set(p, Block::Crate);
-        let mut stored = crate::food::Stored::new(item);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 5 });
+        let stored = crate::food::Stored::of(Stack::new(item, 5));
         sim.crates.insert(p, stored);
     }
 

@@ -328,8 +328,8 @@ impl Turn<'_> {
             return None;
         }
         let kind = animal.kind;
-        let lying = self.entities.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item)).map(|d| d.cell());
-        let stored = self.crates.iter().filter(|(_, s)| kind.likes(s.item)).map(|(p, _)| *p);
+        let lying = self.entities.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item())).map(|d| d.cell());
+        let stored = self.crates.iter().filter(|(_, s)| kind.likes(s.item())).map(|(p, _)| *p);
         let far = goes_for_fodder(animal.food, animal.pull.is_some());
         let away = lying.chain(stored).map(|p| animal.pos.distance(paths::center(p)));
         away.filter(|away| *away < far).min_by(f32::total_cmp)
@@ -345,14 +345,14 @@ impl Turn<'_> {
         let (kind, pos) = (animal.kind, animal.pos);
         let far = |at: Point| (at - pos).with_y(0.0).length();
         let in_reach = |at: Point| far(at) < EATS_FROM && (at.y - pos.y).abs() < 2.0;
-        let lying = self.entities.drops.iter().position(|d| d.is_at_rest() && kind.likes(d.item) && in_reach(d.pos));
+        let lying = self.entities.drops.iter().position(|d| d.is_at_rest() && kind.likes(d.item()) && in_reach(d.pos));
         if let Some(i) = lying {
             animal.turn_to((self.entities.drops[i].pos - pos).with_y(0.0));
             self.eat_from(animal, Larder::Lying(i));
             return Some(Vec3::ZERO);
         }
         let middle = |p: IVec3| p.as_vec3() + 0.5;
-        let holds = |p: &IVec3| self.crates.get(p).is_some_and(|s| kind.likes(s.item));
+        let holds = |p: &IVec3| self.crates.get(p).is_some_and(|s| kind.likes(s.item()));
         let stores = || self.crates.keys().copied().filter(holds);
         let nearest = stores().filter(|p| in_reach(middle(*p).into()));
         let nearest = nearest.min_by(|a, b| far(middle(*a).into()).total_cmp(&far(middle(*b).into())));
@@ -387,10 +387,10 @@ impl Turn<'_> {
     fn finds_fodder_near(&self, animal: &mut Animal) -> Option<bool> {
         let (kind, pos) = (animal.kind, animal.pos);
         let away = |p: &IVec3| pos.distance(p.as_vec3() + 0.5);
-        let stores = || self.crates.iter().filter(|(_, s)| kind.likes(s.item)).map(|(p, _)| *p);
+        let stores = || self.crates.iter().filter(|(_, s)| kind.likes(s.item())).map(|(p, _)| *p);
         let looks = animal.looks_again(Aim::Store, self.ticks);
         let goals = || {
-            let near = |d: &&Drop| d.is_at_rest() && kind.likes(d.item) && d.pos.distance(pos) < FINDS_FODDER;
+            let near = |d: &&Drop| d.is_at_rest() && kind.likes(d.item()) && d.pos.distance(pos) < FINDS_FODDER;
             let crates = stores().filter(|p| away(p) < FINDS_FODDER).flat_map(paths::beside);
             self.entities.drops.iter().filter(near).map(|d| d.cell()).chain(crates).collect()
         };
@@ -419,7 +419,7 @@ impl Turn<'_> {
             self.make_noise(Sound::Eat, animal.middle());
             let mut left = animal.kind.bite_of_fodder();
             // Once those that lie there are gone, others may have their number.
-            let pieces = if let Larder::Lying(i) = larder { self.entities.drops[i].batch.count } else { u32::MAX };
+            let pieces = if let Larder::Lying(i) = larder { self.entities.drops[i].count() } else { u32::MAX };
             for _ in 0..pieces {
                 let Some(item) = self.piece_in(larder).filter(|_| left > 0.0) else { break };
                 let gone = self.animals.random.next() < left / item.feeds();
@@ -528,9 +528,9 @@ mod tests {
     use crate::birds::Alarm;
     use crate::damage::{Actor, Harm};
     use crate::ecology::Newborn;
-    use crate::food::{Batch, Stored};
+    use crate::food::Stored;
     use crate::made;
-    use crate::{PlayerId, senses::Who};
+    use crate::{PlayerId, Stack, senses::Who};
 
     /// Someone's tame animal, next to where the player starts.
     fn with(kind: Kind, food: f32) -> (Sim, Animal) {
@@ -553,8 +553,7 @@ mod tests {
             (wolf.life.tame, wolf.food) = (true, food);
             let sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
             for &away in crates {
-                let mut stored = Stored::new(meat);
-                stored.pile.add(Batch { rot: 0.0, count: 60 });
+                let stored = Stored::of(Stack::new(meat, 60));
                 let at = wolf.pos.floor().as_ivec3() + IVec3::X * away;
                 sim.crates.insert(at, stored);
                 // Those behind it are walled in.
@@ -603,8 +602,8 @@ mod tests {
         wolf.on_ground = true;
         assert_eq!(sim.turn().eat_fodder(&mut wolf), None);
         assert!(sim.ticks < wolf.no_store_until, "it hunts");
-        let batch = Batch { rot: 0.0, count: 1 };
-        sim.entities.drops.push(Drop::at(Kind::Wolf.fodder(), batch, wolf.pos + Vec3::X * 4.0));
+        let meat = Stack::new(Kind::Wolf.fodder(), 1);
+        sim.entities.drops.push(Drop::at(meat, wolf.pos + Vec3::X * 4.0));
         sim.ticks += 2 * TICK_RATE as u32;
         assert!(sim.turn().eat_fodder(&mut wolf).is_some());
         assert_eq!(wolf.no_store_until, 0);
@@ -615,8 +614,7 @@ mod tests {
         for young in [false, true] {
             let (mut sim, mut wolf) = with(Kind::Wolf, 0.8);
             wolf.life.age = if young { 1.0 } else { 1000.0 };
-            let mut stored = Stored::new(Kind::Wolf.fodder());
-            stored.pile.add(Batch { rot: 0.0, count: 5 });
+            let stored = Stored::of(Stack::new(Kind::Wolf.fodder(), 5));
             sim.crates.insert(wolf.pos.floor().as_ivec3() + IVec3::X, stored);
             assert_eq!((wolf.is_young(), sim.turn().eat_fodder(&mut wolf)), (young, Some(Vec3::ZERO)));
         }
@@ -917,15 +915,14 @@ mod tests {
         for kind in [Kind::Hare, Kind::Goose, Kind::Deer, Kind::Moose] {
             let (mut sim, mut animal) = with(kind, 0.1);
             let p = animal.pos.floor().as_ivec3() + IVec3::X;
-            let mut stored = Stored::new(Item::Fiber);
-            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            let stored = Stored::of(Stack::new(Item::Fiber, 60));
             sim.crates.insert(p, stored);
             while animal.food <= 0.1 {
                 sim.turn().eat_from(&mut animal, Larder::Stored(Holder::Block(p)));
             }
             let lasts = (animal.food - 0.1) * kind.species().endures;
             assert!((lasts - 0.05).abs() < 0.001, "{kind:?}: {lasts} days");
-            let taken = (60 - sim.crates[&p].pile.count()) as f32;
+            let taken = (60 - sim.crates[&p].count()) as f32;
             assert!((taken - kind.bite_of_fodder() / Item::Fiber.feeds()).abs() < 1.0, "{kind:?} took {taken}");
         }
     }
@@ -954,17 +951,16 @@ mod tests {
             let (mut sim, mut deer) = with(Kind::Deer, food);
             let p = deer.pos.floor().as_ivec3() + IVec3::X;
             sim.world.set(p, Block::Crate);
-            let mut stored = Stored::new(item);
-            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            let stored = Stored::of(Stack::new(item, 60));
             sim.crates.insert(p, stored);
             // It takes a while to take a bite.
             for _ in 0..10_000 {
-                if sim.crates[&p].pile.count() < 60 {
+                if sim.crates[&p].count() < 60 {
                     break;
                 }
                 sim.turn().eat_fodder(&mut deer);
             }
-            assert_eq!(sim.crates[&p].pile.count() < 60, eats, "{item:?}, {food}");
+            assert_eq!(sim.crates[&p].count() < 60, eats, "{item:?}, {food}");
             assert_eq!(deer.food > food, eats);
         }
     }
@@ -981,8 +977,7 @@ mod tests {
         for (food, goes) in [(0.3, true), (0.6, false)] {
             let (mut sim, mut goose) = with(Kind::Goose, food);
             let p = goose.pos.floor().as_ivec3() + IVec3::X * 200;
-            let mut stored = Stored::new(Item::Fiber);
-            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            let stored = Stored::of(Stack::new(Item::Fiber, 60));
             sim.crates.insert(p, stored);
             let moves = sim.turn().eat_fodder(&mut goose);
             assert_eq!(moves.is_some_and(|v| v.x > 0.0), goes, "{food}: {moves:?}");

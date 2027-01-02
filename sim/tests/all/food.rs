@@ -109,13 +109,13 @@ fn a_crate_holds_one_kind_and_only_so_much() {
     assert_eq!(sim.entities.me.inventory.count(BERRIES), 5);
     // It's seen by looking at it.
     let (block, stored) = sim.stored_in_reach().unwrap();
-    assert_eq!((block, stored.item, stored.pile.count()), (Block::Crate, BERRIES, full));
+    assert_eq!((block, stored.item(), stored.count()), (Block::Crate, BERRIES, full));
     sim.entities.me.player.yaw += std::f32::consts::PI;
     assert_eq!(sim.stored_in_reach(), None);
     // A click takes a handful.
     click(&mut sim, feet, 1);
     assert_eq!(
-        (sim.entities.me.inventory.count(BERRIES), sim.crates[&(feet + CRATE)].pile.count()),
+        (sim.entities.me.inventory.count(BERRIES), sim.crates[&(feet + CRATE)].count()),
         (5 + HANDFUL, full - HANDFUL)
     );
     press(&mut sim, feet, 1, 600);
@@ -205,8 +205,8 @@ fn meat_is_smoked_in_a_smoky_room_dries_far_away_and_is_roasted_with_the_button_
     assert!(smoked(&sim) < before * 0.6);
 
     wait(&mut sim, 0.25, fire);
-    assert_eq!(sim.crates[&(feet + CRATE)].item, SMOKED_MEAT);
-    assert_eq!((sim.world.at(away), sim.crates[&away].item), (None, DRIED_MEAT));
+    assert_eq!(sim.crates[&(feet + CRATE)].item(), SMOKED_MEAT);
+    assert_eq!((sim.world.at(away), sim.crates[&away].item()), (None, DRIED_MEAT));
 
     // The rack gives it back, of which some has gone bad by the fire.
     sim.entities.me.inventory.select(5);
