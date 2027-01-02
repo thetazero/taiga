@@ -5,7 +5,7 @@ pub(super) const SPECIES: Species = Species {
     name: "raróg",
     seed: 31,
     size: (0.5, 0.7),
-    hitboxes: Hitboxes::Long(Long { body: [-6.2, 9.0], asleep: 8.0, out: &[] }),
+    hitboxes: Hitboxes::Long(Long { body: [-6.2, 9.0], asleep: 7.5, out: &[] }),
     health: 20.0,
     weight: 0.3,
     heat: 0.0,

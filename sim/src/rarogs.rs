@@ -13,7 +13,7 @@ use crate::{Block, DAY, Item, Point, Setting, Sim, Sound, TICK_RATE, Turn, World
 use glam::{IVec3, Vec3};
 
 /// How hot it has to be around an egg, in °C, and for how many seconds until it hatches.
-const HOT: f32 = 30.0;
+const HOT: f32 = 45.0;
 const HATCHES: f32 = 3.0 * DAY as f32;
 /// How much heat a grown one gives off per second if it's well fed, and how high its flames are at least, of that.
 const HEAT: f32 = 0.5 * FIRE_HEAT;
@@ -235,7 +235,7 @@ mod tests {
         sim.fires.insert(egg + IVec3::X, 500.0);
         sim.pass_heat(1.0);
         let fire = sim.heat.radiation_at(&sim.world, egg.as_vec3() + 0.5);
-        assert!(fire > HOT - 20.0 && fire < HOT, "in a warm room, it's hot enough, but not in the cold: {fire}");
+        assert!(fire > HOT - 18.0 && fire < HOT, "in a warm room, it's hot enough, but not in the cold: {fire}");
         // Outdoors, it takes more fires.
         for side in [IVec3::Z, IVec3::NEG_Z] {
             sim.world.set(egg + side, Block::LitCampfire);
