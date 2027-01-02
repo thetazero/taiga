@@ -625,7 +625,10 @@ impl Sim {
             // Those in a bed or a boat are where that has them.
             smothered: self.walks() && self.entities.me.player.is_smothered(&self.world),
             smoke: self.world.chokes(self.entities.me.player.head()),
-            under_water: !self.is_in_boat() && self.entities.me.player.is_head_under_water(&self.world),
+            // Nobody sleeps in a flooded bed, and `player` is still where they went to bed from.
+            under_water: self.entities.me.sleep.is_none()
+                && !self.is_in_boat()
+                && self.entities.me.player.is_head_under_water(&self.world),
         };
         // They last as long as they're of use.
         if wears && self.felt() < vitals::COMFORTABLE {

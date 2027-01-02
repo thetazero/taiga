@@ -230,6 +230,28 @@ mod tests {
     }
 
     #[test]
+    fn who_went_to_a_dry_bed_from_the_water_breathes() {
+        let mut sim = crate::made::sim(1, 1);
+        while !sim.is_night() {
+            sim.time += DAY / 240.0;
+        }
+        let feet = sim.entities.me.player.pos.floor().as_ivec3();
+        (0..3).for_each(|up| sim.world.set(feet + IVec3::Y * up, Block::Water));
+        let foot = feet + IVec3::Y * 20;
+        sim.world.set(foot, Block::Bed);
+        sim.world.set(foot - IVec3::Z, Block::BedHead);
+        let mut holds_breath = || {
+            sim.entities.me.vitals.without_air = 5.0;
+            sim.live(false);
+            let holds = sim.entities.me.vitals.without_air > 5.0;
+            sim.go_to_sleep(foot);
+            assert!(sim.entities.me.sleep.is_some());
+            holds
+        };
+        assert_eq!([holds_breath(), holds_breath()], [true, false]);
+    }
+
+    #[test]
     fn a_click_that_wakes_them_does_not_put_them_back_to_bed_however_the_steps_come() {
         let mut sim = crate::made::sim(1, 1);
         while !sim.is_night() {

@@ -383,14 +383,11 @@ pub fn paint(
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
-        breath(&mut ui, &layout, sim.entities.me.vitals.without_air);
         if let Some((i, left)) = sim.shield_rests() {
             rests(&mut ui, layout.slot(i), left);
         }
     }
-    if let Some((block, stored)) = stored {
-        describe_stored(&mut ui, &layout, block, stored);
-    }
+    let stored_top = stored.map(|(block, stored)| describe_stored(&mut ui, &layout, block, stored));
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.died_of()
         && !matches!(screen, Screen::Menu(_))
@@ -417,6 +414,18 @@ pub fn paint(
         Screen::Command(command) => command.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
+    }
+    if has_body && !is_covered && !matches!(screen, Screen::Map(_) | Screen::Menu(_)) && sim.entities.me.death.is_none()
+    {
+        let hotbar = layout.slot(0).y;
+        let bottom = match stored_top {
+            // Between the hotbar and the rest of the inventory.
+            _ if open.is_some() => hotbar - 4.0,
+            Some(top) => top - 3.0,
+            // Over the name of what's held.
+            None => hotbar - 17.0,
+        };
+        breath(&mut ui, &layout, bottom, sim.entities.me.vitals.without_air);
     }
     ui.out
 }
@@ -758,12 +767,12 @@ fn bubbles(without_air: f32) -> Option<u32> {
     (without_air > 0.0).then(|| ((1.0 - without_air / BREATH).max(0.0) * BUBBLES).ceil() as u32)
 }
 
-/// What's left of the player's breath, over the hotbar and the name of what's held.
-fn breath(ui: &mut Painter, layout: &Layout, without_air: f32) {
+/// What's left of the player's breath, over the hotbar, down to `bottom`.
+fn breath(ui: &mut Painter, layout: &Layout, bottom: f32, without_air: f32) {
     let Some(left) = bubbles(without_air) else { return };
     let size = Vec2::new(BUBBLES * BUBBLE + 5.0, 14.0);
     let middle = layout.slot(0).x + HOTBAR as f32 * SLOT / 2.0;
-    let at = Vec2::new((middle - size.x / 2.0).round(), layout.slot(0).y - 31.0);
+    let at = Vec2::new((middle - size.x / 2.0).round(), bottom - size.y);
     ui.boxed(at, size, None, SHADE);
     for i in 0..left {
         let at = at + Vec2::new(3.0 + i as f32 * BUBBLE, 3.0);
@@ -969,7 +978,7 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[(u32, f32)]) {
 }
 
 /// What's in a crate, a cast, a mill, a retort or a pot, or on a rack, above the hotbar.
-fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
+fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) -> f32 {
     // Tools wear, and only food goes bad.
     let ages = &stored.ages()[..];
     let becoming = match block {
@@ -996,6 +1005,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.text(at.x + 6.0, at.y + 6.0, &name, WHITE);
         ui.text(at.x + size.x - 6.0 - filled.len() as f32 * LETTER, at.y + 6.0, &filled, color);
     }
+    let top = at.y;
     let at = at + Vec2::Y * down;
     ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item(), [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
@@ -1005,6 +1015,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
         bar(ui, row + Vec2::new(left, 4.0), along, WHITE);
     }
+    top
 }
 
 /// What's in a slot.
