@@ -480,8 +480,8 @@ impl Boat {
         let (inside, is_blocked) = (at(self.pos.y), Cell::new(false));
         let touched = |y| {
             let cells = at(y);
-            // Not what snow only lies on.
-            let is_soft = |b: Block| !b.is_solid() || b.lying_snow().is_some() || b.is_any_ice();
+            // Not what snow only lies on, or what was built of it.
+            let is_soft = |b: Block| !b.is_solid() || b.lying_snow().is_some_and(|(_, packed)| !packed);
             let gives_way = |p: &IVec3| inside.contains(p) || world.at(*p).is_some_and(is_soft);
             is_blocked.set(is_blocked.get() || !cells.iter().all(gives_way));
             cells
@@ -1765,6 +1765,9 @@ mod tests {
         assert!(lies(Block::Air, 0, 0.5) >= 1.0);
         assert!(lies(Block::TopSlab, 0, 0.5) < 0.6, "there's no room under that");
         assert!(lies(Block::Slab, 3, 0.05) < 0.1, "nor with snow on it");
+        for built in [Block::PackedSnow, Block::IceBlock] {
+            assert!(lies(built, 0, 0.05) < 0.1, "{built:?}");
+        }
     }
 
     #[test]
