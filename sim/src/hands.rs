@@ -1414,6 +1414,9 @@ impl Sim {
         if block.engine().is_some() {
             self.engines.insert(pos, Engine::new(way, 0.0));
         }
+        if block.is_rarog_egg() {
+            self.rarog_eggs.insert(pos, 0.0);
+        }
         if block.is_sapling() {
             self.world.plant(pos, block);
         }

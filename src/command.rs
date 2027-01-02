@@ -91,7 +91,8 @@ impl Command {
             Order::Teleport | Order::Ban | Order::Op => known,
             Order::Kill | Order::Kick => here,
             Order::Spawn => {
-                kinds = Kind::ALL.map(|kind| kind.name().to_string()).into();
+                let egg = Block::RarogEgg.name();
+                kinds = Kind::ALL.iter().map(|kind| kind.name()).chain([egg]).map(String::from).collect();
                 &kinds
             }
             Order::Unban => banned,

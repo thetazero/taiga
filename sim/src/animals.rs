@@ -840,6 +840,8 @@ impl Animal {
                 milk: fine(*milk),
                 shorn: fine(shorn),
                 saddled: is(13),
+                // They see it sit.
+                stays: false,
                 // Players can't see it.
                 rested: 0.0,
             },
@@ -2046,6 +2048,8 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
+            } else if animal.kind == Kind::Rarog {
+                turn.tick_rarog(animal, &players);
             } else if animal.fights() {
                 if animal.kind == Kind::IceDragon {
                     turn.tick_dragon(animal, &feared, for_dragons, dragons);

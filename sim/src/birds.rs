@@ -773,7 +773,7 @@ impl Turn<'_> {
 
 impl Setting {
     /// Now and then.
-    fn call(&mut self, bird: &mut Animal) {
+    pub(crate) fn call(&mut self, bird: &mut Animal) {
         bird.until_voice -= bird.since_it_decided();
         let Some(Call { sound, every: (least, most), hours }) = &bird.kind.species().calls else { return };
         if !hours.has(self.time) {

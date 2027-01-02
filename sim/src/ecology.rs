@@ -189,7 +189,8 @@ impl Animal {
 
     /// Whether it has so little food in it, if it's tame, that players are told of it along with one that's starving.
     fn runs_low(&self) -> bool {
-        self.life.tame && !self.is_dead() && self.food < RECOVERED
+        // Those that have no young don't starve: see `wastes_away`.
+        self.life.tame && self.kind.multiplies() && !self.is_dead() && self.food < RECOVERED
     }
 }
 

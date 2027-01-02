@@ -350,9 +350,9 @@ fn unegg(e: &Egg) -> crate::nests::Egg {
 }
 
 fn life(life: young::Life) -> Life {
-    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = life;
+    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, stays, hearts, rested, stunted } = life;
     let owner = owner.map(|p| p.0);
-    Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested: Some(rested), stunted }
+    Life { age, id, mother, tame, owner, milk, shorn, saddled, stays, hearts, rested: Some(rested), stunted }
 }
 
 /// Nothing is left of those that were eaten.
@@ -447,6 +447,7 @@ impl Sim {
                 .iter()
                 .map(|(&at, t)| Torch { at, kind: t.kind.name().into(), left: t.left, lit: t.lit })
                 .collect(),
+            rarog_eggs: self.rarog_eggs.iter().map(|(&at, &heated)| RarogEgg { at, heated }).collect(),
             crops: self
                 .crops
                 .iter()
@@ -675,10 +676,10 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life, kind: Kind, at: Flat) -> young::Life {
-        let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = *saved;
+        let Life { age, id, mother, tame, owner, milk, shorn, saddled, stays, hearts, rested, stunted } = *saved;
         let owner = owner.map(PlayerId);
         let rested = rested.unwrap_or_else(|| young::Life::rested_at(kind, at));
-        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted };
+        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, stays, hearts, rested, stunted };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -698,6 +699,7 @@ impl Sim {
             let Some(kind) = known(TorchKind::named(&t.kind), &t.kind, unclear) else { continue };
             self.torches.insert(t.at, Placed { kind, left: t.left, lit: t.lit });
         }
+        self.rarog_eggs.extend(state.rarog_eggs.iter().map(|e| (e.at, e.heated)));
         for c in &state.crops {
             let Some(sown) = known(Sown::named(&c.sown), &c.sown, unclear) else { continue };
             let sky = (!c.dark).then_some(1.0 - c.shade);
@@ -1216,6 +1218,7 @@ mod tests {
             milk: 0.0,
             shorn: 0.5,
             saddled: true,
+            stays: true,
             hearts: 2.5,
             rested: Some(1.5),
             stunted: 3.5,
@@ -1261,6 +1264,7 @@ mod tests {
             fires: vec![Fire { at, fuel: 100.0 }],
             engines: vec![],
             torches: vec![Torch { at, kind: n("torch"), left: 50.0, lit: true }],
+            rarog_eggs: vec![RarogEgg { at, heated: 9.0 }],
             crops: vec![Crop { at, sown: n("barley"), grown: 0.5, chill: 1.0, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],

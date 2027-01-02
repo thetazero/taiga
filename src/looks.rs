@@ -29,6 +29,7 @@ mod moose;
 mod owl;
 mod perch;
 mod pike;
+mod rarog;
 mod rat;
 mod robin;
 mod salamander;
@@ -107,6 +108,7 @@ looks! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    Rarog = rarog;
     IceDragon = dragons;
     CaveSpider = spiders;
     FrostWalker = walker;

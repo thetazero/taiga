@@ -180,6 +180,7 @@ impl Sim {
             fires: part.keep(all.fires, |f| &mut f.at),
             engines: part.keep(all.engines, |e| &mut e.at),
             torches: part.keep(all.torches, |t| &mut t.at),
+            rarog_eggs: part.keep(all.rarog_eggs, |e| &mut e.at),
             crops: part.keep(all.crops, |c| &mut c.at),
             crates: part.keep(all.crates, |c| &mut c.at),
             chests: part.keep(all.chests, |c| &mut c.at),
@@ -241,6 +242,7 @@ impl Sim {
         self.tables.remove(&p);
         self.signs.remove(&p);
         self.crops.remove(&p);
+        self.rarog_eggs.remove(&p);
         self.engines.remove(&p);
         self.hives.retain(|hive| !(hive.is_built() && same(hive.place, p)));
         if self.world.at(p).is_some_and(Block::is_small_bed) {
@@ -254,6 +256,7 @@ impl Sim {
         let to = |p: IVec3| is_put(p).then(|| spot.cell(p));
         self.fires.extend(from.fires.into_iter().filter_map(|(p, fuel)| Some((to(p)?, fuel))));
         self.torches.extend(from.torches.into_iter().filter_map(|(p, torch)| Some((to(p)?, torch))));
+        self.rarog_eggs.extend(from.rarog_eggs.into_iter().filter_map(|(p, heated)| Some((to(p)?, heated))));
         self.crops.extend(from.crops.into_iter().filter_map(|(p, crop)| Some((to(p)?, crop))));
         self.crates.extend(from.crates.into_iter().filter_map(|(p, food)| Some((to(p)?, food))));
         self.chests.extend(from.chests.into_iter().filter_map(|(p, chest)| Some((to(p)?, chest))));

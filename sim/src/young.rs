@@ -66,6 +66,8 @@ pub struct Life {
     pub shorn: f32,
     /// Whether it has a saddle on: see `riding`.
     pub saddled: bool,
+    /// Whether its owner told it to stay where it is: see `rarogs`.
+    pub stays: bool,
 }
 
 impl Default for Life {
@@ -82,6 +84,7 @@ impl Default for Life {
             milk: 0.0,
             shorn: 0.0,
             saddled: false,
+            stays: false,
         }
     }
 }

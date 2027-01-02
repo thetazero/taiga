@@ -750,6 +750,9 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
     if block == Block::PaleLantern {
         return add_pale_lantern(mesh, blocks, origin, p);
     }
+    if block.is_rarog_egg() {
+        return add_rarog_egg(mesh, blocks, origin, p, block);
+    }
     if block.ingots().is_some() {
         return add_ingots(mesh, blocks, origin, p, block);
     }
@@ -1211,6 +1214,19 @@ fn add_pale_lantern(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let glow = (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE });
     for (i, part) in shape::pale_lantern().into_iter().enumerate() {
         let (layer, light) = if i == 0 { glow } else { frame };
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+    }
+}
+
+/// A dark egg with cracks, which glow while it's hot.
+fn add_rarog_egg(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+    for (part, is_crack) in shape::rarog_egg() {
+        let layer = match is_crack {
+            true if block == Block::HotRarogEgg => textures::EMBERS,
+            true => textures::COALS,
+            false => textures::CHAR,
+        };
         add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }

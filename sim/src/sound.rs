@@ -163,6 +163,8 @@ impl Material {
             Block::Pot
             | Block::PotOfWater
             | Block::PaleLantern
+            | Block::RarogEgg
+            | Block::HotRarogEgg
             | Block::Retort
             | Block::StoneChest
             | Block::IronBoundChest

@@ -78,6 +78,7 @@ taiga_chunks::saved! {
         fires: Vec<Fire>,
         engines: Vec<Engine>,
         torches: Vec<Torch>,
+        rarog_eggs: Vec<RarogEgg>,
         crops: Vec<Crop>,
         crates: Vec<Crate>,
         chests: Vec<Chest>,
@@ -347,7 +348,7 @@ taiga_chunks::saved! {
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
-    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32,
+    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, stays: bool, hearts: f32,
         /// The player who owns it. Older saves don't say.
         owner: Option<u128>,
         /// Saves from before animals had to wait until they have young again don't have it.
@@ -355,6 +356,8 @@ taiga_chunks::saved! {
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }
+    /// For how many seconds it's been hot.
+    RarogEgg { at: IVec3, heated: f32, }
     Lodge { middle: IVec3, out: IVec3,
         /// Only of older saves: how many blocks of its pile were in the world, if it was there at all, and whether it was yet to
         /// be put there.
@@ -404,7 +407,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires engines torches crops crates chests tables signs sleds boats drops heat animals roamers burrows
+            waypoints deaths fires engines torches rarog_eggs crops crates chests tables signs sleds boats drops heat animals roamers burrows
             lodges nests hives melting
         }
         lines.push(format!("state {rest:?}"));

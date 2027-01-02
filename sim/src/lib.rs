@@ -101,6 +101,7 @@ pub mod players;
 pub mod populations;
 pub mod rails;
 mod raptors;
+pub mod rarogs;
 pub mod rate;
 mod reeds;
 pub mod regions;
@@ -307,6 +308,8 @@ pub struct Setting {
     pub torches: Places<IVec3, torches::Placed>,
     /// What was sown, and bushes that were planted.
     pub crops: Places<IVec3, Crop>,
+    /// The eggs of raróg that lie somewhere, and for how many seconds each has been hot: see `rarogs`.
+    pub(crate) rarog_eggs: Places<IVec3, f32>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: Places<IVec3, food::Stored>,
     /// How warm the water is in pots over fires, and in those that are still warm from one. In others, it's as warm as the air.
@@ -442,6 +445,7 @@ impl Sim {
             blown: Places::default(),
             torches: Places::default(),
             crops: Places::default(),
+            rarog_eggs: Places::default(),
             crates: Places::default(),
             pots: Places::default(),
             chests: Places::default(),
@@ -575,6 +579,7 @@ impl Sim {
         lap.end(&metrics::HEAT);
         if self.is_due(Job::Crops) {
             self.tick_crops(Job::Crops.seconds());
+            self.tick_rarog_eggs(Job::Crops.seconds());
         }
         if self.is_due(Job::Roofed) {
             self.tick_roofed();

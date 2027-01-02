@@ -55,7 +55,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
         _ if block == Block::RockSalt || block.is_sturdy_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
-        Block::Glass | Block::PaleLantern => (0.6, None),
+        Block::Glass | Block::PaleLantern | Block::RarogEgg | Block::HotRarogEgg => (0.6, None),
         _ if block.ingots().is_some() => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
@@ -181,6 +181,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
             let built = (Item::Block(Block::Beehive), u32::from(block.is_beehive()));
             std::iter::once(built).chain(out_of_combs(combs.into())).collect()
         }
+        Block::HotRarogEgg => vec![(Item::Block(Block::RarogEgg), 1)],
         // The water is poured out.
         Block::PotOfWater => vec![(Item::Block(Block::Pot), 1)],
         Block::Mushroom | Block::CaveFungus => vec![(Item::Mushroom, 1)],

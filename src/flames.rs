@@ -29,6 +29,7 @@ fn campfires(sim: &Sim, eye: Point, seen: f32) -> impl Iterator<Item = IVec3> {
 const TORCH_SIZE: f32 = 0.36;
 const HELD_SIZE: f32 = 0.24;
 const CANDLE_SIZE: f32 = 0.35;
+const RAROG_SIZE: f32 = 0.55;
 
 fn size(kind: TorchKind) -> f32 {
     match kind {
@@ -82,6 +83,15 @@ pub fn paint(sim: &Sim, view: &Viewpoint, t: f32) -> Vec<Vertex> {
     {
         // The same wherever they're carried.
         flames.push(Flame::of_torch(tip.raw(), high, TORCH_SIZE * held::TORCH_SCALE * size(kind), false, 0));
+    }
+    for animal in &sim.entities.animals {
+        if let Some((up, high)) = sim.rarog_flames(animal) {
+            let at = animal.drawn_at(t) + up;
+            if at.distance(eye) < SEEN {
+                let size = RAROG_SIZE * animal.life.size(animal.kind);
+                flames.push(Flame::of_torch(at.raw(), high, size, false, animal.id as u8));
+            }
+        }
     }
     // Farthest first, so that nearer ones go on top.
     flames.sort_by_key(|f| Reverse((eye.distance_squared(f.corner) * 16.0) as i32));

@@ -46,7 +46,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         _ if block.turner().is_some() || block.in_engine() => return None,
         Block::Stump | Block::Branches | Block::PineRoots | Block::LarchRoots => return None,
-        Block::Pot | Block::PaleLantern => return None,
+        Block::Pot | Block::PaleLantern | Block::RarogEgg | Block::HotRarogEgg => return None,
         _ if block.ingots().is_some() => return None,
         _ if block.is_beehive() || block.is_chair() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),

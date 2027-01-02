@@ -117,6 +117,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Pot => pot(),
         Block::PotOfWater => pot_of_water().to_vec(),
         Block::PaleLantern => pale_lantern(),
+        _ if block.is_rarog_egg() => rarog_egg().map(|(part, _)| part).into(),
         _ if let Some((_, count)) = block.ingots() => crate::ingots::stack(count),
         Block::DragonNest | Block::DragonNest1 => {
             dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()
@@ -1076,6 +1077,20 @@ pub fn pale_lantern() -> Vec<Part> {
     let ends = [(4.0, 5.0), (11.0, 12.0)];
     parts.extend(ends.into_iter().flat_map(|x| ends.map(|z| part([x.0, 1.0, z.0], [x.1, 9.0, z.1]))));
     parts
+}
+
+/// An egg that stands on its blunt end, from the bottom up, and whether each part is a crack, which glows while it's hot.
+pub fn rarog_egg() -> [(Part, bool); 6] {
+    let round =
+        |half: f32, from: f32, to: f32| Part::pixels([8.0 - half, from, 8.0 - half], [8.0 + half, to, 8.0 + half]);
+    [
+        (round(2.0, 0.0, 1.0), false),
+        (round(3.0, 1.0, 3.0), false),
+        (round(3.0, 3.0, 4.0), true),
+        (round(3.0, 4.0, 6.0), false),
+        (round(2.0, 6.0, 7.0), true),
+        (round(2.0, 7.0, 8.0), false),
+    ]
 }
 
 /// How high the bottom of a nest is, in pixels.
