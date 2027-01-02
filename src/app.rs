@@ -1432,6 +1432,7 @@ impl App {
             jump: holds(Hold::Jump),
             run: holds(Hold::Run),
             crouch,
+            hop: holds(Hold::Hop),
             dig: holds(Hold::Dig),
             use_held: holds(Hold::Use),
             flies: if self.client.entities.me.player.is_spectating() { self.flies } else { 0.0 },

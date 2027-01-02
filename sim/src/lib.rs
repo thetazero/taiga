@@ -54,6 +54,7 @@ pub mod fishing;
 mod flaps;
 pub mod flowers;
 pub mod food;
+pub mod footwork;
 pub mod forage;
 pub mod forge_doors;
 mod geese;

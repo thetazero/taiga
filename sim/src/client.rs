@@ -1404,8 +1404,16 @@ mod tests {
     }
 
     const IDLE: Option<Input> = Some(Input { walk: Vec2::ZERO, ..WALK });
-    const WALK: Input =
-        Input { walk: Vec2::Y, jump: false, run: false, crouch: false, dig: false, use_held: false, flies: 0.0 };
+    const WALK: Input = Input {
+        walk: Vec2::Y,
+        jump: false,
+        run: false,
+        crouch: false,
+        hop: false,
+        dig: false,
+        use_held: false,
+        flies: 0.0,
+    };
 
     #[test]
     fn the_player_moves_evenly() {

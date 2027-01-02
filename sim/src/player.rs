@@ -1,5 +1,6 @@
 use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::falling::{GRAVITY, height_for};
+use crate::footwork::{self, Footwork, Ground};
 use crate::ladders::Hold;
 use crate::news::{VITALS_STEPS, part};
 use crate::spiders::{HELD, SAGS};
@@ -39,6 +40,10 @@ const WATER_DRAG: f32 = 8.0;
 /// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it, even where
 /// the water is low.
 const CLIMB_OUT: f32 = 2.5;
+/// How far over their feet a ledge can be that someone in the air pulls themselves up onto, in blocks. With a jump, that's two
+/// blocks with some snow on them, but never three. And how fast they get up there.
+const LEDGE: f32 = 1.25;
+const PULLS_UP: f32 = 2.5;
 
 /// How far into a fire's cell they can be without being burned.
 const FIRE_EDGE: f32 = 0.2;
@@ -55,6 +60,8 @@ pub struct Input {
     pub run: bool,
     /// Go slowly, and not over an edge. In water, dive.
     pub crouch: bool,
+    /// Take a quick step where they walk.
+    pub hop: bool,
     /// Dig what's looked at, or hit it. Held down until it's done.
     pub dig: bool,
     /// Use or place what's in hand. Held down to keep placing.
@@ -101,6 +108,7 @@ pub struct Player {
     pub(crate) dives: bool,
     /// The ladder or the face that they hold on to, or just let go of.
     pub hold: Option<Hold>,
+    pub feet: Footwork,
     /// Whether they sit in a boat or a cart, or on an animal, which moves them, or in a chair.
     pub seated: bool,
     /// The chair that they sit in.
@@ -167,6 +175,7 @@ impl Player {
             crouched: 0.0,
             dives: false,
             hold: None,
+            feet: Footwork::default(),
             seated: false,
             chair: None,
             rides: None,
@@ -323,7 +332,7 @@ impl Player {
             self.crouched += (f32::from(u8::from(crouches)) - self.crouched).clamp(-step, step);
         }
         if self.seated {
-            (self.hold, self.dives) = (None, false);
+            (self.hold, self.dives, self.feet) = (None, false, Footwork::default());
             return;
         }
         let glided = self.is_gliding(world);
@@ -341,16 +350,31 @@ impl Player {
             Some((on, _)) if hangs => direction - on.as_vec3() * into_face.unwrap_or(0.0).min(0.0),
             _ => direction,
         };
-        let tucks = crouches && self.tucks();
+        let webbed = !swimming && world.is_webbed(&self.body());
+        let under = if self.aboard { 0.0 } else { self.body().under_snow(&world.chunks) };
+        let on_foot = !(swimming || hangs || webbed || ducks || self.skis);
+        let way = Vec2::new(direction.x, direction.z);
+        if self.feet.go_on(input, way, self.on_ground, on_foot) {
+            let level = footwork::settled(Vec2::new(self.velocity.x, self.velocity.z));
+            (self.velocity.x, self.velocity.z) = (level.x, level.y);
+        }
+        let hop = self.feet.hop().filter(|_| on_foot);
+        let direction = hop.map_or(direction, |way| Vec3::new(way.x, 0.0, way.y));
+        let level = Vec2::new(self.velocity.x, self.velocity.z);
+        let may_slide = crouches && on_foot && !self.aboard && hop.is_none() && under < GAP;
+        self.feet.slide(may_slide, self.on_ground, level.length());
+        let slides = self.feet.slides;
+        let tucks = crouches && (self.tucks() || slides);
         let speed = match () {
+            _ if hop.is_some() => footwork::HOP_SPEED,
             _ if swimming => SWIM_SPEED,
             _ if hangs && let Some((_, speed)) = face => speed,
             _ if crouches && !tucks || ducks || hangs => CROUCH_SPEED,
+            _ if self.feet.is_resting() => self.walk_speed(input).min(WALK_SPEED),
             _ => self.walk_speed(input),
         };
         // Loose snow is slow going.
         self.dives = crouches && !tucks && !hangs && !self.aboard;
-        let under = if self.aboard { 0.0 } else { self.body().under_snow(&world.chunks) };
         let on_snow = self.on_ground || under > 0.0;
         let deep = if on_snow { self.snow_underfoot(world).map_or(0, |s| s.1) } else { 0 };
         // Skis only leave this for when they're down in it.
@@ -367,13 +391,16 @@ impl Player {
         } else {
             4.0
         };
-        let webbed = !swimming && world.is_webbed(&self.body());
         let (speed, grip) = if webbed { (speed * HELD, GRIP) } else { (speed, grip) };
-        let blend = eases(grip);
         // Wading counts too.
         let current = if self.aboard { Vec3::ZERO } else { self.current(world) };
         let target = direction * speed + current * if swimming { 1.0 } else { 0.6 };
-        let level = Vec2::new(self.velocity.x, self.velocity.z);
+        let wanted = Vec2::new(target.x, target.z);
+        let blend = eases(match () {
+            _ if hop.is_some() => footwork::PUSHES_OFF,
+            _ if self.on_ground && on_foot && !self.aboard => footwork::grip(level, wanted, grip),
+            _ => grip,
+        });
         let glides = glided && skis && !webbed && !self.dives && under < skis::RIDES_OVER;
         if !glides {
             self.rise *= (-14.0 * TICK).exp();
@@ -392,7 +419,11 @@ impl Player {
         if !(skis && flies) {
             self.stood = self.pos.y;
         }
+        let ledge =
+            self.ledge(world, input, direction).filter(|_| !(self.on_ground || swimming || hangs || webbed || skis));
         let level = match () {
+            _ if ledge.is_some() => Vec2::new(direction.x, direction.z) * PULLS_UP,
+            _ if slides && self.on_ground => footwork::slid(level, self.slides_on(world)),
             _ if glides => {
                 let wants = Vec2::new(direction.x, direction.z);
                 let load = self.load + self.pull;
@@ -413,7 +444,7 @@ impl Player {
             _ if skis && self.on_ground && !webbed && !world.is_skied(self.pos) => {
                 skis::scrapes(level, Vec2::new(target.x, target.z) * skis::DRY)
             }
-            _ => level + (Vec2::new(target.x, target.z) - level) * blend,
+            _ => level + (wanted - level) * blend,
         };
         (self.velocity.x, self.velocity.z) = (level.x, level.y);
 
@@ -430,9 +461,12 @@ impl Player {
                 _ => -SINK_SPEED,
             };
             self.velocity.y += (target - self.velocity.y) * eases(WATER_DRAG);
+        } else if ledge.is_some() && self.velocity.y < PULLS_UP {
+            let target = PULLS_UP * load::speed(self.load + self.pull);
+            self.velocity.y += (target - self.velocity.y) * eases(GRIP);
         } else {
             // Out of loose snow, they first have to get up to where it holds them.
-            if input.jump && self.on_ground && under < GAP && !webbed {
+            if under < GAP && !webbed && self.feet.jump(input) {
                 self.velocity.y = JUMP_SPEED;
             }
             // Loose snow carries who's in it, unless they mean to go down.
@@ -479,8 +513,8 @@ impl Player {
             if axis != 1 && moved != wanted[axis] && skis && (glides || flies && self.velocity.y <= 0.0) {
                 moved = self.step_up(world, axis, wanted[axis], moved, skis::RIDES_UP);
             }
-            if axis != 1 && crouches && !tucks && self.velocity.y <= 0.0 {
-                moved = self.up_to_edge(world, axis, moved);
+            if axis != 1 && crouches && (slides || !tucks) && self.velocity.y <= 0.0 {
+                moved = self.up_to_edge(world, axis, moved, if slides { footwork::SLIDES_DOWN } else { STEP });
             }
             let mut stopped = moved != wanted[axis];
             // To where picks hold too.
@@ -505,7 +539,7 @@ impl Player {
                     self.on_ground = true;
                     // On skis, they're on it already, however it goes up and down.
                     let speed = if glides { 0.0 } else { self.velocity.y };
-                    self.fell = height_for(speed);
+                    self.fell = self.feet.roll(height_for(speed));
                 } else if axis != 1 && skis && (glides || flies) && !self.waits(world, axis, wanted[axis]) {
                     self.crashed = self.crashed.max(height_for(self.velocity[axis]));
                 }
@@ -515,7 +549,7 @@ impl Player {
         if glides && self.velocity.y <= 0.0 {
             self.ride(world);
         }
-        self.hold_on(world);
+        self.hold_on(world, ledge);
     }
 
     /// Whether what stops them along an axis is only land that hasn't come yet.
@@ -556,7 +590,29 @@ impl Player {
         if world.has_water(head) {
             return None;
         }
-        let up = self.free_distance(world, 1, CLIMB_OUT);
+        self.over(world, direction, CLIMB_OUT).map(|(rise, _)| rise)
+    }
+
+    /// The ledge that someone pulls themselves up onto, who jumps at it and whose hands aren't busy: how high over their feet
+    /// it is, and which way.
+    fn ledge(&self, world: &World, input: &Input, direction: Vec3) -> Option<(f32, IVec3)> {
+        let is_free = input.jump && !input.dig && !input.use_held && !self.guards;
+        if is_free { self.over(world, direction, LEDGE) } else { None }
+    }
+
+    /// What someone slides on.
+    fn slides_on(&self, world: &World) -> Ground {
+        match () {
+            _ if world.is_skied_ice(self.pos) => Ground::Ice,
+            _ if world.is_skied(self.pos) => Ground::Snow,
+            _ => Ground::Dry,
+        }
+    }
+
+    /// How far up someone has to get to go in a direction, if something is in the way, and there's room for them on top of it
+    /// no higher than this. And which way that is.
+    fn over(&self, world: &World, direction: Vec3, highest: f32) -> Option<(f32, IVec3)> {
+        let up = self.free_distance(world, 1, highest);
         // Not for brushing along a bank.
         let axes = [0, 2].into_iter().filter(|&axis| direction[axis].abs() > 0.3);
         axes.filter_map(|axis| {
@@ -568,9 +624,11 @@ impl Player {
             };
             // Snow comes in eighths of a block.
             let mut rises = (1..).map(|i| i as f32 / 8.0).take_while(|&rise| rise <= up);
-            if is_free(0.0) { None } else { rises.find(|&rise| is_free(rise)) }
+            let rise = if is_free(0.0) { None } else { rises.find(|&rise| is_free(rise)) };
+            let way = if axis == 0 { IVec3::X } else { IVec3::Z } * direction[axis].signum() as i32;
+            rise.map(|rise| (rise, way))
         })
-        .min_by(f32::total_cmp)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// Try to get further along an axis than `moved` by stepping up this high at most. Returns how far they get then.
@@ -582,18 +640,18 @@ impl Player {
         further
     }
 
-    /// Whether there's something under them, no farther down than they get without falling.
-    fn is_held(&self, world: &World) -> bool {
-        self.free_distance(world, 1, -STEP) > -STEP
+    /// Whether there's something under them, no farther down than this.
+    fn is_held(&self, world: &World, down: f32) -> bool {
+        self.free_distance(world, 1, -down) > -down
     }
 
-    /// How much of the way along an axis they get without going over an edge. If they're over one already, as in a fall,
-    /// or on a boat, which isn't in the world, that's all of it.
-    fn up_to_edge(&self, world: &World, axis: usize, distance: f32) -> f32 {
+    /// How much of the way along an axis they get without going over an edge, where it's farther `down` than that. If they're
+    /// over one already, as in a fall, or on a boat, which isn't in the world, that's all of it.
+    fn up_to_edge(&self, world: &World, axis: usize, distance: f32, down: f32) -> f32 {
         let is_held = |distance: f32| {
             let mut there = self.clone();
             there.pos.go(axis, distance);
-            there.is_held(world)
+            there.is_held(world, down)
         };
         if is_held(distance) || !is_held(0.0) {
             return distance;

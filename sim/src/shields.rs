@@ -147,6 +147,7 @@ mod tests {
         jump: false,
         run: false,
         crouch: false,
+        hop: false,
         dig: false,
         use_held: false,
         flies: 0.0,

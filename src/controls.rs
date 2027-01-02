@@ -72,6 +72,8 @@ pub enum Hold {
     Jump,
     Run,
     Crouch,
+    /// A quick step where they walk.
+    Hop,
     Dig,
     Use,
     /// See who's there.
@@ -87,6 +89,7 @@ impl Hold {
             Button::Key(key) if matches!(on, On::Playing | On::Inventory) => key,
             Button::Mouse(MouseButton::Left) if on == On::Playing => return Some(Hold::Dig),
             Button::Mouse(MouseButton::Right) if on == On::Playing => return Some(Hold::Use),
+            Button::Mouse(MouseButton::Back) if on == On::Playing => return Some(Hold::Hop),
             _ => return None,
         };
         Some(match key {
@@ -96,6 +99,7 @@ impl Hold {
             KeyCode::KeyD => Hold::Right,
             KeyCode::Space => Hold::Jump,
             KeyCode::ShiftLeft => Hold::Run,
+            KeyCode::AltLeft => Hold::Hop,
             KeyCode::Tab => Hold::List,
             _ => return None,
         })
