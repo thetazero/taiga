@@ -696,10 +696,19 @@ impl Player {
         out.is_head_in_block(world)
     }
 
+    /// Where their eyes are, or those of the body that waits for them.
+    fn eyes(&self) -> Point {
+        self.stands_at() + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched)
+    }
+
     /// Whether their eyes are inside of something without air.
     fn is_head_in_block(&self, world: &World) -> bool {
-        let pos = self.pos + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched);
-        world.has_no_air(pos, &self.body())
+        world.has_no_air(self.eyes(), &self.body())
+    }
+
+    /// Whether their eyes are under water. The hull of a boat that they're in keeps it out: that isn't known here.
+    pub(crate) fn is_head_under_water(&self, world: &World) -> bool {
+        world.is_in_water(self.eyes())
     }
 
     /// Whether any part of the player is inside a solid block.

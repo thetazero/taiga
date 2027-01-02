@@ -19,6 +19,7 @@ use taiga_sim::climate::year_and_day;
 use taiga_sim::food::Stored;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
+use taiga_sim::vitals::BREATH;
 use taiga_sim::{
     ALL_SLOTS, ARMOR, Animal, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
     Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
@@ -128,6 +129,8 @@ pub const YELLOW: Color = [255, 214, 110, 255];
 pub const RED: Color = [240, 90, 75, 255];
 pub const ORANGE: Color = [240, 160, 70, 255];
 pub const GREEN: Color = [130, 190, 90, 255];
+/// Of bubbles.
+const AIR: Color = [130, 195, 235, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
 /// Over what has to rest before it can be used again.
 const RESTS: Color = [235, 240, 245, 120];
@@ -380,6 +383,7 @@ pub fn paint(
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
+        breath(&mut ui, &layout, sim.entities.me.vitals.without_air);
         if let Some((i, left)) = sim.shield_rests() {
             rests(&mut ui, layout.slot(i), left);
         }
@@ -742,6 +746,36 @@ fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
         [255, 255, 255, (pain * 200.0) as u8],
     );
     weight(ui, sim, top + bars.len() as f32 * 13.0);
+}
+
+/// How many bubbles a full breath is, and how far apart they are.
+const BUBBLES: f32 = 10.0;
+const BUBBLE: f32 = 11.0;
+
+/// How many bubbles are left of a breath after so many seconds without air. None once there's nothing to worry about. The last
+/// one goes as they start to drown.
+fn bubbles(without_air: f32) -> Option<u32> {
+    (without_air > 0.0).then(|| ((1.0 - without_air / BREATH).max(0.0) * BUBBLES).ceil() as u32)
+}
+
+/// What's left of the player's breath, over the hotbar and the name of what's held.
+fn breath(ui: &mut Painter, layout: &Layout, without_air: f32) {
+    let Some(left) = bubbles(without_air) else { return };
+    let size = Vec2::new(BUBBLES * BUBBLE + 5.0, 14.0);
+    let middle = layout.slot(0).x + HOTBAR as f32 * SLOT / 2.0;
+    let at = Vec2::new((middle - size.x / 2.0).round(), layout.slot(0).y - 31.0);
+    ui.boxed(at, size, None, SHADE);
+    for i in 0..left {
+        let at = at + Vec2::new(3.0 + i as f32 * BUBBLE, 3.0);
+        // A ring without its corners, and a glint in it.
+        for (x, y, w, h) in [(2.0, 0.0, 4.0, 1.0), (2.0, 7.0, 4.0, 1.0), (0.0, 2.0, 1.0, 4.0), (7.0, 2.0, 1.0, 4.0)] {
+            ui.rect(at.x + x, at.y + y, w, h, AIR);
+        }
+        for (x, y) in [(1.0, 1.0), (6.0, 1.0), (1.0, 6.0), (6.0, 6.0)] {
+            ui.rect(at.x + x, at.y + y, 1.0, 1.0, AIR);
+        }
+        ui.rect(at.x + 2.0, at.y + 2.0, 2.0, 2.0, WHITE);
+    }
 }
 
 /// How what the player rides is doing, in the top right under the time, where nothing else goes.
@@ -1178,6 +1212,14 @@ mod tests {
     #[test]
     fn time_is_counted_down_in_minutes_and_seconds() {
         assert_eq!([600, 599, 65, 9].map(countdown), ["10:00", "9:59", "1:05", "0:09"]);
+    }
+
+    #[test]
+    fn bubbles_show_what_is_left_of_a_breath() {
+        assert_eq!(
+            [0.0, 0.1, BREATH / 2.0, BREATH - 0.1, BREATH].map(bubbles),
+            [None, Some(10), Some(5), Some(1), Some(0)]
+        );
     }
 
     #[test]

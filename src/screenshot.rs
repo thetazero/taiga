@@ -110,6 +110,8 @@ pub struct Options {
     warmth: Option<f32>,
     /// For how many more seconds a shield can't be raised, as it took a hit.
     shield_rests: f32,
+    /// For how many seconds the player hasn't breathed.
+    without_air: f32,
     /// How long the player has slept in the bed they look at, in seconds.
     asleep: Option<f32>,
     /// What the player has, starting with what they hold.
@@ -473,6 +475,7 @@ impl Options {
                 }
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--shield-rests" => options.shield_rests = value.parse().ok()?,
+                "--without-air" => options.without_air = value.parse().ok()?,
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--out-for" => options.out_for = Some(value.parse().ok()?),
@@ -1114,6 +1117,7 @@ pub fn take(options: &mut Options) {
         }
     }
     sim.entities.me.hands.shield_rests = options.shield_rests;
+    sim.entities.me.vitals.without_air = options.without_air;
     if let Some(warmth) = options.warmth {
         sim.entities.me.vitals.warmth = warmth;
     }

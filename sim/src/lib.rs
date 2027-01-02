@@ -203,6 +203,7 @@ pub use sound::{Material, Noise, Sound};
 pub use stats::{Stat, Stats};
 pub use store::Store;
 pub use stress::{Creak, FallingBlock};
+use vitals::Dangers;
 pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, MOST_PUBLIC, Sign, Theirs, Waypoint};
 pub use world::World;
@@ -619,10 +620,13 @@ impl Sim {
             self.entities.me.here.water = self.temperature(self.entities.me.player.waist());
         }
         self.entities.me.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
-        let smoke = self.world.chokes(self.entities.me.player.head());
-        let burning = self.entities.me.player.in_fire(&self.world);
-        // Those in a bed or a boat are where that has them.
-        let smothered = self.walks() && self.entities.me.player.is_smothered(&self.world);
+        let dangers = Dangers {
+            burning: self.entities.me.player.in_fire(&self.world),
+            // Those in a bed or a boat are where that has them.
+            smothered: self.walks() && self.entities.me.player.is_smothered(&self.world),
+            smoke: self.world.chokes(self.entities.me.player.head()),
+            under_water: !self.is_in_boat() && self.entities.me.player.is_head_under_water(&self.world),
+        };
         // They last as long as they're of use.
         if wears && self.felt() < vitals::COMFORTABLE {
             let tore = self.entities.me.inventory.wear_clothes();
@@ -643,9 +647,15 @@ impl Sim {
         };
         let warming = self.warming();
         let Person { player, vitals, .. } = &mut *self.entities.me;
-        for (hurts, by) in vitals.tick(&mut player.health, warming, burning, smoke, smothered, exertion) {
+        for (hurts, by) in vitals.tick(&mut player.health, warming, dangers, exertion) {
             self.turn().hurt_me(by, hurts);
         }
+    }
+
+    /// Whether the player sits or stands in a boat.
+    fn is_in_boat(&self) -> bool {
+        let id = self.entities.me.id;
+        self.entities.me.player.aboard || self.entities.boats.iter().any(|boat| boat.rowers.iter().any(|r| r.0 == id))
     }
 
     /// Whether the player sits in or on what goes without any work of theirs, like a train.

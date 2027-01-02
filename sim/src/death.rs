@@ -32,6 +32,7 @@ hazards! {
     Smoke = Pure, "You choked on smoke.";
     /// Their head is in a block.
     Buried = Pure, "You suffocated.";
+    Water = Pure, "You drowned.";
     Fall = Pure, "You fell to your death.";
     /// On skis.
     Crash = Physical, "You skied into something.";
