@@ -583,8 +583,16 @@ fn fires_burn_out() {
 
 #[test]
 fn holding_the_button_eats_until_full_without_waste() {
-    const USE: Input =
-        Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: false, flies: 0.0 };
+    const USE: Input = Input {
+        use_held: true,
+        walk: Vec2::ZERO,
+        jump: false,
+        run: false,
+        crouch: false,
+        hop: false,
+        dig: false,
+        flies: 0.0,
+    };
     let eat = |sim: &mut Sim, ticks: u32| {
         for _ in 0..ticks {
             sim.entities.me.vitals.warmth = 100.0;

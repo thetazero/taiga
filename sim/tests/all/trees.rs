@@ -6,8 +6,16 @@ use taiga_sim::generate::{Species, TREE_CELL, Tree};
 use taiga_sim::places::same;
 use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, Point, RECIPES, Sim};
 
-const DIG: Input =
-    Input { walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: true, use_held: false, flies: 0.0 };
+const DIG: Input = Input {
+    walk: Vec2::ZERO,
+    jump: false,
+    run: false,
+    crouch: false,
+    hop: false,
+    dig: true,
+    use_held: false,
+    flies: 0.0,
+};
 
 fn start() -> Sim {
     let mut sim = common::new(4);
