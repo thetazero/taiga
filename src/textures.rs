@@ -488,7 +488,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if let Some(wood) = block.wood() => wooden(block, wood),
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
-        _ if block.is_antlers() => Antler,
+        _ if block.is_antlers() || block == Block::BoneHeap => Antler,
         _ if let Some((metal, _)) = block.ingots() => match metal {
             Metal::Copper => CopperIngot,
             Metal::Iron => IronIngot,
@@ -738,6 +738,8 @@ pub const FUR: [u16; 27] = [
 ];
 
 pub const CONE: u16 = Cone as u16;
+/// Of what's only bones.
+pub const BONES: u16 = Antler as u16;
 
 /// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
 pub const DRAGON: [u16; 5] = [DragonScales as u16, DragonBelly as u16, DragonWing as u16, Horn as u16, Beak as u16];

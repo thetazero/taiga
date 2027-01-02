@@ -117,6 +117,7 @@ pub mod server;
 pub mod shape;
 mod shields;
 pub mod signs;
+pub mod skeletons;
 mod skies;
 pub mod skis;
 pub mod sleds;

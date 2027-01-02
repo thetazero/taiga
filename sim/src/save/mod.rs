@@ -830,6 +830,10 @@ impl Sim {
             // In older saves, they were still in one.
             animal.leave_herd_if_tame();
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
+            // How far it had risen isn't saved, and there may be no room yet for it to stand.
+            if kind == Kind::Skeleton && !animal.is_dead() {
+                animal.begin_to_rise();
+            }
             *places.last_mut().expect("it was just put there") = Some(self.entities.animals.len());
             self.entities.animals.push(animal);
         }

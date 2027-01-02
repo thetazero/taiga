@@ -55,7 +55,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
         _ if block == Block::RockSalt || block.is_sturdy_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
-        Block::Glass | Block::PaleLantern => (0.6, None),
+        Block::Glass | Block::PaleLantern | Block::BoneHeap => (0.6, None),
         _ if block.ingots().is_some() => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
@@ -123,7 +123,8 @@ impl Claws {
     pub fn time(&self, block: Block) -> Option<f32> {
         let can =
             block.is_in_the_way() && (block.tier() <= self.tier || (self.gnaws && (block.is_log() || block.is_ice())));
-        can.then(|| stone_tool_time(block) / self.strength)
+        // Nobody ever gets through a spring.
+        can.then(|| stone_tool_time(block) / self.strength).filter(|time| time.is_finite())
     }
 }
 
@@ -140,6 +141,8 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
     match block {
         // The top of reeds is cut along with what's under it.
         Block::Air | Block::ReedsTop => vec![],
+        // The miner rises, and has its bones with it.
+        Block::BoneHeap => vec![],
         // How thick ice on water is, `gather` knows, and `drop_torch` how much of a torch is left.
         _ if block.is_wet() || block.torch().is_some() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],

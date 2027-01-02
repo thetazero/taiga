@@ -949,6 +949,11 @@ impl Turn<'_> {
             self.take_apart(at, size);
             (pos, block) = (at, size.block());
         }
+        // Whoever takes them apart wakes the one they're of.
+        if block == Block::BoneHeap {
+            self.world.disturb_bones(pos);
+            return Vec::new();
+        }
         let mut given = self.with_its_eggs(pos, block, drops(block, pos, self.ticks));
         if block.combs().is_some()
             && let Some(combs) = self.break_hive(pos).filter(|_| block.is_hive())
@@ -985,7 +990,9 @@ impl Turn<'_> {
             |b: Block| (b.is_plant() && !b.lies_on_snow() && !b.is_hive() && b != Block::Web) || b.needs_floor();
         if !left.is_solid() {
             let comes_off = |b: &Block| breaks(*b) || b.is_thin_snow() || b.is_dug_out();
-            if let Some(on_it) = self.world.at(above).filter(comes_off) {
+            if self.world.at(above) == Some(Block::BoneHeap) {
+                self.world.disturb_bones(above);
+            } else if let Some(on_it) = self.world.at(above).filter(comes_off) {
                 let given = self.with_its_eggs(above, on_it, all_drops(on_it, above, self.ticks));
                 for (item, count) in given.into_iter().filter(|_| breaks(on_it)) {
                     self.drop_item(item, count, above.as_vec3() + 0.5);

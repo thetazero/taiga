@@ -89,6 +89,8 @@ pub struct World {
     pub(crate) tilled: Tilled,
     /// Where there are beds for animals in loaded chunks: see `beds`.
     pub(crate) animal_beds: PlaceSet<IVec3>,
+    /// Where there are heaps of bones in loaded chunks: see `skeletons`.
+    pub(crate) bones: PlaceSet<IVec3>,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -161,6 +163,7 @@ const _: fn(World) = |world| {
         turners: _,
         tilled: _,
         animal_beds: _,
+        bones: _,
         covering: _,
     } = world;
 };
@@ -218,6 +221,7 @@ impl World {
             turners: Turners::default(),
             tilled: Tilled::default(),
             animal_beds: PlaceSet::default(),
+            bones: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             dark: Default::default(),
@@ -396,6 +400,7 @@ impl World {
             self.turners.change(p, before, block);
             self.tilled.change(p, before, block);
             self.change_animal_bed(p, before, block);
+            self.change_bones(p, before, block);
             if is_bed_head(before) && !is_bed_head(block) {
                 self.beds_gone.push(p);
             }
@@ -540,10 +545,11 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 15] = [
+        let kept: [&mut dyn ChunkListener; 16] = [
             &mut self.turners,
             &mut self.tilled,
             &mut self.animal_beds,
+            &mut self.bones,
             &mut self.windswept,
             &mut self.unslid,
             &mut self.ground_until,
@@ -567,6 +573,7 @@ impl World {
             self.turners.find_in(pos, &chunk);
             self.tilled.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
+            self.find_bones(pos, &chunk);
         }
     }
 

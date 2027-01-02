@@ -1,4 +1,5 @@
-//! What dead animals leave: they lie where they died until they're cut up, best with a knife, or are gone.
+//! What dead animals leave: they lie where they died until they're cut up, best with a knife, or are gone. Miners fall apart by
+//! themselves.
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::{Body, InSnow};
@@ -10,6 +11,8 @@ use glam::Vec3;
 /// Seconds from an animal's death until it's gone: 12 hours, or if a predator ate it, only until it has fallen over.
 const LASTS: f32 = DAY as f32 / 2.0;
 pub(crate) const EATEN: f32 = 2.0;
+/// The same of a miner, which leaves all it has then.
+const CRUMBLES: f32 = 1.5;
 /// From how far off they're cut up, in blocks.
 const REACH: f32 = 3.0;
 /// Seconds that it takes with a stone knife: some for any animal, and more for each health that it has when it's well,
@@ -49,6 +52,7 @@ impl Animal {
     pub fn gone_in(&self) -> f32 {
         let lasts = match self.kind {
             Kind::FrostWalker => 0.0,
+            Kind::Skeleton => CRUMBLES,
             _ if self.eaten => EATEN,
             _ => LASTS,
         };
@@ -69,10 +73,12 @@ impl Animal {
 }
 
 impl Sim {
-    /// The carcass that the player looks at, if they can reach it: where it is in `entities.animals`.
+    /// The carcass that the player looks at, if they can reach it: where it is in `entities.animals`. Not a miner, which falls
+    /// apart before it could be cut up.
     pub fn carcass_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
-        let dead = self.entities.animals.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten);
+        let is_there = |a: &Animal| a.is_dead() && !a.eaten && a.kind != Kind::Skeleton;
+        let dead = self.entities.animals.iter().enumerate().filter(|(_, a)| is_there(a));
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (distance <= REACH && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
@@ -94,6 +100,12 @@ impl Sim {
             return;
         }
         let animal = self.entities.animals.remove(i);
+        self.leave(&animal);
+    }
+
+    /// Drop all that a dead animal gives where it lies.
+    pub(crate) fn leave(&mut self, animal: &Animal) {
+        let at = animal.lying(&self.world).pos;
         let temperature = self.world.temperature(&self.weather(), at.floor().as_ivec3());
         for (item, count) in animal.gives() {
             // It has been going bad since it died.
@@ -131,6 +143,31 @@ mod tests {
         assert_eq!(f64::from(animal.gone_in()), DAY / 24.0 * 12.0);
         animal.eaten = true;
         assert_eq!(animal.gone_in(), EATEN);
+    }
+
+    #[test]
+    fn a_dead_miner_falls_apart_and_leaves_its_bones() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.animals.spawning = false;
+        let mut miner = Animal::at(Kind::Skeleton, sim.entities.me.player.pos + Vec3::X * 20.0);
+        miner.health = 0.0;
+        sim.entities.animals = [miner].into();
+        (0..(2.0 * CRUMBLES / TICK) as u32).for_each(|_| sim.tick(&crate::Input::default()));
+        assert!(sim.entities.animals.is_empty());
+        let bones = sim.entities.drops.iter().filter(|d| d.item() == Item::Bone).count();
+        assert!(bones > 0);
+    }
+
+    #[test]
+    fn a_dead_miner_is_not_there_to_cut_up() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.entities.me.player.pitch = -1.5;
+        for (kind, is_there) in [(Kind::Hare, true), (Kind::Skeleton, false)] {
+            let mut dead = Animal::at(kind, sim.entities.me.player.pos);
+            dead.health = 0.0;
+            sim.entities.animals = [dead].into();
+            assert_eq!(sim.carcass_in_reach().is_some(), is_there, "{kind:?}");
+        }
     }
 
     #[test]

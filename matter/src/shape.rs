@@ -133,6 +133,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             vec![Part::CELL]
         }
         Block::SpiderEggs => spider_eggs(at),
+        Block::BoneHeap => bone_heap(at),
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -443,6 +444,34 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
             .map(|(half, from, to)| Part::pixels([x - half, from, z - half], [x + half, to, z + half]))
     };
     sacs.into_iter().enumerate().flat_map(sac).collect()
+}
+
+/// Bones that lie every way, some on others, and a skull on top.
+fn bone_heap(at: IVec3) -> Vec<Part> {
+    // How big they are, in pixels, and how far from the middle they lie, at most.
+    const LONG: Vec3 = Vec3::new(6.0, 1.0, 1.0);
+    const SKULL: Vec3 = Vec3::splat(4.0);
+    // Each comes to lie at the lowest of so many places.
+    const PLACES: u32 = 4;
+    let random = |salt: u32| place_hash01(0xB07E ^ salt << 8, at.x, at.z);
+    let from = |salt: u32, size: f32, far: f32| ((16.0 - size) / 2.0 + (random(salt) * 2.0 - 1.0) * far).round();
+    let mut heap: Vec<Part> = Vec::new();
+    for i in 0..11 {
+        let (size, far) = match i {
+            10 => (SKULL, 2.0),
+            _ if random(i) < 0.5 => (LONG, 4.5),
+            _ => (Vec3::new(LONG.z, LONG.y, LONG.x), 4.5),
+        };
+        let lies = |place: u32| {
+            let salt = 20 + 2 * (i * PLACES + place);
+            let min = Vec3::new(from(salt, size.x, far), 0.0, from(salt + 1, size.z, far));
+            let part = Part::new(min * PIXEL, (min + size) * PIXEL);
+            let is_under = |p: &&Part| [0, 2].into_iter().all(|a| p.min[a] < part.max[a] && part.min[a] < p.max[a]);
+            part.moved(Vec3::Y * heap.iter().filter(is_under).map(|p| p.max.y).fold(0.0, f32::max))
+        };
+        heap.extend((0..PLACES).map(lies).min_by(|a, b| a.min.y.total_cmp(&b.min.y)));
+    }
+    heap
 }
 
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They

@@ -936,6 +936,8 @@ blocks! {
     SteelIngots10 = "stack of 10 steel ingots",
     SteelIngots11 = "stack of 11 steel ingots",
     SteelIngots12 = "stack of 12 steel ingots",
+    /// What's left of a miner, who rises from it: see `skeletons`.
+    BoneHeap = "heap of bones",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1370,6 +1372,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
+            || self == Block::BoneHeap
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1738,7 +1741,7 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
-            || self == Block::DragonTooth
+            || matches!(self, Block::DragonTooth | Block::BoneHeap)
             || self.ingots().is_some()
     }
 
@@ -1882,6 +1885,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
+            || self == Block::BoneHeap
             || self.ingots().is_some()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)

@@ -44,6 +44,7 @@ mod robin;
 mod salamander;
 mod salmon;
 mod sheep;
+mod skeleton;
 mod squirrel;
 mod warbler;
 mod wolf;
@@ -100,6 +101,7 @@ kinds! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    Skeleton = skeleton;
 }
 
 /// How cold those that live in caves stand it: it never gets that cold there.
@@ -881,7 +883,7 @@ mod tests {
 
     #[test]
     fn everything_can_eat_and_have_young() {
-        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
+        for kind in Kind::ALL.into_iter().filter(|&k| k.lives()) {
             let species = kind.species();
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey(..)));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");
