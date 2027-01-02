@@ -1759,8 +1759,16 @@ mod tests {
     #[test]
     fn an_animal_can_be_hit_where_it_is_drawn() {
         let mut sim = Sim::new(1, 1);
-        // These have boxes of their own.
-        let others = [Kind::Bat, Kind::IceDragon, Kind::CaveSpider, Kind::FrostWalker, Kind::Skeleton];
+        // These have boxes of their own, or are drawn in `lava_life`.
+        let others = [
+            Kind::Bat,
+            Kind::IceDragon,
+            Kind::CaveSpider,
+            Kind::FrostWalker,
+            Kind::Skeleton,
+            Kind::MagmaWorm,
+            Kind::ObsidianCrab,
+        ];
         let kinds = Kind::ALL.into_iter().filter(|kind| !others.contains(kind));
         for (kind, airborne, asleep) in
             kinds.flat_map(|kind| [(kind, 0.0, false), (kind, 1.0, false), (kind, 0.0, true)])
