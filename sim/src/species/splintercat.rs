@@ -8,8 +8,8 @@ pub(super) const SPECIES: Species = Species {
         body: [-9.0, 9.0],
         asleep: 9.5,
         out: &[
-            Out { half: 4.6, up: [6.8, 18.5], along: [-17.5, -8.0], asleep: 14.0 },
-            Out { half: 1.3, up: [9.0, 17.0], along: [8.0, 12.5], asleep: 12.5 },
+            Out { half: 4.6, up: [6.8, 18.5], along: [-17.5, -8.0], asleep: 10.6 },
+            Out { half: 1.3, up: [9.0, 17.0], along: [8.0, 12.5], asleep: 10.9 },
         ],
     }),
     health: 60.0,
@@ -34,6 +34,7 @@ pub(super) const SPECIES: Species = Species {
     stands: -60.0,
     lives: f32::INFINITY,
     away: Away::AsTheyAre { kcal: 6000.0, needs: 0.0 },
+    in_world: false,
     bones: 3,
     fat: Fat { least: 1, if_fat: 0.0 },
     skin: Some((Item::Fur, 2)),
