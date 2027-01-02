@@ -221,7 +221,8 @@ mod tests {
     #[test]
     fn a_knife_is_for_backs_and_for_those_asleep() {
         let hurts = |turned: bool, asleep: bool| {
-            let mut miner = Animal { asleep, ..miner(1.5, 0.0) };
+            let mut miner = miner(1.5, 0.0);
+            miner.asleep = asleep;
             miner.yaw += if turned { std::f32::consts::PI } else { 0.0 };
             hit(iron(Tool::Knife), vec![miner])[0]
         };
