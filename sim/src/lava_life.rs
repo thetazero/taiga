@@ -9,19 +9,16 @@
 //! through brick or anything else that's built.
 
 use crate::animals::{Animal, Kind};
-use crate::damage::Victim;
+use crate::damage::Actor;
 use crate::dragons::{Attack, Strike};
 use crate::jobs::Job;
 use crate::lava_flow::DEEPEST;
 use crate::noise::hash01;
 use crate::senses::Creature;
 use crate::skeletons::{AIMS, blow};
-use crate::{Block, Material, Point, Sim, Sound, TICK, World};
+use crate::{Block, Material, Point, Sim, Sound, TICK, Turn, World};
 use glam::{IVec3, Vec3};
 use taiga_matter::lava::REACH;
-
-pub(crate) const KILLED_BY_WORM: &str = "A magma worm killed you.";
-pub(crate) const KILLED_BY_CRAB: &str = "An obsidian crab killed you.";
 
 /// How many blocks of open lava there are for each that comes, and how many come at most to one player.
 const LAVA_FOR_EACH: usize = 40;
@@ -107,9 +104,9 @@ impl Animal {
 impl Sim {
     /// Have some come where there's lava around players, and those go that nobody is near.
     pub(crate) fn spawn_from_lava(&mut self) {
-        let players: Vec<_> = self.those_up().map(|p| p.player.pos).collect();
+        let players: Vec<_> = self.entities.me.those_up().map(|p| p.player.pos).collect();
         let is_near = |a: &Animal, far: f32| players.iter().any(|p| p.distance(a.pos) < far);
-        for animal in self.animals.all.iter_mut().filter(|a| a.kind.is_of_lava() && !a.is_dead()) {
+        for animal in self.entities.animals.iter_mut().filter(|a| a.kind.is_of_lava() && !a.is_dead()) {
             animal.fell_apart = !is_near(animal, GONE);
         }
         // Lava is only by hearts, or where they were.
@@ -122,7 +119,7 @@ impl Sim {
             }
             let open = self.world.open_lava(player.floor().as_ivec3());
             let is_one = |a: &&Animal| a.kind.is_of_lava() && a.pos.distance(player) < GONE;
-            if self.animals.living().filter(is_one).count() >= how_many(open.len()) {
+            if self.entities.living().filter(is_one).count() >= how_many(open.len()) {
                 continue;
             }
             let kind = if random(1) < WORMS { Kind::MagmaWorm } else { Kind::ObsidianCrab };
@@ -131,12 +128,14 @@ impl Sim {
             };
             let places: Vec<_> = open.iter().filter(fits).collect();
             if let Some(&&p) = places.get((random(2) * places.len() as f32) as usize) {
-                self.animals.all.push(Animal::of_lava(kind, p));
+                self.entities.animals.push(Animal::of_lava(kind, p));
                 self.make_noise(Sound::Hiss, Point::from(p.as_vec3() + 0.5));
             }
         }
     }
+}
 
+impl Turn<'_> {
     pub(crate) fn tick_lava_creature(&mut self, animal: &mut Animal, players: &[Creature]) {
         animal.stands = (animal.stands + TICK / RISES).min(1.0);
         animal.until_attack = (animal.until_attack - TICK).max(0.0);
@@ -199,7 +198,8 @@ impl Sim {
                 off.is_some_and(|off| off.normalize_or_zero().dot(now.way) > 0.4) && self.strikes_at(worm, foe)
             };
             if let Some(foe) = foe.filter(is_hit) {
-                self.harm(Victim::of(&foe), blow(worm, now.way));
+                let harm = blow(worm, now.way);
+                self.hurt(Actor::Animal(worm), foe.who, harm);
             }
         }
         if (lands..lands + 0.15).contains(&now.time) { now.way * SWIMS * 2.0 } else { Vec3::ZERO }
@@ -221,7 +221,8 @@ impl Sim {
             let (now, is_landing) = attack.a_tick_on();
             crab.attack = Some(now).filter(|a| a.time < a.strike.times().0);
             if is_landing && reaches {
-                self.harm(Victim::of(&foe), blow(crab, way));
+                let harm = blow(crab, way);
+                self.hurt(Actor::Animal(crab), foe.who, harm);
             }
         } else if reaches && crab.until_attack <= 0.0 {
             crab.until_attack = PINCHES_EVERY;
@@ -335,13 +336,13 @@ mod tests {
     }
 
     fn put_player(sim: &mut Sim, x: f32, z: f32) -> Vec<Creature> {
-        sim.player.pos = Point::from(Vec3::new(x, Y as f32 + 1.0, z));
-        sim.those_up().map(Creature::player).collect()
+        sim.entities.me.player.pos = Point::from(Vec3::new(x, Y as f32 + 1.0, z));
+        sim.entities.me.those_up().map(Creature::player).collect()
     }
 
     fn go(sim: &mut Sim, animal: &mut Animal, seconds: f32) {
-        let players: Vec<_> = sim.those_up().map(Creature::player).collect();
-        (0..(seconds / TICK) as u32).for_each(|_| sim.tick_lava_creature(animal, &players));
+        let players: Vec<_> = sim.entities.me.those_up().map(Creature::player).collect();
+        (0..(seconds / TICK) as u32).for_each(|_| sim.turn().tick_lava_creature(animal, &players));
     }
 
     #[test]
@@ -368,9 +369,9 @@ mod tests {
         let mut sim = pool(3);
         put_player(&mut sim, 4.0, 0.0);
         let mut worm = up(Kind::MagmaWorm, -2, 5);
-        let health = sim.vitals.health;
+        let health = sim.entities.me.player.health;
         go(&mut sim, &mut worm, 5.0);
-        assert!(sim.vitals.health < health);
+        assert!(sim.entities.me.player.health < health);
         assert!(sim.world.lava_by(worm.middle().floor().as_ivec3()).is_some() && !worm.is_dead());
     }
 
@@ -411,9 +412,9 @@ mod tests {
         let mut sim = pool(3);
         put_player(&mut sim, 6.0, 0.5);
         let mut crab = up(Kind::ObsidianCrab, 0, 0);
-        let health = sim.vitals.health;
+        let health = sim.entities.me.player.health;
         go(&mut sim, &mut crab, 6.0);
-        assert!(sim.vitals.health < health, "{:?}", crab.pos.raw());
+        assert!(sim.entities.me.player.health < health, "{:?}", crab.pos.raw());
     }
 
     #[test]

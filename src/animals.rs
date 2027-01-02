@@ -851,7 +851,7 @@ pub fn paint(
     is_seen: impl Fn(&Animal) -> bool,
 ) {
     let flying = sim.animals.flocks.iter().flat_map(|f| &f.geese);
-    let all = sim.animals.all.iter().chain(flying);
+    let all = sim.entities.animals.iter().chain(flying);
     for animal in all.filter(|a| is_seen(a) && !sim.world.is_under_snow(a)) {
         // Things look as big as they're far ahead, not as they're far away. The nearest of it counts.
         let ahead = (animal.pos - eye).dot(direction) - reach(animal);
@@ -897,7 +897,7 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
 /// Where an animal's feet are drawn, and whether it's a goose that floats there, `t` (0 to 1) of the way from the last tick to
 /// this one.
 fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
-    let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();
+    let mut pos = animal.drawn_at(t).raw();
     // Snow would hide it, and it's light enough to stay on top.
     let stays_on_top =
         matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Beaver) || animal.kind.flies();
@@ -905,7 +905,7 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
         // Its feet are on the bark.
         let half = animal.size().1 / 2.0;
         pos += (Vec3::Y - animal.crawl.up) * half;
-    } else if (stays_on_top || animal.asleep) && !is_flying(animal) {
+    } else if (stays_on_top || animal.asleep) && !animal.is_flying() {
         pos.y = sim.world.on_snow(pos.into());
     }
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
@@ -928,10 +928,6 @@ fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
     let (lasts, ..) = Strike::Kick.times();
     let out = if time < KICKS_OUT { time / KICKS_OUT } else { (lasts - time) / (lasts - KICKS_OUT) };
     if is_it { -end * KICKS * out.clamp(0.0, 1.0) } else { 0.0 }
-}
-
-fn is_flying(animal: &Animal) -> bool {
-    animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead()
 }
 
 /// Which of `shape` are antlers, which the young don't have.
@@ -957,7 +953,7 @@ fn is_shown(animal: &Animal, i: usize) -> bool {
 /// Where that part is, as the animal lies, flies or stands, if it's seen.
 fn placed(animal: &Animal, i: usize, parts: &[Part]) -> Option<([f32; 3], [f32; 3])> {
     let (kind, part) = (animal.kind, &parts[i]);
-    let (lying, flying) = (animal.asleep && !animal.is_dead(), is_flying(animal));
+    let (lying, flying) = (animal.asleep && !animal.is_dead(), animal.is_flying());
     let place = match lying {
         true => asleep(kind, i, part)?,
         false if flying => in_flight(kind, i, part),
@@ -1028,7 +1024,7 @@ fn strap_around(animal: &Animal) -> (f32, f32, f32) {
 
 /// Where a sled is tied to an animal that pulls it, on its left and its right.
 pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
-    let mut pos = deer.previous_pos.lerp(deer.pos, t).raw();
+    let mut pos = deer.drawn_at(t).raw();
     if deer.asleep {
         pos.y = sim.world.on_snow(pos.into()) - lies(deer.kind) / 16.0;
     }
@@ -1426,9 +1422,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         return lava_life::paint_one(out, lights, animal, t);
     }
     let start = out.len();
-    let flying = is_flying(animal);
+    let flying = animal.is_flying();
     let on_trunk = animal.is_on_trunk() && !animal.is_dead();
-    let lit_at = lit_at(animal, animal.previous_pos.lerp(animal.pos, t).raw());
+    let lit_at = lit_at(animal, animal.drawn_at(t).raw());
     let (mut pos, floats) = stands_at(sim, animal, t);
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     // It tips over faster and faster.
@@ -1567,7 +1563,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         }
     }
     let pulls = |s: &taiga_sim::Sled| s.is_pulled_by(Puller::Animal(animal.life.id));
-    if !animal.is_dead() && sim.sleds.iter().any(pulls) {
+    if !animal.is_dead() && sim.entities.sleds.iter().any(pulls) {
         let ((half, low, high), (from, to)) = (strap_around(animal), harness(animal.kind).0);
         let (min, max) = boxes.add([-half, low, from], [half, high, to], Joint::Body);
         add_box(out, min / 16.0, max / 16.0, DARK, light, &|p| pos - lower + turn * p);
@@ -1761,6 +1757,56 @@ mod tests {
     }
 
     #[test]
+    fn an_animal_can_be_hit_where_it_is_drawn() {
+        let mut sim = Sim::new(1, 1);
+        // These have boxes of their own.
+        let others = [Kind::Bat, Kind::IceDragon, Kind::CaveSpider, Kind::FrostWalker, Kind::Skeleton];
+        let kinds = Kind::ALL.into_iter().filter(|kind| !others.contains(kind));
+        for (kind, airborne, asleep) in
+            kinds.flat_map(|kind| [(kind, 0.0, false), (kind, 1.0, false), (kind, 0.0, true)])
+        {
+            let mut animal = Animal::at(kind, Vec3::Y * 100.0);
+            (animal.life.age, animal.yaw, animal.airborne, animal.asleep) = (1000.0, 0.7, airborne, asleep);
+            sim.entities.animals = vec![animal].into();
+            let (animal, boxes) = (&sim.entities.animals[0], sim.hitboxes(1.0));
+            let turn = Mat3::from_rotation_y(-animal.yaw);
+            let parts = shape(kind).0;
+            // An owl in flight leans, and has its plain box.
+            if kind == Kind::Owl && animal.is_flying() {
+                continue;
+            }
+            let mut tops = vec![0.0_f32; boxes.len()];
+            for i in (0..parts.len()).filter(|i| is_shown(animal, *i) && !antlers(kind).contains(i)) {
+                // Closed eyes aren't seen.
+                let Some(place) = placed(animal, i, parts) else { continue };
+                let lower = Vec3::Y * lowered(animal, false) * 16.0;
+                let (min, max) = fatten(kind, i, place, fatness(animal));
+                let (min, max) = (Vec3::from(min) - lower, Vec3::from(max) - lower);
+                for (top, b) in tops.iter_mut().zip(&boxes) {
+                    if min[2] / 16.0 < b.max.z && max[2] / 16.0 > b.min.z {
+                        *top = top.max(max[1] / 16.0);
+                    }
+                }
+                let middle = animal.pos + turn * (min + max) / 32.0;
+                let ends = [min[2], max[2]]
+                    .map(|z| animal.pos + turn * Vec3::new((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, z) / 16.0);
+                for p in ends.into_iter().chain([middle]) {
+                    let is_in = |b: &taiga_sim::hitboxes::Hitbox| {
+                        let p = b.turn.inverse() * (p - b.at);
+                        // By about a third of a pixel.
+                        p.cmpge(b.min - 0.02).all() && p.cmple(b.max + 0.02).all()
+                    };
+                    assert!(boxes.iter().any(is_in), "{kind:?}, asleep: {asleep}: part {i}, {min:?} to {max:?}");
+                }
+            }
+            // No more than a pixel of air over one that lies there, or what a goose is higher on the water.
+            let air = if kind == Kind::Goose { (1.0 + lies(kind) + AFLOAT) / 16.0 } else { 1.0 / 16.0 };
+            let is_close = |(b, top): (&taiga_sim::hitboxes::Hitbox, &f32)| b.max.y < top + air;
+            assert!(!asleep || boxes.iter().zip(&tops).all(is_close), "{kind:?}: {tops:?}, {boxes:?}");
+        }
+    }
+
+    #[test]
     fn the_top_of_a_tame_one_is_where_it_is_drawn() {
         let sim = Sim::new(1, 1);
         for kind in Kind::ALL.into_iter().filter(|kind| kind.is_tamable()) {
@@ -1772,6 +1818,21 @@ mod tests {
                 let drawn = out.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
                 let top = outline(&sim, &animal, 1.0).0.raw().y;
                 assert!((top - drawn).abs() < 0.02, "{kind:?}, {age} days old, asleep: {asleep}: {top}, not {drawn}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_that_comes_for_food_does_not_touch_who_holds_it() {
+        let sim = Sim::new(1, 1);
+        for kind in Kind::ALL.into_iter().filter(|kind| kind.is_tamable()) {
+            for age in [0.0, 10.0, 20.0, 40.0, 1000.0] {
+                let mut animal = Animal::at(kind, Vec3::Y * 100.0);
+                (animal.life.age, animal.life.tame) = (age, true);
+                let ahead = outline(&sim, &animal, 1.0).1.into_iter().map(|p| -(p - animal.pos).z).fold(0.0, f32::max);
+                let gap = animal.comes_to() - ahead - taiga_sim::player::WIDTH / 2.0;
+                // It slides on by 0.3.
+                assert!(gap > 0.5, "{kind:?}, {age} days old, stops {gap} from them");
             }
         }
     }
@@ -1795,7 +1856,7 @@ mod tests {
         let mut sim = Sim::new(1, 1);
         let mut sled = taiga_sim::Sled::at(Vec3::ZERO, 0.0);
         sled.ropes = vec![Puller::Animal(1)];
-        sim.sleds.push(sled);
+        sim.entities.sleds.push(sled);
         let mut found = Vec::new();
         for kind in Kind::ALL {
             let poses = ["standing", "walking", "asleep", "in a nest", "flying", "with a log", "with a thin log"];
