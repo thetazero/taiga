@@ -17,10 +17,11 @@ pub(super) const SPECIES: Species = Species {
     calls: Some(Call { sound: Sound::Scream, every: (40.0, 120.0), hours: Hours::Day }),
     // Near players, what's stored for it. Without food it only burns low.
     eats: &[Food::Stores],
-    endures: 3.0,
+    endures: 5.0,
     stands: f32::NEG_INFINITY,
     lives: f32::INFINITY,
-    away: Away::AsTheyAre { kcal: 500.0, needs: 250.0 },
+    // It burns a lot, and holds enough for a large piece of smoked meat once it's half empty.
+    away: Away::AsTheyAre { kcal: 500.0, needs: 450.0 },
     in_world: false,
     feathers: 3,
     tame: Some(Tame { likes: Likes::Meat, nose: 0.4, ..Tame::DEFAULT }),

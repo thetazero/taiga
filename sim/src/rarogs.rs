@@ -1,6 +1,6 @@
 //! Raróg, the fire falcon. Its egg only hatches if it's kept hot for days: in a heated room, right by a fire. What hatches
 //! belongs to whoever is the nearest then. It burns, and gives light and heat without smoke: the better it's fed, the more. It
-//! flies after its owner, unless they told it to stay, as by the hearth, where it eats what meat there is for it.
+//! flies after its owner, unless they told it to stay, as by the hearth, where it eats what meat it can reach from there.
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::ecology::HUNGRY;
@@ -23,6 +23,8 @@ const LEFT_BEHIND: f32 = 5.0;
 const BESIDE: i32 = 3;
 /// How many places it tries at once, and how many ticks it waits if it gets to none.
 const TRIES: usize = 4;
+/// From how far off it gets to its owner at once if it can't fly there, as through land that isn't loaded.
+const APPEARS_FROM: f32 = 40.0;
 const TRIES_AGAIN: u32 = TICK_RATE as u32;
 
 /// For how long an egg has been hot, after some more seconds. What it got is lost again in the cold.
@@ -92,18 +94,24 @@ impl Turn<'_> {
         {
             let looks = bird.life.owner.and_then(|id| self.entities.me.someone(id)).map(|o| o.player.look_direction());
             let places = self.world.places_beside(owner.pos, owner.seen_at, looks.unwrap_or_default());
-            if places.into_iter().take(TRIES).any(|to| self.fly_to(bird, to, 0.0, false)) {
+            if places.iter().take(TRIES).any(|&to| self.fly_to(bird, to, 0.0, false)) {
                 return;
+            }
+            if let Some(&to) = places.first()
+                && owner.pos.distance(bird.pos) > APPEARS_FROM
+            {
+                (bird.pos, bird.asleep) = (to, false);
+                bird.hold_still();
             }
             bird.looked[Aim::Perch as usize] = self.ticks + TRIES_AGAIN;
         }
-        let eats = if bird.life.stays { self.eat_fodder(bird) } else { None };
-        bird.asleep = eats.is_none() && left_by.is_none() && bird.kind.sleeps(self.hour(), bird.habit);
+        let eats = bird.life.stays && bird.food < HUNGRY && self.eat_in_reach(bird);
+        bird.asleep = !eats && left_by.is_none() && bird.kind.sleeps(self.hour(), bird.habit);
         if !bird.asleep {
             self.call(bird);
         }
-        bird.in_nest = bird.life.stays && eats.is_none();
-        bird.step(&self.world, eats.unwrap_or(Vec3::ZERO), bird.hops);
+        bird.in_nest = bird.life.stays && !eats;
+        bird.step(&self.world, Vec3::ZERO, bird.hops);
     }
 }
 
@@ -243,6 +251,59 @@ mod tests {
             sim.world.set(middle + IVec3::new(2, y, z), Block::Stone);
         }
         assert!(beside(&sim).x < 2.0);
+    }
+
+    #[test]
+    fn once_it_is_half_empty_it_takes_any_meat() {
+        for item in Item::all().filter(|&item| Kind::Rarog.likes(item)) {
+            let fills = Kind::Rarog.filled_by_piece(item.feeds());
+            assert!(0.5 + fills <= 1.0, "{}: {fills}", item.name());
+        }
+    }
+
+    #[test]
+    fn it_appears_by_its_owner_if_it_cant_fly_that_far() {
+        let (mut sim, middle) = on_floor();
+        // Shut in.
+        for (far, appears) in [(10, false), (60, true)] {
+            let at = middle + IVec3::new(0, 20, far);
+            for c in (0..27).map(|i| IVec3::new(i % 3, i / 3 % 3, i / 9) - 1) {
+                sim.world.set(at + c, if c == IVec3::ZERO { Block::Air } else { Block::Stone });
+            }
+            let mut rarog = Animal::at(Kind::Rarog, at.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+            rarog.life = Life { tame: true, owner: Some(sim.entities.me.id), ..Life::default() };
+            sim.entities.animals = vec![rarog].into();
+            sim.ticks += 1;
+            sim.tick_animals();
+            let far = sim.entities.animals[0].pos.distance(sim.entities.me.player.pos);
+            assert_eq!(far < LEFT_BEHIND, appears, "{far}");
+        }
+    }
+
+    #[test]
+    fn told_to_stay_it_eats_what_it_reaches_but_goes_nowhere_for_more() {
+        for (far, eats) in [(1, true), (8, false)] {
+            let (mut sim, middle) = on_floor();
+            let crate_at = middle + IVec3::new(4 + far, 0, 0);
+            sim.world.set(crate_at, Block::Crate);
+            sim.crates.insert(
+                crate_at,
+                crate::food::Stored::of(crate::Stack::new(
+                    Item::Meat(crate::Meat::Game(crate::Piece::Medium), crate::Cure::Raw),
+                    5,
+                )),
+            );
+            let mut rarog = Animal::at(Kind::Rarog, middle.as_vec3() + Vec3::new(4.5, 0.0, 0.5));
+            (rarog.food, rarog.life) = (0.1, Life { tame: true, stays: true, ..Life::default() });
+            let at = rarog.pos;
+            sim.entities.animals = vec![rarog].into();
+            for _ in 0..5 * TICK_RATE as u32 {
+                sim.ticks += 1;
+                sim.tick_animals();
+            }
+            let rarog = &sim.entities.animals[0];
+            assert!((rarog.food > 0.1) == eats && rarog.pos.distance(at) < 0.5, "{} {}", rarog.food, rarog.pos - at);
+        }
     }
 
     #[test]
