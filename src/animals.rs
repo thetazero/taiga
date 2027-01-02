@@ -828,7 +828,7 @@ mod tests {
                     "asleep" => animal.asleep = true,
                     "flying" if kind == Kind::IceDragon => animal.airborne = 1.0,
                     "in a nest" if kind.flies() => animal.in_nest = true,
-                    "flying" if kind.flies() => animal.airborne = 1.0,
+                    "flying" if kind.flies() || kind.flutters() => animal.airborne = 1.0,
                     "with a log" if kind == Kind::Beaver => animal.carries = Some(Block::BirchLog),
                     "with a thin log" if kind == Kind::Beaver => animal.carries = Some(Block::ThinBirchLog),
                     "with a log" if kind == Kind::Squirrel => animal.carries = Some(Block::Cones1),

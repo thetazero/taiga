@@ -32,7 +32,7 @@ pub(crate) struct Pose {
 impl Animal {
     /// Whether it's drawn as it flies, and not only hops.
     pub fn is_flying(&self) -> bool {
-        self.kind.flies() && self.airborne > 0.15 && !self.is_dead()
+        self.kind.has_wings() && self.airborne > 0.15 && !self.is_dead()
     }
 
     /// Whether it's drawn level: not on a trunk, as it leaps, as it stands up to eat from a bees' nest, or an owl in flight.

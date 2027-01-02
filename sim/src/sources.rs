@@ -138,7 +138,10 @@ fn animals(item: Item) -> Vec<Kind> {
         animal.gives().iter().any(|g| g.0 == item && g.1 > 0)
     };
     let all = |age| {
-        Kind::ALL.into_iter().filter(move |&kind| kind != Kind::CaveSpider && gives(kind, age)).collect::<Vec<_>>()
+        Kind::ALL
+            .into_iter()
+            .filter(move |&kind| kind != Kind::CaveSpider && kind.species().in_world && gives(kind, age))
+            .collect::<Vec<_>>()
     };
     let ages = [1.0, 0.5, 0.25, 0.1, 0.05, 0.02].map(|share| share * GROWN);
     let mut kinds = ages.into_iter().map(all).find(|kinds| !kinds.is_empty()).unwrap_or_default();

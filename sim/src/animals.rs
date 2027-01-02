@@ -143,7 +143,7 @@ const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
 const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
-const STAMINA: f32 = 6.0;
+pub(crate) const STAMINA: f32 = 6.0;
 /// How fast it runs once it's tired, in blocks per second, and birds that are on foot.
 const TIRED: f32 = 4.6;
 /// A wolf this close to whom it's after growls; farther off, it howls.
@@ -1091,7 +1091,7 @@ impl Animal {
         } else if swimming {
             self.velocity.y += (1.5 - self.velocity.y) * eases(8.0);
         } else {
-            let fastest = if self.kind.flies() && !self.is_dead() { 3.0 } else { 50.0 };
+            let fastest = if self.kind.has_wings() && !self.is_dead() { 3.0 } else { 50.0 };
             // It still jumps out.
             if deep > 0.0 && !plunges && self.velocity.y <= WADES {
                 // To where it floats in loose snow, or lower if it means to, or until it stands.
@@ -1123,7 +1123,7 @@ impl Animal {
                 if axis == 1 && moving.y < 0.0 {
                     self.on_ground = true;
                     // Those with wings come down as softly as they like.
-                    let has_wings = !self.is_dead() && (self.kind.flies() || self.kind == Kind::IceDragon);
+                    let has_wings = !self.is_dead() && (self.kind.has_wings() || self.kind == Kind::IceDragon);
                     self.fell = if has_wings { 0.0 } else { height_for(self.velocity.y) };
                 }
                 // Not for brushing along something.
@@ -1339,7 +1339,8 @@ impl Animal {
         let may = match self.kind.species().moves {
             // It holds on to trees that it falls past.
             Moves::Walks if self.kind == Kind::Squirrel => self.climb.is_some() || self.on_ground,
-            Moves::Walks => true,
+            // Unless it flutters just now.
+            Moves::Walks => self.flight.is_none(),
             // To fly along a way that's planned takes no deciding. Wild geese do what their flock plans for that very tick.
             Moves::Flies { .. } => {
                 let is_led = self.kind.species().herds.is_some() && !self.life.tame;
@@ -2081,6 +2082,8 @@ impl Sim {
                     turn.watch_out(animal, &feared, flying, sitting);
                 }
                 turn.tick_bird(animal, &feared);
+            } else if animal.kind.flutters() {
+                turn.tick_flutterer(animal, &feared);
             } else if animal.kind.has_lodge() {
                 let fells = animal.felling;
                 turn.tick_beaver(animal, &feared, &felling);
@@ -3491,7 +3494,7 @@ fn flees_on(leads_off: bool, seconds: f32) -> bool {
 
 /// How fast what's this fast flees, with so many seconds left until it's tired.
 pub(crate) fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
-    if stamina > 0.0 && !kind.flies() { speed } else { speed.min(TIRED) }
+    if stamina > 0.0 && !kind.has_wings() { speed } else { speed.min(TIRED) }
 }
 
 #[cfg(test)]

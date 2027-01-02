@@ -60,7 +60,7 @@ const PASSING: f32 = 0.01;
 const NEAR: i32 = 12;
 /// At how many places a herd comes to loaded land.
 const COMES_AT: usize = 4;
-/// Which of `KINDS` a kind is. Ice dragons and frost walkers aren't among them.
+/// Which of `KINDS` a kind is. Those that are `Away::AsTheyAre` aren't among them.
 pub const fn number(kind: Kind) -> Option<usize> {
     if is_number(kind) { Some(numbers_before(kind as usize)) } else { None }
 }

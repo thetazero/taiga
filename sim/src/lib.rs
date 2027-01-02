@@ -53,6 +53,7 @@ mod fish;
 pub mod fishing;
 mod flaps;
 pub mod flowers;
+mod flutter;
 pub mod food;
 pub mod forage;
 pub mod forge_doors;
