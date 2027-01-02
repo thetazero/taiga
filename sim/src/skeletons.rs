@@ -318,10 +318,10 @@ impl Setting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::hits_to_kill;
     use crate::body::cells_between;
     use crate::metal::{Metal, Tool};
     use crate::senses::{RUN_NOISE, WALK_NOISE};
+    use crate::weapons::hits_to_kill;
     use crate::{Input, Item, made};
 
     #[test]

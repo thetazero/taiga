@@ -97,12 +97,14 @@ pub(crate) struct Harm {
     pub flew: Option<Vec3>,
     /// How fast it shoves them, in blocks per second, if they aren't too heavy.
     pub push: Vec3,
+    /// Whether it staggers them, also while they're about to strike.
+    pub staggers: bool,
 }
 
 impl Harm {
     /// What shoves nobody.
     pub fn new(amount: f32, from: Option<Point>) -> Self {
-        Self { amount, from, flew: None, push: Vec3::ZERO }
+        Self { amount, from, flew: None, push: Vec3::ZERO, staggers: false }
     }
 
     /// A weapon of a player, who's here, that hits this way.
@@ -222,7 +224,7 @@ impl Sim {
     fn victim_at(&self, ago: u32) -> Option<(Who, f32)> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let (who, distance) = self.first_looked_at(ago)?;
-        (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance))
+        (distance <= self.weapon().reach && is_clear(&self.world, eye, eye + direction * distance))
             .then_some((who, distance))
     }
 

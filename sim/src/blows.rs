@@ -15,7 +15,7 @@ const AIM: f32 = 0.3;
 const RAISE: f32 = 0.1;
 /// Seconds until a bow is drawn all the way.
 const DRAW: f32 = 1.0;
-/// Seconds that a swing of the arm takes: one to each sound of digging.
+/// Seconds that a swing of the arm takes: one to each sound of digging. Slower weapons take longer.
 pub(crate) const SWING: f32 = crate::hands::DIG_SOUND;
 /// The arm that hits, throws and shoots. A client has its own player's right away, and only hears of those of others.
 #[derive(Default, Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -29,6 +29,8 @@ pub(crate) struct Arm {
     pub until_next_hit: f32,
     /// Seconds since it began to swing, if it's swinging.
     swing: Option<f32>,
+    /// How many times as long as `SWING` that takes.
+    slower: f32,
     /// Whether the other arm swings along, to hit with a knife in each hand.
     both_swing: bool,
     pub guard: Guard,
@@ -49,7 +51,7 @@ impl Arm {
     }
 
     pub fn swing(&self, t: f32) -> Option<f32> {
-        self.swing.map(|time| (self.drawn(time, t) / SWING).clamp(0.0, 1.0))
+        self.swing.map(|time| (self.drawn(time, t) / (SWING * self.slower)).clamp(0.0, 1.0))
     }
 
     pub fn both_swing(&self) -> bool {
@@ -102,8 +104,9 @@ impl Arm {
 
     /// `again` is whether to start over once it's done.
     pub fn keep_swinging(&mut self, again: bool) {
-        self.swing = go_on(self.swing).or_else(|| {
-            self.both_swing = false;
+        let goes_on = self.swing.map(|time| time + TICK).filter(|time| *time < SWING * self.slower);
+        self.swing = goes_on.or_else(|| {
+            (self.both_swing, self.slower) = (false, 1.0);
             again.then_some(0.0)
         });
     }
@@ -174,7 +177,9 @@ impl Sim {
         let swings = if victim.is_some() { strikes } else { digs || matches!(what, Some(What::Throw(_))) };
         self.entities.me.hands.arm.keep_swinging(swings);
         if strikes {
-            self.entities.me.hands.arm.until_next_hit = HIT_INTERVAL;
+            let takes = self.weapon().takes;
+            self.entities.me.hands.arm.until_next_hit = takes;
+            self.entities.me.hands.arm.slower = takes / HIT_INTERVAL;
             self.entities.me.hands.arm.both_swing = self.entities.me.inventory.second_knife().is_some();
         }
         let blow =
@@ -216,7 +221,7 @@ impl Sim {
     /// The same as `deal` for what the player's client said, if that can be.
     pub(crate) fn deal_told(&mut self, blow: &Blow, from: Motion, ago: u32) {
         let (is_right, (doing, takes)) = match blow.what {
-            What::Strike => (true, (Doing::Hit, HIT_INTERVAL)),
+            What::Strike => (true, (Doing::Hit, self.weapon().takes)),
             What::Throw(item) => (item.is_spear(), (Doing::Aim, AIM)),
             What::Shoot(drawn) => {
                 let has_bow = self.entities.me.inventory.held() == Some(Item::Bow);
