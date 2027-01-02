@@ -42,6 +42,7 @@ mod held;
 mod hud;
 mod keys;
 mod laps;
+mod lava_life;
 mod light;
 mod locomotive;
 mod map;

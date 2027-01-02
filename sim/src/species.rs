@@ -34,7 +34,9 @@ mod grouse;
 mod hare;
 mod ice_dragon;
 mod jay;
+mod magma_worm;
 mod moose;
+mod obsidian_crab;
 mod owl;
 mod perch;
 mod pike;
@@ -102,6 +104,8 @@ kinds! {
     Sheep = sheep;
     Moose = moose;
     Skeleton = skeleton;
+    MagmaWorm = magma_worm;
+    ObsidianCrab = obsidian_crab;
 }
 
 /// How cold those that live in caves stand it: it never gets that cold there.

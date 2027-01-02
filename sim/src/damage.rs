@@ -413,9 +413,11 @@ impl Turn<'_> {
             return;
         }
         let fire = self.world.fire_at(&animal.body());
-        let smoke = self.world.chokes(animal.middle().floor().as_ivec3());
+        // What comes out of lava is at home in it, and in smoke.
+        let of_lava = animal.kind.is_of_lava();
+        let smoke = !of_lava && self.world.chokes(animal.middle().floor().as_ivec3());
         let dangers = Dangers {
-            burning: self.world.burning_at(&animal.body()),
+            burning: if of_lava { 0.0 } else { self.world.burning_at(&animal.body()) },
             smothered: animal.is_smothered(&self.world),
             smoke,
             under_water: animal.is_short_of_air(&self.world),

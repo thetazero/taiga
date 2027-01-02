@@ -47,12 +47,14 @@ pub(crate) enum Job {
     Hearts,
     /// Lava creeps on.
     Lava,
+    /// Something may come out of it.
+    LavaLife,
     /// It's looked at whether players have earned any.
     Advancements,
 }
 
 impl Job {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::Heat,
         Self::Crops,
         Self::Roofed,
@@ -75,6 +77,7 @@ impl Job {
         Self::Rafts,
         Self::Hearts,
         Self::Lava,
+        Self::LavaLife,
         Self::Advancements,
     ];
 
@@ -104,6 +107,7 @@ impl Job {
             Self::Rafts => (SECOND, 59),
             Self::Hearts => (SECOND, 54),
             Self::Lava => (SECOND, 51),
+            Self::LavaLife => (SECOND, 57),
             Self::Roofed => (40 * SECOND, 27),
         }
     }
@@ -136,6 +140,7 @@ impl Job {
                 | Self::TurnUp
                 | Self::Geese
                 | Self::Hearts
+                | Self::LavaLife
         )
     }
 }

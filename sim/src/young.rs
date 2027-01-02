@@ -141,6 +141,10 @@ impl Life {
         if kind == Kind::IceDragon {
             return dragons::size(self.years());
         }
+        // They come out of lava as they are, and never grow.
+        if kind.is_of_lava() {
+            return 1.0;
+        }
         BORN_SIZE + (1.0 - BORN_SIZE) * self.grown_up()
     }
 
@@ -284,7 +288,7 @@ impl Animal {
     }
 
     pub fn is_young(&self) -> bool {
-        self.life.is_young()
+        self.life.is_young() && !self.kind.is_of_lava()
     }
 
     /// Whether it hunts, and fights back. The young only run, but for dragons, which lie in their mother's lair.

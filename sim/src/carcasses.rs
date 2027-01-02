@@ -53,6 +53,8 @@ impl Animal {
         let lasts = match self.kind {
             Kind::FrostWalker => 0.0,
             Kind::Skeleton => CRUMBLES,
+            // It sinks.
+            Kind::MagmaWorm => CRUMBLES,
             _ if self.eaten => EATEN,
             _ => LASTS,
         };
@@ -77,7 +79,7 @@ impl Sim {
     /// apart before it could be cut up.
     pub fn carcass_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
-        let is_there = |a: &Animal| a.is_dead() && !a.eaten && a.kind != Kind::Skeleton;
+        let is_there = |a: &Animal| a.is_dead() && !a.eaten && !matches!(a.kind, Kind::Skeleton | Kind::MagmaWorm);
         let dead = self.entities.animals.iter().enumerate().filter(|(_, a)| is_there(a));
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
@@ -119,6 +121,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
     use crate::metal::Metal;
 
     #[test]
@@ -172,12 +175,13 @@ mod tests {
 
     #[test]
     fn every_animal_leaves_something() {
-        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
+        for kind in Kind::ALL.into_iter().filter(|k| ![Kind::FrostWalker, Kind::MagmaWorm].contains(k)) {
             for age in [0.0, 1000.0] {
                 let mut animal = Animal::at(kind, Vec3::ZERO);
                 animal.life.age = age;
-                // Spiders have no bones.
-                let leaves = |g: &(Item, u32)| matches!(g.0, Item::Bone | Item::Fiber) && g.1 > 0;
+                // Spiders and crabs have no bones.
+                let leaves =
+                    |g: &(Item, u32)| matches!(g.0, Item::Bone | Item::Fiber | Item::Block(Block::Obsidian)) && g.1 > 0;
                 assert!(animal.gives().iter().any(leaves), "{kind:?}");
             }
         }

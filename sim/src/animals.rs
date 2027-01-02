@@ -488,7 +488,8 @@ pub struct Animal {
     pub(crate) closes_in: bool,
     /// How a spider gets about.
     pub crawl: Crawl,
-    /// How tall a frost walker stands, in blocks: less where it has to stoop. A skeleton does as it rises.
+    /// How tall a frost walker stands, in blocks: less where it has to stoop. A skeleton does as it rises. Of what comes out of
+    /// lava, it's how far it has come, 0 to 1.
     pub stands: f32,
     /// Whether a skeleton still has its helmet on, as few do.
     pub helmet: bool,
@@ -1984,6 +1985,9 @@ impl Sim {
         if self.is_due(Job::Hearts) {
             self.tick_hearts();
         }
+        if self.animals.spawning && self.is_due(Job::LavaLife) {
+            self.spawn_from_lava();
+        }
         if self.is_due(Job::Burrows) {
             self.tick_burrows();
         }
@@ -2086,6 +2090,8 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
+            } else if animal.kind.is_of_lava() {
+                turn.tick_lava_creature(animal, &players);
             } else if animal.kind == Kind::Skeleton {
                 turn.tick_skeleton(animal, &players, living, undead);
                 turn.hear_paws(animal, walked);
