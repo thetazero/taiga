@@ -1,8 +1,9 @@
 //! What animals look like: boxes.
 
 use crate::light::{Level, Lights};
+use crate::looks::{CHICK_WIDE, DARK, Legs, Look, Part, Tails, look, part};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
-use crate::textures::{self, COLLAR, CONE, FUR};
+use crate::textures::{self, COLLAR, CONE};
 use crate::thermal;
 use crate::{dragons, spiders, walker};
 use glam::{IVec3, Mat3, Vec3};
@@ -13,41 +14,10 @@ use taiga_sim::shape::Flap;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Point, Sim, TICK};
 
-const HARE: u16 = FUR[0];
-const DEER: u16 = FUR[1];
-const WOLF: u16 = FUR[2];
-const PALE: u16 = FUR[3];
-const DARK: u16 = FUR[4];
-const RAT: u16 = FUR[5];
-const SKIN: u16 = FUR[6];
-const PLUMAGE: u16 = FUR[7];
-const RUST: u16 = FUR[8];
-const BEAR: u16 = FUR[9];
-const SCALES: u16 = FUR[10];
-const FIN: u16 = FUR[11];
-const BEAVER: u16 = FUR[12];
-const PADDLE: u16 = FUR[13];
-const OWL: u16 = FUR[14];
-const EAGLE: u16 = FUR[15];
-const BEAK: u16 = FUR[16];
-const YELLOW: u16 = FUR[17];
-const OLIVE: u16 = FUR[18];
-const PIKE: u16 = FUR[19];
-const SALMON: u16 = FUR[20];
-const BEETLE: u16 = FUR[21];
-const SALAMANDER: u16 = FUR[22];
-const SQUIRREL: u16 = FUR[23];
-const WOOL: u16 = FUR[24];
-const MOOSE: u16 = FUR[25];
-const ANTLER: u16 = FUR[26];
-
 /// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
 const AFLOAT: f32 = 0.5;
 /// How deep a grown one's feet then are. Goslings are as deep for their size.
 const DRAFT: f32 = 4.9;
-
-/// How far back a beaver's tail starts, in sixteenths of a block.
-const TAIL: f32 = 8.5;
 
 /// The log that a beaver has in its mouth, across: how long it is; the middle of it, up and lengthwise; and how thick
 /// full and thin ones are, in sixteenths of a block.
@@ -57,14 +27,6 @@ const LOG_THICK: (f32, f32) = (4.2, 3.2);
 
 /// How far forward an owl leans as it flies, in radians.
 const OWL_LEANS: f32 = 0.8;
-
-/// How far back the tail of a fish starts to bend, in sixteenths of a block.
-const BENDS: f32 = 1.5;
-/// Where a squirrel's tail starts.
-const BRUSH: f32 = 3.0;
-const PIKE_BENDS: f32 = 5.2;
-const SALMON_BENDS: f32 = 3.5;
-const SALAMANDER_BENDS: f32 = 4.6;
 
 /// How far straps around an animal stick out, in sixteenths of a block.
 const STRAP_THICK: f32 = 0.35;
@@ -77,10 +39,10 @@ fn harness(kind: Kind) -> ((f32, f32), f32) {
         Kind::Deer => ((-5.6, -4.2), 14.0),
         // Behind the forelegs of any other, and a bit over the middle of its body.
         _ => {
-            let body = &shape(kind).0[0];
+            let body = &look(kind).parts[0];
             let (from, to) = (body.min[2], body.max[2]);
             let along = from + (to - from) * 0.3;
-            ((along, along + 1.2), trunk(kind).1 + 1.0)
+            ((along, along + 1.2), look(kind).middle + 1.0)
         }
     }
 }
@@ -136,7 +98,7 @@ enum Joint {
 
 impl Boxes {
     /// Add one, but first make it a bit bigger wherever its sides are in the same place as those of another. That can't
-    /// be seen to in `shape`, because it depends on how fat the animal is and what it's doing.
+    /// be seen to in `parts`, because it depends on how fat the animal is and what it's doing.
     fn add(&mut self, min: [f32; 3], max: [f32; 3], joint: Joint) -> (Vec3, Vec3) {
         let (mut min, mut max) = (Vec3::from(min), Vec3::from(max));
         // Moving a side can bring it to yet another.
@@ -162,668 +124,6 @@ impl Boxes {
         }
         self.0.push((min, max, joint));
         (min, max)
-    }
-}
-
-/// Part of an animal that looks along -z, in sixteenths of a block.
-struct Part {
-    min: [f32; 3],
-    max: [f32; 3],
-    layer: u16,
-}
-
-const fn part(min: [f32; 3], max: [f32; 3], layer: u16) -> Part {
-    Part { min, max, layer }
-}
-
-/// The body, and how long and thick the legs are and how far from the middle, sideways and lengthwise.
-fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
-    match kind {
-        Kind::Hare => (
-            const {
-                &[
-                    part([-2.5, 2.0, -3.5], [2.5, 6.5, 4.0], HARE),
-                    part([-2.0, 4.5, -6.5], [2.0, 8.0, -2.5], HARE),
-                    part([-1.7, 8.0, -4.2], [-0.5, 12.0, -3.2], HARE),
-                    part([0.5, 8.0, -4.2], [1.7, 12.0, -3.2], HARE),
-                    part([-2.2, 6.0, -5.5], [2.2, 7.0, -4.7], DARK),
-                    part([-1.0, 4.0, 4.0], [1.0, 6.0, 5.2], PALE),
-                ]
-            },
-            (2.5, 1.5, 1.5, 2.5),
-            HARE,
-        ),
-        Kind::Rat => (
-            const {
-                &[
-                    part([-1.6, 0.8, -2.0], [1.6, 3.6, 3.0], RAT),
-                    // The rump.
-                    part([-1.9, 0.7, 0.0], [1.9, 4.0, 2.7], RAT),
-                    part([-1.2, 1.2, -4.0], [1.2, 3.3, -1.8], RAT),
-                    part([-0.7, 1.3, -5.2], [0.7, 2.5, -4.0], RAT),
-                    part([-0.35, 1.9, -5.5], [0.35, 2.5, -5.1], SKIN),
-                    part([-1.35, 2.4, -3.7], [1.35, 3.0, -3.2], DARK),
-                    part([-1.9, 2.9, -2.7], [-0.6, 4.3, -2.3], SKIN),
-                    part([0.6, 2.9, -2.7], [1.9, 4.3, -2.3], SKIN),
-                    // The tail.
-                    part([-0.4, 1.0, 3.0], [0.4, 1.8, 5.5], SKIN),
-                    part([-0.3, 0.6, 5.5], [0.3, 1.2, 8.5], SKIN),
-                ]
-            },
-            (1.2, 0.8, 1.2, 1.5),
-            SKIN,
-        ),
-        Kind::Deer => (
-            const {
-                &[
-                    part([-4.0, 11.0, -9.0], [4.0, 19.0, 9.0], DEER),
-                    part([-3.0, 16.0, -12.0], [3.0, 25.0, -7.0], DEER),
-                    part([-2.5, 22.0, -18.0], [2.5, 27.0, -9.0], DEER),
-                    part([-1.7, 22.2, -18.4], [1.7, 24.2, -17.0], DARK),
-                    part([-2.8, 24.6, -14.5], [2.8, 25.8, -13.3], DARK),
-                    part([-5.0, 25.5, -11.0], [-2.5, 27.5, -9.5], DEER),
-                    part([2.5, 25.5, -11.0], [5.0, 27.5, -9.5], DEER),
-                    // Antlers.
-                    part([-3.0, 27.0, -11.5], [-2.0, 34.0, -10.5], PALE),
-                    part([2.0, 27.0, -11.5], [3.0, 34.0, -10.5], PALE),
-                    part([-6.0, 31.0, -11.5], [-3.0, 32.0, -10.5], PALE),
-                    part([3.0, 31.0, -11.5], [6.0, 32.0, -10.5], PALE),
-                    part([-6.0, 32.0, -11.5], [-5.0, 35.0, -10.5], PALE),
-                    part([5.0, 32.0, -11.5], [6.0, 35.0, -10.5], PALE),
-                    part([-1.5, 15.0, 9.0], [1.5, 19.0, 10.5], PALE),
-                    // The udder.
-                    part([-2.0, 9.0, 3.5], [2.0, 11.5, 7.5], PALE),
-                ]
-            },
-            (11.5, 2.2, 2.6, 7.2),
-            DEER,
-        ),
-        Kind::Sheep => (
-            const {
-                &[
-                    part([-3.2, 6.8, -6.3], [3.2, 13.0, 6.3], PALE),
-                    part([-1.9, 10.0, -9.2], [1.9, 15.5, -5.6], PALE),
-                    part([-1.9, 13.0, -12.6], [1.9, 17.2, -8.0], DARK),
-                    part([-1.4, 12.6, -14.8], [1.4, 15.2, -12.4], DARK),
-                    part([-2.1, 15.2, -11.6], [2.1, 16.1, -10.7], YELLOW),
-                    part([-4.1, 14.6, -9.6], [-1.8, 15.5, -8.3], DARK),
-                    part([1.8, 14.6, -9.6], [4.1, 15.5, -8.3], DARK),
-                    // Horns, which curl back, down and ahead again.
-                    part([-3.1, 16.4, -10.4], [-1.1, 18.2, -6.6], HARE),
-                    part([1.1, 16.4, -10.4], [3.1, 18.2, -6.6], HARE),
-                    part([-4.0, 13.2, -7.8], [-2.5, 17.4, -6.0], HARE),
-                    part([2.5, 13.2, -7.8], [4.0, 17.4, -6.0], HARE),
-                    part([-4.5, 12.4, -10.4], [-3.2, 13.8, -7.0], HARE),
-                    part([3.2, 12.4, -10.4], [4.5, 13.8, -7.0], HARE),
-                    // The tail.
-                    part([-0.9, 8.8, 6.0], [0.9, 12.2, 7.4], PALE),
-                    // Its fleece: see `fleece`.
-                    part([-5.3, 5.0, -7.7], [5.3, 15.2, 8.2], WOOL),
-                    part([-3.3, 9.0, -10.2], [3.3, 16.3, -5.0], WOOL),
-                ]
-            },
-            (7.2, 1.7, 2.1, 4.7),
-            DARK,
-        ),
-        Kind::Moose => (
-            const {
-                &[
-                    part([-7.6, 18.8, -13.8], [7.6, 32.5, 13.8], MOOSE),
-                    part([-4.5, 24.4, -20.0], [4.5, 34.4, -11.2], MOOSE),
-                    part([-3.9, 26.5, -28.1], [3.9, 33.8, -17.5], MOOSE),
-                    // Its big nose hangs over its mouth.
-                    part([-3.3, 23.5, -35.0], [3.3, 30.5, -26.9], MOOSE),
-                    part([-4.2, 30.8, -25.0], [4.2, 32.2, -23.5], DARK),
-                    part([-8.4, 32.8, -19.5], [-3.6, 35.5, -17.8], MOOSE),
-                    part([3.6, 32.8, -19.5], [8.4, 35.5, -17.8], MOOSE),
-                    // Antlers: flat, with points along the edge.
-                    part([-6.5, 33.2, -21.8], [-2.5, 34.9, -20.0], ANTLER),
-                    part([-10.8, 34.0, -24.5], [-5.8, 35.6, -15.8], ANTLER),
-                    part([-15.5, 35.2, -25.5], [-10.2, 37.0, -14.8], ANTLER),
-                    part([-15.8, 36.6, -25.2], [-14.1, 41.2, -23.8], ANTLER),
-                    part([-16.0, 36.6, -21.8], [-14.4, 42.2, -20.2], ANTLER),
-                    part([-15.8, 36.6, -18.2], [-14.1, 41.5, -16.8], ANTLER),
-                    part([-12.2, 36.6, -16.1], [-10.8, 39.8, -14.5], ANTLER),
-                    part([-8.2, 33.8, -29.2], [-6.8, 35.2, -24.1], ANTLER),
-                    part([2.5, 33.2, -21.8], [6.5, 34.9, -20.0], ANTLER),
-                    part([5.8, 34.0, -24.5], [10.8, 35.6, -15.8], ANTLER),
-                    part([10.2, 35.2, -25.5], [15.5, 37.0, -14.8], ANTLER),
-                    part([14.1, 36.6, -25.2], [15.8, 41.2, -23.8], ANTLER),
-                    part([14.4, 36.6, -21.8], [16.0, 42.2, -20.2], ANTLER),
-                    part([14.1, 36.6, -18.2], [15.8, 41.5, -16.8], ANTLER),
-                    part([10.8, 36.6, -16.1], [12.2, 39.8, -14.5], ANTLER),
-                    part([6.8, 33.8, -29.2], [8.2, 35.2, -24.1], ANTLER),
-                    // The hump over its shoulders.
-                    part([-5.4, 31.2, -12.0], [5.4, 35.8, -3.2], MOOSE),
-                    // What hangs from its throat.
-                    part([-1.2, 19.5, -23.8], [1.2, 27.0, -20.8], DARK),
-                    part([-1.5, 27.5, 13.5], [1.5, 31.8, 15.0], MOOSE),
-                ]
-            },
-            (19.4, 3.6, 4.8, 10.8),
-            RAT,
-        ),
-        Kind::Chipmunk => (
-            const {
-                &[
-                    part([-1.7, 1.0, -2.2], [1.7, 4.0, 3.0], DEER),
-                    part([-1.4, 0.8, -2.0], [1.4, 1.2, 2.6], PALE),
-                    // The stripes along its back.
-                    part([-1.75, 3.2, -2.1], [-1.1, 4.1, 2.9], DARK),
-                    part([-0.3, 3.5, -2.1], [0.3, 4.1, 2.9], DARK),
-                    part([1.1, 3.2, -2.1], [1.75, 4.1, 2.9], DARK),
-                    part([-1.1, 3.5, -2.1], [-0.3, 4.05, 2.9], PALE),
-                    part([0.3, 3.5, -2.1], [1.1, 4.05, 2.9], PALE),
-                    part([-1.4, 2.2, -4.6], [1.4, 4.8, -2.0], DEER),
-                    part([-0.7, 2.3, -5.4], [0.7, 3.4, -4.6], PALE),
-                    part([-0.3, 3.0, -5.6], [0.3, 3.5, -5.3], DARK),
-                    part([-1.5, 3.6, -4.1], [1.5, 4.2, -3.5], DARK),
-                    // The cheeks, which it hoards with.
-                    part([-1.6, 2.4, -4.4], [1.6, 3.4, -2.6], PALE),
-                    part([-1.4, 4.6, -3.0], [-0.5, 5.7, -2.6], DEER),
-                    part([0.5, 4.6, -3.0], [1.4, 5.7, -2.6], DEER),
-                    // The tail.
-                    part([-0.7, 2.0, 3.0], [0.7, 3.4, 5.0], DEER),
-                    part([-0.9, 2.6, 4.6], [0.9, 7.0, 6.2], DEER),
-                    part([-0.7, 7.0, 4.8], [0.7, 7.8, 6.0], DARK),
-                ]
-            },
-            (1.4, 0.9, 1.2, 1.7),
-            DEER,
-        ),
-        Kind::Squirrel => (
-            const {
-                &[
-                    part([-1.6, 1.3, -2.4], [1.6, 4.3, 1.2], SQUIRREL),
-                    // The haunches.
-                    part([-1.9, 1.0, 0.2], [1.9, 4.8, 3.2], SQUIRREL),
-                    part([-1.3, 1.1, -2.6], [1.3, 2.6, 1.4], PALE),
-                    part([-1.4, 3.0, -4.8], [1.4, 5.8, -2.0], SQUIRREL),
-                    part([-0.8, 3.1, -5.6], [0.8, 4.3, -4.6], PALE),
-                    part([-0.3, 3.9, -5.8], [0.3, 4.4, -5.4], DARK),
-                    part([-1.5, 4.4, -4.2], [1.5, 5.1, -3.5], DARK),
-                    // The ears, with tufts.
-                    part([-1.3, 5.7, -3.1], [-0.5, 7.0, -2.6], SQUIRREL),
-                    part([0.5, 5.7, -3.1], [1.3, 7.0, -2.6], SQUIRREL),
-                    part([-1.1, 7.0, -3.0], [-0.7, 7.8, -2.7], DARK),
-                    part([0.7, 7.0, -3.0], [1.1, 7.8, -2.7], DARK),
-                    // The tail, up behind its back, and bent away at the tip.
-                    part([-1.0, 1.8, 3.0], [1.0, 3.8, 5.0], SQUIRREL),
-                    part([-1.8, 2.6, 4.2], [1.8, 9.0, 7.4], SQUIRREL),
-                    part([-1.5, 8.6, 4.8], [1.5, 10.6, 8.2], SQUIRREL),
-                    part([-1.1, 8.2, 7.9], [1.1, 9.8, 9.0], SQUIRREL),
-                ]
-            },
-            (1.6, 1.0, 1.2, 1.8),
-            SQUIRREL,
-        ),
-        Kind::Grouse => (
-            const {
-                &[
-                    part([-2.3, 1.8, -3.2], [2.3, 6.0, 3.4], PLUMAGE),
-                    part([-1.7, 2.6, -4.2], [1.7, 6.4, -2.6], PLUMAGE),
-                    part([-1.8, 1.5, -2.4], [1.8, 2.0, 2.6], PALE),
-                    part([-1.1, 5.6, -4.4], [1.1, 8.4, -2.6], PLUMAGE),
-                    part([-1.2, 7.6, -5.2], [1.2, 9.6, -2.8], PLUMAGE),
-                    part([-0.4, 7.9, -6.4], [0.4, 8.6, -5.2], DARK),
-                    part([-1.3, 8.3, -4.7], [1.3, 8.9, -4.1], DARK),
-                    // Red over its eyes.
-                    part([-1.35, 8.95, -4.9], [1.35, 9.4, -3.8], RUST),
-                    // The tail.
-                    part([-1.8, 3.6, 3.2], [1.8, 5.2, 5.4], PLUMAGE),
-                    part([-2.3, 3.7, 5.4], [2.3, 4.9, 7.0], DARK),
-                    part([-2.3, 3.7, 7.0], [2.3, 4.9, 7.5], PALE),
-                ]
-            },
-            (2.2, 0.7, 1.1, 0.0),
-            PALE,
-        ),
-        Kind::Jay => (
-            const {
-                &[
-                    part([-1.5, 1.3, -2.2], [1.5, 4.0, 2.0], WOLF),
-                    part([-1.2, 1.0, -1.6], [1.2, 1.4, 1.8], RUST),
-                    part([-1.2, 3.2, -3.4], [1.2, 5.5, -1.0], WOLF),
-                    part([-1.25, 4.7, -3.2], [1.25, 5.6, -0.9], DARK),
-                    part([-0.35, 3.8, -4.4], [0.35, 4.5, -3.4], DARK),
-                    part([-1.3, 4.2, -3.0], [1.3, 4.7, -2.5], DARK),
-                    // The tail.
-                    part([-0.9, 2.4, 2.0], [0.9, 3.2, 5.6], WOLF),
-                    part([-1.2, 2.5, 2.0], [-0.9, 3.1, 5.2], RUST),
-                    part([0.9, 2.5, 2.0], [1.2, 3.1, 5.2], RUST),
-                ]
-            },
-            (1.6, 0.45, 0.8, 0.0),
-            DARK,
-        ),
-        Kind::GreatTit => (
-            const {
-                &[
-                    part([-1.1, 1.0, -1.6], [1.1, 3.0, 1.4], OLIVE),
-                    // The breast.
-                    part([-0.9, 0.8, -1.8], [0.9, 2.6, 0.6], YELLOW),
-                    part([-1.0, 2.4, -2.4], [1.0, 4.2, -0.6], YELLOW),
-                    part([-1.05, 3.5, -2.2], [1.05, 4.3, -0.5], DARK),
-                    part([-0.25, 2.9, -3.1], [0.25, 3.4, -2.4], DARK),
-                    part([-1.08, 3.0, -2.0], [1.08, 3.4, -1.6], DARK),
-                    // The tail.
-                    part([-0.6, 1.8, 1.4], [0.6, 2.3, 3.4], DARK),
-                    part([-0.8, 1.9, 1.4], [0.8, 2.2, 2.4], YELLOW),
-                ]
-            },
-            (1.1, 0.35, 0.55, 0.0),
-            DARK,
-        ),
-        Kind::Warbler => (
-            const {
-                &[
-                    part([-1.1, 1.0, -1.6], [1.1, 3.0, 1.4], OLIVE),
-                    // The breast.
-                    part([-0.9, 0.8, -1.8], [0.9, 2.6, 0.6], PALE),
-                    part([-1.0, 2.4, -2.4], [1.0, 4.2, -0.6], PALE),
-                    part([-1.05, 3.5, -2.2], [1.05, 4.3, -0.5], OLIVE),
-                    part([-0.25, 2.9, -3.1], [0.25, 3.4, -2.4], DARK),
-                    part([-1.08, 3.0, -2.0], [1.08, 3.4, -1.6], DARK),
-                    // The tail.
-                    part([-0.6, 1.8, 1.4], [0.6, 2.3, 3.4], OLIVE),
-                    part([-0.8, 1.9, 1.4], [0.8, 2.2, 2.4], OLIVE),
-                    // Yellow at its throat.
-                    part([-0.7, 2.0, -2.0], [0.7, 2.9, -1.0], YELLOW),
-                ]
-            },
-            (1.1, 0.35, 0.55, 0.0),
-            DARK,
-        ),
-        Kind::Chaffinch => (
-            const {
-                &[
-                    part([-1.1, 1.0, -1.6], [1.1, 3.0, 1.4], RAT),
-                    // The breast.
-                    part([-0.9, 0.8, -1.8], [0.9, 2.6, 0.6], SKIN),
-                    part([-1.0, 2.4, -2.4], [1.0, 4.2, -0.6], SKIN),
-                    part([-1.05, 3.5, -2.2], [1.05, 4.3, -0.5], WOLF),
-                    part([-0.25, 2.9, -3.1], [0.25, 3.4, -2.4], DARK),
-                    part([-1.08, 3.0, -2.0], [1.08, 3.4, -1.6], DARK),
-                    // The tail.
-                    part([-0.6, 1.8, 1.4], [0.6, 2.3, 3.4], DARK),
-                    part([-0.8, 1.9, 1.4], [0.8, 2.2, 2.4], PALE),
-                ]
-            },
-            (1.1, 0.35, 0.55, 0.0),
-            DARK,
-        ),
-        Kind::Robin => (
-            const {
-                &[
-                    part([-1.1, 1.0, -1.6], [1.1, 3.0, 1.4], RAT),
-                    // The breast.
-                    part([-0.9, 0.8, -1.8], [0.9, 2.6, 0.6], PALE),
-                    part([-1.0, 2.4, -2.4], [1.0, 4.2, -0.6], RUST),
-                    part([-1.05, 3.5, -2.2], [1.05, 4.3, -0.5], RAT),
-                    part([-0.25, 2.9, -3.1], [0.25, 3.4, -2.4], DARK),
-                    part([-1.08, 3.0, -2.0], [1.08, 3.4, -1.6], DARK),
-                    // The tail.
-                    part([-0.6, 1.8, 1.4], [0.6, 2.3, 3.4], RAT),
-                    part([-0.8, 1.9, 1.4], [0.8, 2.2, 2.4], RAT),
-                    // Red down to its breast.
-                    part([-0.95, 1.7, -2.0], [0.95, 2.9, -0.8], RUST),
-                ]
-            },
-            (1.1, 0.35, 0.55, 0.0),
-            DARK,
-        ),
-        Kind::Goose => (
-            const {
-                &[
-                    part([-3.2, 3.2, -5.0], [3.2, 8.8, 5.0], RAT),
-                    part([-2.6, 3.8, -6.4], [2.6, 9.2, -4.0], PALE),
-                    part([-2.6, 2.7, -4.0], [2.6, 3.4, 6.0], PALE),
-                    // The neck and the head.
-                    part([-1.1, 7.5, -7.0], [1.1, 14.5, -4.8], DARK),
-                    part([-1.4, 13.5, -8.2], [1.4, 16.4, -4.6], DARK),
-                    part([-0.8, 13.7, -10.2], [0.8, 14.9, -8.2], RUST),
-                    part([-1.5, 13.4, -6.8], [1.5, 15.0, -5.4], PALE),
-                    // The tail.
-                    part([-2.4, 4.6, 5.0], [2.4, 8.0, 7.0], PALE),
-                    part([-2.2, 6.4, 6.0], [2.2, 7.6, 9.0], DARK),
-                ]
-            },
-            (3.4, 1.0, 1.5, 0.0),
-            RUST,
-        ),
-        Kind::Perch => (
-            const {
-                &[
-                    part([-1.1, 1.2, -3.5], [1.1, 5.2, BENDS], SCALES),
-                    part([-0.9, 1.6, -5.2], [0.9, 4.4, -3.5], SCALES),
-                    part([-0.6, 1.9, -6.0], [0.6, 3.3, -5.2], SCALES),
-                    part([-1.0, 3.2, -4.9], [1.0, 3.9, -4.2], DARK),
-                    part([-0.9, 0.9, -3.4], [0.9, 1.5, BENDS], PALE),
-                    // Stripes.
-                    part([-1.15, 2.6, -2.6], [1.15, 5.25, -1.8], DARK),
-                    part([-1.15, 2.2, -0.7], [1.15, 5.25, 0.1], DARK),
-                    // Fins.
-                    part([-0.15, 5.2, -2.6], [0.15, 6.8, 0.8], DARK),
-                    part([-1.0, 0.2, -1.8], [-0.7, 1.2, -0.6], FIN),
-                    part([0.7, 0.2, -1.8], [1.0, 1.2, -0.6], FIN),
-                    // The tail.
-                    part([-0.8, 1.7, BENDS], [0.8, 4.6, 4.0], SCALES),
-                    part([-0.85, 2.2, 2.0], [0.85, 4.65, 2.7], DARK),
-                    part([-0.15, 0.8, 2.0], [0.15, 1.8, 3.4], FIN),
-                    part([-0.5, 2.3, 4.0], [0.5, 3.9, 5.2], SCALES),
-                    part([-0.15, 2.9, 5.2], [0.15, 5.0, 7.2], FIN),
-                    part([-0.15, 1.2, 5.2], [0.15, 3.3, 7.2], FIN),
-                ]
-            },
-            (0.0, 0.0, 0.0, 0.0),
-            SCALES,
-        ),
-        Kind::Pike => (
-            const {
-                &[
-                    part([-2.1, 1.3, -6.5], [2.1, 6.5, PIKE_BENDS], PIKE),
-                    part([-1.8, 0.9, -6.5], [1.8, 1.7, PIKE_BENDS], PALE),
-                    // A long, flat snout.
-                    part([-1.8, 1.8, -10.4], [1.8, 5.9, -6.5], PIKE),
-                    part([-1.4, 2.3, -15.0], [1.4, 4.2, -10.4], PIKE),
-                    part([-1.3, 1.6, -15.5], [1.3, 2.3, -10.4], PALE),
-                    part([-1.9, 4.4, -9.9], [1.9, 5.3, -9.0], DARK),
-                    // Fins.
-                    part([-2.0, 0.1, -5.5], [-1.6, 1.6, -3.6], FIN),
-                    part([1.6, 0.1, -5.5], [2.0, 1.6, -3.6], FIN),
-                    part([-1.7, 0.0, 1.3], [-1.3, 1.3, 3.1], FIN),
-                    part([1.3, 0.0, 1.3], [1.7, 1.3, 3.1], FIN),
-                    // The tail, with the other fins far back.
-                    part([-1.6, 2.0, PIKE_BENDS], [1.6, 6.0, 10.4], PIKE),
-                    part([-0.3, 6.0, 6.0], [0.3, 8.6, 9.6], RUST),
-                    part([-0.3, -0.1, 6.2], [0.3, 2.0, 9.6], RUST),
-                    part([-0.9, 2.9, 10.4], [0.9, 5.1, 13.0], PIKE),
-                    part([-0.3, 4.2, 13.0], [0.3, 7.5, 16.1], RUST),
-                    part([-0.3, 0.5, 13.0], [0.3, 3.8, 16.1], RUST),
-                ]
-            },
-            (0.0, 0.0, 0.0, 0.0),
-            PIKE,
-        ),
-        Kind::Salmon => (
-            const {
-                &[
-                    part([-1.96, 1.68, -6.3], [1.96, 7.28, SALMON_BENDS], SALMON),
-                    // A dark back, and a pale belly.
-                    part([-1.54, 7.0, -6.16], [1.54, 7.84, SALMON_BENDS], WOLF),
-                    part([-1.68, 1.12, -6.16], [1.68, 2.1, SALMON_BENDS], PALE),
-                    part([-1.68, 2.24, -9.8], [1.68, 6.72, -6.3], SALMON),
-                    part([-1.12, 2.66, -11.48], [1.12, 5.04, -9.8], SALMON),
-                    part([-1.75, 4.76, -9.24], [1.75, 5.74, -8.26], DARK),
-                    // Fins.
-                    part([-0.21, 7.84, -2.24], [0.21, 9.8, 0.84], WOLF),
-                    part([-1.96, 0.28, -5.6], [-1.54, 1.82, -3.92], WOLF),
-                    part([1.54, 0.28, -5.6], [1.96, 1.82, -3.92], WOLF),
-                    // The tail.
-                    part([-1.4, 2.38, SALMON_BENDS], [1.4, 6.72, 7.56], SALMON),
-                    part([-0.21, 6.72, 5.32], [0.21, 7.84, 6.44], WOLF),
-                    part([-0.21, 0.98, 4.2], [0.21, 2.52, 6.44], WOLF),
-                    part([-0.84, 3.36, 7.56], [0.84, 5.74, 9.8], SALMON),
-                    part([-0.21, 4.62, 9.8], [0.21, 7.84, 12.6], WOLF),
-                    part([-0.21, 1.26, 9.8], [0.21, 4.48, 12.6], WOLF),
-                ]
-            },
-            (0.0, 0.0, 0.0, 0.0),
-            SALMON,
-        ),
-        Kind::Wolf => (
-            const {
-                &[
-                    part([-3.5, 6.5, -3.0], [3.5, 13.0, 8.5], WOLF),
-                    // The mane.
-                    part([-4.2, 6.0, -8.0], [4.2, 14.5, -2.0], WOLF),
-                    part([-3.2, 9.5, -13.0], [3.2, 15.5, -7.5], WOLF),
-                    part([-1.6, 9.7, -17.0], [1.6, 12.5, -13.0], PALE),
-                    part([-0.9, 11.6, -17.5], [0.9, 13.0, -16.4], DARK),
-                    part([-3.0, 15.5, -9.5], [-1.2, 18.0, -8.3], DARK),
-                    part([1.2, 15.5, -9.5], [3.0, 18.0, -8.3], DARK),
-                    part([-2.5, 13.0, -13.3], [-1.2, 14.0, -12.8], DARK),
-                    part([1.2, 13.0, -13.3], [2.5, 14.0, -12.8], DARK),
-                    part([-1.3, 8.0, 8.5], [1.3, 11.5, 16.0], WOLF),
-                    part([-1.0, 8.3, 16.0], [1.0, 11.0, 18.0], DARK),
-                    part([-3.0, 5.5, -7.0], [3.0, 6.5, 6.0], PALE),
-                ]
-            },
-            (7.0, 2.2, 2.3, 6.2),
-            WOLF,
-        ),
-        Kind::Bear => (
-            const {
-                &[
-                    part([-7.0, 7.0, -4.0], [7.0, 20.0, 13.0], BEAR),
-                    // The shoulders, with their hump.
-                    part([-6.5, 7.5, -11.0], [6.5, 21.0, -4.0], BEAR),
-                    part([-4.0, 21.0, -10.0], [4.0, 23.0, -2.0], BEAR),
-                    // The rump.
-                    part([-6.0, 7.5, 13.0], [6.0, 18.0, 15.5], BEAR),
-                    part([-1.5, 14.0, 15.5], [1.5, 16.5, 17.0], BEAR),
-                    // The head.
-                    part([-4.5, 12.5, -19.0], [4.5, 21.0, -11.0], BEAR),
-                    part([-2.4, 12.8, -23.5], [2.4, 16.5, -19.0], DEER),
-                    part([-1.3, 15.2, -24.0], [1.3, 17.0, -22.8], DARK),
-                    part([-4.9, 20.0, -14.5], [-2.2, 23.0, -13.0], BEAR),
-                    part([2.2, 20.0, -14.5], [4.9, 23.0, -13.0], BEAR),
-                    part([-3.2, 17.2, -19.3], [-2.0, 18.4, -18.8], DARK),
-                    part([2.0, 17.2, -19.3], [3.2, 18.4, -18.8], DARK),
-                ]
-            },
-            (8.0, 4.6, 4.3, 9.5),
-            BEAR,
-        ),
-        Kind::Beaver => (
-            const {
-                &[
-                    part([-4.0, 1.2, -4.0], [4.0, 8.0, 3.0], BEAVER),
-                    // The rump is the highest.
-                    part([-4.7, 1.0, 0.0], [4.7, 9.0, 7.0], BEAVER),
-                    part([-3.6, 1.2, 7.0], [3.6, 7.0, TAIL], BEAVER),
-                    // The head.
-                    part([-2.9, 3.0, -8.5], [2.9, 8.0, -4.0], BEAVER),
-                    part([-2.0, 3.0, -10.2], [2.0, 5.8, -8.5], DEER),
-                    part([-0.9, 5.0, -10.6], [0.9, 6.2, -9.8], DARK),
-                    // The teeth.
-                    part([-0.7, 2.2, -10.3], [0.7, 3.2, -9.8], PALE),
-                    part([-3.0, 6.0, -8.0], [3.0, 6.9, -7.2], DARK),
-                    part([-3.2, 7.2, -5.6], [-1.9, 8.8, -4.9], DARK),
-                    part([1.9, 7.2, -5.6], [3.2, 8.8, -4.9], DARK),
-                    // The tail.
-                    part([-1.8, 1.4, TAIL], [1.8, 3.2, 10.5], BEAVER),
-                    part([-3.2, 1.5, 10.5], [3.2, 2.5, 17.0], PADDLE),
-                    part([-2.3, 1.55, 17.0], [2.3, 2.45, 18.5], PADDLE),
-                ]
-            },
-            (2.2, 2.0, 3.2, 3.6),
-            DARK,
-        ),
-        Kind::Owl => (
-            const {
-                &[
-                    // Upright.
-                    part([-2.6, 1.6, -2.0], [2.6, 8.5, 2.2], OWL),
-                    part([-2.0, 2.0, -2.5], [2.0, 8.0, -1.9], PALE),
-                    part([-3.0, 8.0, -2.6], [3.0, 13.0, 2.2], OWL),
-                    // The face.
-                    part([-2.6, 8.5, -3.0], [2.6, 12.4, -2.5], PALE),
-                    part([-0.4, 9.2, -3.7], [0.4, 10.3, -2.9], BEAK),
-                    part([-0.3, 10.3, -3.1], [0.3, 12.6, -2.7], OWL),
-                    part([-2.1, 10.2, -3.15], [-0.6, 11.7, -2.9], BEAK),
-                    part([0.6, 10.2, -3.15], [2.1, 11.7, -2.9], BEAK),
-                    part([-1.65, 10.6, -3.25], [-1.0, 11.3, -3.0], DARK),
-                    part([1.0, 10.6, -3.25], [1.65, 11.3, -3.0], DARK),
-                    // Tufts.
-                    part([-2.8, 13.0, -2.0], [-1.5, 14.6, -1.2], DARK),
-                    part([1.5, 13.0, -2.0], [2.8, 14.6, -1.2], DARK),
-                    // The tail.
-                    part([-1.8, 0.6, 1.6], [1.8, 3.6, 3.0], OWL),
-                ]
-            },
-            (1.8, 1.1, 1.3, 0.0),
-            PALE,
-        ),
-        Kind::Eagle => (
-            const {
-                &[
-                    part([-2.8, 2.6, -3.0], [2.8, 8.4, 3.4], EAGLE),
-                    part([-2.3, 4.4, -4.2], [2.3, 9.6, -2.0], EAGLE),
-                    // The pale head.
-                    part([-1.7, 8.6, -5.0], [1.7, 12.2, -1.6], PALE),
-                    part([-1.8, 11.0, -5.1], [1.8, 11.5, -3.2], EAGLE),
-                    part([-0.6, 9.5, -7.0], [0.6, 11.0, -5.0], BEAK),
-                    part([-0.45, 8.8, -7.3], [0.45, 10.2, -6.6], BEAK),
-                    part([-1.8, 10.2, -4.4], [1.8, 10.9, -3.7], DARK),
-                    // The white tail.
-                    part([-2.2, 2.8, 3.2], [2.2, 4.4, 5.0], EAGLE),
-                    part([-2.8, 2.9, 5.0], [2.8, 4.0, 8.0], PALE),
-                ]
-            },
-            (2.8, 1.2, 1.5, 0.0),
-            BEAK,
-        ),
-        Kind::Bat => (
-            const {
-                &[
-                    part([-1.4, 2.0, -1.3], [1.4, 6.2, 1.3], RAT),
-                    part([-1.1, 3.4, -1.7], [1.1, 6.0, -1.0], PALE),
-                    // The head.
-                    part([-1.2, 5.9, -1.9], [1.2, 8.0, 0.9], RAT),
-                    part([-0.6, 6.2, -2.5], [0.6, 7.1, -1.8], DARK),
-                    part([-1.5, 7.6, -0.8], [-0.4, 10.0, -0.3], DARK),
-                    part([0.4, 7.6, -0.8], [1.5, 10.0, -0.3], DARK),
-                ]
-            },
-            (2.0, 0.6, 0.8, 0.0),
-            DARK,
-        ),
-        Kind::Beetle => (
-            const {
-                &[
-                    // The abdomen, under two wing cases with a gap between them.
-                    part([-4.4, 2.2, -2.0], [4.4, 5.0, 8.2], DARK),
-                    part([-4.9, 4.0, -2.4], [-0.15, 7.4, 8.0], BEETLE),
-                    part([0.15, 4.0, -2.4], [4.9, 7.4, 8.0], BEETLE),
-                    part([-3.6, 7.2, -1.2], [-0.3, 8.4, 6.6], BEETLE),
-                    part([0.3, 7.2, -1.2], [3.6, 8.4, 6.6], BEETLE),
-                    part([-4.1, 2.6, -5.6], [4.1, 7.0, -2.2], BEETLE),
-                    // The head, its jaws and its feelers.
-                    part([-2.6, 2.6, -8.4], [2.6, 5.8, -5.4], DARK),
-                    part([-2.3, 2.8, -11.2], [-1.3, 3.8, -8.2], RUST),
-                    part([1.3, 2.8, -11.2], [2.3, 3.8, -8.2], RUST),
-                    part([-1.5, 2.9, -11.8], [-0.6, 3.7, -10.8], RUST),
-                    part([0.6, 2.9, -11.8], [1.5, 3.7, -10.8], RUST),
-                    part([-4.4, 5.2, -13.4], [-3.8, 5.8, -7.4], DARK),
-                    part([3.8, 5.2, -13.4], [4.4, 5.8, -7.4], DARK),
-                    part([-4.2, 5.1, -7.7], [-2.2, 5.7, -7.1], DARK),
-                    part([2.2, 5.1, -7.7], [4.2, 5.7, -7.1], DARK),
-                ]
-            },
-            (3.6, 0.9, 3.8, 4.4),
-            DARK,
-        ),
-        Kind::Salamander => (
-            const {
-                &[
-                    part([-2.2, 1.25, -4.6], [2.2, 4.0, 5.0], SALAMANDER),
-                    part([-1.8, 0.9, -4.2], [1.8, 1.4, 4.6], YELLOW),
-                    // The head, which is wide and flat.
-                    part([-2.5, 1.5, -9.2], [2.5, 4.2, -4.4], SALAMANDER),
-                    part([-2.0, 1.2, -8.8], [2.0, 1.7, -5.0], YELLOW),
-                    part([-2.3, 3.6, -7.8], [-1.1, 4.9, -6.4], DARK),
-                    part([1.1, 3.6, -7.8], [2.3, 4.9, -6.4], DARK),
-                    // The tail.
-                    part([-1.4, 1.2, 4.8], [1.4, 3.8, 10.0], SALAMANDER),
-                    part([-0.8, 1.4, 9.8], [0.8, 3.2, 15.0], SALAMANDER),
-                ]
-            },
-            (2.0, 1.1, 2.2, 3.6),
-            SALAMANDER,
-        ),
-        // They're in parts that bend: see `dragons`, `spiders` and `walker`.
-        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
-    }
-}
-
-/// How wide a chick is, of the trunk of a grown one, for its size.
-const CHICK_WIDE: f32 = 0.7;
-
-/// A chick, all but its legs: a ball of down, with the bottom of its body at y 0.
-fn chick(kind: Kind) -> [Part; 7] {
-    let (down, back) = match kind {
-        Kind::Grouse => (YELLOW, PLUMAGE),
-        Kind::Goose => (YELLOW, OLIVE),
-        Kind::Jay => (RAT, WOLF),
-        kind if kind.is_songbird() => (RAT, if matches!(kind, Kind::Chaffinch | Kind::Robin) { RAT } else { OLIVE }),
-        _ => (PALE, HARE),
-    };
-    let parts = [
-        part([-2.0, 0.0, -1.8], [2.0, 3.4, 2.2], down),
-        part([-1.6, 3.0, -1.2], [1.6, 3.7, 2.0], back),
-        part([-2.3, 1.2, -0.8], [2.3, 2.6, 1.4], back),
-        // The head.
-        part([-1.5, 2.8, -3.0], [1.5, 5.6, -0.2], down),
-        part([-1.2, 5.3, -2.6], [1.2, 5.9, -0.4], back),
-        part([-1.6, 4.0, -2.3], [1.6, 4.6, -1.7], DARK),
-        part([-0.45, 3.4, -4.0], [0.45, 4.2, -3.0], BEAK),
-    ];
-    // Wider for its size, so that it's seen.
-    let by = trunk(kind).0 * CHICK_WIDE;
-    parts.map(|p| Part { min: p.min.map(|v| v * by), max: p.max.map(|v| v * by), layer: p.layer })
-}
-
-/// A wing: how long and thick it is, from where to where along the body, how high, and what it's like.
-struct Wing {
-    span: f32,
-    thick: f32,
-    along: (f32, f32),
-    height: f32,
-    layer: u16,
-    tip: u16,
-    /// How fast it beats.
-    beats: f32,
-}
-
-fn wing(kind: Kind) -> Option<Wing> {
-    match kind {
-        Kind::Grouse => Some(Wing {
-            span: 8.0,
-            thick: 0.6,
-            along: (-2.6, 2.4),
-            height: 5.6,
-            layer: PLUMAGE,
-            tip: DARK,
-            beats: 26.0,
-        }),
-        Kind::Jay => {
-            Some(Wing { span: 5.5, thick: 0.5, along: (-1.6, 1.6), height: 3.8, layer: WOLF, tip: RUST, beats: 26.0 })
-        }
-        Kind::Owl => {
-            Some(Wing { span: 13.0, thick: 0.6, along: (-2.6, 3.2), height: 8.0, layer: OWL, tip: DARK, beats: 12.0 })
-        }
-        Kind::Eagle => {
-            Some(Wing { span: 18.0, thick: 0.7, along: (-3.4, 3.2), height: 7.6, layer: EAGLE, tip: DARK, beats: 8.0 })
-        }
-        Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => {
-            let (layer, tip) = match kind {
-                Kind::Robin => (RAT, RAT),
-                // White on black.
-                Kind::Chaffinch => (DARK, PALE),
-                Kind::Warbler => (OLIVE, OLIVE),
-                _ => (OLIVE, DARK),
-            };
-            Some(Wing { span: 3.8, thick: 0.35, along: (-1.0, 1.1), height: 2.9, layer, tip, beats: 26.0 })
-        }
-        // Of skin.
-        Kind::Bat => {
-            Some(Wing { span: 9.0, thick: 0.3, along: (-1.6, 2.6), height: 5.2, layer: PADDLE, tip: DARK, beats: 22.0 })
-        }
-        Kind::Goose => {
-            Some(Wing { span: 17.0, thick: 0.8, along: (-3.8, 3.2), height: 8.2, layer: RAT, tip: DARK, beats: 12.0 })
-        }
-        _ => None,
     }
 }
 
@@ -863,7 +163,7 @@ fn is_too_small(size: Vec3, pixel: f32) -> bool {
 
 /// One that stands still, from its feet up, for a picture. A young one is this big, next to a grown one.
 pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
-    let (parts, (length, thick, aside, along), fur) = shape(kind);
+    let Look { parts, legs: Legs { long: length, thick, aside, along, layer: fur }, .. } = *look(kind);
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
     let size = young.unwrap_or(1.0) / 16.0;
     let (mut out, mut boxes) = (Vec::new(), Boxes::default());
@@ -925,7 +225,7 @@ fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
     if is_it { -end * KICKS * out.clamp(0.0, 1.0) } else { 0.0 }
 }
 
-/// Which of `shape` are antlers, which the young don't have.
+/// Which of `parts` are antlers, which the young don't have.
 fn antlers(kind: Kind) -> std::ops::Range<usize> {
     match kind {
         Kind::Deer => 7..13,
@@ -934,7 +234,7 @@ fn antlers(kind: Kind) -> std::ops::Range<usize> {
     }
 }
 
-/// Whether a part of `shape` is there: fawns have no antlers, lambs no horns, and the udder only shows with milk in it.
+/// Whether a part of `parts` is there: fawns have no antlers, lambs no horns, and the udder only shows with milk in it.
 fn is_shown(animal: &Animal, i: usize) -> bool {
     match (animal.kind, i) {
         (kind, i) if antlers(kind).contains(&i) => !animal.is_young(),
@@ -970,13 +270,13 @@ fn placed(animal: &Animal, i: usize, parts: &[Part]) -> Option<([f32; 3], [f32; 
 /// How much lower than standing an animal's body is, in blocks as big as it.
 fn lowered(animal: &Animal, floats: bool) -> f32 {
     let sits = animal.asleep && !animal.is_dead() || animal.in_nest;
-    if sits && !floats { lies(animal.kind) / 16.0 } else { 0.0 }
+    if sits && !floats { look(animal.kind).lies / 16.0 } else { 0.0 }
 }
 
 /// How far a chick's body is over the ground, in sixteenths of a block as big as it.
 fn chick_up(animal: &Animal, floats: bool) -> f32 {
     let sits = animal.asleep && !animal.is_dead() || animal.in_nest;
-    if sits || floats { 0.0 } else { shape(animal.kind).1.0 * 0.7 }
+    if sits || floats { 0.0 } else { look(animal.kind).legs.long * 0.7 }
 }
 
 /// The corners of the parts of an animal that can be tame, with its ears, antlers or collar, and how high the highest is, over the
@@ -984,9 +284,9 @@ fn chick_up(animal: &Animal, floats: bool) -> f32 {
 pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     let (pos, floats) = stands_at(sim, animal, t);
     let (places, up): (Vec<_>, _) = if animal.is_chick() {
-        (chick(animal.kind).iter().map(|part| (part.min, part.max)).collect(), chick_up(animal, floats) / 16.0)
+        (look(animal.kind).chick_parts().map(|part| (part.min, part.max)).collect(), chick_up(animal, floats) / 16.0)
     } else {
-        let parts = shape(animal.kind).0;
+        let parts = look(animal.kind).parts;
         let shown = (0..parts.len()).filter(|i| is_shown(animal, *i));
         let mut places: Vec<_> = shown.filter_map(|i| placed(animal, i, parts)).collect();
         if let Some((i, along)) = neck(animal).filter(|_| animal.life.tame) {
@@ -1009,11 +309,11 @@ pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
 /// How wide the strap is around one that pulls a sled, from its middle to its side, and from where up to where it goes, in
 /// sixteenths of a block: around its fleece, if it has one.
 fn strap_around(animal: &Animal) -> (f32, f32, f32) {
-    let parts = shape(animal.kind).0;
+    let parts = look(animal.kind).parts;
     let has_wool = animal.kind == Kind::Sheep && has_fleece(animal);
     let wool = has_wool.then(|| placed(animal, FLEECE, parts)).flatten();
     let (min, max) = wool.unwrap_or((parts[0].min, parts[0].max));
-    let half = if has_wool { max[0] } else { trunk(animal.kind).0 } * girth(animal.kind, fatness(animal));
+    let half = if has_wool { max[0] } else { look(animal.kind).half } * girth(animal.kind, fatness(animal));
     (half + STRAP_THICK, min[1] - STRAP_THICK, max[1] + STRAP_THICK)
 }
 
@@ -1021,7 +321,7 @@ fn strap_around(animal: &Animal) -> (f32, f32, f32) {
 pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     let mut pos = deer.drawn_at(t).raw();
     if deer.asleep {
-        pos.y = sim.world.on_snow(pos.into()) - lies(deer.kind) / 16.0;
+        pos.y = sim.world.on_snow(pos.into()) - look(deer.kind).lies / 16.0;
     }
     let half = strap_around(deer).0;
     let turn = Mat3::from_rotation_y(-deer.yaw);
@@ -1030,64 +330,7 @@ pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     [-1.0, 1.0].map(|side| pos + turn * at(side))
 }
 
-/// Sixteenths of a block from the middle of its body to its side, and from its feet up to its middle.
-fn trunk(kind: Kind) -> (f32, f32) {
-    match kind {
-        Kind::Hare => (2.5, 4.5),
-        Kind::Rat => (1.9, 2.3),
-        Kind::Chipmunk => (1.7, 2.6),
-        Kind::Squirrel => (1.9, 3.0),
-        Kind::Grouse => (2.6, 4.0),
-        Kind::Jay => (1.8, 2.6),
-        Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => (1.3, 1.9),
-        Kind::Goose => (3.3, 6.0),
-        Kind::Perch => (1.1, 3.0),
-        Kind::Pike => (2.1, 3.9),
-        Kind::Salmon => (2.0, 4.5),
-        Kind::Deer => (4.0, 13.0),
-        Kind::Sheep => (5.3, 10.0),
-        Kind::Moose => (7.6, 21.3),
-        Kind::Wolf => (4.2, 9.0),
-        Kind::Bear => (7.0, 13.5),
-        Kind::Beaver => (4.7, 5.0),
-        Kind::Owl => (2.6, 6.0),
-        Kind::Eagle => (2.8, 5.5),
-        Kind::IceDragon => (5.0, 12.0),
-        Kind::CaveSpider => (5.0, 5.6),
-        Kind::Bat => (1.4, 4.2),
-        Kind::Beetle => (4.9, 5.2),
-        Kind::Salamander => (2.2, 2.6),
-        Kind::FrostWalker => (3.8, 28.0),
-    }
-}
-
-/// Sixteenths of a block that it's lower when it lies down.
-fn lies(kind: Kind) -> f32 {
-    match kind {
-        Kind::Hare => 1.8,
-        Kind::Rat => 0.6,
-        Kind::Chipmunk => 0.8,
-        Kind::Squirrel => 0.9,
-        Kind::Grouse => 1.5,
-        Kind::Jay => 1.0,
-        Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.7,
-        Kind::Goose => 2.6,
-        Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
-        Kind::Deer => 10.5,
-        Kind::Sheep => 5.4,
-        Kind::Moose => 17.5,
-        Kind::Wolf => 5.3,
-        Kind::Bear => 7.0,
-        Kind::Beaver => 1.0,
-        Kind::Owl => 1.2,
-        Kind::Eagle => 1.8,
-        Kind::Beetle => 1.4,
-        Kind::Salamander => 0.8,
-        Kind::IceDragon | Kind::CaveSpider | Kind::Bat | Kind::FrostWalker => 0.0,
-    }
-}
-
-/// Where a part of `shape` is while it's asleep, besides being lower, if it's seen: the head is down, and the eyes
+/// Where a part of `parts` is while it's asleep, besides being lower, if it's seen: the head is down, and the eyes
 /// are closed.
 fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
     let ([x, y, z], [x2, y2, z2]) = (part.min, part.max);
@@ -1135,7 +378,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
     }
 }
 
-/// Where a part of `shape` is in flight: a goose stretches out its neck.
+/// Where a part of `parts` is in flight: a goose stretches out its neck.
 fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
     match (kind, i) {
         (Kind::Goose, 3) => ([-1.1, 6.6, -12.0], [1.1, 8.6, -5.0]),
@@ -1216,7 +459,7 @@ fn fleece(under: ([f32; 3], [f32; 3]), full: ([f32; 3], [f32; 3]), shorn: f32) -
     (out(under.0, full.0), out(under.1, full.1))
 }
 
-/// How wide a bear is, of what's in `shape`: the thinnest, and the fattest.
+/// How wide a bear is, of what's in `parts`: the thinnest, and the fattest.
 const BEAR_GIRTH: (f32, f32) = (0.62, 1.4);
 /// The same for others.
 const GIRTH: (f32, f32) = (0.85, 1.2);
@@ -1250,12 +493,12 @@ fn twist(airborne: f32) -> f32 {
     TWISTS.0 * (PI * (airborne / TWISTS.1).clamp(0.0, 1.0)).sin()
 }
 
-/// How wide an animal is that's this fat, of what's in `shape`.
+/// How wide an animal is that's this fat, of what's in `parts`.
 fn girth(kind: Kind, fat: f32) -> f32 {
     mix(if kind == Kind::Bear { BEAR_GIRTH } else { GIRTH }, fat)
 }
 
-/// Which of `shape` are the head. The first is most of it.
+/// Which of `parts` are the head. The first is most of it.
 fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
     match kind {
         Kind::Hare => 1..=4,
@@ -1396,6 +639,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     if animal.kind == Kind::FrostWalker {
         return walker::paint_one(out, lights, animal, t);
     }
+    let look = look(animal.kind);
     let start = out.len();
     let flying = animal.is_flying();
     let on_trunk = animal.is_on_trunk() && !animal.is_dead();
@@ -1407,8 +651,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let side = animal.falls_to();
     let roll = fallen * FRAC_PI_2;
     let fat = fatness(animal);
-    let (half, middle) = trunk(animal.kind);
-    let half = half * girth(animal.kind, fat);
+    let middle = look.middle;
+    let half = look.half * girth(animal.kind, fat);
     let size = animal.life.size(animal.kind);
     let turn = if on_trunk { Mat3::from_quat(animal.clings_as()) } else { Mat3::from_rotation_y(-animal.yaw) };
     // Onto its side, with its middle staying over where it stood.
@@ -1445,7 +689,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             add_box(out, min, max, layer, light, place);
         }
     };
-    let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
+    let Look { parts, legs: Legs { long: length, thick, aside, along, layer: fur }, .. } = *look;
     let rears = animal.reaches(t).map(|(up, to)| Rears::to(to / size, up));
     if let Some(rears) = &rears {
         // Up around its hips, which go up and ahead.
@@ -1463,33 +707,29 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let lying = animal.asleep && !animal.is_dead();
     let sits = lying || animal.in_nest;
     let lower = Vec3::Y * lowered(animal, floats);
-    let bends = match animal.kind {
-        Kind::Pike => PIKE_BENDS,
-        Kind::Salmon => SALMON_BENDS,
-        Kind::Salamander => SALAMANDER_BENDS,
-        _ => BENDS,
-    };
-    let bend = Vec3::Z * bends / 16.0;
-    // Even at rest, a bit.
-    let wags = wave(sim.time + f64::from(t * TICK), 2.0, animal.walked * 7.0 + animal.pos.x.raw());
-    let wag = Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags * 0.4 });
-    // A beaver's goes up and down while it walks or swims.
-    let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;
-    let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);
-    // A squirrel's lies flatter on a trunk, and flicks while it's afraid there.
-    let brush = Vec3::new(0.0, 2.8, BRUSH) / 16.0;
-    let flicks = wave(sim.time + f64::from(t * TICK), 11.0, 0.0).max(0.0) * 0.5;
-    let sweep = Mat3::from_rotation_x(match on_trunk {
-        true if animal.asleep => 1.2,
-        true => 0.9 - flicks,
-        false => wags * 0.06,
+    let time = sim.time + f64::from(t * TICK);
+    // What its tail turns around, and how.
+    let tail = look.tail.as_ref().map(|tail| {
+        // Even at rest, a bit.
+        let wags = wave(time, 2.0, animal.walked * 7.0 + animal.pos.x.raw());
+        let turned = match tail.moves {
+            Tails::Wags => Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags * 0.4 }),
+            Tails::Follows => Mat3::from_rotation_y((animal.walked * 3.5).sin() * 0.35),
+            Tails::Flaps => Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12),
+            Tails::Brushes => Mat3::from_rotation_x(match on_trunk {
+                true if animal.asleep => 1.2,
+                true => 0.9 - wave(time, 11.0, 0.0).max(0.0) * 0.5,
+                false => wags * 0.06,
+            }),
+        };
+        (tail.back, Vec3::new(0.0, tail.up, tail.back) / 16.0, turned)
     });
     let head = head(animal.kind);
     let is_chick = animal.is_chick();
     let mut boxes = Boxes::default();
     if is_chick {
         let up = chick_up(animal, floats);
-        for part in chick(animal.kind) {
+        for part in look.chick_parts() {
             // With its eyes closed.
             if part.layer == DARK && lying {
                 continue;
@@ -1498,7 +738,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos + turn * (p + Vec3::Y * up / 16.0));
         }
         if animal.life.tame {
-            let by = trunk(animal.kind).0 * CHICK_WIDE;
+            let by = look.half * CHICK_WIDE;
             let (min, max) = (CHICK_COLLAR.0.map(|v| v * by), CHICK_COLLAR.1.map(|v| v * by));
             let (min, max) = boxes.add(min, max, Joint::Body);
             add_box(out, min / 16.0, max / 16.0, COLLAR, light, &|p| pos + turn * (p + Vec3::Y * up / 16.0));
@@ -1519,15 +759,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             // It hangs lower the fuller it is.
             min[1] = max[1] - (max[1] - min[1]) * mix((0.4, 1.0), animal.life.milk);
         }
-        let (bend, wag, joint) = match animal.kind {
-            Kind::Beaver if min[2] >= TAIL => (tail, flap, Joint::Tail),
-            Kind::Squirrel if min[2] >= BRUSH => (brush, sweep, Joint::Tail),
-            // Only as it walks.
-            Kind::Salamander if min[2] >= bends => {
-                (bend, Mat3::from_rotation_y((animal.walked * 3.5).sin() * 0.35), Joint::Tail)
-            }
-            kind if kind.swims() && min[2] >= bends => (bend, wag, Joint::Tail),
-            _ => (bend, Mat3::IDENTITY, Joint::Body),
+        let (bend, wag, joint) = match tail {
+            Some((back, bend, wag)) if min[2] >= back => (bend, wag, Joint::Tail),
+            _ => (Vec3::ZERO, Mat3::IDENTITY, Joint::Body),
         };
         let (min, max) = boxes.add(min, max, joint);
         add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos - lower + turn * (bend + wag * (p - bend)));
@@ -1563,7 +797,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (low, high) = (Vec3::new(min.y, -max.x, min.z), Vec3::new(max.y, -min.x, max.z));
         add_log(out, low / 16.0, high / 16.0, log, light, |p| pos - lower + turn * Vec3::new(-p.y, p.x, p.z));
     }
-    if let Some(wing) = wing(animal.kind).filter(|_| !is_chick) {
+    if let Some(wing) = look.wings.as_ref().filter(|_| !is_chick) {
         let reach = if animal.kind == Kind::Goose { 0.55 } else { 0.8 };
         let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * reach + 0.15;
         for side in [-1.0, 1.0] {
@@ -1745,7 +979,7 @@ mod tests {
             sim.entities.animals = vec![animal].into();
             let (animal, boxes) = (&sim.entities.animals[0], sim.hitboxes(1.0));
             let turn = Mat3::from_rotation_y(-animal.yaw);
-            let parts = shape(kind).0;
+            let parts = look(kind).parts;
             // An owl in flight leans, and has its plain box.
             if kind == Kind::Owl && animal.is_flying() {
                 continue;
@@ -1775,7 +1009,7 @@ mod tests {
                 }
             }
             // No more than a pixel of air over one that lies there, or what a goose is higher on the water.
-            let air = if kind == Kind::Goose { (1.0 + lies(kind) + AFLOAT) / 16.0 } else { 1.0 / 16.0 };
+            let air = if kind == Kind::Goose { (1.0 + look(kind).lies + AFLOAT) / 16.0 } else { 1.0 / 16.0 };
             let is_close = |(b, top): (&taiga_sim::hitboxes::Hitbox, &f32)| b.max.y < top + air;
             assert!(!asleep || boxes.iter().zip(&tops).all(is_close), "{kind:?}: {tops:?}, {boxes:?}");
         }
@@ -1814,7 +1048,7 @@ mod tests {
 
     #[test]
     fn a_fleece_covers_the_sheep_under_it_however_it_lies_and_however_much_is_shorn() {
-        let parts = shape(Kind::Sheep).0;
+        let parts = look(Kind::Sheep).parts;
         for (asleep, shorn) in [false, true].into_iter().flat_map(|a| [0.0, 0.3, 0.7, 0.9].map(|shorn| (a, shorn))) {
             let mut sheep = Animal::at(Kind::Sheep, Vec3::ZERO);
             (sheep.asleep, sheep.life.shorn) = (asleep, shorn);
