@@ -60,7 +60,11 @@ impl Turn<'_> {
             |c: &Creature| c.as_player().is_some() && c.pos.distance(fox.pos) < far && (!fox.asleep || fox.fears(c));
         let follower = fox.nearest(feared, sees);
         let others: Vec<_> = feared.iter().filter(|c| c.as_player().is_none()).copied().collect();
-        let Some(follower) = follower.filter(|_| fox.hears_any(&others).is_none()) else {
+        if fox.hears_any(&others).is_some() {
+            // From whoever is nearest, players too.
+            return self.tick_prey(fox, feared);
+        }
+        let Some(follower) = follower else {
             return self.tick_prey(fox, &others);
         };
         fox.fear = (fox.fear - fox.since_it_decided()).max(0.0);
