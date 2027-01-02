@@ -914,6 +914,15 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
 const KICKS: f32 = 1.4;
 const KICKS_OUT: f32 = 0.12;
 
+/// How a wolf crouches before it leaps: how far down its front tips, in radians, and how far down it all is, in blocks. In how
+/// many seconds.
+const CROUCHES: (f32, f32) = (-0.16, 0.16);
+const LEAP_READY: f32 = 0.25;
+/// How far up a bear rears before it swipes, in radians, in how many seconds, and how many it takes to come down.
+const REARS_UP: f32 = 1.05;
+const SWIPE_READY: f32 = 0.4;
+const SWIPE_FALLS: f32 = 0.14;
+
 /// How far one of its legs is out to kick, in radians, forward if that's more than 0: on its left (-1) or right, and in front (-1)
 /// or behind. It kicks with a leg at the end that's nearer to whom it kicks, and on the side that they're on.
 fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
@@ -923,6 +932,31 @@ fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
     let (lasts, ..) = Strike::Kick.times();
     let out = if time < KICKS_OUT { time / KICKS_OUT } else { (lasts - time) / (lasts - KICKS_OUT) };
     if is_it { -end * KICKS * out.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// How far a wolf's or a bear's front is up as it lunges, in radians, and how far down it is on its legs, in blocks. It gets ready
+/// slowly enough to be seen, and comes down fast.
+fn lunges(animal: &Animal, t: f32) -> Option<(f32, f32)> {
+    let attack = animal.attack.filter(|_| !animal.is_dead())?;
+    let (lasts, lands, _) = attack.strike.times();
+    let time = (attack.time - TICK * (1.0 - t)).max(0.0);
+    let over = ((time - lands) / (lasts - lands)).clamp(0.0, 1.0);
+    match attack.strike {
+        Strike::Leap if animal.on_ground && time < lands => {
+            let ready = (time / LEAP_READY).min(1.0);
+            Some((CROUCHES.0 * ready, CROUCHES.1 * ready))
+        }
+        Strike::Leap if time < lands => Some((animal.velocity.y.atan2(animal.velocity.with_y(0.0).length()), 0.0)),
+        // It skids.
+        Strike::Leap => Some((0.0, CROUCHES.1 * (1.0 - over))),
+        Strike::Swipe if time < lands => {
+            let up = (time / SWIPE_READY).min(1.0);
+            let falls = ((time - lands + SWIPE_FALLS) / SWIPE_FALLS).clamp(0.0, 1.0);
+            Some((REARS_UP * crate::climbing::smooth(up) * (1.0 - falls), 0.0))
+        }
+        Strike::Swipe => Some((0.0, CROUCHES.1 * (1.0 - over))),
+        _ => None,
+    }
 }
 
 /// Which of `shape` are antlers, which the young don't have.
@@ -1456,6 +1490,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let hips = Vec3::new(0.0, length, along) / 16.0;
         turn = level * Mat3::from_rotation_x(rears.pitch);
         pos += (level * (hips + Vec3::new(0.0, rears.hips, -rears.ahead)) - turn * hips) * size;
+    }
+    if let Some((pitch, down)) = lunges(animal, t) {
+        // Around its hips.
+        let hips = Vec3::new(0.0, length, along) / 16.0;
+        turn = level * Mat3::from_rotation_x(pitch);
+        pos += (level * hips - turn * hips) * size - Vec3::Y * down * size;
     }
     // It tears at it.
     let chews = rears.as_ref().map_or(0.0, |r| r.up * wave(sim.time + f64::from(t * TICK), 9.0, 0.0));
