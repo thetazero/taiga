@@ -636,7 +636,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let left = (if animal.is_dead() { animal.gone_in() / SHRINKS } else { 1.0 }).clamp(0.0, 1.0);
     let red = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
     // It sinks into its puddle.
-    let sinks = Vec3::new(1.0 + 0.3 * animal.dissolved, 1.0 - animal.dissolved, 1.0 + 0.3 * animal.dissolved);
+    let sinks = Vec3::new(1.0 - 0.35 * animal.dissolved, 1.0 - animal.dissolved, 1.0 - 0.35 * animal.dissolved);
     for vertex in &mut out[start..] {
         vertex.pos = pos.lerp(vertex.pos.into(), size).to_array();
         if animal.dissolved > 0.0 {
@@ -655,7 +655,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         out.truncate(start);
     }
     if animal.dissolved > 0.0 {
-        paint_puddle(out, ground, animal.dissolved, light);
+        // That spreads before it's gone.
+        paint_puddle(out, ground, animal.dissolved.sqrt(), light);
     }
 }
 

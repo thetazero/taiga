@@ -30,7 +30,7 @@ const TEAR_EVERY: f32 = 0.5;
 pub const TEARS_LAST: f32 = 150.0;
 
 /// How wide and high the puddle is, in blocks, and from how far off it's scooped up.
-const WIDE: f32 = 1.1;
+const WIDE: f32 = 1.3;
 const HIGH: f32 = 0.25;
 const REACH: f32 = 3.0;
 
