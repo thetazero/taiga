@@ -16,12 +16,13 @@ use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
 use taiga_sim::climate::year_and_day;
-use taiga_sim::food::{Batch, Stored};
+use taiga_sim::food::Stored;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
+use taiga_sim::vitals::BREATH;
 use taiga_sim::{
-    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory, Item, Metal,
-    OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
+    ALL_SLOTS, ARMOR, Animal, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
+    Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -58,7 +59,7 @@ pub enum Screen {
 /// What a tame animal is about to be called.
 #[derive(Default)]
 pub struct Naming {
-    /// The `tag` of that.
+    /// The `id` of that.
     pub animal: u32,
     pub name: String,
 }
@@ -66,9 +67,9 @@ pub struct Naming {
 impl Naming {
     /// Of the animal that's looked at, if the button would name it. It starts with what that's called now.
     pub fn of(sim: &Sim) -> Option<Self> {
-        let tag = sim.to_name()?;
-        let animal = sim.animals.all.iter().find(|a| a.tag() == tag)?;
-        Some(Self { animal: tag, name: sim.name_of(animal).unwrap_or_default().into() })
+        let id = sim.to_name()?;
+        let animal = sim.entities.animals.iter().find(|a| a.id == id)?;
+        Some(Self { animal: id, name: sim.name_of(animal).unwrap_or_default().into() })
     }
 
     fn paint(&self, ui: &mut Painter) {
@@ -110,6 +111,17 @@ pub struct Open {
     pub chest: bool,
 }
 
+impl Open {
+    /// The item under the cursor, in a slot or in the recipe book, unless the cursor holds something.
+    pub fn points_at(&self, seen: &Inventory, layout: &Layout) -> Option<Item> {
+        if seen.on_cursor().is_some() || self.book.has_picture() {
+            return None;
+        }
+        let in_slot = || Some(seen.at(layout.slot_at(self.cursor)?)?.0);
+        if layout.chest { in_slot() } else { self.book.item_at(layout, self.cursor).or_else(in_slot) }
+    }
+}
+
 pub type Color = [u8; 4];
 pub const WHITE: Color = [240, 240, 235, 255];
 pub const GRAY: Color = [150, 150, 150, 255];
@@ -117,7 +129,11 @@ pub const YELLOW: Color = [255, 214, 110, 255];
 pub const RED: Color = [240, 90, 75, 255];
 pub const ORANGE: Color = [240, 160, 70, 255];
 pub const GREEN: Color = [130, 190, 90, 255];
+/// Of bubbles.
+const AIR: Color = [130, 195, 235, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
+/// Over what has to rest before it can be used again.
+const RESTS: Color = [235, 240, 245, 120];
 
 /// How long it takes a sleeper's eyes to fall shut, in seconds of the game, which go by fast.
 const SHUT: f32 = 24.0;
@@ -288,7 +304,7 @@ pub fn strokes(c: char) -> Vec<[f32; 3]> {
     strokes
 }
 
-/// `named` is what other players are called and where that goes, `told` is what's told about what's looked at, and `chat` is
+/// `named` is what other players and animals are called, or how those are doing, and where that goes, `told` is what's told about what's looked at, and `chat` is
 /// what was said.
 pub fn paint(
     sim: &Sim,
@@ -296,11 +312,11 @@ pub fn paint(
     size: (u32, u32),
     view_proj: &Mat4,
     from: &Viewpoint,
-    named: &[(Vec3, String)],
+    named: &[(Vec3, Tag)],
     told: Option<String>,
     chat: &Chat,
 ) -> Vec<Vertex> {
-    let layout = Layout { chest: sim.open_chest.is_some(), ..Layout::new(size) };
+    let layout = Layout { chest: sim.entities.me.open_chest.is_some(), ..Layout::new(size) };
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
         && !screen.is_in_world()
@@ -309,12 +325,12 @@ pub fn paint(
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    let is_up = sim.sleep.is_none() && sim.is_up();
+    let is_up = sim.entities.me.sleep.is_none() && sim.is_up();
     let is_aiming = is_up && matches!(screen, Screen::Playing);
-    if sim.sleep.is_none() {
+    if sim.entities.me.sleep.is_none() {
         names(&mut ui, view_proj, named);
     }
-    if let Some(sleep) = &sim.sleep {
+    if let Some(sleep) = &sim.entities.me.sleep {
         // Their eyes fall shut, almost.
         let shut = (sleep.time / SHUT).min(1.0);
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
@@ -329,8 +345,8 @@ pub fn paint(
     if let Screen::Map(map) = screen {
         map::paint(&mut ui, sim, &layout, map);
     }
-    let pain = (1.0 - sim.since_hurt / PAIN).max(0.0);
-    if pain > 0.0 && sim.death.is_none() {
+    let pain = (1.0 - sim.entities.me.since_hurt / PAIN).max(0.0);
+    if pain > 0.0 && sim.entities.me.death.is_none() {
         red_edges(&mut ui, pain);
     }
     // With what's being dragged where it would go.
@@ -338,12 +354,18 @@ pub fn paint(
         let now = sim.inventory_and_chest();
         open.clicks.preview(&now).unwrap_or(now)
     });
-    let seen = moved.as_ref().unwrap_or(&sim.inventory);
-    let has_body = !sim.player.is_spectating();
+    let seen = moved.as_ref().unwrap_or(&sim.entities.me.inventory);
+    let has_body = !sim.entities.me.player.is_spectating();
     // That's about as big as the smallest screen, and needs all of it.
     let is_covered = matches!(screen, Screen::Feats(_));
     if has_body && !is_covered {
         vitals(&mut ui, sim, pain);
+        if let Some(mount) = sim.ridden()
+            && is_up
+            && matches!(screen, Screen::Playing | Screen::Chat(_))
+        {
+            describe_mount(&mut ui, sim, mount);
+        }
         pelts_and_armor(&mut ui, sim);
     }
     // The inventory's clothes go there.
@@ -361,21 +383,22 @@ pub fn paint(
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
+        if let Some((i, left)) = sim.shield_rests() {
+            rests(&mut ui, layout.slot(i), left);
+        }
     }
-    if let Some((block, stored)) = stored {
-        describe_stored(&mut ui, &layout, block, stored);
-    }
+    let stored_top = stored.map(|(block, stored)| describe_stored(&mut ui, &layout, block, stored));
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.died_of()
         && !matches!(screen, Screen::Menu(_))
     {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
         ui.centered(middle - 20.0, &death, WHITE);
-        match sim.out_for {
+        match sim.entities.me.out_for {
             0 => ui.centered(middle, "Enter: start again", GRAY),
             seconds => ui.centered(middle, &countdown(seconds), WHITE),
         }
-    } else if sim.won && !matches!(screen, Screen::Menu(_)) {
+    } else if sim.entities.me.won && !matches!(screen, Screen::Menu(_)) {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [20, 34, 24, 120]);
         ui.centered(middle - 20.0, "You made it through the winter.", YELLOW);
         ui.centered(middle, "Enter: keep playing", GRAY);
@@ -392,6 +415,18 @@ pub fn paint(
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }
+    if has_body && !is_covered && !matches!(screen, Screen::Map(_) | Screen::Menu(_)) && sim.entities.me.death.is_none()
+    {
+        let hotbar = layout.slot(0).y;
+        let bottom = match stored_top {
+            // Between the hotbar and the rest of the inventory.
+            _ if open.is_some() => hotbar - 4.0,
+            Some(top) => top - 3.0,
+            // Over the name of what's held.
+            None => hotbar - 17.0,
+        };
+        breath(&mut ui, &layout, bottom, sim.entities.me.vitals.without_air);
+    }
     ui.out
 }
 
@@ -405,14 +440,42 @@ const NAME_PAD: f32 = 2.0;
 /// How far up from where it goes a name reaches, with that, and how far down.
 pub const NAME_REACHES: (f32, f32) = (LETTER + NAME_PAD, NAME_PAD);
 
+/// What's over someone on the screen: what they're called, or how healthy and how full an animal is, 0 to 1.
+pub enum Tag {
+    Name(String),
+    Bars([f32; 2]),
+}
+
+/// How big one of those bars is, and how far up from where they go both reach, with what's behind them.
+const TAG_BAR: Vec2 = Vec2::new(48.0, 4.0);
+pub const BARS_REACH: f32 = 2.0 * TAG_BAR.y + 3.0;
+
+/// How healthy and how full an animal is, 0 to 1, of what one of its size can be.
+pub fn condition(animal: &Animal) -> [f32; 2] {
+    [animal.health / animal.life.health(animal.kind), animal.food].map(|part| part.clamp(0.0, 1.0))
+}
+
 /// Each in the middle over whoever has it.
-fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, String)]) {
-    for (at, name) in named {
+fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, Tag)]) {
+    for (at, tag) in named {
         let Some((at, _)) = on_screen(view_proj, ui.size, *at) else { continue };
-        let width = name.chars().count() as f32 * LETTER;
-        let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
-        ui.rect(corner.x - 3.0, corner.y - NAME_PAD, width + 6.0, LETTER + 2.0 * NAME_PAD, [10, 14, 18, 110]);
-        ui.text(corner.x, corner.y, name, WHITE);
+        match tag {
+            Tag::Name(name) => {
+                let width = name.chars().count() as f32 * LETTER;
+                let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
+                ui.rect(corner.x - 3.0, corner.y - NAME_PAD, width + 6.0, LETTER + 2.0 * NAME_PAD, [10, 14, 18, 110]);
+                ui.text(corner.x, corner.y, name, WHITE);
+            }
+            Tag::Bars(parts) => {
+                let corner = (at - Vec2::new(TAG_BAR.x / 2.0, BARS_REACH)).round();
+                ui.boxed(corner - Vec2::X, Vec2::new(TAG_BAR.x + 2.0, BARS_REACH), None, [10, 14, 18, 200]);
+                // Like the player's own.
+                for (i, (part, color)) in parts.iter().zip([RED, GREEN]).enumerate() {
+                    let y = corner.y + 1.0 + i as f32 * (TAG_BAR.y + 1.0);
+                    ui.rect(corner.x, y, (TAG_BAR.x * part).ceil(), TAG_BAR.y, color);
+                }
+            }
+        }
     }
 }
 
@@ -448,13 +511,10 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
             outline_litter(ui, eye, litter, view_proj);
         }
         let is_boxy = |b: Block| {
-            !b.is_campfire()
-                && b.torch().is_none()
-                && !b.is_sign()
-                && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
         };
-        if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed()) {
-            // Not each of its rows, or boards.
+        if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed() || b.rails().is_some()) {
+            // Not each of its rows, boards or steps.
             let whole = sim.world.shape(target.pos).into_iter().reduce(Part::around);
             whole.into_iter().for_each(|part| outline(ui, eye, part, view_proj));
         } else if !sim.world.at(target.pos).is_some_and(is_boxy) {
@@ -470,7 +530,7 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
     ui.rect(middle.x, middle.y - 4.0, 1.0, 9.0, WHITE);
-    if let Some(tool) = sim.hands.needs {
+    if let Some(tool) = sim.entities.me.hands.needs {
         // Its picture.
         let at = middle + Vec2::new(-7.0, 10.0);
         ui.boxed(at, Vec2::splat(16.0), Some(textures::icon(tool)), [255, 255, 255, 150]);
@@ -632,7 +692,7 @@ pub const TIME: f32 = 41.0;
 /// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill. Above those,
 /// how much their armor helps: a row of it, which the best armor fills.
 fn pelts_and_armor(ui: &mut Painter, sim: &Sim) {
-    let inventory = &sim.inventory;
+    let inventory = &sim.entities.me.inventory;
     // Always iron's picture, whatever metal is worn.
     pips(ui, ui.size.y - 96.0, Item::Armor(Metal::Iron), inventory.protection());
     pips(ui, ui.size.y - 80.0, Item::Leather, inventory.insulation());
@@ -666,20 +726,80 @@ fn pip(ui: &mut Painter, at: Vec2, item: Item, parts: u8, kind: u8, color: Color
     }
 }
 
+/// A vital is red under this, 0 to 1.
+const LOW: f32 = 0.25;
+
+/// One of the rows from `at` down that say how someone is: its name, and a bar that's filled this much, 0 to 1.
+fn vital(ui: &mut Painter, at: Vec2, row: usize, name: &str, filled: f32, color: Color, is_low: bool) {
+    let at = at + Vec2::Y * 13.0 * row as f32;
+    ui.text(at.x, at.y, name, if is_low { RED } else { WHITE });
+    ui.rect(at.x + 55.0, at.y, 70.0, 8.0, [0, 0, 0, 160]);
+    ui.rect(at.x + 55.0, at.y, (70.0 * filled).ceil(), 8.0, color);
+}
+
 fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
-    let v = sim.vitals;
-    let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
+    let v = sim.entities.me.vitals;
+    let bars = [("Health", sim.entities.me.player.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
     let top = ui.size.y - 59.0;
     ui.rect(6.0, top - 5.0, 136.0, 58.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
-        let y = top + i as f32 * 13.0;
-        ui.text(11.0, y, name, if value < 25.0 { RED } else { WHITE });
-        ui.rect(66.0, y, 70.0, 8.0, [0, 0, 0, 160]);
-        ui.rect(66.0, y, (70.0 * value / 100.0).ceil(), 8.0, color);
+        let part = value / 100.0;
+        vital(ui, Vec2::new(11.0, top), i, name, part, color, part < LOW);
     }
     // Health flashes when it's lost.
-    ui.rect(66.0, top, (70.0 * v.health / 100.0).ceil(), 8.0, [255, 255, 255, (pain * 200.0) as u8]);
+    ui.rect(
+        66.0,
+        top,
+        (70.0 * sim.entities.me.player.health / 100.0).ceil(),
+        8.0,
+        [255, 255, 255, (pain * 200.0) as u8],
+    );
     weight(ui, sim, top + bars.len() as f32 * 13.0);
+}
+
+/// How many bubbles a full breath is, and how far apart they are.
+const BUBBLES: f32 = 10.0;
+const BUBBLE: f32 = 11.0;
+
+/// How many bubbles are left of a breath after so many seconds without air. None once there's nothing to worry about. The last
+/// one goes as they start to drown.
+fn bubbles(without_air: f32) -> Option<u32> {
+    (without_air > 0.0).then(|| ((1.0 - without_air / BREATH).max(0.0) * BUBBLES).ceil() as u32)
+}
+
+/// What's left of the player's breath, over the hotbar, down to `bottom`.
+fn breath(ui: &mut Painter, layout: &Layout, bottom: f32, without_air: f32) {
+    let Some(left) = bubbles(without_air) else { return };
+    let size = Vec2::new(BUBBLES * BUBBLE + 5.0, 14.0);
+    let middle = layout.slot(0).x + HOTBAR as f32 * SLOT / 2.0;
+    let at = Vec2::new((middle - size.x / 2.0).round(), bottom - size.y);
+    ui.boxed(at, size, None, SHADE);
+    for i in 0..left {
+        let at = at + Vec2::new(3.0 + i as f32 * BUBBLE, 3.0);
+        // A ring without its corners, and a glint in it.
+        for (x, y, w, h) in [(2.0, 0.0, 4.0, 1.0), (2.0, 7.0, 4.0, 1.0), (0.0, 2.0, 1.0, 4.0), (7.0, 2.0, 1.0, 4.0)] {
+            ui.rect(at.x + x, at.y + y, w, h, AIR);
+        }
+        for (x, y) in [(1.0, 1.0), (6.0, 1.0), (1.0, 6.0), (6.0, 6.0)] {
+            ui.rect(at.x + x, at.y + y, 1.0, 1.0, AIR);
+        }
+        ui.rect(at.x + 2.0, at.y + 2.0, 2.0, 2.0, WHITE);
+    }
+}
+
+/// How what the player rides is doing, in the top right under the time, where nothing else goes.
+fn describe_mount(ui: &mut Painter, sim: &Sim, mount: &Animal) {
+    let name = sim.name_of(mount).map_or_else(|| feats::capital(mount.kind.name()), String::from);
+    let [health, food] = condition(mount);
+    let size = Vec2::new((name.chars().count() as f32 * LETTER + 10.0).max(136.0), 44.0);
+    let at = Vec2::new(ui.size.x - size.x - 6.0, TIME);
+    ui.boxed(at, size, None, SHADE);
+    ui.text(at.x + 5.0, at.y + 5.0, &name, WHITE);
+    // Its food is red when a sign over it would say so too.
+    let bars = [("Health", health, RED, health < LOW), ("Food", food, GREEN, mount.wants_food())];
+    for (i, (name, part, color, is_low)) in bars.into_iter().enumerate() {
+        vital(ui, at + Vec2::new(5.0, 18.0), i, name, part, color, is_low);
+    }
 }
 
 /// How much the player carries. Left of a notch is what they don't notice. Right of it is the speed they lose, so it's
@@ -694,7 +814,7 @@ fn weight(ui: &mut Painter, sim: &Sim, y: f32) {
     };
     ui.text(11.0, y, "Weight", if slows >= 0.5 { RED } else { WHITE });
     ui.rect(left, y, width, 8.0, [0, 0, 0, 160]);
-    let filled = notch * sim.inventory.unnoticed() + (width - notch) * slows;
+    let filled = notch * sim.entities.me.inventory.unnoticed() + (width - notch) * slows;
     ui.rect(left, y, filled.ceil().min(width), 8.0, color);
     ui.rect(left + notch, y - 1.0, 1.0, 10.0, WHITE);
 }
@@ -704,7 +824,7 @@ fn time_and_air(ui: &mut Painter, sim: &Sim) {
     // To ten minutes, which take a few seconds: single ones would flicker by.
     let tens = (sim.hour() * 6.0) as u32 % (24 * 6);
     // A whole number, so that it's never -0.
-    let time = format!("{:02}:{}0  {}°C", tens / 6, tens % 6, sim.heat.air().round() as i32);
+    let time = format!("{:02}:{}0  {}°C", tens / 6, tens % 6, sim.air().round() as i32);
     let season = match sim.season() {
         Season::LateSummer => "Late summer",
         Season::Autumn => "Autumn",
@@ -841,30 +961,29 @@ fn bar(ui: &mut Painter, at: Vec2, filled: f32, color: Color) {
 }
 
 /// How wide the rows for food of each age are.
-fn ages_width(ages: &[Batch]) -> f32 {
-    let text = |b: &Batch| b.count.to_string().len() as f32 * LETTER;
+fn ages_width(ages: &[(u32, f32)]) -> f32 {
+    let text = |(count, _): &(u32, f32)| count.to_string().len() as f32 * LETTER;
     ages.iter().map(|b| AGE_BAR.x + 6.0 + text(b)).fold(0.0, f32::max)
 }
 
 /// A row for food of each age: how fresh it is, and how many there are.
-fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
-    for (row, batch) in ages.iter().enumerate() {
+fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[(u32, f32)]) {
+    for (row, &(count, rot)) in ages.iter().enumerate() {
         let at = at + Vec2::Y * AGE * row as f32;
-        let left = 1.0 - batch.rot;
+        let left = 1.0 - rot;
         bar(ui, at + Vec2::Y, left, how_good(left));
-        let color = if batch.rot >= 1.0 { RED } else { WHITE };
-        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &batch.count.to_string(), color);
+        let color = if rot >= 1.0 { RED } else { WHITE };
+        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &count.to_string(), color);
     }
 }
 
-/// What's in a crate, a cast, a mill or a retort, or on a rack, above the hotbar.
-fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
+/// What's in a crate, a cast, a mill, a retort or a pot, or on a rack, above the hotbar.
+fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) -> f32 {
     // Tools wear, and only food goes bad.
-    let worn = stored.wear();
-    let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.batches() };
+    let ages = &stored.ages()[..];
     let becoming = match block {
         Block::Rack => stored.becoming(),
-        Block::Cast | Block::Retort => stored.heating(block),
+        Block::Cast | Block::Retort | Block::PotOfWater => stored.heating(block),
         Block::Mill => stored.grinding(),
         _ => None,
     };
@@ -872,7 +991,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     let charcoal = stored.has_charcoal().filter(|_| block == Block::Cast).map(|has| (Item::Charcoal, has));
     let bars: Vec<_> = charcoal.into_iter().chain(becoming).collect();
     let molten = if stored.molten().is_some() { "molten " } else { "" };
-    let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
+    let title = format!("{} {molten}{}", stored.count(), stored.item().name());
     let left = 30.0;
     let holds = block.is_crate().then(|| (self::title(block), filled(stored.weight(), block.capacity())));
     let holds_wide = holds.as_ref().map_or(0, |(name, (filled, _))| name.len() + 2 + filled.len());
@@ -886,8 +1005,9 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.text(at.x + 6.0, at.y + 6.0, &name, WHITE);
         ui.text(at.x + size.x - 6.0 - filled.len() as f32 * LETTER, at.y + 6.0, &filled, color);
     }
+    let top = at.y;
     let at = at + Vec2::Y * down;
-    ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item, [255; 3]);
+    ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item(), [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
     paint_ages(ui, at + Vec2::new(left, 22.0), ages);
     for (i, (item, along)) in bars.into_iter().enumerate() {
@@ -895,6 +1015,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
         bar(ui, row + Vec2::new(left, 4.0), along, WHITE);
     }
+    top
 }
 
 /// What's in a slot.
@@ -905,13 +1026,13 @@ fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     let Some((item, count)) = inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
     let condition = inventory.condition_in(slot);
-    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot(item)));
-    if let Some((bait, batch)) = inventory.bait(slot) {
+    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot_in(slot)));
+    if let Some(bait) = inventory.bait(slot) {
         // Where a rod's picture is empty.
-        ui.item(at + Vec2::splat(1.0), 11.0, bait, stale(batch.rot));
-        amount(ui, Vec2::new(at.x, at.y + 10.0), batch.count, WHITE);
+        ui.item(at + Vec2::splat(1.0), 11.0, bait.item, stale(bait.rot));
+        amount(ui, Vec2::new(at.x, at.y + 10.0), bait.count, WHITE);
     }
-    let rot = inventory.rot(item);
+    let rot = inventory.rot_in(slot);
     let freshness = (rot >= FRESH).then_some(1.0 - rot);
     if let Some(left) = condition.filter(|&left| left < 1.0).or(freshness) {
         ui.rect(at.x + 3.0, at.y + 19.0, 18.0, 3.0, [0, 0, 0, 200]);
@@ -919,7 +1040,7 @@ fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     }
     if count > 1 {
         // Clear of how worn a tool is, or how fresh food is.
-        let has_bar = condition.is_some() || item.keeps().is_some();
+        let has_bar = condition.is_some() || item.goes_bad();
         let y = at.y + if has_bar { 1.0 } else { 15.0 };
         amount(ui, Vec2::new(at.x, y), count, WHITE);
     }
@@ -945,7 +1066,7 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
 pub fn fills(item: Item) -> Option<String> {
     match item {
         Item::Block(block) if block.is_chest() || block.is_crate() => Some(format!("holds {}", block.capacity())),
-        _ => item.food().map(|kcal| format!("{kcal} kcal")),
+        _ => item.kcal().map(|kcal| format!("{kcal} kcal")),
     }
 }
 
@@ -979,6 +1100,13 @@ fn slot(ui: &mut Painter, seen: &Inventory, layout: &Layout, i: usize, open: Opt
         ui.item(at + Vec2::new(3.0, 1.0), 18.0, usual, [75; 3]);
     }
     stack(ui, seen, at, i);
+}
+
+/// What's in a slot can't be used yet: a light cover over it, which goes down as less of that is left, 0 to 1.
+fn rests(ui: &mut Painter, slot: Vec2, left: f32) {
+    let all = SLOT - 2.0;
+    let high = (all * left).ceil();
+    ui.rect(slot.x, slot.y + all - high, all, high, RESTS);
 }
 
 fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Open>, name_held: bool) {
@@ -1026,7 +1154,7 @@ fn chest(ui: &mut Painter, block: Block, seen: &Inventory, layout: &Layout, open
 
 /// The recipe book or the open chest, the slots above the hotbar, what the player wears, and what's being moved.
 fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, open: &Open) {
-    let is_free = sim.inventory.on_cursor().is_none();
+    let is_free = sim.entities.me.inventory.on_cursor().is_none();
     let pointed_at = open.book.at(layout, open.cursor).filter(|_| is_free && !layout.chest && !open.book.has_picture());
     if layout.chest {
         chest(ui, sim.open_chest_block().unwrap_or(Block::Chest), seen, layout, open);
@@ -1040,25 +1168,25 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     for i in HOTBAR..SLOTS {
         slot(ui, seen, layout, i, Some(open));
     }
-    clothes(ui, &sim.character, seen, layout, open);
+    clothes(ui, &sim.entities.me.character, seen, layout, open);
     if open.book.has_picture() {
-        return open.book.paint_picture(ui, sim);
+        return open.book.paint_picture(ui, sim, layout, open.cursor);
     }
-    if sim.inventory.on_cursor().is_some() {
+    if sim.entities.me.inventory.on_cursor().is_some() {
         // The cursor is on the middle of its picture.
         let at = (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0);
         stack(ui, seen, at, ON_CURSOR);
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = seen.at(i)
     {
-        let holder = seen.chest().filter(|_| i >= CHEST_FROM).unwrap_or(seen);
         // What's on a fishing rod.
         let bait = seen.bait(i);
-        let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
+        let on_it = bait.map(|b| b.item.name()).or((item == Item::FishingRod).then_some("click it with bait"));
         let fills = fills(item);
-        let second = on_it.map(|on_it| (on_it, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
-        let bait = bait.map(|b| b.1);
-        let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
+        let likes = if let Item::Block(block) = item { block.likes() } else { None };
+        let second = on_it.or(likes).map(|text| (text, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
+        let bait = bait.map(|b| (b.count, b.rot));
+        let ages = if bait.is_some() { bait.as_slice() } else { seen.ages_in(i) };
         let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));
         let width = (letters as f32 * LETTER).max(ages_width(ages));
         let top = if second.is_some() { 32.0 } else { 19.0 };
@@ -1098,6 +1226,14 @@ mod tests {
     }
 
     #[test]
+    fn bubbles_show_what_is_left_of_a_breath() {
+        assert_eq!(
+            [0.0, 0.1, BREATH / 2.0, BREATH - 0.1, BREATH].map(bubbles),
+            [None, Some(10), Some(5), Some(1), Some(0)]
+        );
+    }
+
+    #[test]
     fn text_is_wrapped_between_words() {
         assert_eq!(wrapped("a bb ccc dddddd", 4), ["a bb", "ccc", "dddddd"]);
         assert!(wrapped("", 4).is_empty());
@@ -1122,6 +1258,16 @@ mod tests {
     }
 
     #[test]
+    fn a_young_animal_is_as_healthy_as_one_of_its_size_can_be() {
+        let mut moose = Animal::at(taiga_sim::animals::Kind::Moose, Vec3::ZERO);
+        moose.life = taiga_sim::young::Life::aged(0.5);
+        (moose.health, moose.food) = (moose.life.health(moose.kind), 0.4);
+        assert_eq!(condition(&moose), [1.0, 0.4]);
+        moose.health /= 2.0;
+        assert_eq!(condition(&moose), [0.5, 0.4]);
+    }
+
+    #[test]
     fn a_part_of_a_pip_is_of_the_same_picture() {
         for item in [Item::Leather, Item::Armor(Metal::Iron)] {
             let mut ui = Painter::new(SMALLEST);
@@ -1134,7 +1280,7 @@ mod tests {
 
     #[test]
     fn only_food_says_how_many_calories_it_has() {
-        assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("840 kcal"));
+        assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("93 kcal"));
         assert_eq!(fills(Item::Stick), None);
         assert_eq!(fills(Item::Block(Block::IronBoundChest)).as_deref(), Some("holds 15"));
         let titles = [Block::DeadIronBoundChest, Block::StoneCrate, Block::PineChest].map(title);

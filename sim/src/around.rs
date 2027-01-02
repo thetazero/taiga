@@ -96,13 +96,13 @@ fn weather_is_the_same_all_the_way_around() {
 /// With a house, and a chest with something in it.
 fn lived_in() -> (Sim, IVec3) {
     let mut sim = made::sim(1, 2);
-    let home = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 0, 2);
+    let home = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(4, 0, 2);
     sim.world.set(home, Block::Planks);
     sim.world.set(home + IVec3::X, Block::of_fire(3000.0));
     sim.fires.insert(home + IVec3::X, 3000.0);
     sim.world.set(home + IVec3::Z, Block::Chest);
     sim.chests.insert(home + IVec3::Z, filled());
-    sim.sleds.push(crate::Sled::at(home.as_vec3() + Vec3::new(0.5, 0.0, 3.5), 0.0));
+    sim.entities.sleds.push(crate::Sled::at(home.as_vec3() + Vec3::new(0.5, 0.0, 3.5), 0.0));
     (sim, home)
 }
 
@@ -114,31 +114,31 @@ fn filled() -> Chest {
 
 /// Wherever someone is who comes to a house, also after loading it.
 fn assert_is_home(sim: &Sim, home: IVec3) {
-    let by = (sim.player.pos - Point::from(home.as_vec3())).length();
+    let by = (sim.entities.me.player.pos - Point::from(home.as_vec3())).length();
     assert!(by < 20.0, "{by} away");
     // As it's seen from where they are.
-    let home = near(home, sim.player.pos.floor().as_ivec3());
+    let home = near(home, sim.entities.me.player.pos.floor().as_ivec3());
     assert_eq!([0, 1].map(|x| sim.world.at(home + IVec3::X * x)), [Some(Block::Planks), Some(Block::of_fire(3000.0))]);
     assert!(sim.fires.contains_key(&(home + IVec3::X)), "{:?}", sim.fires);
     assert_eq!(sim.world.at(home + IVec3::Z), Some(Block::Chest));
     assert_eq!(sim.chests.get(&(home + IVec3::Z)).map(|c| &c.items), Some(&filled().items));
-    assert!(sim.sleds[0].pos.distance(sim.player.pos) < 20.0);
-    assert_eq!((sim.chests.len(), sim.fires.len(), sim.sleds.len()), (1, 1, 1));
+    assert!(sim.entities.sleds[0].pos.distance(sim.entities.me.player.pos) < 20.0);
+    assert_eq!((sim.chests.len(), sim.fires.len(), sim.entities.sleds.len()), (1, 1, 1));
 }
 
 #[test]
 fn everything_is_where_it_was_all_the_way_around_the_world() {
     let (mut sim, home) = lived_in();
-    let start = sim.player.pos;
+    let start = sim.entities.me.player.pos;
     for by in [IVec3::X, IVec3::NEG_Z, IVec3::new(-2, 0, 1)].map(|by| (by * AROUND).as_vec3()) {
         // Land isn't loaded anew either: it's still there.
         let loaded = sim.world.chunks.count();
-        (sim.player.pos, sim.player.previous_pos) = (start + by, start + by);
+        (sim.entities.me.player.pos, sim.entities.me.player.previous_pos) = (start + by, start + by);
         assert_is_home(&sim, home);
         (0..20).for_each(|_| sim.tick(&Input::default()));
         assert_is_home(&sim, home);
         assert_eq!(sim.world.chunks.count(), loaded);
-        assert!(sim.player.pos.distance(start) < 1.0 && sim.player.pos.x == start.x + by.x);
+        assert!(sim.entities.me.player.pos.distance(start) < 1.0 && sim.entities.me.player.pos.x == start.x + by.x);
         let loaded = made::load(&sim.save(), 2).expect("it can be loaded");
         assert_is_home(&loaded, home);
     }
@@ -155,11 +155,11 @@ fn a_house_is_still_there_after_going_around_the_world() {
         sim.chests.insert(home + IVec3::X * x, filled());
     }
     let there = |sim: &mut Sim, x: i32| {
-        sim.player.pos = Vec3::new(x as f32, 220.0, 8.0).into();
+        sim.entities.me.player.pos = Vec3::new(x as f32, 220.0, 8.0).into();
         sim.tick(&Input::default());
     };
     let is_there = |sim: &mut Sim| {
-        let here = near(home, sim.player.pos.floor().as_ivec3());
+        let here = near(home, sim.entities.me.player.pos.floor().as_ivec3());
         sim.world.prepare(here.x, here.z);
         sim.world.prepare(here.x - 1, here.z);
         let is_there = |p: IVec3| {
@@ -176,7 +176,7 @@ fn a_house_is_still_there_after_going_around_the_world() {
     // Saving and loading far from it makes no difference.
     there(&mut sim, -2 * AROUND);
     let mut sim = Sim::load(&sim.save(), 1).expect("it can be loaded");
-    assert!((sim.player.pos.x - 0).abs() < 100.0);
+    assert!((sim.entities.me.player.pos.x - 0).abs() < 100.0);
     there(&mut sim, HALF - 5);
     assert!(is_there(&mut sim));
 }

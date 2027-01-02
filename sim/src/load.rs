@@ -1,23 +1,25 @@
 //! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
 //! can be carried, but it's harder the more it is.
 
-use crate::{Inventory, Sim};
+use crate::{Inventory, Sim, Stack};
 
+/// How much people can carry and pull: twice this is twice the weight for the same trouble, in all that a load does to them.
+/// Animals are as many times as strong as they are.
+pub(crate) const CARRIES: f32 = 1.5;
 /// What's carried without noticing. The weight of planks is 1.
-const LIGHT: f32 = 12.0;
+const LIGHT: f32 = 12.0 * CARRIES;
 /// How much more than that halves the player's speed.
-const HALVES_SPEED: f32 = 60.0;
+const HALVES_SPEED: f32 = 60.0 * CARRIES;
 /// How much more makes walking take as much more food as living does.
-const HUNGER: f32 = 40.0;
+const HUNGER: f32 = 40.0 * CARRIES;
 /// How much more makes them sink another layer into snow, and the most layers that does: no more than what's walked up.
-const SINKS: f32 = 20.0;
+const SINKS: f32 = 20.0 * CARRIES;
 const DEEPEST: u8 = 4;
 
 impl Inventory {
     /// The weight of everything in it.
     pub fn weight(&self) -> f32 {
-        let bait = self.bait.iter().flatten().map(|(item, batch)| (*item, batch.count));
-        self.slots().iter().flatten().copied().chain(bait).map(|(item, count)| item.weight() * count as f32).sum()
+        self.stacks().map(Stack::weight).sum()
     }
 
     /// How much of that is too much to not notice.
@@ -34,7 +36,7 @@ impl Inventory {
 impl Sim {
     /// How much of the player's speed what they carry and pull takes, 0 to 1.
     pub fn slows(&self) -> f32 {
-        1.0 - speed(self.inventory.load() + self.player.pull)
+        1.0 - speed(self.entities.me.inventory.load() + self.entities.me.player.pull)
     }
 }
 

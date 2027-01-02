@@ -55,7 +55,7 @@ impl Sim {
     /// Those on loaded land, and geese of this world that fly off from there, or are about to land.
     fn real_animals(&self) -> impl Iterator<Item = &Animal> {
         let flocks = self.animals.flocks.iter().filter(|flock| flock.lives_here || flock.goal.is_some());
-        self.animals.living().chain(flocks.flat_map(|flock| &flock.geese))
+        self.entities.living().chain(flocks.flat_map(|flock| &flock.geese))
     }
 
     /// Where those of a kind are that are real.
@@ -90,17 +90,17 @@ mod tests {
     #[test]
     fn those_near_and_far_are_counted_by_kind() {
         let mut sim = made::sim(1, 1);
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
         for kind in [Kind::Hare, Kind::Moose, Kind::Hare] {
-            sim.animals.all.push(Animal::at(kind, Vec3::new(3.0, 70.0, -5.0)));
+            sim.entities.animals.push(Animal::at(kind, Vec3::new(3.0, 70.0, -5.0)));
         }
-        sim.animals.all[0].life.tame = true;
+        sim.entities.animals[0].life.tame = true;
         // One that isn't yet tame is still wild.
-        sim.animals.all[2].life.hearts = 1.0;
+        sim.entities.animals[2].life.hearts = 1.0;
         // One that's dead is no longer there.
         let mut dead = Animal::at(Kind::Hare, Vec3::ZERO);
         (dead.health, dead.dead_for) = (0.0, 1.0);
-        sim.animals.all.push(dead);
+        sim.entities.animals.push(dead);
         sim.animals.ecology.dragons = vec![Animal::at(Kind::IceDragon, Vec3::new(-900.0, 90.0, 400.0))];
         sim.populations.let_come(Kind::Hare, glam::Vec2::new(40.0, 50.0).into(), 2);
 
@@ -109,7 +109,7 @@ mod tests {
         assert_eq!(of(Kind::Hare), Count { kind: Kind::Hare, near: 2, tame: 1, far: 2.0 });
         assert_eq!(of(Kind::Moose), Count { kind: Kind::Moose, near: 1, tame: 0, far: 0.0 });
         assert_eq!(of(Kind::IceDragon), Count { kind: Kind::IceDragon, near: 0, tame: 0, far: 1.0 });
-        let at = sim.animals.all[1].pos.raw().into();
+        let at = sim.entities.animals[1].pos.raw().into();
         assert_eq!(sim.near_animals(Kind::Moose).collect::<Vec<_>>(), [Near { at, tame: false }]);
         let far: Vec<_> = sim.far_animals(Kind::IceDragon).collect();
         // As tests also run with other coordinates: see `torus::start`.
@@ -127,7 +127,7 @@ mod tests {
         let mut lands = flock(3);
         lands.goal = Some(goose().pos);
         sim.animals.flocks = vec![leaves, lands, flock(4)];
-        let before = sim.animals.living().filter(|a| a.kind == Kind::Goose).count();
+        let before = sim.entities.living().filter(|a| a.kind == Kind::Goose).count();
         assert_eq!(sim.near_animals(Kind::Goose).count(), before + 5);
         assert_eq!(sim.count_animals()[Kind::Goose as usize].near, before + 5);
     }

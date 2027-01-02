@@ -11,11 +11,11 @@ use crate::block::Table;
 use crate::hands::{Step, march};
 use crate::heat::lets_air_by;
 use crate::noise::hash01;
-use crate::world::Lookup;
 use crate::{Block, Material, Point, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::ops::Range;
 use std::sync::LazyLock;
+use taiga_chunks::lookup::Lookup;
 
 /// How many rays go out from the ears, and how far each goes in all, in blocks.
 const RAYS: usize = 192;
@@ -179,7 +179,7 @@ impl Hearing {
 
     /// Do one of so many parts of it. Returns whether it's done.
     pub fn go_on(&mut self, world: &World, parts: usize) -> bool {
-        let blocks = Lookup::new(world);
+        let blocks = Lookup::new(&world.chunks);
         for i in (self.found.len()..RAYS).take(RAYS.div_ceil(parts)) {
             let way = spread(i);
             let found = self.follow(world, &blocks, i, way);
@@ -261,7 +261,7 @@ impl Hearing {
 
     /// The way that most of something gets here, if it's heard as far as `reach`. Nothing, if it can't be heard.
     pub fn way(&self, world: &World, from: Point, reach: f32) -> Option<Way> {
-        let blocks = Lookup::new(world);
+        let blocks = Lookup::new(&world.chunks);
         let from = surface(&blocks, from.near(Point::from(self.ears)));
         let straight = between(&blocks, self.ears, from, LOST).unwrap_or(Loss::INFINITY);
         let heard = |distance: f32, loss: Loss| fades(distance, reach) * left(loss);
@@ -592,7 +592,7 @@ mod tests {
         // A floor of lying logs over it, and one more log after a gap below.
         put(4, Block::SpruceLog.turned(IVec3::X));
         put(-2, Block::SpruceLog);
-        let trunk = |y| trunk_at(&Lookup::new(&world), MIDDLE + IVec3::Y * y);
+        let trunk = |y| trunk_at(&Lookup::new(&world.chunks), MIDDLE + IVec3::Y * y);
         assert_eq!([0, 2, 3].map(trunk), [0, 0, 0].map(|_| MIDDLE.y..MIDDLE.y + 4));
         assert!(trunk(4).is_empty() && trunk(-1).is_empty());
     }

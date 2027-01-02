@@ -39,12 +39,12 @@ fn look(spot: &Spot, minutes: u32) -> String {
     sim.world.waits = true;
     sim.time = day * DAY;
     sim.animals.spawning = false;
-    sim.animals.all.clear();
-    sim.player.pos = sim.world.prepare(at.0, at.1);
-    let pos = sim.player.pos;
+    sim.entities.animals.clear();
+    sim.entities.me.player.pos = sim.world.prepare(at.0, at.1);
+    let pos = sim.entities.me.player.pos;
     let tick = |sim: &mut Sim| {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
-        sim.player.pos = pos;
+        sim.heal();
+        sim.entities.me.player.pos = pos;
         sim.tick(&Input::default());
     };
     while !sim.world.is_settled() {

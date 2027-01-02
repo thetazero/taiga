@@ -22,7 +22,7 @@ pub struct Shelter {
 impl Shelter {
     pub fn around(sim: &Sim, eye: IVec3) -> Self {
         let mut shelter = Self::empty(eye);
-        for room in sim.heat.rooms() {
+        for room in sim.world.rooms() {
             for &p in &room.cells {
                 if !shelter.add(p) {
                     continue;
