@@ -4,7 +4,7 @@
 //! a script in `shelters/`, and next to it, the schematic that `shelters/build.sh` made with it: what's built, and the land
 //! around it.
 
-use super::{Room, lets_air_by};
+use super::{Room, lets_air_by, room_around};
 use crate::save::Schematic;
 use crate::{Block, Sim, World, made};
 use glam::IVec3;
@@ -24,21 +24,21 @@ fn paste(schematic: &[u8]) -> Sim {
 
 fn room(world: &World) -> Option<Room> {
     let inside = (0..2).map(|y| CORNER + INSIDE + IVec3::Y * y);
-    inside.filter(|&p| world.at(p).is_some_and(lets_air_by)).find_map(|p| Room::around(world, p))
+    inside.filter(|&p| world.at(p).is_some_and(lets_air_by)).find_map(|p| room_around(world, p))
 }
 
 fn is_room(schematic: &[u8]) -> bool {
-    let mut world = paste(schematic).world;
+    let mut world = paste(schematic).around.world;
     let Some(found) = room(&world) else { return false };
     for &p in &found.cells {
-        let same = Room::around(&world, p).is_some_and(|other| other.cells == found.cells);
+        let same = room_around(&world, p).is_some_and(|other| other.cells == found.cells);
         assert!(same, "it's another room from {p}");
     }
     // It stays one with a shell around it, with a doorway in that, and a hole in its roof.
     let first = found.cells.iter().copied().reduce(IVec3::min).expect("it has cells") - 5;
     let last = found.cells.iter().copied().reduce(IVec3::max).expect("it has cells") + 5;
     let doorway = [IVec3::new(first.x, first.y + 5, first.z + 5), IVec3::new(first.x + 5, last.y, first.z + 5)];
-    let mut built = paste(schematic).world;
+    let mut built = paste(schematic).around.world;
     for (x, y) in (first.x..=last.x).flat_map(|x| (first.y..=last.y).map(move |y| (x, y))) {
         for p in (first.z..=last.z).map(|z| IVec3::new(x, y, z)) {
             let is_shell = p.cmpeq(first).any() || p.cmpeq(last).any();

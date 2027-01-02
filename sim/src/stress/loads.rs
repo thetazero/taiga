@@ -9,7 +9,6 @@ use crate::item::Item;
 use crate::places::same;
 use crate::players::Someone;
 use crate::sleds::Sled;
-use crate::walker;
 use crate::{Block, Inventory, Point, Sim, World};
 use glam::IVec3;
 
@@ -138,7 +137,9 @@ impl Load {
             Footing::Under(bodies) => {
                 let mut on = Vec::new();
                 for body in &bodies {
-                    on.extend(body.rests_on(world).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))));
+                    on.extend(
+                        body.rests_on(&world.chunks).into_iter().map(|(p, part)| (p, part, is_over_ice(p, body))),
+                    );
                 }
                 on
             }
@@ -177,37 +178,9 @@ impl Inventory {
 }
 
 impl Kind {
-    /// The weight of a grown one, and of a dragon that has just hatched: about a tenth of what they weigh in kg, as a
-    /// player does.
-    fn weight(self) -> f32 {
-        match self {
-            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
-            Kind::Bat => 0.002,
-            Kind::Jay => 0.01,
-            Kind::Rat | Kind::Chipmunk | Kind::Squirrel => 0.03,
-            Kind::Perch => 0.05,
-            Kind::Grouse | Kind::Owl => 0.1,
-            Kind::Hare | Kind::Goose | Kind::Salamander => 0.4,
-            Kind::Eagle => 0.5,
-            Kind::Salmon => 0.7,
-            Kind::Pike | Kind::Beetle => 0.8,
-            Kind::Beaver | Kind::CaveSpider => 2.0,
-            // Light for how big it is, as it flies.
-            Kind::IceDragon => 4.0,
-            Kind::Wolf => 4.5,
-            Kind::Deer => 10.0,
-            Kind::Sheep => 6.0,
-            Kind::Bear => 25.0,
-            Kind::Moose => 40.0,
-            Kind::FrostWalker => walker::weight(),
-            // Bones and a pickaxe.
-            Kind::Skeleton | Kind::Smith => 1.0,
-        }
-    }
-
     /// Whether any of them weigh so much that ice may break. Only dragons get bigger than when they're grown.
     fn may_be_heavy(self) -> bool {
-        self == Kind::IceDragon || self.weight() > UNNOTICED
+        self == Kind::IceDragon || self.species().weight > UNNOTICED
     }
 }
 
@@ -215,7 +188,7 @@ impl Animal {
     /// Its weight, by how big it is, with the log in its mouth.
     pub(crate) fn weight(&self) -> f32 {
         let log = self.carries.map_or(0.0, |log| Item::Block(log).weight());
-        self.kind.weight() * self.life.size(self.kind).powi(3) * self.formed() + log
+        self.kind.species().weight * self.life.size(self.kind).powi(3) * self.formed() + log
     }
 }
 
@@ -265,9 +238,9 @@ impl Sim {
     /// All that's so heavy that ice or rails may break under it. There are thousands of animals, and hardly any are.
     fn each_heavy(&self, mut each: impl FnMut(&dyn Heavy)) {
         self.those_up().for_each(|p| each(&p));
-        self.sleds.iter().for_each(|s| each(s));
-        self.boats.iter().for_each(|b| each(b));
-        let animals = self.animals.all.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
+        self.entities.sleds.iter().for_each(|s| each(s));
+        self.entities.boats.iter().for_each(|b| each(b));
+        let animals = self.entities.animals.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
         let riders: Vec<_> = self.those_up().filter_map(|p| Some((p.player.rides?, p.heaviness()))).collect();
         animals.for_each(|a| match riders.iter().find(|r| r.0 == a.life.id) {
             Some(&(_, weight)) => each(&Ridden(a, weight)),
@@ -309,7 +282,7 @@ mod tests {
         for kind in Kind::ALL {
             let life = Life::default();
             let (meat, count) = kind.meat(&life);
-            let (meat, all) = (meat.weight() * count as f32, kind.weight() * life.size(kind).powi(3));
+            let (meat, all) = (meat.weight() * count as f32, kind.species().weight * life.size(kind).powi(3));
             assert!(meat < all * 1.01, "{kind:?} {meat} {all}");
         }
     }
@@ -422,7 +395,7 @@ mod tests {
     fn all_on(block: Block, animals: Vec<Animal>) -> Sim {
         let mut sim = made::sim(1, 2);
         sim.world = world_with(&[([0, 0, 0], block)]);
-        sim.animals.all = animals;
+        sim.entities.animals = animals.into();
         sim
     }
 
@@ -478,7 +451,7 @@ mod tests {
             sim.world = world_with(&column);
             let bear = Animal::at(Kind::Bear, BASE.as_vec3() + Vec3::new(0.9, up, 0.5));
             assert_eq!(parts(&sim.world, &bear).len(), 1, "it's on {blocks:?}");
-            sim.animals.all = vec![bear];
+            sim.entities.animals = vec![bear].into();
             // The player is down on the ground.
             assert_eq!(sim.loads_that_strain().len(), usize::from(strains), "{blocks:?}");
         }

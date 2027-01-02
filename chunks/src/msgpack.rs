@@ -5,7 +5,10 @@
 //! What's read has to say what it is, as derived types do: there's no `deserialize_any`.
 
 use serde::de::value::Error;
-use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    DeserializeOwned, DeserializeSeed, Deserializer, EnumAccess, Error as _, MapAccess, SeqAccess, VariantAccess,
+    Visitor,
+};
 
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     T::deserialize(&mut Reader { bytes }).map_err(|error| error.to_string())
@@ -163,6 +166,52 @@ impl<'de> MapAccess<'de> for Rest<'_, '_> {
     }
 }
 
+/// One of an enum: its name, or a map from that to what's in it.
+struct Variant<'r, 'a> {
+    from: &'r mut Reader<'a>,
+    is_full: bool,
+}
+
+impl<'r, 'a> Variant<'r, 'a> {
+    fn empty(self) -> Result<(), Error> {
+        if self.is_full { Err(Error::custom("there's more in it than should be")) } else { Ok(()) }
+    }
+
+    fn full(self) -> Result<&'r mut Reader<'a>, Error> {
+        if self.is_full { Ok(self.from) } else { Err(Error::custom("there's nothing in it")) }
+    }
+}
+
+impl<'de> EnumAccess<'de> for Variant<'_, '_> {
+    type Error = Error;
+    type Variant = Self;
+
+    fn variant_seed<V: DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Self), Error> {
+        let which = seed.deserialize(&mut *self.from)?;
+        Ok((which, self))
+    }
+}
+
+impl<'de> VariantAccess<'de> for Variant<'_, '_> {
+    type Error = Error;
+
+    fn unit_variant(self) -> Result<(), Error> {
+        self.empty()
+    }
+
+    fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
+        seed.deserialize(self.full()?)
+    }
+
+    fn tuple_variant<V: Visitor<'de>>(self, _: usize, visitor: V) -> Result<V::Value, Error> {
+        self.full()?.deserialize_seq(visitor)
+    }
+
+    fn struct_variant<V: Visitor<'de>>(self, _: &[&str], visitor: V) -> Result<V::Value, Error> {
+        self.full()?.deserialize_map(visitor)
+    }
+}
+
 /// Those that are read like another one.
 macro_rules! like {
     ($to:ident: $($from:ident)*) => {$(
@@ -275,7 +324,17 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
     }
 
     fn deserialize_enum<V: Visitor<'de>>(self, _: &str, _: &[&str], visitor: V) -> Result<V::Value, Error> {
-        self.deserialize_any(visitor)
+        let here = self.bytes;
+        let is_full = match self.next()? {
+            Token::Map(1) => true,
+            // That's its name, which is read again.
+            Token::Text(_) => {
+                self.bytes = here;
+                false
+            }
+            other => return Err(unexpected(other)),
+        };
+        visitor.visit_enum(Variant { from: self, is_full })
     }
 
     like! { deserialize_i64: deserialize_i8 deserialize_i16 deserialize_i32 deserialize_u8 deserialize_u16 deserialize_u32 deserialize_u64 }
@@ -330,6 +389,23 @@ mod tests {
         let all = All { within: Some(Some(Box::new(all()))), ..all() };
         let bytes = rmp_serde::to_vec_named(&all).unwrap();
         assert!(from_slice::<All>(&bytes).unwrap() == all);
+    }
+
+    #[test]
+    fn it_reads_enums() {
+        #[derive(PartialEq, Debug, Serialize, Deserialize)]
+        enum Any {
+            Empty,
+            One(Option<Box<Any>>),
+            Two(u8, String),
+            Named { yes: bool },
+        }
+        let all = [Any::Empty, Any::One(Some(Box::new(Any::Empty))), Any::Two(3, "a".into()), Any::Named { yes: true }];
+        let bytes = rmp_serde::to_vec_named(&all).unwrap();
+        assert_eq!(from_slice::<[Any; 4]>(&bytes).unwrap(), all);
+        for wrong in ["Other", "One"] {
+            assert!(from_slice::<Any>(&rmp_serde::to_vec(wrong).unwrap()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

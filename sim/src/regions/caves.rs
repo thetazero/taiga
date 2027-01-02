@@ -5,8 +5,9 @@
 //! those that walk, or through the air. What it takes them is only told by how far one way out is from the other, and those that
 //! walk need one land under both. Nothing gets into or out of a cave without a way out.
 
-use super::kinds::{Goes, KINDS, Layer, layer_of};
+use super::kinds::{KINDS, Layer, layer_of};
 use super::parts::Part;
+use super::real::REAL;
 use super::{FOOD, Food, NONE, Region, Regions, SIDE, Shared, Spot, chunk, index, most, square_of};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::dark::Hole;
@@ -33,7 +34,7 @@ pub(crate) fn is_dusk(time: f64) -> bool {
 }
 
 fn reach(kind: usize) -> f32 {
-    if KINDS[kind].goes == Goes::Flies { FLIES } else { WALKS }
+    if REAL[kind].flies() { FLIES } else { WALKS }
 }
 
 /// How many chunks so much floor would fill.
@@ -161,7 +162,7 @@ impl Doors {
         let (x, z) = cell_of(here.at);
         let around = (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
         let around = around.map(|(x, z)| (x.rem_euclid(CELLS), z.rem_euclid(CELLS)));
-        let flies = KINDS[kind].goes == Goes::Flies;
+        let flies = REAL[kind].flies();
         let gets_to = move |there: &Door| {
             let land = |door: &Door| door.land.map(|land| self.lands[land as usize]);
             let walks = || land(here).is_some() && land(here) == land(there);
@@ -568,7 +569,8 @@ impl Regions {
             let floors = self.loaded_floors(to);
             for _ in 0..(about + self.random.next()).floor() as usize {
                 if let Some(i) = pick(&floors, self.random.next()) {
-                    self.take(kind, from, (i, to), 1.0, heads);
+                    let place = self.place_from_afar(kind, from);
+                    self.take(kind, from, (i, to), 1.0, &place, heads);
                 }
             }
         }
@@ -1077,9 +1079,9 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         let here = cave_at(&world, CAVES[0][0]);
         world.all[here].set_count(BEETLE, 30.0);
-        let came = world.load(chunk(CAVES[0][0]), |_| true).len() as f32;
+        let came = world.load(chunk(CAVES[0][0]), |_| true).iter().map(|head| head.makes).sum::<f32>();
         assert!((5.0..15.0).contains(&came), "{came}");
-        assert_eq!(world.all[here].count(BEETLE), 30.0 - came);
+        assert!((world.all[here].count(BEETLE) + came - 30.0).abs() < 0.01);
         // Only what's in the other part gets eaten there.
         world.eaten(chunk(CAVES[0][1]), Food::Gnats, 1e9);
         assert_eq!(world.left(chunk(CAVES[0][1]), Food::Gnats), Some(0.0));

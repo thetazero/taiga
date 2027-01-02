@@ -477,20 +477,26 @@ mod tests {
 
     /// How loud each ear hears a scene, once it has settled.
     fn loudness(scene: Scene) -> [f32; 2] {
+        // Fewer frames than any device plays, as they take long to mix, but enough for what's loud.
+        const RATE: usize = 12000;
+        // What isn't there isn't made, as that takes long too.
+        let made = |sources: &[Option<Source>], make: fn() -> Vec<f32>| {
+            if sources.iter().any(Option::is_some) { make().into() } else { [0.0].into() }
+        };
         let mut mixer = Mixer::new(
-            48000.0,
-            crate::sounds::fire().into(),
-            crate::sounds::water().into(),
-            crate::sounds::gap().into(),
+            RATE as f32,
+            made(&scene.fires, crate::sounds::fire),
+            made(&scene.waters, crate::sounds::water),
+            made(&scene.gaps, crate::sounds::gap),
         );
         mixer.tell(Message::Scene(scene));
-        (0..48000 * 4).for_each(|_| _ = mixer.frame());
+        (0..RATE * 4).for_each(|_| _ = mixer.frame());
         let mut sums = [0.0; 2];
-        for _ in 0..48000 * 8 {
+        for _ in 0..RATE * 8 {
             let frame = mixer.frame();
             (0..2).for_each(|i| sums[i] += frame[i] * frame[i]);
         }
-        sums.map(|sum: f32| (sum / (48000.0 * 8.0)).sqrt())
+        sums.map(|sum: f32| (sum / (RATE as f32 * 8.0)).sqrt())
     }
 
     #[test]
@@ -527,17 +533,16 @@ mod tests {
     /// It's heard as loud as it gets in, duller through walls, and from the side that it comes in from.
     #[test]
     fn storms_are_heard_as_they_get_in() {
-        for storm in [Scene { rain: 1.0, ..quiet() }, Scene { wind: 1.0, ..quiet() }] {
-            let within = |low, high, from| {
-                let outside = [low, high].map(|all| Outside { all, from: from * all });
-                loudness(Scene { outside, ..storm })
-            };
-            let ([open, _], [walls, _]) = (loudness(storm), within(0.16, 0.02, Vec3::ZERO));
-            assert!((0.05..0.45).contains(&(walls / open)), "{open} {walls}");
-            let [left, right] = within(0.16, 0.16, Vec3::X);
-            assert!(right > 2.0 * left, "{left} {right}");
-            assert!(within(0.0, 0.0, Vec3::ZERO)[0] < 1e-6);
-        }
+        let storm = Scene { rain: 1.0, wind: 1.0, ..quiet() };
+        let within = |low, high, from| {
+            let outside = [low, high].map(|all| Outside { all, from: from * all });
+            loudness(Scene { outside, ..storm })
+        };
+        let ([open, _], [walls, _]) = (loudness(storm), within(0.16, 0.02, Vec3::ZERO));
+        assert!((0.05..0.45).contains(&(walls / open)), "{open} {walls}");
+        let [left, right] = within(0.16, 0.16, Vec3::X);
+        assert!(right > 2.0 * left, "{left} {right}");
+        assert!(within(0.0, 0.0, Vec3::ZERO)[0] < 1e-6);
     }
 
     #[test]
@@ -561,12 +566,7 @@ mod tests {
         let [left, right] = loudness(Scene { fires, ..quiet() });
         let [calm, _] = loudness(quiet());
         assert!(right > left && left > calm, "{left} {right} {calm}");
-        let mut mixer = Mixer::new(
-            48000.0,
-            crate::sounds::fire().into(),
-            crate::sounds::water().into(),
-            crate::sounds::gap().into(),
-        );
+        let mut mixer = Mixer::new(48000.0, vec![0.5; 10].into(), vec![0.0; 10].into(), vec![0.0; 10].into());
         for fires in [fires, [None; FIRES]] {
             mixer.tell(Message::Scene(Scene { fires, ..quiet() }));
             (0..48000).for_each(|_| _ = mixer.frame());

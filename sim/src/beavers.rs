@@ -212,6 +212,7 @@ mod tests {
             beaver.on_ground && beaver.pos.y > from.y + 1.0
         });
         assert!(gets_out);
+        assert!(Animal::at(Kind::Beaver, from).strolls(&sim.world) > beaver.strolls(&sim.world), "it swims faster");
     }
 
     #[test]

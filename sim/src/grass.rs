@@ -7,9 +7,9 @@ pub(crate) use taiga_chunks::grass::*;
 pub use taiga_matter::grass::*;
 
 /// How many warm days each stage takes on average, up to `ONE_BLOCK`. It's also how long grass takes to spread by a block.
-pub const STAGE_DAYS: f32 = 0.2;
+pub const STAGE_DAYS: f32 = 0.2 / 1.5;
 /// The same for those above. So it's of all heights for most of a summer.
-const HIGHER_DAYS: f32 = 8.0 / 3.0;
+const HIGHER_DAYS: f32 = 16.0 / 9.0;
 
 /// Whether snow takes tall grass that so many layers lie around, and lay before: once it's a full block, or melts.
 pub(crate) fn goes_in_snow(before: u8, now: u8) -> bool {

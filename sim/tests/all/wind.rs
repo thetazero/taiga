@@ -1,17 +1,17 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Forced, Input, PlayerId, Point, Sim, Sound, Vitals};
+use taiga_sim::{Block, Forced, Input, PlayerId, Point, Sim, Sound};
 
 /// On a wide floor in some weather, as in `Forced::named`, with nothing else around.
 fn windy(weather: &str) -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let pos = sim.player.pos;
+    let pos = sim.entities.me.player.pos;
     sim.forced_weather = Forced::named(weather);
     let feet = pos.floor().as_ivec3();
     common::level(&mut sim, feet, 14, -2..20, Block::Planks);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim, feet)
 }
 
@@ -19,7 +19,7 @@ fn windy(weather: &str) -> (Sim, IVec3) {
 fn count(sim: &mut Sim, seconds: u32) -> [usize; 2] {
     let mut heard = [0; 2];
     for _ in 0..seconds * 60 {
-        sim.vitals = Vitals::default();
+        sim.heal();
         sim.tick(&Input::default());
         for (heard, sound) in heard.iter_mut().zip([Sound::Knock, Sound::Groan]) {
             *heard += sim.noises.iter().filter(|n| n.sound == sound).count();
@@ -59,11 +59,11 @@ fn doors_swing_and_knock_and_trees_creak() {
             assert!((3..400).contains(&knocks) && (1..200).contains(&creaks), "{knocks} {creaks}");
             assert_eq!(calm, [0, 0]);
             if (halves, side) == (open, IVec3::Z) {
-                let (friend, at) = (PlayerId(5), sim.player.pos);
+                let (friend, at) = (PlayerId(5), sim.entities.me.player.pos);
                 sim.join(friend);
-                sim.as_player(friend, |sim| sim.player.pos = at);
+                sim.as_player(friend, |sim| sim.entities.me.player.pos = at);
                 let feet = at.floor().as_ivec3();
-                sim.player.pos = sim.world.prepare(feet.x + 300, feet.z);
+                sim.entities.me.player.pos = sim.world.prepare(feet.x + 300, feet.z);
                 assert!(count(&mut sim, 30)[0] >= 3);
             }
         }
@@ -86,7 +86,7 @@ fn wind_blows_in_through_holes() {
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 960.0);
         count(&mut sim, 60);
-        sim.heat.room().expect("it's a room").temperature - sim.heat.here.outdoors
+        sim.room().expect("it's a room").temperature - sim.entities.me.here.outdoors
     };
     let part = |hole: bool| warmer("storm", hole) / warmer("clear", hole);
     let (hole, closed) = (part(true), part(false));

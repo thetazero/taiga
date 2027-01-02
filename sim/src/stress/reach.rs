@@ -88,7 +88,9 @@ impl<'a> Layers<'a> {
                     // Ice floats on water and anything on lava, and magic holds hearts up.
                     let on = |what: fn(Block) -> bool| y > 0 && what(column[y - 1]);
                     let floats = block.is_heart() || on(Block::is_lava) || block.is_any_ice() && on(Block::is_wet);
-                    if y == 0 || bears[i] || floats { steps[i] = 0 } else { hangs.push(i) }
+                    // A pot has a stand, with its legs around the fire.
+                    let stands = block.is_pot() && on(Block::is_campfire);
+                    if y == 0 || bears[i] || floats || stands { steps[i] = 0 } else { hangs.push(i) }
                 }
             }
             // Those beside what holds, then those beside them.
@@ -218,6 +220,21 @@ mod tests {
     fn falls(world: &World) -> [usize; 2] {
         let failing = world.failing(ChunkPos::of_block(BASE.x, BASE.z));
         [failing.floating.len(), failing.too_far.len()]
+    }
+
+    #[test]
+    fn only_a_pot_stands_over_a_campfire() {
+        let mut world = with_pole(Block::Stone);
+        world.set(BASE + IVec3::Y, Block::LitCampfire);
+        for (block, falling) in [(Block::PotOfWater, 0), (Block::Pot, 0), (Block::Crate, 1)] {
+            world.set(BASE + IVec3::Y * 2, block);
+            assert_eq!(falls(&world), [falling, 0], "{block:?}");
+        }
+        world.set(BASE + IVec3::Y * 2, Block::PotOfWater);
+        world.disturbed.clear();
+        world.set(BASE + IVec3::Y, Block::Air);
+        assert!(world.disturbed.contains(&ChunkPos::of_block(BASE.x, BASE.z)), "it's looked at without the fire");
+        assert_eq!(falls(&world), [1, 0]);
     }
 
     #[test]

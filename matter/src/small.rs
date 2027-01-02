@@ -11,7 +11,7 @@ impl Block {
         // Sticks are all over the forest, and reeds along the water.
         let is_common =
             is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop | Block::Sticks);
-        is_common || self.is_thin_snow() || self == Block::LooseDirt
+        is_common || self.is_thin_snow() || self.is_strewn()
     }
 
     /// Whether it's small, but nobody would want to lose it.
