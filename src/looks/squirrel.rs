@@ -26,5 +26,7 @@ pub(super) const LOOK: Look = Look {
     middle: 3.0,
     lies: 0.9,
     tail: Some(Tail { up: 2.8, back: 3.0, moves: Tails::Brushes }),
+    on_snow: true,
+    holds: Holds::Cone(([-1.7, 2.3, -7.0], [1.7, 3.7, -5.5])),
     ..Look::DEFAULT
 };

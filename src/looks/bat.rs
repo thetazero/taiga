@@ -23,6 +23,8 @@ pub(super) const LOOK: Look = Look {
         layer: PADDLE,
         tip: DARK,
         beats: 22.0,
+        swings: 0.8,
+        leans: 0.0,
     }),
     ..Look::DEFAULT
 };

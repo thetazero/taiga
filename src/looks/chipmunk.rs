@@ -27,5 +27,6 @@ pub(super) const LOOK: Look = Look {
     half: 1.7,
     middle: 2.6,
     lies: 0.8,
+    on_snow: true,
     ..Look::DEFAULT
 };

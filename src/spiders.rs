@@ -3,6 +3,7 @@
 
 use crate::animals::redness;
 use crate::light::Lights;
+use crate::looks::Look;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::{self, SPIDER};
 use glam::{Affine3A, Quat, Vec3};
@@ -88,6 +89,8 @@ impl Parts<'_> {
         }
     }
 }
+
+pub const LOOK: Look = Look::painted(paint_one);
 
 pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, spider: &Animal, t: f32) {
     let start = out.len();
