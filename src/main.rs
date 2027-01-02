@@ -53,6 +53,7 @@ mod models;
 mod needs;
 mod pace;
 mod perspective;
+mod picture;
 mod precipitation;
 mod render;
 mod rooms;
@@ -211,6 +212,19 @@ fn main() {
         }
         return;
     }
+    if args == ["scenes"] {
+        picture::list();
+        return;
+    }
+    if args[0] == "picture"
+        && let Some(options) = picture::Options::parse(&args[1..])
+    {
+        if let Err(error) = picture::take(&options) {
+            say!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args[0] == "donut"
         && let Some(options) = donut::Options::parse(&args[1..])
     {
@@ -223,7 +237,7 @@ fn main() {
     match screenshot::Options::parse(&args) {
         Some(mut options) => screenshot::take(&mut options),
         None => {
-            let more = [donut::USAGE, scout::USAGE, edit::USAGE, depths::USAGE].join("\n       ");
+            let more = [picture::USAGE, donut::USAGE, scout::USAGE, edit::USAGE, depths::USAGE].join("\n       ");
             say!("{USAGE}\n       {more}");
             std::process::exit(2);
         }

@@ -29,14 +29,13 @@ use taiga_sim::chat::Said;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::Stored;
-use taiga_sim::kills::{Grip, Kill};
 use taiga_sim::nests::{Egg, Nest};
 use taiga_sim::news::Teller;
 use taiga_sim::ops::Names;
 use taiga_sim::overview::Progress;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::skeletons::TALL;
-use taiga_sim::sleds::{Loaded, Puller, SledKind};
+use taiga_sim::sleds::{Loaded, SledKind};
 use taiga_sim::spiders;
 use taiga_sim::tables::TABLE_SLOTS;
 use taiga_sim::torches::Placed;
@@ -51,11 +50,11 @@ use taiga_sim::{
 use taiga_sim::{NOT_LISTED, Nearby};
 
 /// In pixels.
-const SIZE: (u32, u32) = (1600, 900);
+pub const SIZE: (u32, u32) = (1600, 900);
 /// For how many seconds other players do what they do, one after another, if nothing else is said.
 const FRIENDS_DO: f32 = 0.2;
 /// How many frames are drawn in a tick, with `--frames`.
-const FRAMES_PER_TICK: u32 = 3;
+pub const FRAMES_PER_TICK: u32 = 3;
 /// What the player rides gallops if they're to go faster than this, in blocks per second.
 const GALLOPS: f32 = 7.0;
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -109,8 +108,6 @@ pub struct Options {
     grow: Vec<(Block, i32, i32, Stage, i32)>,
     /// How warm the player is, 0 to 100. With `--frames`, they stay that warm, and it shows.
     warmth: Option<f32>,
-    /// For how many more seconds a shield can't be raised, as it took a hit.
-    shield_rests: f32,
     /// For how many seconds the player hasn't breathed.
     without_air: f32,
     /// How long the player has slept in the bed they look at, in seconds.
@@ -183,13 +180,7 @@ pub struct Options {
     /// Who those are, in the same order, and after them, the player.
     characters: Vec<Character>,
     friends_do: Option<f32>,
-    /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. All of `animals`
-    /// pull it, if there are any.
-    sled: Option<[f32; 4]>,
-    /// Whether that's a big one, and whether it has a seat, which the player sits on, or else the first of `friends`.
-    sled_big: bool,
-    sled_driven: Option<bool>,
-    /// The same for carts, which go on rails that are there.
+    /// Where carts are, on rails that are there, which way their fronts are, in degrees, and how many crates of logs are on them.
     carts: Vec<[f32; 4]>,
     /// Where an engine car on rails is, which way its front is, in degrees, and what's in the cars behind it: `c` for a
     /// full crate, `h` for a chest. One that starts with `x` is for an engine car without its engine.
@@ -207,8 +198,6 @@ pub struct Options {
     animals_attack: Option<Attack>,
     /// Whether the last of `animals` is a dragon that comes to drive the one before it out of its nest, where that is.
     dragons_raid: bool,
-    /// How they have a deer that they killed.
-    dragons_kill: Option<Grip>,
     /// What spiders hold on to best: floors, ceilings, or walls to the west, east, north and south.
     spiders_on: usize,
     /// How well fed all of `animals` are, and one in a burrow, 0 to 1.
@@ -245,8 +234,6 @@ pub struct Options {
     /// Look at the nest of this kind of bird, after waiting: the one with the most in it. The wild animals of the world are
     /// there then.
     nest: Option<Kind>,
-    /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
-    hive: Option<(f32, f32)>,
     /// Boats on the water. The first friends sit in them.
     boats: Vec<Moored>,
     /// Friends with a rod cast it, and this many seconds pass.
@@ -271,7 +258,7 @@ pub struct Options {
 }
 
 /// So many numbers, with commas in between.
-fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Option<[T; N]> {
+pub fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Option<[T; N]> {
     s.split(',').map(|n| n.parse().ok()).collect::<Option<Vec<_>>>()?.try_into().ok()
 }
 
@@ -391,9 +378,6 @@ impl Options {
                 "--write" => options.write = Some(value.clone()),
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
                 "--ground" => options.ground = Some(numbers(value)?),
-                "--sled" => options.sled = Some(numbers(value)?),
-                "--sled-big" => options.sled_big = value == "true",
-                "--sled-driven" => options.sled_driven = Some(by_player(value)?),
                 // Like `3.5,-2.5,90,4;5.5,-2.5,90,0`.
                 "--carts" => {
                     options.carts.extend(value.split(';').map(numbers).collect::<Option<Vec<_>>>()?);
@@ -418,13 +402,6 @@ impl Options {
                 "--dragons-age" => options.dragons_age = Some(value.parse().ok()?),
                 // "held" or "eaten".
                 "--dragons-raid" => options.dragons_raid = value.parse().ok()?,
-                "--dragons-kill" => {
-                    options.dragons_kill = Some(match value.as_str() {
-                        "held" => Grip::Held,
-                        "eaten" => Grip::Eaten,
-                        _ => return None,
-                    });
-                }
                 "--dragons-laid" => options.dragons_laid = Some(value.parse().ok()?),
                 "--skeletons-up" => {
                     options.skeletons_up = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
@@ -455,7 +432,6 @@ impl Options {
                 "--animals-leap" => options.animals_leap = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
                 "--nest" => options.nest = Some(Kind::named(value)?),
-                "--hive" => options.hive = Some(pair(value)?),
                 "--burrow" => {
                     let (kind, at) = value.split_once(',')?;
                     options.burrow = Some((Kind::named(kind)?, pair(at)?));
@@ -481,7 +457,6 @@ impl Options {
                     }
                 }
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
-                "--shield-rests" => options.shield_rests = value.parse().ok()?,
                 "--without-air" => options.without_air = value.parse().ok()?,
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
@@ -878,20 +853,20 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
 }
 
 /// Have the weather up to now be known, and all of the snow and ice that's seen from afar.
-fn know_weather(sim: &mut Sim) {
+pub fn know_weather(sim: &mut Sim) {
     sim.keep_weather();
     sim.finish_cover();
 }
 
 /// What draws the pictures. It's told of the world like in the game.
-struct Viewer {
-    renderer: Renderer,
-    teller: Teller,
-    seen: Seen,
+pub struct Viewer {
+    pub renderer: Renderer,
+    pub teller: Teller,
+    pub seen: Seen,
 }
 
 impl Viewer {
-    fn update(&mut self, sim: &Sim) {
+    pub fn update(&mut self, sim: &Sim) {
         self.seen.learn(self.teller.tell(sim, Vec::new(), usize::MAX));
         // However long it really took.
         self.renderer.update(&self.seen, TICK);
@@ -917,7 +892,7 @@ impl Viewer {
     }
 
     /// Wait until everything is drawn as it is now.
-    fn settle(&mut self, sim: &Sim) {
+    pub fn settle(&mut self, sim: &Sim) {
         loop {
             self.update(sim);
             if self.renderer.is_settled() {
@@ -1064,21 +1039,6 @@ pub fn take(options: &mut Options) {
         options.eye = Some(eye);
         sim.entities.me.player.look_along(look);
     }
-    if let Some((far, robbed)) = options.hive {
-        let count = sim.hives.len();
-        let distance = |h: &taiga_sim::bees::Hive| h.middle().distance(sim.entities.me.player.pos);
-        let hives =
-            sim.around.hives.iter_mut().filter(|h| !h.gone && sim.around.world.at(h.place).is_some_and(Block::is_hive));
-        let hive = hives.min_by(|a, b| distance(a).total_cmp(&distance(b))).expect("there's no bees' nest");
-        println!("of {} bees' nests, one is at {}, with {} flowers near it", count, hive.place, hive.flowers);
-        hive.angry = robbed;
-        let away = -hive.side.as_vec3() + hive.side.as_vec3().cross(glam::Vec3::Y) * 0.5;
-        let eye = hive.middle() + away.normalize() * far + glam::Vec3::Y * -1.2;
-        let look = (hive.middle() - eye).normalize();
-        options.eye = Some(eye.raw());
-        sim.entities.me.player.look_along(look);
-        pass(&mut sim, TICK);
-    }
     if !options.then_put.is_empty() {
         put(&mut sim, &options.then_put);
         pass(&mut sim, options.then_wait);
@@ -1123,7 +1083,6 @@ pub fn take(options: &mut Options) {
             know_weather(&mut sim);
         }
     }
-    sim.entities.me.hands.shield_rests = options.shield_rests;
     sim.entities.me.vitals.without_air = options.without_air;
     if let Some(warmth) = options.warmth {
         sim.entities.me.vitals.warmth = warmth;
@@ -1205,17 +1164,6 @@ pub fn take(options: &mut Options) {
         if kind == Kind::IceDragon {
             animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));
             animal.too_warm = sim.weather().outdoors(animal.pos.raw()) > 0.0;
-            if let Some(grip) = options.dragons_kill {
-                let mut deer = Animal::at(Kind::Deer, animal.pos);
-                (deer.health, deer.dead_for, deer.yaw) = (0.0, 10.0, animal.yaw + 1.2);
-                deer.pos = match grip {
-                    Grip::Eaten => animal.at_mouth(&sim.world, &deer),
-                    _ => animal.in_claws(&deer),
-                };
-                deer.hold_still();
-                animal.kill = Some(Kill::seen(grip));
-                sim.entities.animals.push(deer);
-            }
         }
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
@@ -1231,23 +1179,6 @@ pub fn take(options: &mut Options) {
     for (i, name) in options.animals_named.iter().enumerate() {
         sim.entities.animals[i].life.tame = true;
         sim.give_name(i, name);
-    }
-    if let Some([x, z, yaw, crates]) = options.sled {
-        let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
-        let mut sled = Sled::at(glam::Vec3::new(x, y, z), yaw.to_radians());
-        if options.sled_big {
-            sled.kind = SledKind::BigSled;
-        }
-        sled.seat = options.sled_driven.is_some();
-        let first = if sled.seat { 2 } else { 0 };
-        load(&mut sled, first + crates as usize);
-        sled.crates[..first].fill(None);
-        for (i, animal) in sim.entities.animals.iter_mut().enumerate() {
-            // Nobody else is called that.
-            (animal.life.tame, animal.life.id) = (true, u32::MAX - i as u32);
-            sled.ropes.push(Puller::Animal(animal.life.id));
-        }
-        sim.entities.sleds.push(sled);
     }
     for &[x, z, yaw, crates] in &options.carts {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
@@ -1306,13 +1237,6 @@ pub fn take(options: &mut Options) {
             cart.rider = riders.next();
         }
         pass(&mut sim, 0.5);
-    }
-    if let Some(by_player) = options.sled_driven {
-        let driver = if by_player { sim.entities.me.id } else { PlayerId(1) };
-        let yaw = sim.entities.sleds[0].yaw;
-        sim.entities.sleds[0].rider = Some(driver);
-        sim.as_player(driver, |sim| (sim.entities.me.player.seated, sim.entities.me.player.yaw) = (true, yaw));
-        pass(&mut sim, 0.2);
     }
     if let Some(by_player) = options.animals_ridden {
         let mut riders = by_player.then_some(sim.entities.me.id).into_iter().chain(&mut rowers);
@@ -1492,14 +1416,13 @@ pub fn take(options: &mut Options) {
             let frames_per_tick = if options.frame_ticks.is_some() { 1 } else { FRAMES_PER_TICK };
             let part = frame % frames_per_tick;
             for _ in 0..if part == 0 { options.frame_ticks.unwrap_or(1) } else { 0 } {
-                let drives = |id: PlayerId| sim.entities.sleds.iter().any(|sled| sled.seat && sled.rider == Some(id));
-                if sim.entities.me.player.rides.is_some() || drives(sim.entities.me.id) {
+                if sim.entities.me.player.rides.is_some() {
                     // What they ride goes, as fast as it does by itself.
                     sim.tick(&Input { walk: glam::Vec2::Y, run: speed > GALLOPS, ..Default::default() });
                     viewer.update(&sim);
                     continue;
                 }
-                let rider = sim.others().position(|p| p.player.rides.is_some() || drives(p.id));
+                let rider = sim.others().position(|p| p.player.rides.is_some());
                 if let Some(n) = rider.filter(|_| speed == 0.0) {
                     let (_, _, input, _) = &options.friends[n];
                     sim.as_player(PlayerId(n as u128 + 1), |sim| sim.tick(&Input { run: true, ..*input }));
@@ -1594,7 +1517,7 @@ pub fn picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Text
 }
 
 /// Write what was drawn to a file.
-fn develop(file: &str, device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+pub fn develop(file: &str, device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
     let size = texture.size();
     let (width, height) = (size.width, size.height);
     let bytes_per_row = width * 4;
