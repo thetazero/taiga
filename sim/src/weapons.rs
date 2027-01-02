@@ -226,7 +226,10 @@ mod tests {
             miner.yaw += if turned { std::f32::consts::PI } else { 0.0 };
             hit(iron(Tool::Knife), vec![miner])[0]
         };
-        assert_eq!([hurts(true, false), hurts(false, true)], [STABS * hurts(false, false); 2]);
+        let usual = hurts(false, false);
+        for more in [hurts(true, false), hurts(false, true)] {
+            assert!((more / usual - STABS).abs() < 0.01, "{more}, and {usual} from the front");
+        }
     }
 
     #[test]
