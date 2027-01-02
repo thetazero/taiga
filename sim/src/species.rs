@@ -614,8 +614,6 @@ pub struct Species {
     pub lives: f32,
     pub hibernates: Option<Hibernation>,
     pub(crate) away: Away,
-    /// Whether there are any in the world, and not only those that `/spawn` makes.
-    pub(crate) in_world: bool,
     pub(crate) bones: u32,
     pub(crate) fat: Fat,
     /// Its skin, and how many it gives: fur, of those that have the thickest.
@@ -674,7 +672,6 @@ impl Species {
         lives: 6.0,
         hibernates: None,
         away: Away::Numbers(Numbers::DEFAULT),
-        in_world: true,
         bones: 1,
         fat: Fat { least: 0, if_fat: 0.0 },
         skin: None,

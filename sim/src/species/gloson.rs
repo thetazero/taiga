@@ -35,7 +35,6 @@ pub(super) const SPECIES: Species = Species {
     stands: f32::NEG_INFINITY,
     lives: f32::INFINITY,
     away: Away::AsTheyAre { kcal: 0.0, needs: 0.0 },
-    in_world: false,
     bones: 0,
     ..Species::DEFAULT
 };
