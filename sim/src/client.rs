@@ -1227,7 +1227,7 @@ mod tests {
     fn a_world_is_played_saved_and_loaded_through_its_server() {
         let folder = std::env::temp_dir().join(format!("taiga-server-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut client = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, UNNAMED).unwrap();
+        let mut client = Client::start(Start::New(file.clone(), 1.into(), Rules::default()), 2, UNNAMED).unwrap();
         let start = client.time;
         client.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         play(&mut client, IDLE, |client| client.time > start + 0.5);
@@ -1259,7 +1259,7 @@ mod tests {
     fn a_new_world_that_nobody_waits_for_leaves_nothing_behind() {
         let folder = std::env::temp_dir().join(format!("taiga-given-up-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let start = Start::New(file, 1, Rules::default());
+        let start = Start::New(file, 1.into(), Rules::default());
         // One as big as those that are played, so it's set up with its animals.
         assert!(Client::start_telling(start, crate::LOAD_RADIUS, UNNAMED, |_| false).is_err());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
@@ -1268,7 +1268,7 @@ mod tests {
 
     #[test]
     fn the_world_waits_for_a_client_that_stalls() {
-        let mut client = Client::start(Start::Unsaved(1), 1, UNNAMED).unwrap();
+        let mut client = Client::start(Start::Unsaved(1.into()), 1, UNNAMED).unwrap();
         // It's only there once it has what the player stands on.
         assert!(client.world.at(client.entities.me.player.pos.floor().as_ivec3()).is_some());
         client.link.send(Request::Frame { paused: false, seen: client.count });
@@ -3022,7 +3022,7 @@ mod tests {
     fn a_server_saves_where_everyone_is_when_its_stopped() {
         let folder = std::env::temp_dir().join(format!("taiga-stopped-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let (host, address) = serve(Start::New(file.clone(), 1, Rules::default()));
+        let (host, address) = serve(Start::New(file.clone(), 1.into(), Rules::default()));
         let mut a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
         let from = a.entities.me.player.pos;
         a.act(Action::Move(Move::Select(4)));
@@ -3051,7 +3051,7 @@ mod tests {
     #[test]
     fn a_server_shows_up_by_itself_while_it_runs() {
         let folder = std::env::temp_dir().join(format!("taiga-shown-{}", std::process::id()));
-        let (host, address) = serve(Start::New(crate::worlds::unused(&folder), 1, Rules::default()));
+        let (host, address) = serve(Start::New(crate::worlds::unused(&folder), 1.into(), Rules::default()));
         // Even for two who look on the same computer.
         let mut lookouts = [crate::Lookout::new().unwrap(), crate::Lookout::new().unwrap()];
         let port = address.rsplit_once(':').unwrap().1;

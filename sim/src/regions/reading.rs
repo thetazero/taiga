@@ -515,7 +515,7 @@ mod tests {
             let mut new = [0.0; FOOD];
             for pos in ChunkPos::containing(sim.entities.me.player.pos).within(3) {
                 for (x, z) in pos.columns().filter(|(x, z)| x % 4 == 0 && z % 4 == 0) {
-                    let some = crate::forage::borne_on_new_land(1, x, z).unwrap_or_default();
+                    let some = crate::forage::borne_on_new_land(1.into(), x, z).unwrap_or_default();
                     new.iter_mut().zip(some).for_each(|(sum, some)| *sum += some * 16.0);
                 }
             }

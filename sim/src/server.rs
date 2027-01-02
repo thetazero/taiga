@@ -19,7 +19,7 @@ use crate::overview::Progress;
 use crate::rate::Rate;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
-use crate::{Action, Advancements, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
+use crate::{Action, Advancements, FAR_VIEW, LOAD_RADIUS, Noise, Origin, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -113,12 +113,11 @@ pub(crate) enum Heard {
 pub enum Start {
     /// One that isn't saved, to look at behind the main menu. It only has a few animals, which
     /// are in view.
-    Unsaved(u32),
+    Unsaved(Origin),
     /// One on `made` land that isn't saved, which starts far sooner: neither the snow nor the animals of the whole world are
     /// worked out. For tests.
     Made(u32),
-    /// A new one, from this seed.
-    New(PathBuf, u32, Rules),
+    New(PathBuf, Origin, Rules),
     Load(PathBuf),
 }
 
@@ -335,14 +334,14 @@ fn open(start: Start, load_radius: i32, progress: &Progress) -> Result<(Sim, Opt
     let is_played = !matches!(start, Start::Unsaved(_));
     let new = if let Start::New(file, ..) = &start { Some(file.clone()) } else { None };
     let (mut sim, saver) = match start {
-        Start::Unsaved(seed) => {
-            let mut sim = Sim::to_play(seed, load_radius);
+        Start::Unsaved(origin) => {
+            let mut sim = Sim::to_play(origin, load_radius);
             sim.put_some_in_view();
             (sim, None)
         }
         Start::Made(seed) => return Ok((made::sim(seed, load_radius), None)),
-        Start::New(file, seed, rules) => {
-            let mut sim = Sim::to_play(seed, load_radius);
+        Start::New(file, origin, rules) => {
+            let mut sim = Sim::to_play(origin, load_radius);
             sim.rules = rules;
             // There may be some of another world that was there.
             rules.write(&file)?;

@@ -103,7 +103,7 @@ pub fn pick(seed: u32) -> Vec<Lair> {
 }
 
 /// As many as fit where z is in a range.
-fn pick_along(seed: u32, z: Range<i32>) -> Vec<Lair> {
+pub(crate) fn pick_along(seed: u32, z: Range<i32>) -> Vec<Lair> {
     let rough = |pos: ChunkPos, x: i32, z: i32| generate::rough_height(seed, pos.x * SIZE + x, pos.z * SIZE + z) as i32;
     let (half, step) = (AROUND / SIZE / 2, LOOKS as usize);
     let rows: Vec<i32> = (z.start / SIZE..z.end / SIZE).step_by(step).collect();

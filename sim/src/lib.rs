@@ -215,8 +215,8 @@ pub use taiga_climate::{Forced, Season, Weather};
 
 // The chunks, and what was there before anyone touched it. Making one is only for `ChunkManager`: see `taiga_chunks`.
 pub use taiga_chunks::{
-    areas, atlas, background, boulders, caves, changes, coal, copper, craters, depths, generate, geothermal, iron,
-    lairs, lakes, mountains, overview, plan, rivers, rock, veins,
+    Origin, WorldGen, areas, atlas, background, boulders, caves, changes, coal, copper, craters, depths, generate,
+    geothermal, iron, lairs, lakes, mountains, overview, plan, rivers, rock, veins,
 };
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
@@ -388,8 +388,8 @@ impl Sim {
         }
     }
 
-    pub fn new(seed: u32, load_radius: i32) -> Self {
-        Self::on_land(Arc::new(Land::new(seed)), load_radius)
+    pub fn new(origin: impl Into<Origin>, load_radius: i32) -> Self {
+        Self::on_land(Arc::new(Land::new(origin)), load_radius)
     }
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
@@ -406,8 +406,8 @@ impl Sim {
     }
 
     /// A new one to be played in, with its weather kept: that comes first, as chunks have their snow from it.
-    pub(crate) fn to_play(seed: u32, load_radius: i32) -> Self {
-        let mut sim = Self::unvisited(Arc::new(Land::new(seed)), load_radius);
+    pub(crate) fn to_play(origin: Origin, load_radius: i32) -> Self {
+        let mut sim = Self::unvisited(Arc::new(Land::new(origin)), load_radius);
         sim.keep_weather();
         sim.arrive();
         sim

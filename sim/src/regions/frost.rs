@@ -17,7 +17,7 @@ use crate::plants::{BERRIES, GRASS, Needs};
 use crate::snow::Past;
 use crate::soils::Soils;
 use crate::torus::AROUND;
-use crate::{DAY, Flat};
+use crate::{DAY, Flat, Origin};
 
 /// How many places along a row are looked at.
 const PLACES: i32 = 6;
@@ -101,12 +101,12 @@ fn in_row(past: &Past, row: usize, grows: &[f32; YEAR_DAYS], share: f32) -> [Opt
 }
 
 /// How much of the grass in a row is tall. It takes a while to find out, so a survey keeps it.
-pub(super) fn tall_share(seed: u32, row: usize) -> f32 {
+pub(super) fn tall_share(origin: Origin, row: usize) -> f32 {
     let north = row as i32 * SIDE * SIZE;
     let at = |i: i32, looks: i32, wide: i32| (2 * i + 1) * (wide / looks) / 2;
     let columns = (0..LOOKS.0).flat_map(|x| (0..LOOKS.1).map(move |z| (x, z)));
     let grass = columns
-        .filter_map(|(x, z)| grass_on_new_land(seed, at(x, LOOKS.0, AROUND), north + at(z, LOOKS.1, SIDE * SIZE)));
+        .filter_map(|(x, z)| grass_on_new_land(origin, at(x, LOOKS.0, AROUND), north + at(z, LOOKS.1, SIDE * SIZE)));
     let (tall, all) = grass.fold((0.0, 0.0), |sum, some| (sum.0 + some.0, sum.1 + some.1));
     if all > 0.0 { tall / all } else { 0.0 }
 }
@@ -227,7 +227,8 @@ mod tests {
     fn berries_and_tall_grass_go_where_players_start_but_no_berries_in_the_far_south() {
         let past = Past::new(1, YEAR);
         let left = |row: usize, food: Food| {
-            let fates = in_row(&past, row, &super::super::growing(super::super::warmth(row)), tall_share(1, row));
+            let fates =
+                in_row(&past, row, &super::super::growing(super::super::warmth(row)), tall_share(1.into(), row));
             fates[food as usize].as_ref().unwrap().keeps.iter().product::<f32>()
         };
         assert_eq!([0, 60, 25].map(|row| left(row, Food::Berries)), [0.0, 0.0, 1.0]);
@@ -243,7 +244,7 @@ mod tests {
     fn report_frost() {
         let env = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
         let grows: Vec<_> = (0..100).map(|row| super::super::growing(super::super::warmth(row))).collect();
-        let tall: Vec<_> = (0..100).map(|row| tall_share(1, row)).collect();
+        let tall: Vec<_> = (0..100).map(|row| tall_share(1.into(), row)).collect();
         let far = Frost::of(1, &grows, &tall);
         println!("frost row warmer day berries berries_far grass grass_far");
         for row in env("ROWS", "0,8").split(',').map(|row| row.parse::<i32>().unwrap()) {

@@ -15,7 +15,7 @@ use taiga_say::say;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::server::Start;
 use taiga_sim::worlds::{self, Saver};
-use taiga_sim::{Action, ChunkPos, Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, Sim, UNNAMED};
+use taiga_sim::{Action, ChunkPos, Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, Origin, Sim, UNNAMED};
 
 /// How many frames can be on their way to the screen.
 const QUEUED: usize = 2;
@@ -32,7 +32,7 @@ pub struct Options {
     seconds: f32,
     /// How long it goes on before it's counted.
     warm_up: f32,
-    seed: u32,
+    origin: Origin,
     save: Option<PathBuf>,
     walks: bool,
     /// How fast to fly as a spectator instead, in blocks a second.
@@ -58,7 +58,7 @@ impl Options {
             frame_rate: 60.0,
             seconds: 60.0,
             warm_up: 10.0,
-            seed: SEED,
+            origin: SEED.into(),
             save: None,
             walks: true,
             flies: None,
@@ -91,7 +91,7 @@ impl Options {
                 }
                 "--seconds" => options.seconds = value.parse().ok()?,
                 "--warm-up" => options.warm_up = value.parse().ok()?,
-                "--seed" => options.seed = value.parse().ok()?,
+                "--seed" => options.origin = value.parse().ok()?,
                 "--save" => options.save = Some(value.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--storm" => options.storm = value.parse().ok()?,
@@ -315,7 +315,7 @@ pub fn run(options: &Options) {
 fn prepare(options: &Options, file: &Path) {
     let mut sim = match &options.save {
         Some(save) => worlds::read(save, LOAD_RADIUS).expect("couldn't load the world"),
-        None => Sim::new(options.seed, LOAD_RADIUS),
+        None => Sim::new(options.origin, LOAD_RADIUS),
     };
     if let Some(hour) = options.hour {
         sim.time = hour / 24.0 * DAY;

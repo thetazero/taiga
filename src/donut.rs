@@ -6,10 +6,10 @@ use glam::{IVec2, Mat3, Vec2, Vec3, Vec3Swizzles, Vec4, Vec4Swizzles};
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use taiga_sim::cover::Cover;
-use taiga_sim::generate::{self, WATER_LEVEL};
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torus::AROUND;
-use taiga_sim::{DAY, Weather};
+use taiga_sim::{DAY, Origin, Weather};
 
 pub const USAGE: &str = "taiga donut FILE.png [--seed SEED] [--size WIDTH,HEIGHT] [--look YAW,PITCH] [--sun YAW,PITCH] [--far DISTANCE] [--hour HOUR] [--clouds 0-1] [--relief TIMES] [--detail BLOCKS] [--samples ROOT] [--turn PICTURES]
        (draws a whole world from afar, carefully, which can take minutes; the sun is where it is next to the one who looks;
@@ -39,7 +39,7 @@ const STAR_CELLS: f32 = 260.0;
 
 pub struct Options {
     file: String,
-    seed: u32,
+    origin: Origin,
     size: (usize, usize),
     /// Degrees, as in `Globe::look_from`.
     look: Vec2,
@@ -65,7 +65,7 @@ impl Options {
         let (file, rest) = args.split_first()?;
         let mut options = Self {
             file: file.clone(),
-            seed: 1,
+            origin: 1.into(),
             size: (2560, 1440),
             look: Vec2::new(20.0, 27.0),
             sun: Vec2::new(-60.0, 22.0),
@@ -84,7 +84,7 @@ impl Options {
         for option in rest.chunks(2) {
             let [name, value] = option else { return None };
             match name.as_str() {
-                "--seed" => options.seed = value.parse().ok()?,
+                "--seed" => options.origin = value.parse().ok()?,
                 "--size" => options.size = pair(value).map(|v| (v.x as usize, v.y as usize))?,
                 "--look" => options.look = pair(value)?,
                 "--sun" => options.sun = pair(value)?,
@@ -205,13 +205,13 @@ struct World {
 
 impl World {
     fn new(options: &Options) -> Self {
-        let (seed, time) = (options.seed, options.hour / 24.0 * DAY);
+        let (Origin { seed, .. }, time) = (options.origin, options.hour / 24.0 * DAY);
         let snow = Cover::usual(seed, time);
         // The tube is less than half as long around as the ring is, on the outside.
         let size = IVec2::new(AROUND, AROUND * 5 / 8) / options.detail;
         let glimpses = Field::new(size, |p| {
             let p = p.as_ivec2();
-            let glimpse = generate::glimpse(seed, p.x, p.y);
+            let glimpse = options.origin.glimpse(p.x, p.y);
             let color = map::glimpse_color(&glimpse, p, &snow);
             // Ice is brighter than any water.
             let open = glimpse.is_wet() && color.x < 100.0;

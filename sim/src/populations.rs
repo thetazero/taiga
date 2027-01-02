@@ -220,7 +220,7 @@ const SPREAD: [usize; 2] = [60, 240];
 impl Populations {
     pub fn new(land: Arc<Land>) -> Self {
         Self {
-            file: Regions::unsaved(land.seed_if_known()),
+            file: Regions::unsaved(land.origin_if_known()),
             land,
             regions: None,
             step: None,

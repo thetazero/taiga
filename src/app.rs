@@ -68,7 +68,7 @@ pub fn run(world: Option<&Path>) {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
-    let mut app = App::new(settings, Identity::load(), Audio::new(), Start::Unsaved(SEED), LOAD_RADIUS);
+    let mut app = App::new(settings, Identity::load(), Audio::new(), Start::Unsaved(SEED.into()), LOAD_RADIUS);
     if let Some(file) = world
         && let Err(error) = app.start(Start::Load(file.clone()))
     {
@@ -109,7 +109,7 @@ pub fn try_out(options: trial::Options, settings: Settings) {
     };
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = App::new(settings, identity, Audio::silent(), Start::Unsaved(SEED), LOAD_RADIUS);
+    let mut app = App::new(settings, identity, Audio::silent(), Start::Unsaved(SEED.into()), LOAD_RADIUS);
     app.servers = folder.join("servers.txt");
     let (address, password) = (options.address.clone(), options.password.clone());
     app.trial = Some(Trial::new(options));
@@ -604,6 +604,11 @@ impl App {
                     globe.reseed(worlds::new_seed());
                 }
             }
+            menu::Action::SwitchWorldGen => {
+                if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
+                    globe.switch_worldgen();
+                }
+            }
             menu::Action::NewLook => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
                     settings::new_look(&mut menu.character);
@@ -624,9 +629,9 @@ impl App {
                     menu.rules.advancements = !menu.rules.advancements;
                 }
             }
-            menu::Action::Create(name, seed, rules) => {
+            menu::Action::Create(name, origin, rules) => {
                 let file = worlds::named(Path::new(worlds::FOLDER), &name);
-                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed, rules))) {
+                if let Err(error) = file.and_then(|file| self.start(Start::New(file, origin, rules))) {
                     // With what was typed still there.
                     if let hud::Screen::Menu(menu) = &mut self.mode {
                         menu.error = Some(error);

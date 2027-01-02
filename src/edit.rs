@@ -14,7 +14,7 @@ use taiga_sim::save::Schematic;
 use taiga_sim::signs::{LETTERS, ROWS, type_on};
 use taiga_sim::torus::near;
 use taiga_sim::{
-    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Player, PlayerId, Point, Rules, Sim, kept, worlds,
+    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Origin, Player, PlayerId, Point, Rules, Sim, kept, worlds,
 };
 
 pub const USAGE: &str = "\
@@ -577,7 +577,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
         Command::Find(part) => find(sim, &part),
         Command::Who => {
             let (year, day) = year_and_day(sim.day());
-            println!("seed {}, year {year}, day {day}, {:.1} o'clock", sim.world.seed(), sim.hour());
+            println!("seed {}, year {year}, day {day}, {:.1} o'clock", sim.world.land.origin(), sim.hour());
             tell_player(sim.entities.me.id, sim.entities.me.player.pos, &sim.entities.me.inventory);
         }
         Command::Players => sim.known().for_each(|(id, pos, inventory)| tell_player(id, pos, inventory)),
@@ -614,7 +614,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
 #[derive(Default)]
 struct Options {
     save: Option<PathBuf>,
-    seed: Option<u32>,
+    origin: Option<Origin>,
     out: Option<PathBuf>,
     player: Option<PlayerId>,
     script: PathBuf,
@@ -628,14 +628,14 @@ impl Options {
             let [name, value] = arg else { return None };
             match name.as_str() {
                 "--save" => options.save = Some(path(value)?),
-                "--seed" => options.seed = Some(value.parse().ok()?),
+                "--seed" => options.origin = Some(value.parse().ok()?),
                 "--out" => options.out = Some(path(value)?),
                 "--player" => options.player = Some(value.parse().ok()?),
                 "--script" => options.script = path(value)?,
                 _ => return None,
             }
         }
-        (options.save.is_some() != options.seed.is_some() && options.script.file_name().is_some()).then_some(options)
+        (options.save.is_some() != options.origin.is_some() && options.script.file_name().is_some()).then_some(options)
     }
 }
 
@@ -683,9 +683,9 @@ fn edit(options: &Options) -> Result<(), String> {
     let script = options.script.display();
     let commands = std::fs::read_to_string(&options.script).map_err(|error| format!("{script}: {error}"))?;
     let commands = parse(&commands).map_err(|error| format!("{script}:\n{error}"))?;
-    let mut sim = match (&options.save, options.seed) {
+    let mut sim = match (&options.save, options.origin) {
         (Some(save), _) => open(&save.to_string_lossy())?,
-        (None, seed) => Sim::new(seed.expect("it was checked"), LOAD_RADIUS),
+        (None, origin) => Sim::new(origin.expect("it was checked"), LOAD_RADIUS),
     };
     let (player, me) = match options.player {
         Some(player) => (player, None),

@@ -4,9 +4,8 @@
 use crate::sky::Sky;
 use glam::{IVec2, Vec3};
 use taiga_sim::climate::Weather;
-use taiga_sim::generate::{ground, is_wet, level, under_bridge};
-use taiga_sim::rivers::{self, Run};
-use taiga_sim::{DAY, Sim};
+use taiga_sim::rivers::Run;
+use taiga_sim::{DAY, Origin, Sim};
 
 pub const USAGE: &str = "taiga forecast SEED FROM_HOUR TO_HOUR [X,Y,Z]
        taiga scout SEED X Z BLOCKS
@@ -69,7 +68,7 @@ struct Reach {
 }
 
 impl Reach {
-    /// `ground` and `level` are of any column, as in `generate`.
+    /// `ground` and `level` are of any column, as in `Origin`.
     fn new(
         run: &Run,
         ground: impl Fn(IVec2) -> i32,
@@ -89,21 +88,21 @@ impl Reach {
     }
 }
 
-fn scout(seed: u32, middle: IVec2, far: i32) {
-    for run in rivers::runs_near(seed, middle.x, middle.y, far) {
+fn scout(origin: Origin, middle: IVec2, far: i32) {
+    for run in origin.runs_near(middle.x, middle.y, far) {
         let Reach { at, level: y, falls, width, banks: [left, right] } =
-            Reach::new(&run, |p| ground(seed, p.x, p.y), |p| level(seed, p.x, p.y), |p| is_wet(seed, p.x, p.y));
+            Reach::new(&run, |p| origin.ground(p.x, p.y), |p| origin.level(p.x, p.y), |p| origin.is_wet(p.x, p.y));
         println!(
             "river {},{} level {y} falls {falls} width {width} banks {left},{right} flow {}",
             at.x, at.y, run.flow
         );
     }
-    for (x, z) in rivers::places(seed, middle.x, middle.y).lakes {
+    for (x, z) in origin.places(middle.x, middle.y).lakes {
         println!("lake {x},{z}");
     }
     for x in (middle.x - far..=middle.x + far).step_by(STEP) {
         for z in (middle.y - far..=middle.y + far).step_by(STEP) {
-            if let Some([low, high]) = under_bridge(seed, x, z) {
+            if let Some([low, high]) = origin.under_bridge(x, z) {
                 println!("bridge {x},{z} open from {low} to {high}");
             }
         }

@@ -175,7 +175,8 @@ impl Sim {
         let mut hives = all.hives;
         hives.retain(|h| h.side == IVec3::ZERO && !h.gone);
         State {
-            version: all.version,
+            // There's no land in it, so it doesn't matter which world gen made that.
+            version: crate::save::VERSION,
             nests: nests.collect(),
             fires: part.keep(all.fires, |f| &mut f.at),
             engines: part.keep(all.engines, |e| &mut e.at),

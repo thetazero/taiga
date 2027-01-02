@@ -708,7 +708,7 @@ mod tests {
     fn those_in_caves_that_were_guessed_stay_once_real_ones_replace_them() {
         // Not those that go on far down.
         let both = |i: i32| {
-            let told = super::super::lie::cave_in(1, (i % 10, i / 10));
+            let told = super::super::lie::cave_in(1.into(), (i % 10, i / 10));
             Some((told, crate::caves::find(1, i % 10, i / 10)?)).filter(|(told, _)| (1..9).contains(&told.len()))
         };
         let (mut stay, mut caves) = (0.0, 0);

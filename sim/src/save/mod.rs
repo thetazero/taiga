@@ -47,8 +47,8 @@ use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
 use crate::{
-    Bait, Block, CHEST_FROM, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown,
-    Stack, World, tables, young,
+    Bait, Block, CHEST_FROM, ChunkPos, Flat, Inventory, Item, Land, Line, Origin, Person, Player, PlayerId, Rules, Sim,
+    Sown, Stack, World, WorldGen, tables, young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -59,7 +59,10 @@ use taiga_chunks::restored::{Restored, known};
 pub(crate) use taiga_chunks::shelf::Squares;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
-const VERSION: u32 = 6;
+pub(crate) const VERSION: u32 = 6;
+/// Of worlds that aren't of the first world gen. Releases from before there were others would go on with that one's land, so
+/// they mustn't open these.
+const VERSION_OF_OTHER_LAND: u32 = 7;
 /// The oldest that can still be loaded.
 const OLDEST: u32 = 6;
 /// The same for a schematic, which has no chunks in it.
@@ -88,10 +91,23 @@ pub(crate) fn check_version(version: u32) -> Result<(), String> {
 fn check_since(version: u32, oldest: u32) -> Result<(), String> {
     if version < oldest {
         Err("it's of an older version of the game, which this one can't open".into())
-    } else if version > VERSION {
+    } else if version > VERSION_OF_OTHER_LAND {
         Err("it's of a newer version of the game".into())
     } else {
         Ok(())
+    }
+}
+
+impl State {
+    /// What its land comes from.
+    fn origin(&self) -> Result<Origin, String> {
+        let worldgen = match &*self.worldgen {
+            "" => WorldGen::V1,
+            name => {
+                WorldGen::named(name).ok_or(format!("its land is made by {name}, which this version doesn't have"))?
+            }
+        };
+        Ok(Origin { worldgen, seed: self.seed })
     }
 }
 
@@ -429,9 +445,11 @@ impl Sim {
         // The rest have when that was in `Chunk::snowed`.
         let caught_up = world.caught_up.iter().filter(|pos| world.chunks.has(pos));
         let caught_up = caught_up.map(|pos| settle_chunk(*pos)).map(|pos| (pos.x, pos.z)).collect();
+        let Origin { worldgen, seed } = world.land.origin();
         State {
-            version: VERSION,
-            seed: world.seed(),
+            version: if worldgen == WorldGen::V1 { VERSION } else { VERSION_OF_OTHER_LAND },
+            seed,
+            worldgen: worldgen.name().into(),
             hardcore: self.rules.hardcore,
             cheats: self.rules.cheats,
             advancements: self.rules.advancements,
@@ -636,10 +654,11 @@ impl Sim {
     ) -> Result<(Self, Vec<String>), String> {
         let state = &save.state;
         check_version(state.version)?;
-        if land.as_ref().is_some_and(|l| l.seed() != state.seed) {
+        let origin = state.origin()?;
+        if land.as_ref().is_some_and(|l| l.origin() != origin) {
             return Err("the land has another seed".into());
         }
-        let land = land.unwrap_or_else(|| Arc::new(Land::new(state.seed)));
+        let land = land.unwrap_or_else(|| Arc::new(Land::new(origin)));
         if let Some(lairs) = &state.lairs {
             land.have_lairs(lairs.iter().map(|l| Lair { at: l.at, age: l.age }).collect());
         }
@@ -1223,6 +1242,7 @@ mod tests {
         let state = State {
             version: VERSION,
             seed: 1,
+            worldgen: "v1".into(),
             hardcore: false,
             cheats: false,
             advancements: true,
@@ -1407,6 +1427,22 @@ mod tests {
     }
 
     #[test]
+    fn a_world_keeps_its_world_gen() {
+        let origin = Origin { worldgen: WorldGen::V2, seed: 1 };
+        let land = || Arc::new(Land::on(origin, Box::new(made::Around)));
+        let mut save = Sim::on_land(land(), 1).save();
+        assert_eq!(save.state.origin(), Ok(origin));
+        // So that releases that don't know of it refuse it, but still open the others.
+        assert_eq!([save.state.version, made::sim(1, 1).save().state.version], [7, 6]);
+        assert!(Sim::load_on(&save, 1, Some(land())).is_ok() && Sim::load_on(&save, 1, Some(made::land(1))).is_err());
+        // Older saves don't say.
+        save.state.worldgen = "".into();
+        assert_eq!(save.state.origin(), Ok(1.into()));
+        save.state.worldgen = "v0".into();
+        assert!(save.state.origin().unwrap_err().contains("v0"));
+    }
+
+    #[test]
     fn lairs_stay_where_they_were_picked() {
         let mut sim = made::sim(1, 1);
         let mut dragon = Animal::at(Kind::IceDragon, Vec3::new(3000.0, 0.0, -7000.0));
@@ -1578,7 +1614,7 @@ mod tests {
 
         assert!(check_version(OLDEST).is_ok() && check_version(VERSION).is_ok());
         assert!(check_version(OLDEST - 1).unwrap_err().contains("older"));
-        assert!(check_version(VERSION + 1).unwrap_err().contains("newer"));
+        assert!(check_version(VERSION_OF_OTHER_LAND + 1).unwrap_err().contains("newer"));
     }
 
     #[test]
@@ -1597,7 +1633,7 @@ mod tests {
     #[test]
     fn schematics_are_pasted_from_versions_whose_worlds_are_too_old() {
         for (version, is_world, is_schematic) in
-            [(3, false, false), (4, false, true), (5, false, true), (6, true, true), (7, false, false)]
+            [(3, false, false), (4, false, true), (5, false, true), (6, true, true), (7, true, true), (8, false, false)]
         {
             assert_eq!(check_version(version).is_ok(), is_world, "{version}");
             assert_eq!(check_since(version, OLDEST_SCHEMATIC).is_ok(), is_schematic, "{version}");

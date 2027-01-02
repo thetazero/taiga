@@ -2,6 +2,13 @@
 
 How the land comes to be, roughly. The code is the truth: start at `worldgen/src/generate.rs`.
 
+There are two world gens, and a world keeps the one that it was made with:
+
+- **v1** is what new worlds get unless told otherwise, and what the rest of this page is about. It's frozen: the land it makes never changes. Tests in `worldgen/src/v1.rs` fail if it does.
+- **v2** is for working on, in `worldgen/src/v2.rs`. So far, it does all as v1 does. What it's to do differently goes in a copy there.
+
+Pick v2 with "World gen" on the page where a world is made, or write a seed like `v2-7` instead of `7` wherever a command takes one: `taiga world world.png v2-7`, `taiga --screenshot land.png --seed v2-7`, `taiga edit --seed v2-7`, `taiga-server --seed v2-7`.
+
 Everything follows from the seed and the place. Land is made when someone could first see it, 2048 blocks away, and saved as it was made, so changes to world gen only show in land that nobody has seen.
 
 Only the server does it. It sends clients a summary of each chunk, and they draw the far view from those. They don't know the seed.
