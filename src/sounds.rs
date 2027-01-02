@@ -757,7 +757,7 @@ pub fn all() -> Vec<Sound> {
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Bleat, Roar, WingBeat, ColdBreath, Hiss, Chatter]);
     all.push(Seet);
-    for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
+    for (i, kind) in Kind::songbirds().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
         all.extend((0..3).map(|n| Song(Tune::somewhere(kind, 41 * n + i as u32 + 1, n as u8, 0))));
     }

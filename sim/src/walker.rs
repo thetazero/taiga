@@ -52,11 +52,6 @@ const DRAWN: f32 = 4.0;
 /// How close it gets to what it's after, in blocks, so that it's beside it and not inside.
 const BESIDE: f32 = 1.2;
 
-/// The weight of one: that of as much snow.
-pub(crate) fn weight() -> f32 {
-    Block::Snow.weight() * WIDTH * WIDTH * TALL
-}
-
 impl Animal {
     /// How much of it there is, 0 to 1: a frost walker is as healthy as it's whole. It rises out of the snow, and sinks into
     /// it as it melts, or as it's hit. Others are always whole.
@@ -217,6 +212,12 @@ mod tests {
     use super::*;
     use crate::climate::YEAR;
     use crate::{Weather, made};
+
+    #[test]
+    fn one_weighs_as_much_as_that_much_snow() {
+        let snow = Block::Snow.weight() * WIDTH * WIDTH * TALL;
+        assert!((Kind::FrostWalker.species().weight - snow).abs() < 1e-5, "{snow}");
+    }
 
     #[test]
     fn the_colder_it_is_the_more_appear() {

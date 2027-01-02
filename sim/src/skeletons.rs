@@ -441,11 +441,11 @@ mod tests {
             sim.world.bury(middle, snow);
             let block = sim.world.at(middle + dug).unwrap();
             let given = sim.turn().gather(middle + dug, block);
-            assert!(given.iter().all(|(item, _)| *item != Item::Bone), "{given:?}");
+            assert!(given.iter().all(|stack| stack.item() != Item::Bone), "{given:?}");
             sim.drop_broken();
             assert_eq!((skeletons(&sim), sim.world.bones.len()), (1, 0), "{dug}");
             assert_eq!(sim.world.at(middle), Some(Block::of_snow(snow)));
-            assert!(sim.entities.drops.iter().all(|i| i.item != Item::Bone));
+            assert!(sim.entities.drops.iter().all(|i| i.item() != Item::Bone));
         }
     }
 

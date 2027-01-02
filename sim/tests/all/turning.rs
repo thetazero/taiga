@@ -134,11 +134,11 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     assert!(sim.entities.me.inventory.take_in_hand(Item::Grain));
     click(&mut sim);
     assert_eq!((sim.entities.me.inventory.count(Item::Grain), sim.entities.me.inventory.count(Item::Flour)), (0, 0));
-    assert_eq!(sim.crates[&mill].pile.count(), 6);
+    assert_eq!(sim.crates[&mill].count(), 6);
     // The river takes a while to get as high as it stays.
     wait(&mut sim, 60.0);
     let turns = speed(&sim, mill - IVec3::X);
-    assert_eq!((sim.crates[&mill].item, sim.blown(fire)), (Item::Flour, 1.0), "at {turns}");
+    assert_eq!((sim.crates[&mill].item(), sim.blown(fire)), (Item::Flour, 1.0), "at {turns}");
     click(&mut sim);
     wait(&mut sim, 1.0);
     click(&mut sim);
@@ -152,7 +152,7 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     click(&mut sim);
     assert_eq!((sim.blown(fire), speed(&sim, wheel)), (0.0, 0.0));
     wait(&mut sim, 2.0);
-    assert_eq!((sim.crates[&mill].item, sim.crates[&mill].ground), (Item::Grain, 0.0));
+    assert_eq!((sim.crates[&mill].item(), sim.crates[&mill].ground), (Item::Grain, 0.0));
 
     // Without an axle, it's ground by hand, also when it's dried.
     sim.world.set(mill - IVec3::X, Block::Air);

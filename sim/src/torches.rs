@@ -4,9 +4,8 @@
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
-use crate::food::Batch;
 use crate::jobs::Job;
-use crate::{Block, Inventory, Item, OFF_HAND, Sim, Sound, TICK, Target, Turn, World};
+use crate::{Block, Inventory, Item, OFF_HAND, Sim, Sound, Stack, TICK, Target, Turn, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::torches::*;
@@ -27,8 +26,13 @@ pub struct Placed {
 
 impl Placed {
     /// How often it has been used, as a tool.
-    pub(crate) fn uses(self) -> u32 {
+    fn uses(self) -> u32 {
         (self.kind.lasts() - 1).min((self.kind.lasts() as f32 - self.left).max(0.0) as u32)
+    }
+
+    /// As it's carried, once it's out.
+    pub(crate) fn stack(self) -> Stack {
+        Stack::new(self.kind.item(false), 1).used(self.uses())
     }
 
     /// How high its flame is, 0 to 1.
@@ -95,7 +99,7 @@ impl Sim {
             .into_iter()
             .filter(|&on| on != IVec3::ZERO && self.world.holds_torch(pos, on))
             .find_map(|on| Torch { kind, lit, on }.block())?;
-        let uses = self.entities.me.inventory.take_used(item)?;
+        let uses = self.entities.me.inventory.take_used(item)?.worn();
         self.world.set(pos, block);
         self.torches.insert(pos, Placed { kind, left: (kind.lasts() - uses) as f32, lit });
         Some((pos, block))
@@ -115,7 +119,7 @@ impl Turn<'_> {
     /// The torch that was here falls down, and goes out.
     pub(crate) fn drop_torch(&mut self, pos: IVec3) {
         if let Some(torch) = self.torches.remove(&pos) {
-            self.drop_worn(torch.kind.item(false), Batch { rot: 0.0, count: 1 }, torch.uses(), pos.as_vec3() + 0.5);
+            self.drop_stack(torch.stack(), pos.as_vec3() + 0.5);
         }
     }
 }
@@ -123,18 +127,13 @@ impl Turn<'_> {
 impl Sim {
     /// Those that the player carries burn down, and water and rain put them out. `look_at_weather` is whether rain may do that now.
     fn tick_carried_torches(&mut self, look_at_weather: bool) {
-        let burning = TorchKind::ALL
-            .map(|kind| kind.item(true))
-            .into_iter()
-            .filter(|&lit| self.entities.me.inventory.count(lit) > 0);
-        let burning: Vec<_> = burning.collect();
-        if !burning.is_empty() {
+        if self.entities.me.inventory.has_lit() {
             let rained_on =
                 look_at_weather && is_wet(&self.weather().at(self.entities.me.player.pos)) && !self.is_under_roof();
             if rained_on || self.world.has_water(self.entities.me.player.head()) {
                 self.entities.me.inventory.douse_torches();
             } else if self.is_due(Job::BurnTorches) {
-                burning.into_iter().for_each(|lit| self.entities.me.inventory.wear(lit, 1));
+                self.entities.me.inventory.burn_torches(1);
             }
         }
     }
@@ -181,7 +180,7 @@ impl Sim {
             self.entities.me.inventory.add(Item::BirchBark, BARK);
         } else {
             let at = self.entities.me.player.pos + Vec3::Y * 0.5;
-            self.turn().drop_item(Item::BirchBark, Batch { rot: 0.0, count: BARK }, at);
+            self.turn().drop_item(Item::BirchBark, BARK, at);
         }
     }
 
@@ -218,6 +217,16 @@ mod tests {
         let dry = Local { rain: 0.0, snowfall: 0.0, clouds: 1.0, ..Weather::new(1, 0.0).at(Vec3::ZERO) };
         let wet = [dry, Local { rain: 0.5, ..dry }, Local { snowfall: 0.5, ..dry }].map(|here| is_wet(&here));
         assert_eq!(wet, [false, true, true]);
+    }
+
+    #[test]
+    fn each_that_is_lit_burns_down_by_itself() {
+        let mut inventory = Inventory::default();
+        inventory.add(crate::LIT_TORCH, 2);
+        inventory.add(crate::TORCH, 3);
+        inventory.swap(1, OFF_HAND);
+        inventory.burn_torches(7);
+        assert_eq!([0, OFF_HAND, 2].map(|slot| inventory.uses_in(slot)), [7, 7, 0]);
     }
 
     #[test]

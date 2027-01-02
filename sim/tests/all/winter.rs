@@ -107,7 +107,7 @@ fn a_hoe_tills_the_ground() {
     sim.world.set(p + IVec3::Y, Block::TallGrassTop4);
     click(&mut sim);
     assert_eq!([-1, 0, 1].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()), [Block::Soil, Block::Air, Block::Air]);
-    assert!(sim.entities.drops.iter().any(|d| d.item == Item::Fiber));
+    assert!(sim.entities.drops.iter().any(|d| d.item() == Item::Fiber));
 }
 
 #[test]

@@ -1,14 +1,14 @@
-//! What the land grows, and what each kind of animal is like. Ice dragons and frost walkers aren't among them: they don't
-//! live on what the land grows.
+//! What the land grows, and what animals are like far from players. That's all worked out from what's in `species`, by these
+//! rules: real animals and these go by the same lists. Ice dragons and frost walkers aren't among them: they don't live on
+//! what the land grows.
 //!
-//! Who eats what, and how well, is in `species`: real animals and these go by the same list. Only that and how heavy they
-//! are is from what they're like. The rest was chosen, so that they all live together: `tools/region-numbers.py` works the
-//! numbers out and writes them here and there, so change them in that. One kind breaks even where how well it eats × how
-//! much there is per chunk is `dies` × `kcal` / `keeps`, and more in the cold: see `cold`. Of what isn't an animal, it has
-//! to be more: see `Kind::gets`.
+//! In caves, a chunk is 256 blocks of dark floor, however many chunks those are in.
 
 use super::real::{REAL, number};
-use crate::species::Food as Eaten;
+use super::{SUMMER, most};
+use crate::animals::Kind;
+use crate::chunk::SIZE;
+use crate::species::{Away, Food as Eaten, Grazes, Much, Numbers};
 use std::sync::LazyLock;
 
 /// Where something lives or grows. Each chunk can have some of all of them.
@@ -76,7 +76,7 @@ impl Food {
     pub fn layer(self) -> Layer {
         match self {
             Food::Fungi | Food::Gnats => Layer::Caves,
-            _ if FOODS[self as usize].2 => Layer::Water,
+            _ if PLANTS[self as usize].in_water => Layer::Water,
             _ => Layer::Land,
         }
     }
@@ -91,65 +91,111 @@ impl Food {
     }
 }
 
-/// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in
-/// water. Of food that's really there, see `Food::is_seen`, there's as much as that is
-/// worth: see `lie`. For that, the number here only tells how much animals like a place, and how many a new world has there.
-pub const FOODS: [(&str, f32, bool); FOOD] = [
-    ("grass", 70.0, false),
-    ("twigs", 12.2, false),
-    ("trees by water", 6.2, false),
-    ("plants by water", 1.6, false),
-    ("buds", 0.5, false),
-    ("berries", 3.8, false),
-    ("honey", 1.2, false),
-    ("nuts", 0.42, false),
-    ("acorns", 0.066, false),
-    ("small seeds", 0.4, false),
-    ("worms", 0.3, false),
-    ("caterpillars", 0.31, false),
-    ("flying insects", 0.19, false),
-    ("scraps and roots", 0.67, false),
-    ("fungi in caves", 1.94, false),
-    ("gnats in caves", 0.13, false),
-    ("small water life", 2.7, true),
-    ("shrimp", 2.4, true),
-    ("cones", 1.44, false),
+/// What's known of a food, whoever eats it.
+struct Plants {
+    name: &'static str,
+    in_water: bool,
+    /// How much of it grows in a year where it grows best, in kcal per square meter, if it's really there: see
+    /// `Food::is_seen`. That's as much as what world generation puts there is worth, see `lie`, whoever eats it. Of the
+    /// others, as much grows as those that eat it need.
+    worth: Option<f32>,
+    /// How well it grows on good land, of how well it does where it's best. All caves are as good.
+    good: f32,
+    /// How much of what those that eat it would need it feeds. They find it just as easily.
+    feeds: f32,
+}
+
+const fn seen(name: &'static str, worth: f32, good: f32) -> Plants {
+    Plants { name, in_water: false, worth: Some(worth), good, feeds: 1.0 }
+}
+
+const fn unseen(name: &'static str, good: f32) -> Plants {
+    Plants { name, in_water: false, worth: None, good, feeds: 1.0 }
+}
+
+/// In the order of `Food`.
+const PLANTS: [Plants; FOOD] = [
+    seen("grass", 70.0, 0.3),
+    seen("twigs", 12.2, 0.4),
+    seen("trees by water", 6.2, 0.15),
+    unseen("plants by water", 0.4),
+    unseen("buds", 0.4),
+    Plants { feeds: 0.25, ..seen("berries", 3.8, 0.2) },
+    seen("honey", 1.2, 0.2),
+    unseen("nuts", 0.4),
+    unseen("acorns", 0.4),
+    unseen("small seeds", 0.3),
+    unseen("worms", 0.4),
+    unseen("caterpillars", 0.4),
+    unseen("flying insects", 0.65),
+    unseen("scraps and roots", 0.4),
+    seen("fungi in caves", 1.94, 1.0),
+    unseen("gnats in caves", 1.0),
+    Plants { in_water: true, ..unseen("small water life", 1.0) },
+    Plants { in_water: true, ..unseen("shrimp", 1.0) },
+    seen("cones", 1.44, 0.4),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Goes {
-    Walks,
-    Swims,
-    /// It lives on land, but gets over water.
-    Flies,
+/// How well things grow over a year outside of caves, where they do best.
+const IN_A_YEAR: f64 = 0.7;
+
+/// Each food by name, about how much of it grows in a year where it grows best, in kcal per square meter, and whether it's in
+/// water. Of food that's really there, this only tells how much animals like a place, and how many a new world has there.
+pub static FOODS: LazyLock<[(&'static str, f32, bool); FOOD]> = LazyLock::new(|| {
+    Food::ALL.map(|food| {
+        let plants = &PLANTS[food as usize];
+        (plants.name, plants.worth.unwrap_or_else(|| rounded(feeds_all(food))), plants.in_water)
+    })
+});
+
+/// How much of a food has to grow, in kcal per square meter and year where it's best, for as many as it should support of
+/// all that eat it.
+fn feeds_all(food: Food) -> f64 {
+    let warm = if food.layer() == Layer::Caves { 1.0 } else { IN_A_YEAR };
+    let grows = f64::from((SIZE * SIZE) as f32 / SUMMER) * f64::from(PLANTS[food as usize].good) * warm;
+    let eaten = |kind: &&Numbers, real: Kind| {
+        let part = real.species().eats.iter().find_map(|f| match f {
+            Eaten::Wild(eaten, much) if *eaten == food => Some(f64::from(much.part)),
+            _ => None,
+        })?;
+        let Grazes { supports, scarce } = kind.grazes.as_ref()?;
+        Some(
+            part * f64::from(*supports) * kind.needs_in_cold()
+                / f64::from(kind.gets)
+                / (grows * f64::from(1.0 - scarce)),
+        )
+    };
+    KINDS.iter().zip(REAL).filter_map(|(kind, real)| eaten(kind, real)).sum()
 }
 
-pub struct Kind {
-    pub name: &'static str,
-    pub goes: Goes,
-    /// How much is in one, in kcal.
-    pub(super) kcal: f32,
-    /// How many kcal it gets out of each in what it eats that isn't an animal. The less that is, the fewer live on the same
-    /// land, and the fewer of those that hunt them.
-    pub(crate) gets: f32,
-    /// How many of the calories that it gets become animals, 0 to 1.
-    pub(super) keeps: f32,
-    /// How many of all die in a day if there's no food, where it's warm.
-    pub(super) dies: f32,
-    /// By how much they grow in a day at most, however much food there is, for each there is.
-    pub(super) grows: f32,
-    /// How easily they go to a better region beside theirs: how many do in a day, for each chunk of the border, each that
-    /// there is per chunk, and each 1 that it's better. Those in herds don't.
-    pub(super) flows: f32,
-    /// How many there are per chunk in a new world, where all that it eats grows as well as it can, or in each herd.
-    /// Those with 0 aren't in the world yet.
-    pub(super) starts: f32,
+/// To two digits: none of this is known any better. What's halfway goes up, even if that's a bit less as an `f32`.
+fn rounded(number: f64) -> f32 {
+    format!("{:.1e}", number * (1.0 + 1e-6)).parse().expect("it's a number")
 }
 
-impl Kind {
+impl Numbers {
     /// How much one eats in a day at most, in kcal, if it uses up this many times as much food as where it's warm.
     pub(super) fn eats_at_most(&self, burns: f32) -> f32 {
         (self.grows + self.dies * burns) * self.kcal / self.keeps
+    }
+
+    /// How much one needs in a day, in kcal, on average over a year.
+    fn needs_in_cold(&self) -> f64 {
+        f64::from(self.dies) * f64::from(self.burns) * f64::from(self.kcal) / f64::from(self.keeps)
+    }
+
+    /// How well it finds a food.
+    fn finds(&self, food: Food, much: &Much) -> f32 {
+        let scarce = self.grazes.as_ref().map_or(1.0, |g| g.scarce);
+        let usual = || most(food as usize) / PLANTS[food as usize].feeds * PLANTS[food as usize].good * scarce;
+        let there = much.there.unwrap_or_else(usual);
+        rounded(f64::from(much.part) * self.needs_in_cold() / f64::from(self.gets) / f64::from(there))
+    }
+
+    /// How well it catches another.
+    fn catches(&self, prey: &Numbers, much: &Much) -> f32 {
+        let there = much.there.expect("only dragons go by another rule");
+        rounded(f64::from(much.part) * self.needs_in_cold() / (f64::from(there) * f64::from(prey.kcal)))
     }
 }
 
@@ -162,13 +208,20 @@ struct Diet {
 
 /// Of each kind, what real ones eat too: it's all from `Species::eats`.
 static DIETS: LazyLock<Vec<Diet>> = LazyLock::new(|| {
-    let of = |real: &crate::animals::Kind| {
-        let all = || real.species().eats.iter();
-        let grown = |food: &Eaten| if let Eaten::Wild(food, well) = food { Some((*food, *well)) } else { None };
-        let prey = |food: &Eaten| if let Eaten::Prey(kind, well) = food { Some((number(*kind)?, *well)) } else { None };
-        Diet { eats: all().filter_map(grown).collect(), hunts: all().filter_map(prey).collect() }
+    let of = |(kind, real): (&&Numbers, Kind)| {
+        let mut diet = Diet { eats: Vec::new(), hunts: Vec::new() };
+        for food in real.species().eats {
+            match food {
+                Eaten::Wild(food, much) => diet.eats.push((*food, kind.finds(*food, much))),
+                Eaten::Prey(prey, much) => {
+                    diet.hunts.extend(number(*prey).map(|prey| (prey, kind.catches(KINDS[prey], much))));
+                }
+                _ => {}
+            }
+        }
+        diet
     };
-    REAL.iter().map(of).collect()
+    KINDS.iter().zip(REAL).map(of).collect()
 });
 
 /// What a kind eats that isn't an animal.
@@ -193,102 +246,69 @@ pub(super) fn lives_on(hunter: usize, (prey, well): &(usize, f32)) -> f32 {
     (well * prey.starts * prey.kcal * hunter.keeps / (hunter.kcal * hunter.dies)).min(1.0)
 }
 
-pub const DEER: usize = 0;
+/// Which of `KINDS` one is that's surely among them.
+const fn known(kind: Kind) -> usize {
+    match number(kind) {
+        Some(number) => number,
+        None => panic!("it isn't a number"),
+    }
+}
+
+pub const DEER: usize = known(Kind::Deer);
 #[cfg(test)]
-pub const HARE: usize = 1;
+pub const HARE: usize = known(Kind::Hare);
 #[cfg(test)]
-pub const WOLF: usize = 2;
+pub const WOLF: usize = known(Kind::Wolf);
 #[cfg(test)]
-pub const BEAR: usize = 3;
-pub const BEAVER: usize = 4;
+pub const BEAR: usize = known(Kind::Bear);
+pub const BEAVER: usize = known(Kind::Beaver);
 #[cfg(test)]
-pub const RAT: usize = 5;
+pub const RAT: usize = known(Kind::Rat);
 #[cfg(test)]
-pub const CHIPMUNK: usize = 6;
+pub const CHIPMUNK: usize = known(Kind::Chipmunk);
 #[cfg(test)]
-pub const OWL: usize = 13;
+pub const OWL: usize = known(Kind::Owl);
 #[cfg(test)]
-pub const EAGLE: usize = 14;
-pub const GOOSE: usize = 15;
-pub const PERCH: usize = 16;
-pub const SALMON: usize = 18;
+pub const EAGLE: usize = known(Kind::Eagle);
+pub const GOOSE: usize = known(Kind::Goose);
+pub const PERCH: usize = known(Kind::Perch);
+pub const SALMON: usize = known(Kind::Salmon);
 #[cfg(test)]
-pub const BAT: usize = 19;
-pub const BEETLE: usize = 20;
+pub const BAT: usize = known(Kind::Bat);
+pub const BEETLE: usize = known(Kind::Beetle);
 #[cfg(test)]
-pub const SALAMANDER: usize = 21;
+pub const SALAMANDER: usize = known(Kind::Salamander);
 #[cfg(test)]
-pub const CAVE_SPIDER: usize = 22;
+pub const CAVE_SPIDER: usize = known(Kind::CaveSpider);
 #[cfg(test)]
-pub const SQUIRREL: usize = 23;
-pub const SHEEP: usize = 24;
+pub const SQUIRREL: usize = known(Kind::Squirrel);
 #[cfg(test)]
-pub const MOOSE: usize = 25;
+pub const SHEEP: usize = known(Kind::Sheep);
+#[cfg(test)]
+pub const MOOSE: usize = known(Kind::Moose);
 
 /// Where one of a kind lives.
 pub(super) fn layer_of(kind: usize) -> Layer {
-    match KINDS[kind].goes {
-        _ if REAL[kind].lives_in_caves() => Layer::Caves,
-        Goes::Swims => Layer::Water,
+    match REAL[kind] {
+        real if real.lives_in_caves() => Layer::Caves,
+        real if real.swims() => Layer::Water,
         _ => Layer::Land,
     }
 }
 
-#[rustfmt::skip]
-pub static KINDS: [Kind; 26] = [
-    Kind { name: "deer", goes: Goes::Walks, kcal: 15600.0, gets: 0.5, keeps: 0.5, dies: 0.01, grows: 0.03,
-        flows: 0.0, starts: 65.0 },
-    Kind { name: "hare", goes: Goes::Walks, kcal: 1000.0, gets: 0.5, keeps: 0.5, dies: 0.04, grows: 0.07,
-        flows: 1.5, starts: 0.42 },
-    Kind { name: "wolf", goes: Goes::Walks, kcal: 6440.0, gets: 0.5, keeps: 0.12, dies: 0.02, grows: 0.03,
-        flows: 12.0, starts: 0.008 },
-    Kind { name: "bear", goes: Goes::Walks, kcal: 33300.0, gets: 0.5, keeps: 0.45, dies: 0.015, grows: 0.03,
-        flows: 5.0, starts: 0.017 },
-    Kind { name: "beaver", goes: Goes::Walks, kcal: 3330.0, gets: 0.5, keeps: 0.5, dies: 0.04, grows: 0.05,
-        flows: 1.5, starts: 0.17 },
-    Kind { name: "rat", goes: Goes::Walks, kcal: 150.0, gets: 0.5, keeps: 0.5, dies: 0.08, grows: 0.07,
-        flows: 1.5, starts: 0.1025 },
-    Kind { name: "chipmunk", goes: Goes::Walks, kcal: 43.3, gets: 0.25, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.1875 },
-    Kind { name: "grouse", goes: Goes::Flies, kcal: 250.0, gets: 0.5, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.082 },
-    Kind { name: "jay", goes: Goes::Flies, kcal: 12.2, gets: 0.5, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.3 },
-    Kind { name: "great tit", goes: Goes::Flies, kcal: 40.0, gets: 0.5, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.37 },
-    Kind { name: "warbler", goes: Goes::Flies, kcal: 40.0, gets: 0.5, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.225 },
-    Kind { name: "chaffinch", goes: Goes::Flies, kcal: 40.0, gets: 0.5, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.55 },
-    Kind { name: "robin", goes: Goes::Flies, kcal: 40.0, gets: 0.25, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.19 },
-    Kind { name: "owl", goes: Goes::Flies, kcal: 156.0, gets: 0.5, keeps: 0.08, dies: 0.04, grows: 0.05,
-        flows: 12.0, starts: 0.00425 },
-    Kind { name: "eagle", goes: Goes::Flies, kcal: 778.0, gets: 0.5, keeps: 0.1, dies: 0.02, grows: 0.03,
-        flows: 4.0, starts: 0.01 },
-    Kind { name: "goose", goes: Goes::Flies, kcal: 556.0, gets: 0.5, keeps: 0.5, dies: 0.04, grows: 0.05,
-        flows: 0.0, starts: 43.0 },
-    Kind { name: "perch", goes: Goes::Swims, kcal: 250.0, gets: 0.5, keeps: 0.5, dies: 0.04, grows: 0.15,
-        flows: 6.0, starts: 0.6 },
-    Kind { name: "pike", goes: Goes::Swims, kcal: 1110.0, gets: 0.5, keeps: 0.3, dies: 0.0078, grows: 0.026,
-        flows: 10.0, starts: 0.0275 },
-    Kind { name: "salmon", goes: Goes::Swims, kcal: 889.0, gets: 0.5, keeps: 0.5, dies: 0.04, grows: 0.05,
-        flows: 6.0, starts: 0.2 },
-    Kind { name: "bat", goes: Goes::Flies, kcal: 4.44, gets: 0.5, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 0.0, starts: 1.1 },
-    Kind { name: "beetle", goes: Goes::Walks, kcal: 1110.0, gets: 0.5, keeps: 0.5, dies: 0.002, grows: 0.03,
-        flows: 0.0, starts: 1.2 },
-    Kind { name: "salamander", goes: Goes::Walks, kcal: 444.0, gets: 0.5, keeps: 0.4, dies: 0.002, grows: 0.02,
-        flows: 0.0, starts: 0.45 },
-    Kind { name: "cave spider", goes: Goes::Walks, kcal: 2670.0, gets: 0.5, keeps: 0.4, dies: 0.0008, grows: 0.01,
-        flows: 0.0, starts: 0.15 },
-    Kind { name: "squirrel", goes: Goes::Walks, kcal: 225.0, gets: 0.25, keeps: 0.5, dies: 0.06, grows: 0.07,
-        flows: 1.5, starts: 0.037 },
-    Kind { name: "sheep", goes: Goes::Walks, kcal: 5560.0, gets: 0.5, keeps: 0.5, dies: 0.015, grows: 0.03,
-        flows: 0.0, starts: 12.0 },
-    Kind { name: "moose", goes: Goes::Walks, kcal: 62200.0, gets: 0.5, keeps: 0.5, dies: 0.01, grows: 0.02,
-        flows: 5.0, starts: 0.012 },
-];
+/// What each of `REAL` is far from players.
+pub(crate) static KINDS: [&Numbers; REAL.len()] = {
+    let Away::Numbers(first) = &REAL[0].species().away else { panic!("it isn't a number") };
+    let mut all = [first; REAL.len()];
+    let mut i = 0;
+    while i < all.len() {
+        if let Away::Numbers(numbers) = &REAL[i].species().away {
+            all[i] = numbers;
+        }
+        i += 1;
+    }
+    all
+};
 
 /// Who hunts each of them, and how well.
 pub(super) static HUNTERS: LazyLock<Vec<Vec<(usize, f32)>>> = LazyLock::new(|| {

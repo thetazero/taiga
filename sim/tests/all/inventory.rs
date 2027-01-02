@@ -140,19 +140,16 @@ fn what_the_cursor_holds_is_never_lost() {
 }
 
 #[test]
-fn split_torches_keep_their_wear() {
+fn torches_that_have_burned_do_not_stack() {
     let mut inventory = Inventory::default();
-    inventory.add(TORCH, 3);
+    inventory.add(TORCH, 1);
     inventory.wear(TORCH, 200);
-    inventory.lift(0, true);
-    inventory.put_down(1, false);
-    assert_eq!([0, 1].map(|i| inventory.condition_in(i)), [Some(1.0 - 200.0 / 240.0), Some(1.0)]);
-    inventory.select(1);
-    inventory.wear(TORCH, 100);
-    // Together, they've burned for more than a whole one.
+    inventory.add(TORCH, 3);
+    assert_eq!([0, 1].map(|i| inventory.at(i)), [Some((TORCH, 1)), Some((TORCH, 3))]);
+    // They trade places.
     inventory.lift(0, false);
     inventory.put_down(1, false);
-    assert_eq!((inventory.slots()[1], inventory.condition_in(1)), (Some((TORCH, 2)), Some(0.75)));
+    assert_eq!((inventory.condition_in(1), inventory.on_cursor()), (Some(1.0 - 200.0 / 240.0), Some((TORCH, 3))));
 }
 
 #[test]

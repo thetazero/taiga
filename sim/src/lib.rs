@@ -205,6 +205,7 @@ pub use sound::{Material, Noise, Sound};
 pub use stats::{Stat, Stats};
 pub use store::Store;
 pub use stress::{Creak, FallingBlock};
+use vitals::Dangers;
 pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, MOST_PUBLIC, Sign, Theirs, Waypoint};
 pub use world::World;
@@ -232,10 +233,10 @@ pub(crate) use turn::Turn;
 pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
-    Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, EggOf, FADES, FLAT_SIDES, FUR_CLOTHES,
-    Flat, Group, Item, Keeps, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Noodles,
-    Piece, Point, RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk,
-    hash, heading, item, latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
+    Bait, Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, EggOf, FADES, FLAT_SIDES,
+    FUR_CLOTHES, Flat, Group, Item, Keeps, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need,
+    Noodles, Piece, Point, RECIPES, Recipe, Sown, Stack, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block,
+    charcoal, chunk, hash, heading, item, latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
 };
 
 use crate::death::Hazard;
@@ -621,10 +622,16 @@ impl Sim {
             self.entities.me.here.water = self.temperature(self.entities.me.player.waist());
         }
         self.entities.me.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
-        let smoke = self.world.chokes(self.entities.me.player.head());
-        let burning = self.entities.me.player.in_fire(&self.world);
-        // Those in a bed or a boat are where that has them.
-        let smothered = self.walks() && self.entities.me.player.is_smothered(&self.world);
+        let dangers = Dangers {
+            burning: self.entities.me.player.in_fire(&self.world),
+            // Those in a bed or a boat are where that has them.
+            smothered: self.walks() && self.entities.me.player.is_smothered(&self.world),
+            smoke: self.world.chokes(self.entities.me.player.head()),
+            // Nobody sleeps in a flooded bed, and `player` is still where they went to bed from.
+            under_water: self.entities.me.sleep.is_none()
+                && self.entities.me.player.is_head_under_water(&self.world)
+                && !self.is_in_boat(),
+        };
         // They last as long as they're of use.
         if wears && self.felt() < vitals::COMFORTABLE {
             let tore = self.entities.me.inventory.wear_clothes();
@@ -645,9 +652,15 @@ impl Sim {
         };
         let warming = self.warming();
         let Person { player, vitals, .. } = &mut *self.entities.me;
-        for (hurts, by) in vitals.tick(&mut player.health, warming, burning, smoke, smothered, exertion) {
+        for (hurts, by) in vitals.tick(&mut player.health, warming, dangers, exertion) {
             self.turn().hurt_me(by, hurts);
         }
+    }
+
+    /// Whether the player sits or stands in a boat.
+    pub(crate) fn is_in_boat(&self) -> bool {
+        let id = self.entities.me.id;
+        self.entities.me.player.aboard || self.entities.boats.iter().any(|boat| boat.rowers.iter().any(|r| r.0 == id))
     }
 
     /// Whether the player sits in or on what goes without any work of theirs, like a train.

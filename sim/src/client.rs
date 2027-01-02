@@ -1318,11 +1318,9 @@ mod tests {
         sim.world.set(fire, Block::of_fire(60.0));
         sim.fires.insert(fire, 40.0);
         sim.world.set(torch, Block::Torch);
-        sim.entities.drops.push(crate::Drop::at(
-            Item::Stick,
-            crate::food::Batch { rot: 0.0, count: 1 },
-            sim.entities.me.player.pos + Vec3::Z * 3.0,
-        ));
+        sim.entities
+            .drops
+            .push(crate::Drop::at(crate::Stack::new(Item::Stick, 1), sim.entities.me.player.pos + Vec3::Z * 3.0));
         let mut party = Party::of_two(sim, 0.0, 0.0);
         for _ in 0..30 {
             party.play(1.0);
@@ -1334,7 +1332,7 @@ mod tests {
             );
             let flame = |sim: &Sim| sim.torches.values().map(|t| t.flame()).sum::<f32>();
             assert!((flame(real) - flame(seen)).abs() < 0.02);
-            assert_eq!(real.entities.drops[0].item, seen.entities.drops[0].item);
+            assert_eq!(real.entities.drops[0].item(), seen.entities.drops[0].item());
             assert!(real.entities.drops[0].pos.distance(seen.entities.drops[0].pos) < 0.1);
             let theirs = real.someone(PlayerId(1)).unwrap();
             assert_eq!(theirs.player.pos, seen.entities.me.player.pos);

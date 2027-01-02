@@ -5,11 +5,9 @@ use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT};
 use crate::damage::{Actor, Harm};
 use crate::death::Hazard;
-use crate::food::Batch;
-use crate::item::Item;
 use crate::senses::Who;
 use crate::torus::off;
-use crate::{Block, Entity, Point, Sim, Sound, TICK, World, is_entity};
+use crate::{Block, Entity, Point, Sim, Sound, Stack, TICK, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 /// Ticks between looking at places where something changed.
@@ -70,7 +68,7 @@ pub struct FallingBlock {
     pub entity: Entity,
     pub block: Block,
     /// What it breaks into.
-    pub(crate) gives: Vec<(Item, Batch)>,
+    pub(crate) gives: Vec<Stack>,
 }
 
 is_entity!(FallingBlock);
@@ -221,8 +219,8 @@ impl Sim {
             p.y += 1;
         }
         self.crash(falling.block, p);
-        for (item, batch) in falling.gives {
-            self.turn().drop_item(item, batch, p.as_vec3() + 0.5);
+        for stack in falling.gives {
+            self.turn().drop_stack(stack, p.as_vec3() + 0.5);
         }
     }
 }
@@ -255,7 +253,7 @@ mod tests {
         assert_eq!(sim.world.at(p), Some(Block::Air));
         let falling = &sim.entities.falling_blocks[0];
         assert_eq!(falling.block, Block::PineLeaves);
-        assert!(falling.gives.iter().any(|(item, batch)| *item == crate::Item::Cone && batch.count == 1));
+        assert!(falling.gives.iter().any(|s| s.item() == crate::Item::Cone && s.count() == 1));
     }
 
     #[test]

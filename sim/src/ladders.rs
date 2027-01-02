@@ -1,7 +1,6 @@
 //! Ladders: they hang on a wall, and are climbed by walking into it. Faces of rock are climbed without any: see `faces`.
 
 use crate::block::WAYS;
-use crate::food::Batch;
 use crate::hands::REACH;
 use crate::player::{Player, WIDTH};
 use crate::{Block, Input, Item, Point, Sim, Sound, TICK, Target, World};
@@ -168,7 +167,7 @@ impl Sim {
             }
             self.around.world.set(p, self.around.world.left_without(p));
             self.block_noise(Sound::Break, block, p);
-            self.turn().drop_item(Item::Block(block.as_carried()), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
+            self.turn().drop_item(Item::Block(block.as_carried()), 1, p.as_vec3() + 0.5);
         }
     }
 }
