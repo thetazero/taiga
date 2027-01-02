@@ -30,6 +30,7 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
             NamedKey::Shift => Some(KeyCode::ShiftLeft),
             NamedKey::Control if location == KeyLocation::Right => Some(KeyCode::ControlRight),
             NamedKey::Control => Some(KeyCode::ControlLeft),
+            NamedKey::Alt if location == KeyLocation::Left => Some(KeyCode::AltLeft),
             _ => None,
         },
         Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_alphanumeric() => {
