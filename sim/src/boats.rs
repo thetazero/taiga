@@ -10,7 +10,6 @@ use crate::metal::Tool;
 use crate::players::{Person, PlayerId};
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
-use crate::water::FULL;
 use crate::{Block, Entity, Input, Material, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases, is_entity};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -487,9 +486,16 @@ impl Boat {
             cells
         };
         if let Some(y) = risen(&world.chunks, self.pos.y, touched).filter(|_| !is_blocked.get()) {
-            self.lift -= y - self.pos.y;
+            self.ease_up(y - self.pos.y);
             self.pos.y = y;
         }
+    }
+
+    /// As it's put this much higher at once, have it drawn on its way there, from where it was.
+    fn ease_up(&mut self, by: f32) {
+        self.lift -= by;
+        // Or it would start this tick too low, by as much.
+        self.previous_pos.y += by;
     }
 
     /// How much of its weight is felt here.
@@ -526,7 +532,7 @@ impl Boat {
         self.pos.y += moved;
         if self.lift < 0.0 && moved < 0.0 {
             // The ice that it was getting up onto broke: it hasn't looked that high yet.
-            self.lift = (self.lift - moved).min(0.0);
+            self.ease_up(moved.max(self.lift));
         }
         self.on_ground = moved != wanted && wanted < 0.0;
         if self.on_ground {
@@ -738,7 +744,7 @@ impl Boat {
                 if further.abs() > moved.abs() {
                     self.pos.go(axis, further);
                     self.pos.y += self.free_distance(world, 1, low.y - self.pos.y);
-                    self.lift -= self.pos.y - low.y;
+                    self.ease_up(self.pos.y - low.y);
                     continue;
                 }
                 self.pos = low;
@@ -1484,6 +1490,7 @@ mod tests {
     use super::*;
     use crate::TICK_RATE;
     use crate::food::CRATE_HOLDS;
+    use crate::water::FULL;
 
     /// One that's finished, afloat.
     fn built(widths: &[usize], hull: Hull) -> Boat {
@@ -1715,10 +1722,12 @@ mod tests {
             let mut boat = Boat { entity: Entity::at(start), ..built(&[1; 3], Hull::Hide) };
             let mut settle = |ice: Block| {
                 cells().for_each(|cell| sim.world.freeze(cell, ice));
-                let seen = boat.place(Vec3::ZERO).y;
-                boat.tick(&sim.world, &Input::default());
-                assert!((boat.place(Vec3::ZERO).y - seen).abs() < 0.2, "{block:?}: it doesn't jump");
-                (0..2 * TICK_RATE as u32).for_each(|_| _ = boat.tick(&sim.world, &Input::default()));
+                for _ in 0..2 * TICK_RATE as u32 {
+                    let seen = boat.drawn(1.0).0.y;
+                    boat.tick(&sim.world, &Input::default());
+                    let [from, to] = [0.0, 1.0].map(|t| (boat.drawn(t).0.y - seen).abs());
+                    assert!(from.max(to) < 0.2, "{block:?}, {ice:?}: it doesn't jump, {from}, {to}");
+                }
                 (boat.place(Vec3::ZERO).y - p.y as f32, boat.afloat)
             };
             let floats = settle(Block::Water);
