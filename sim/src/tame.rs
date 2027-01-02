@@ -773,7 +773,7 @@ mod tests {
             let to = animal.middle() - sim.entities.me.player.eye(1.0);
             let far = animal.hit(&sim.world, sim.entities.me.player.eye(1.0), to.normalize()).unwrap();
             sim.entities.me.inventory = Default::default();
-            assert!(far < sim.weapon_reach() - 0.2, "{kind:?} is {far} away");
+            assert!(far < sim.weapon().reach - 0.2, "{kind:?} is {far} away");
         }
     }
 

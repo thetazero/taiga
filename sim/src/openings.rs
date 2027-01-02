@@ -70,11 +70,11 @@ impl Animal {
 
     /// How much a hit hurts it, which staggers it if it's open.
     pub(crate) fn caught(&mut self, harm: &Harm) -> f32 {
-        if !harm.is_blow() || !self.is_open() {
-            return harm.amount;
+        let is_open = harm.is_blow() && self.is_open();
+        if is_open || harm.staggers {
+            self.stagger();
         }
-        self.stagger();
-        harm.amount * HURTS
+        if is_open { harm.amount * HURTS } else { harm.amount }
     }
 }
 

@@ -552,10 +552,10 @@ pub fn put_at(world: &World, cell: IVec3, up: Vec3, life: Life) -> Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::hits_to_kill;
     use crate::depths::UNFELT;
     use crate::hands::HIT_INTERVAL;
     use crate::metal::{Metal, Tool};
+    use crate::weapons::hits_to_kill;
     use crate::{Input, made};
     use crate::{Inventory, Item};
 
