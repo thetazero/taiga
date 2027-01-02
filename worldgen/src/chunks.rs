@@ -5,7 +5,7 @@ use crate::generate::{
     plant, under_bridge,
 };
 use crate::lairs::Lairs;
-use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, mines, rock, volcanoes};
+use crate::{boulders, caves, coal, copper, craters, depths, forges, iron, lairs, mines, rock, volcanoes};
 use glam::IVec3;
 use taiga_matter::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use taiga_matter::noise::place_hash01;
@@ -130,6 +130,12 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     let mines = mines::near(seed, ox - GIANT_REACH, oz - GIANT_REACH, SIZE + 2 * GIANT_REACH);
     for mine in &mines {
         mine.lay(&mut chunk, pos, &mut tops);
+    }
+
+    let forge = forges::by(seed, ox + SIZE / 2, oz + SIZE / 2);
+    let forge = forge.as_ref().map(|(all, i)| &all[*i]);
+    if let Some(forge) = forge {
+        forge.lay(&mut chunk, pos, &mut tops);
     }
 
     // Trees rooted outside the chunk can reach into it.

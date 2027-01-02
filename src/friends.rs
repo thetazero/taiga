@@ -484,20 +484,23 @@ pub fn torch_tips(sim: &Sim, shows_player: bool, t: f32) -> impl Iterator<Item =
     })
 }
 
-/// Where the pale lanterns are that they hold, or have on their heads, and how bright.
+/// Where the lanterns are that they hold, or have on their heads, and how bright. That's less than 0 for pale ones.
 fn lanterns(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
-    seen(sim).filter(|p| p.sleep.is_none()).filter_map(move |who| {
-        let bright = who.inventory.pale_light();
-        let is_lantern = |item: Option<Item>| item == Some(Item::Block(Block::PaleLantern));
-        let hands = [who.inventory.held(), who.inventory.off_hand()].map(is_lantern);
-        (bright > 0.0).then(|| {
-            let pose = Pose::of(sim, &who, t);
-            let at = match hands {
-                [false, false] => pose.place(Limb::Head, LAMP),
-                [is_right, _] => pose.hand(!is_right).0,
-            };
-            (at.into(), bright)
-        })
+    seen(sim).filter(|p| p.sleep.is_none()).flat_map(move |who| {
+        let of = |(lantern, bright): (Block, f32)| {
+            (bright != 0.0).then(|| {
+                let is_it = |item: Option<Item>| item == Some(Item::Block(lantern));
+                let pose = Pose::of(sim, &who, t);
+                let at = match [who.inventory.held(), who.inventory.off_hand()].map(is_it) {
+                    [false, false] => pose.place(Limb::Head, LAMP),
+                    [is_right, _] => pose.hand(!is_right).0,
+                };
+                (at.into(), bright)
+            })
+        };
+        let kinds =
+            [(Block::EmberLantern, who.inventory.ember_light()), (Block::PaleLantern, -who.inventory.pale_light())];
+        kinds.into_iter().filter_map(of).collect::<Vec<_>>()
     })
 }
 
@@ -508,7 +511,7 @@ pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] 
     let own =
         [sim.held_flame(), -sim.entities.me.inventory.pale_light()].map(|bright| (sim.eye(t) - eye).extend(bright));
     let flames = torch_tips(sim, false, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness()));
-    let mut others: Vec<_> = flames.chain(lanterns(sim, t).map(|(at, bright)| (at - eye).extend(-bright))).collect();
+    let mut others: Vec<_> = flames.chain(lanterns(sim, t).map(|(at, bright)| (at - eye).extend(bright))).collect();
     others.sort_by(|a, b| a.truncate().length().total_cmp(&b.truncate().length()));
     let mut torches = [Vec4::ZERO; TORCHES];
     let own = own.into_iter().filter(|light| playing && light.w != 0.0);

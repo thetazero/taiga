@@ -1,4 +1,4 @@
-//! What a mine is made of while it's built, and the things that pieces put there.
+//! What a mine or a forge is made of while it's built, and the things that pieces put there.
 
 use glam::{IVec2, IVec3};
 use taiga_matter::Block;
@@ -10,7 +10,7 @@ use taiga_matter::noise::Random;
 const RUBBLE: f32 = 0.12;
 const CRACKED: f32 = 0.25;
 
-pub(super) struct Blocks {
+pub(crate) struct Blocks {
     pub seed: u32,
     pub random: Random,
     pub all: HashMap<IVec3, Block>,
@@ -181,25 +181,25 @@ impl Blocks {
 }
 
 /// To the side of a way.
-pub(super) fn side_of(way: IVec3) -> IVec3 {
+pub(crate) fn side_of(way: IVec3) -> IVec3 {
     IVec3::new(-way.z, 0, way.x)
 }
 
-pub(super) fn between(random: &mut Random, from: i32, to: i32) -> i32 {
+pub(crate) fn between(random: &mut Random, from: i32, to: i32) -> i32 {
     (from + (random.next() * (to - from + 1) as f32) as i32).min(to)
 }
 
 /// Rails that go this way, or back.
-pub(super) fn rails_along(way: IVec3) -> Block {
+pub(crate) fn rails_along(way: IVec3) -> Block {
     if way.x == 0 { Block::Rails } else { Block::RailsX }
 }
 
 /// Stairs of this kind that go up this way.
-pub(super) fn stairs_up(stairs: Block, way: IVec3) -> Block {
+pub(crate) fn stairs_up(stairs: Block, way: IVec3) -> Block {
     stairs.plus(WAYS.iter().position(|w| *w == way).unwrap_or(0) as u8)
 }
 
 /// All columns that are at most this far from one along x and z.
-pub(super) fn square(middle: IVec2, half: i32) -> impl Iterator<Item = IVec2> + Clone {
+pub(crate) fn square(middle: IVec2, half: i32) -> impl Iterator<Item = IVec2> + Clone {
     (-half..=half).flat_map(move |x| (-half..=half).map(move |z| middle + IVec2::new(x, z)))
 }

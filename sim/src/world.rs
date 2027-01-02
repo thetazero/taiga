@@ -94,6 +94,8 @@ pub struct World {
     pub(crate) bones: PlaceSet<IVec3>,
     /// The same of pale hearts: see `hearts`.
     pub(crate) hearts: PlaceSet<IVec3>,
+    /// And of ember lanterns: see `lava`.
+    pub(crate) embers: PlaceSet<IVec3>,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -171,6 +173,7 @@ const _: fn(World) = |world| {
         animal_beds: _,
         bones: _,
         hearts: _,
+        embers: _,
         covering: _,
     } = world;
 };
@@ -230,6 +233,7 @@ impl World {
             animal_beds: PlaceSet::default(),
             bones: PlaceSet::default(),
             hearts: PlaceSet::default(),
+            embers: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             dark: Default::default(),
@@ -413,6 +417,7 @@ impl World {
             self.change_animal_bed(p, before, block);
             self.change_bones(p, before, block);
             self.change_heart(p, before, block);
+            self.change_ember(p, before, block);
             if is_bed_head(before) && !is_bed_head(block) {
                 self.beds_gone.push(p);
             }
@@ -557,12 +562,13 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 17] = [
+        let kept: [&mut dyn ChunkListener; 18] = [
             &mut self.turners,
             &mut self.tilled,
             &mut self.animal_beds,
             &mut self.bones,
             &mut self.hearts,
+            &mut self.embers,
             &mut self.windswept,
             &mut self.unslid,
             &mut self.ground_until,
@@ -588,6 +594,7 @@ impl World {
             self.find_animal_beds(pos, &chunk);
             self.find_bones(pos, &chunk);
             self.find_hearts(pos, &chunk);
+            self.find_embers(pos, &chunk);
         }
     }
 

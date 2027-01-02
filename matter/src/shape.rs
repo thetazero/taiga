@@ -116,7 +116,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Mill => mill(driven_from(block, next).is_some()).into_iter().map(|(_, part)| part).collect(),
         Block::Pot => pot(),
         Block::PotOfWater => pot_of_water().to_vec(),
-        Block::PaleLantern => pale_lantern(),
+        _ if block.is_lantern() => pale_lantern(),
         _ if block.is_heart() => heart(),
         _ if let Some((_, count)) = block.ingots() => crate::ingots::stack(count),
         Block::DragonNest | Block::DragonNest1 => {

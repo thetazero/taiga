@@ -954,6 +954,13 @@ blocks! {
     Lava = "lava",
     /// What's left of a smith, who rises from it as miners do.
     AshHeap = "heap of ashes",
+    /// What smiths built of, and what they found in the end: it makes more of them, until something wet or frozen is beside it.
+    BasaltBricks = "basalt bricks",
+    EmberHeart = "ember heart",
+    /// The same, while something like that is.
+    QuenchedHeart = "quenched ember heart",
+    /// A bit of the heart in a frame. It burns forever.
+    EmberLantern = "ember lantern",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1096,6 +1103,9 @@ pub const AXLE: f32 = 0.25;
 /// How wide a thin log is.
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
+/// How bright an ember lantern is, where a fire is 1.
+const EMBER_GLOW: f32 = 0.7;
+
 /// How many miners still have their helmet, 0 to 1. There's no end to miners, so there's none to helmets either.
 pub const HELMETS: f32 = 0.01;
 
@@ -1213,7 +1223,12 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        let other = if self.hue() == Hue::Pale { 0.35 } else { f32::from(u8::from(self.is_lava())).max(self.fire()) };
+        let other = match self {
+            Block::PaleLantern | Block::PaleHeart => 0.35,
+            Block::EmberLantern => EMBER_GLOW,
+            Block::Lava | Block::EmberHeart => 1.0,
+            _ => self.fire(),
+        };
         kind.map_or(other, |kind| 0.8 * kind.brightness())
     }
 
@@ -1461,7 +1476,7 @@ impl Block {
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => self.height(),
             None if self.is_chair() => SEAT,
-            None if matches!(self, Block::PaleLantern | Block::PotOfWater) => 13.0 / 16.0,
+            None if self.is_lantern() || self == Block::PotOfWater => 13.0 / 16.0,
             None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
@@ -1659,7 +1674,16 @@ impl Block {
     /// Whether it's what draws bones together, or does once it's cold again. Nobody gets it out of there, and it needs nothing
     /// to hold it.
     pub fn is_heart(self) -> bool {
-        matches!(self, Block::PaleHeart | Block::DarkHeart)
+        matches!(self, Block::PaleHeart | Block::DarkHeart) || self.is_ember_heart()
+    }
+
+    pub fn is_ember_heart(self) -> bool {
+        matches!(self, Block::EmberHeart | Block::QuenchedHeart)
+    }
+
+    /// Whether it shines without burning down, and is carried in a frame.
+    pub fn is_lantern(self) -> bool {
+        matches!(self, Block::PaleLantern | Block::EmberLantern)
     }
 
     /// The bones of a miner, by luck: few still have their helmet.
@@ -1911,7 +1935,8 @@ impl Block {
             || self == Block::Stump
             || self.is_roots()
             || self.is_low_ice()
-            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::PaleLantern)
+            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill)
+            || self.is_lantern()
             || self.is_pot()
             || self.is_heart()
             || self.torch().is_some()
@@ -1946,7 +1971,8 @@ impl Block {
             && self.bed().is_none()
             && !self.is_chair()
             && (!self.holds_things() || self.heats_through())
-            && !matches!(self, Block::Pot | Block::PaleLantern)
+            && self != Block::Pot
+            && !self.is_lantern()
             && !self.is_heart()
             && self.ingots().is_none()
             && !self.has_slots()
@@ -1978,7 +2004,7 @@ impl Block {
 
     /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
-        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks | Block::CrackedStoneBricks)
+        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks | Block::CrackedStoneBricks | Block::BasaltBricks)
     }
 
     /// Whether it's what roofs are covered with, which lies in rows, in any shape.

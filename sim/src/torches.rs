@@ -65,15 +65,25 @@ impl Inventory {
 
     /// How bright the brightest that's in hand is, 0 to 1.
     pub fn torchlight(&self) -> f32 {
-        TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(0.0, f32::max)
+        TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(self.ember_light(), f32::max)
     }
 
-    /// How bright the pale light in hand or on the head is, next to a new torch in hand, 0 to 1. It's as much dimmer as it is once both are placed.
-    pub fn pale_light(&self) -> f32 {
-        let lantern = Block::PaleLantern;
-        let torch = Torch { kind: TorchKind::Torch, lit: true, on: IVec3::NEG_Y }.block().map_or(1.0, Block::glow);
-        if self.holds(Item::Block(lantern)) || self.wears(Item::MinersHelmet) { lantern.glow() / torch } else { 0.0 }
+    /// The same of an ember lantern, which is as bright as ever.
+    pub fn ember_light(&self) -> f32 {
+        if self.holds(Item::Block(Block::EmberLantern)) { in_hand(Block::EmberLantern) } else { 0.0 }
     }
+
+    /// How bright the pale light in hand or on the head is, next to a new torch in hand, 0 to 1.
+    pub fn pale_light(&self) -> f32 {
+        let has = self.holds(Item::Block(Block::PaleLantern)) || self.wears(Item::MinersHelmet);
+        if has { in_hand(Block::PaleLantern) } else { 0.0 }
+    }
+}
+
+/// How bright a lantern is next to a new torch: as much dimmer in hand as it is once both are placed.
+fn in_hand(lantern: Block) -> f32 {
+    let torch = Torch { kind: TorchKind::Torch, lit: true, on: IVec3::NEG_Y }.block().map_or(1.0, Block::glow);
+    lantern.glow() / torch
 }
 
 impl Sim {

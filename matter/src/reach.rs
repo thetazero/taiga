@@ -37,7 +37,8 @@ impl Block {
             _ if self.is_thatch() => LIGHT,
             // As the whole block.
             _ if self.is_stairs() => self.whole().find_reach().unwrap_or(0),
-            StoneSlab | StoneTopSlab | StoneWall | StoneBricks | CrackedStoneBricks | RockSalt | CoalSeam => STRONG,
+            StoneSlab | StoneTopSlab | StoneWall | StoneBricks | CrackedStoneBricks | BasaltBricks | RockSalt
+            | CoalSeam => STRONG,
             _ if self.is_stone() || self.is_ore() || self.is_spring() || self.is_heart() => STRONG,
             _ if self.is_log() && !self.is_thin_log() => STRONG,
             Slab | TopSlab | ShingleSlab | ShingleTopSlab | ClayBricks | ClaySlab | ClayTopSlab | ClayWall => LIGHT,

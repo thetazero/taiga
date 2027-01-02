@@ -1,24 +1,24 @@
 //! Old mines, in hillsides. There are none where players start, and the farther north, the more there are.
 //!
-//! Each is planned first: its rooms are placed, from the top of the mine to its bottom, and then the ways between them. Then each of
-//! those builds itself, whatever the rest is like. So a new kind of room is only a row in `rooms.rs`, and a new kind of way is
-//! one in `links.rs`. See `builder.rs` for the plan.
+//! They're planned and built like all dungeons, see `dungeons`. A new kind of room is only a row in `rooms.rs`, and a new kind of
+//! way is one in `links.rs`.
 //!
 //! What's in them is only blocks, like all of the land. A miner rises from each heap of bones. New ones only come from the pale
 //! heart in the last room, which is a block too: see `sim/src/hearts.rs`.
 
-mod blocks;
-mod builder;
 mod links;
 mod rooms;
 mod way_in;
 
-use builder::build;
+use crate::blocks::{Blocks, between};
+use crate::dungeons::builder::pick_rooms;
+use crate::dungeons::links::{End, HALF, HIGH};
+use crate::dungeons::rooms::Walls;
+use crate::dungeons::{Dungeon, Plan, Site, Space, Style};
 use glam::{IVec2, IVec3, Vec3Swizzles};
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, OnceLock};
-use taiga_matter::Block;
-use taiga_matter::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use taiga_matter::hash::HashMap;
+use taiga_matter::hash::{HashMap, HashSet};
 use taiga_matter::latitude::latitude;
 use taiga_matter::noise::{Random, place_hash, place_hash01, smoothstep};
 use taiga_matter::torus::{self, AROUND};
@@ -35,6 +35,24 @@ const NORTH: [f32; 2] = [0.15, 0.95];
 const TRIES: usize = 150;
 /// How far one reaches from its mouth, at most, along x and z.
 const REACH: i32 = 96;
+/// How many rooms there are: some mines are small, and few are huge.
+const COUNT: [i32; 2] = [7, 17];
+/// How much deeper than the mouth the first room is, how much deeper than that the last is for each room there is, and the lowest
+/// it can be.
+const FIRST: i32 = 10;
+const DEEPER: f32 = 3.2;
+const LOWEST: i32 = 12;
+/// How many tunnels end where they stopped digging.
+const ENDS: [i32; 2] = [2, 5];
+
+static STYLE: Style = Style {
+    rooms: &rooms::KINDS,
+    links: &links::KINDS,
+    leave: links::add_things,
+    dead: Blocks::miner,
+    space: rooms::SPACE,
+    climbs: true,
+};
 
 pub struct Mine {
     /// Where to stand in front of it, and where it goes into the hill.
@@ -44,10 +62,46 @@ pub struct Mine {
     pub chimney: IVec3,
     /// Whether it goes down from a house, and not into a hillside.
     pub is_house: bool,
-    /// What it's made of, by x and z, with the air in it.
-    blocks: HashMap<(i32, i32), Vec<(i32, Block)>>,
-    /// The middle of each room, on its floor, and what it is.
-    pub rooms: Vec<(&'static str, IVec3)>,
+    dungeon: Dungeon,
+}
+
+impl Deref for Mine {
+    type Target = Dungeon;
+
+    fn deref(&self) -> &Dungeon {
+        &self.dungeon
+    }
+}
+
+/// The mine with its mouth there, if there's a place for one.
+fn build(seed: u32, mouth: IVec2, mut random: Random) -> Option<Mine> {
+    let way_in = WayIn::find(seed, mouth)?;
+    let end = End { door: way_in.end(), walls: Walls::Wood, deep: 0.0 };
+    let from = way_in.cell(-6, 0, way_in.ground);
+    // The walls of a house are farther out.
+    let around = IVec3::new(HALF + 2, 1, HALF + 2);
+    let taken =
+        vec![Space { low: from.min(end.door.at) - around, high: from.max(end.door.at) + around + IVec3::Y * HIGH }];
+    // The lower of two, so that there are more small ones.
+    let count = between(&mut random, COUNT[0], COUNT[1]).min(between(&mut random, COUNT[0], COUNT[1]));
+    let picked = pick_rooms(&rooms::KINDS, count as usize, &mut random);
+    let top = way_in.ground + 1 - FIRST;
+    let bottom = (top - (DEEPER * picked.len() as f32) as i32).max(LOWEST);
+    let site = Site { seed, style: &STYLE, middle: mouth, reach: REACH, way_in: end, taken, top, bottom };
+    let mut plan = Plan::new(site, picked, random)?;
+    let ends = between(&mut plan.random, ENDS[0], ENDS[1]);
+    plan.add_ends(ends);
+
+    let random = plan.random.clone();
+    let mut blocks = Blocks { seed, random, all: HashMap::default(), kept: HashSet::default() };
+    plan.dig(&mut blocks);
+    way_in.build(&mut blocks);
+    let [smelter, chimney] = plan.smoke()?;
+    blocks.chimney(smelter + IVec3::Y, chimney.y);
+    blocks.hollow(smelter);
+    plan.fill(&mut blocks);
+    let [door, mouth] = [-3, 0].map(|along| way_in.cell(along, 0, way_in.ground + 1));
+    Some(Mine { door, mouth, chimney, is_house: way_in.is_house, dungeon: Dungeon::new(&plan, blocks) })
 }
 
 /// How likely one is planned in a cell with its middle at this z.
@@ -119,53 +173,27 @@ impl Mine {
     /// How it's seen from some other way around the world.
     fn moved(&self, by: IVec2) -> Self {
         let by3 = IVec3::new(by.x, 0, by.y);
-        let blocks = self.blocks.iter().map(|(&(x, z), column)| ((x + by.x, z + by.y), column.clone()));
         let [door, mouth, chimney] = [self.door, self.mouth, self.chimney].map(|p| p + by3);
-        let rooms = self.rooms.iter().map(|&(name, p)| (name, p + by3)).collect();
-        Self { door, mouth, chimney, is_house: self.is_house, blocks: blocks.collect(), rooms }
-    }
-
-    /// Put what's in a chunk of it there. `tops` are how high the ground is in each column, which is as high as its roof or
-    /// floor under the sky after that.
-    pub(crate) fn lay(&self, chunk: &mut Chunk, pos: ChunkPos, tops: &mut [i32]) {
-        for (cx, cz) in all_columns() {
-            let Some(column) = self.blocks.get(&(pos.x * SIZE + cx, pos.z * SIZE + cz)) else { continue };
-            column.iter().for_each(|&(y, block)| chunk.lay(cx, y, cz, block));
-            let top = &mut tops[(cx * SIZE + cz) as usize];
-            while *top > 0 && !chunk.get(cx, *top, cz).is_solid() {
-                *top -= 1;
-            }
-        }
+        Self { door, mouth, chimney, is_house: self.is_house, dungeon: self.dungeon.moved(by) }
     }
 
     /// Whether a tree there would be in the way of its chimney, or stand on it.
     pub(crate) fn has_chimney_at(&self, x: i32, z: i32) -> bool {
         (self.chimney.xz() - IVec2::new(x, z)).abs().max_element() <= 2
     }
-
-    /// All that it's made of.
-    pub fn blocks(&self) -> impl Iterator<Item = (IVec3, Block)> {
-        self.blocks.iter().flat_map(|(&(x, z), column)| column.iter().map(move |&(y, b)| (IVec3::new(x, y, z), b)))
-    }
-
-    /// Where there are blocks like this.
-    pub fn find(&self, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
-        let mut found: Vec<_> = self.blocks().filter(|c| is(c.1)).map(|c| c.0).collect();
-        found.sort_by_key(|p| (p.x, p.y, p.z));
-        found
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::square;
     use crate::boulders;
     use crate::chunks::generate_new;
     use crate::generate::bare_ground;
-    use blocks::square;
     use std::sync::LazyLock;
+    use taiga_matter::Block;
     use taiga_matter::block::WAYS;
-    use taiga_matter::hash::HashSet;
+    use taiga_matter::chunk::{ChunkPos, SIZE};
 
     /// Some in the far north.
     fn some() -> &'static [Arc<Mine>] {
@@ -188,7 +216,7 @@ mod tests {
         let mine = &some()[0];
         let there = near(1, mine.mouth.x + AROUND, mine.mouth.z, 1);
         let same = there.iter().find(|d| d.mouth == mine.mouth + IVec3::X * AROUND).expect("it's there too");
-        assert_eq!(same.blocks.len(), mine.blocks.len());
+        assert_eq!(same.blocks().count(), mine.blocks().count());
     }
 
     /// All miners and rooms can be walked to from the mouth, up and down ladders too.
@@ -259,11 +287,11 @@ mod tests {
                 continue;
             }
             let way = (mine.mouth - mine.door).signum().xz();
-            let roof = mine.mouth.y + links::HIGH;
+            let roof = mine.mouth.y + HIGH;
             for (along, aside) in (0..=way_in::LEVEL).flat_map(|a| (-2..=2).map(move |b| (a, b))) {
                 let at = mine.mouth.xz() + way * along + way.perp() * aside;
                 let hill = bare_ground(1, at.x, at.y);
-                let blocks = mine.blocks.get(&(at.x, at.y)).map_or(&[][..], |b| b);
+                let blocks = mine.column(at);
                 let is_cut = (roof + 1..=hill).all(|y| blocks.contains(&(y, Block::Air)));
                 assert!(is_cut || hill > roof + way_in::STEPS, "{at} {hill} {roof}");
             }
@@ -309,7 +337,7 @@ mod tests {
         let pos = ChunkPos::of_block(x, z);
         let chunk = generate_new(1, pos);
         let column = |y| chunk.get(x - pos.x * SIZE, y, z - pos.z * SIZE);
-        assert!((y..y + links::HIGH).all(|y| !column(y).is_solid()) && column(y - 1).is_solid(), "{:?}", mine.mouth);
+        assert!((y..y + HIGH).all(|y| !column(y).is_solid()) && column(y - 1).is_solid(), "{:?}", mine.mouth);
     }
 
     #[test]
