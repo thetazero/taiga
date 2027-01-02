@@ -638,10 +638,24 @@ impl Inventory {
         true
     }
 
+    /// Whether a torch or a candle in it burns.
+    pub(crate) fn has_lit(&self) -> bool {
+        self.stacks().any(is_lit)
+    }
+
+    /// Have all torches and candles that are lit burn down by this many seconds.
+    pub(crate) fn burn_torches(&mut self, seconds: u32) {
+        for i in 0..WITH_CURSOR {
+            if self.slots[i].as_ref().is_some_and(is_lit) {
+                self.wear_in(i, seconds);
+            }
+        }
+    }
+
     /// Put out all torches and candles.
     pub(crate) fn douse_torches(&mut self) {
         for i in 0..WITH_CURSOR {
-            let Some(lit) = self.slots[i].take_if(|s| s.item().put_out() != s.item()) else { continue };
+            let Some(lit) = self.slots[i].take_if(|s| is_lit(s)) else { continue };
             let out = put_out(lit);
             let same = (0..ALL_SLOTS).find(|&i| self.slots[i].as_ref().is_some_and(|s| s.joins(&out)));
             self.add_to(same.filter(|_| i != ON_CURSOR).unwrap_or(i), out);
@@ -734,6 +748,10 @@ pub fn worn_in(item: Item) -> Option<usize> {
         Item::MinersHelmet => Some(CLOTHES_FROM),
         _ => item.clothes().map(|i| CLOTHES_FROM + i),
     }
+}
+
+fn is_lit(stack: &Stack) -> bool {
+    stack.item().torch().is_some_and(|(_, lit)| lit)
 }
 
 /// It goes out, if it's a torch that burns, as where it's put away.

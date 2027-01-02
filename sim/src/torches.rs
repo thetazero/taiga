@@ -127,18 +127,13 @@ impl Turn<'_> {
 impl Sim {
     /// Those that the player carries burn down, and water and rain put them out. `look_at_weather` is whether rain may do that now.
     fn tick_carried_torches(&mut self, look_at_weather: bool) {
-        let burning = TorchKind::ALL
-            .map(|kind| kind.item(true))
-            .into_iter()
-            .filter(|&lit| self.entities.me.inventory.count(lit) > 0);
-        let burning: Vec<_> = burning.collect();
-        if !burning.is_empty() {
+        if self.entities.me.inventory.has_lit() {
             let rained_on =
                 look_at_weather && is_wet(&self.weather().at(self.entities.me.player.pos)) && !self.is_under_roof();
             if rained_on || self.world.has_water(self.entities.me.player.head()) {
                 self.entities.me.inventory.douse_torches();
             } else if self.is_due(Job::BurnTorches) {
-                burning.into_iter().for_each(|lit| self.entities.me.inventory.wear(lit, 1));
+                self.entities.me.inventory.burn_torches(1);
             }
         }
     }
@@ -222,6 +217,16 @@ mod tests {
         let dry = Local { rain: 0.0, snowfall: 0.0, clouds: 1.0, ..Weather::new(1, 0.0).at(Vec3::ZERO) };
         let wet = [dry, Local { rain: 0.5, ..dry }, Local { snowfall: 0.5, ..dry }].map(|here| is_wet(&here));
         assert_eq!(wet, [false, true, true]);
+    }
+
+    #[test]
+    fn each_that_is_lit_burns_down_by_itself() {
+        let mut inventory = Inventory::default();
+        inventory.add(crate::LIT_TORCH, 2);
+        inventory.add(crate::TORCH, 3);
+        inventory.swap(1, OFF_HAND);
+        inventory.burn_torches(7);
+        assert_eq!([0, OFF_HAND, 2].map(|slot| inventory.uses_in(slot)), [7, 7, 0]);
     }
 
     #[test]
