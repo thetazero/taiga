@@ -63,6 +63,7 @@ layers! {
     WolfFur,
     PaleFur,
     DarkFur,
+    SplintercatFur,
     RatFur,
     RatSkin,
     BearFur,
@@ -706,8 +707,8 @@ pub const STRAW: u16 = Straw as u16;
 pub const BLANKET: u16 = Blanket as u16;
 pub const LINEN: u16 = Linen as u16;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; of squirrels; of sheep; and of moose, and their antlers.
-pub const FUR: [u16; 27] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; of squirrels; of sheep; and of moose, and their antlers; and of splintercats.
+pub const FUR: [u16; 28] = [
     HareFur as u16,
     DeerFur as u16,
     WolfFur as u16,
@@ -735,6 +736,7 @@ pub const FUR: [u16; 27] = [
     Fleece as u16,
     MooseFur as u16,
     Antler as u16,
+    SplintercatFur as u16,
 ];
 
 pub const CONE: u16 = Cone as u16;
@@ -2623,6 +2625,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         WolfFur => rough([98, 98, 102], 0.16),
         PaleFur => rough([206, 198, 184], 0.06),
         DarkFur => rough([44, 38, 36], 0.12),
+        // Like bark, in furrows.
+        SplintercatFur => rough(if (x + y / 5 % 2) % 4 == 0 { [62, 48, 40] } else { [124, 98, 76] }, 0.14),
         RatFur => rough([92, 76, 62], 0.14),
         RatSkin => rough([186, 136, 124], 0.06),
         Plumage => rough([112, 78, 54], 0.4),

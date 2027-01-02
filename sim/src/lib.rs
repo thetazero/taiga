@@ -132,6 +132,7 @@ pub mod sources;
 mod spear;
 pub mod species;
 pub mod spiders;
+mod splintercat;
 mod squirrels;
 mod standoff;
 pub mod stats;

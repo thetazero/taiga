@@ -45,6 +45,7 @@ use crate::songs::{Singer, Sung, Warning};
 pub use crate::species::Kind;
 use crate::species::{Fat, Fights, Food, InWater, Moves, Sleeps, Species};
 use crate::spiders::{self, Crawl};
+use crate::splintercat::Stunt;
 use crate::squirrels::Climb;
 use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tally::Why;
@@ -484,6 +485,9 @@ pub struct Animal {
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop.
     pub stands: f32,
+    /// What a splintercat is up to, if it is.
+    #[serde(skip)]
+    pub(crate) stunt: Option<Stunt>,
 }
 
 /// For how many seconds after a hit it can be seen.
@@ -2046,6 +2050,8 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
+            } else if animal.kind == Kind::Splintercat {
+                turn.tick_splintercat(animal, &feared);
             } else if animal.fights() {
                 if animal.kind == Kind::IceDragon {
                     turn.tick_dragon(animal, &feared, for_dragons, dragons);

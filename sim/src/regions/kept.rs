@@ -500,7 +500,8 @@ mod tests {
     fn a_new_animal_has_a_heuristic_for_old_worlds() {
         // Every save has the kinds up to sheep, or they aren't numbers. Never raise this: a new animal needs
         // `Numbers::joins_old_worlds`, or else `Species::herds`.
-        let is_new = |kind: &Kind| *kind as u8 > Kind::Sheep as u8;
+        // Only `/spawn` makes a splintercat.
+        let is_new = |kind: &Kind| *kind as u8 > Kind::Sheep as u8 && *kind != Kind::Splintercat;
         for kind in Kind::ALL.into_iter().filter(is_new) {
             let has_one = |k| is_in_herds(k) || belong(k, &GOOD_LAND.all[0], 1.0).is_some();
             assert!(crate::regions::real::number(kind).is_some_and(has_one), "{kind:?} never comes to old worlds");
