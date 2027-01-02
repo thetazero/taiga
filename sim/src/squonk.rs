@@ -87,8 +87,9 @@ impl Sim {
             Some((i, puddle.hit(eye, direction)?))
         });
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        let is_clear = crate::animals::is_clear(&self.world, eye, eye + direction * distance);
-        (distance <= REACH && is_clear).then_some(i)
+        let is_clear = self.room_toward(eye, direction, distance, 0.0) >= distance;
+        let is_behind = self.sled_before(None, distance).is_some() || self.boat_before(None, distance).is_some();
+        (distance <= REACH && is_clear && !is_behind).then_some(i)
     }
 
     pub(crate) fn scoop(&mut self, i: usize) {
@@ -200,6 +201,13 @@ mod tests {
         assert_eq!(sim.to_scoop(), None, "not with bare hands");
         sim.entities.me.inventory.add(Item::Bucket, 1);
         let i = sim.to_scoop().expect("it's in reach");
+        let between = eye + (at - eye) * 0.6;
+        sim.entities.sleds = vec![crate::sleds::Sled::at(between, 0.0)].into();
+        assert_eq!(sim.to_scoop(), None, "not through a sled");
+        sim.entities.sleds = vec![].into();
+        sim.world.set(top + IVec3::X, Block::Slab);
+        sim.entities.animals[i].pos.y += 0.5;
+        assert_eq!(sim.to_scoop(), Some(i), "off a slab, too");
         sim.scoop(i);
         let count = |sim: &Sim| [Item::Bucket, Item::BucketOfTears].map(|item| sim.entities.me.inventory.count(item));
         assert!(sim.entities.animals.is_empty() && count(&sim) == [0, 1]);
