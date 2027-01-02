@@ -110,7 +110,8 @@ pub fn take(options: &Options) -> Result<(), String> {
     set.eye = options.eye.map(Vec3::from).or(set.eye);
     if let Some([yaw, pitch]) = options.look {
         let player = &mut set.sim.entities.me.player;
-        (player.yaw, player.pitch) = (yaw.to_radians(), pitch.to_radians());
+        (player.yaw, player.pitch) = (0.0, 0.0);
+        player.look(yaw.to_radians(), pitch.to_radians());
     }
     set.place_eye();
     set.load();

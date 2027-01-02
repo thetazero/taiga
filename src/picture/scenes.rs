@@ -101,13 +101,17 @@ impl Set {
         let within = self.sim.world.at(eye.floor().as_ivec3()).filter(|b| b.is_opaque());
         let within = within.filter(|_| !self.sim.world.is_in_loose_snow(eye.into()));
         assert!(within.is_none(), "the eye at {eye} is inside a block: {within:?}");
+        self.sim.entities.me.player.crouched = 0.0;
         self.sim.entities.me.player.pos = (eye - Vec3::Y * EYE_HEIGHT).into();
+        self.sim.entities.me.player.velocity = Vec3::ZERO;
         self.sim.entities.me.player.hold_still();
     }
 
     /// Go on for a tick, as in a clip.
     pub fn go_on(&mut self) {
         let (who, input) = self.acts;
+        // Whoever looks isn't to die of it, or time would stand still.
+        self.sim.heal();
         self.sim.as_player(who, |sim| sim.tick(&input));
         // They don't fall.
         self.place_eye();

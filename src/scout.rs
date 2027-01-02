@@ -111,6 +111,8 @@ fn scout(origin: Origin, middle: IVec2, far: i32) {
 
 /// Print how high the ground is in every column between two corners, a row for each z, with how deep the water on it is.
 pub fn print_ground(sim: &mut Sim, [x0, z0, x1, z1]: [i32; 4]) {
+    // What was just built counts.
+    sim.world.survey(usize::MAX);
     for z in z0.min(z1)..=z0.max(z1) {
         let row = (x0.min(x1)..=x0.max(x1)).map(|x| {
             sim.world.prepare(x, z);
