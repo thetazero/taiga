@@ -112,6 +112,8 @@ pub enum Sound {
     Hiss,
     /// A squirrel scolds someone from its tree.
     Chatter,
+    /// A squonk sobs.
+    Weep,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

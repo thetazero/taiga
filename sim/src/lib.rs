@@ -133,6 +133,7 @@ mod spear;
 pub mod species;
 pub mod spiders;
 mod squirrels;
+pub mod squonk;
 mod standoff;
 pub mod stats;
 mod store;
@@ -349,6 +350,7 @@ pub struct Setting {
     moved: wind::Moved,
     /// See `drifted`.
     drifted: wind::Drifted,
+    tears: squonk::Tears,
     /// Axles and the wheels on them.
     pub shafts: Vec<turning::Shaft>,
     /// Steam engines, by the block that their axle is in.
@@ -463,6 +465,7 @@ impl Sim {
             past: hindsight::Hindsight::default(),
             moved: wind::Moved::default(),
             drifted: wind::Drifted::default(),
+            tears: squonk::Tears::default(),
             shafts: Vec::new(),
             engines: Places::default(),
             ticks: 0,

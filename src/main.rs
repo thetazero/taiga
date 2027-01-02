@@ -75,6 +75,7 @@ mod spear;
 mod spiders;
 mod staging;
 mod stress;
+mod tears;
 mod textures;
 mod thermal;
 mod trial;

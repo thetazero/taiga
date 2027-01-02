@@ -137,6 +137,7 @@ pub(crate) enum AnimalClick {
     Feed(usize, Item),
     Milk(usize, Vessel),
     Shear(usize),
+    Scoop(usize),
     PutSaddleOn(usize),
     TakeSaddleOff(usize),
     Mount(usize),
@@ -193,6 +194,7 @@ impl Sim {
             .or_else(|| self.to_feed().map(|(i, item)| AnimalClick::Feed(i, item)))
             .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
             .or_else(|| self.to_shear().map(AnimalClick::Shear))
+            .or_else(|| self.to_scoop().map(AnimalClick::Scoop))
             .or_else(|| self.to_saddle())
     }
 
@@ -217,6 +219,7 @@ impl Sim {
             AnimalClick::Harness(i, sled, ties) => self.harness(i, sled, ties),
             AnimalClick::Milk(i, vessel) => self.milk(i, vessel),
             AnimalClick::Shear(i) => self.shear(i),
+            AnimalClick::Scoop(i) => self.scoop(i),
             AnimalClick::PutSaddleOn(i) => self.put_saddle_on(i),
             AnimalClick::TakeSaddleOff(i) => self.take_saddle_off(i),
             AnimalClick::Mount(i) => self.get_on(i),

@@ -49,8 +49,11 @@ impl Animal {
         Pose { yaw: self.yaw, asleep, flying, over }
     }
 
-    /// All that can be hit of it in this pose.
+    /// All that can be hit of it in this pose: nothing, if it's a puddle.
     fn hitboxes(&self, Pose { yaw, asleep, flying, over }: Pose) -> Vec<Hitbox> {
+        if self.is_puddle() {
+            return Vec::new();
+        }
         let over = Vec3::Y * over;
         let Some(Long { body: [front, back], asleep: lies, out }) =
             long(self.kind, flying).filter(|_| self.is_level() && !self.is_chick())
