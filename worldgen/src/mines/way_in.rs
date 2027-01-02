@@ -1,11 +1,11 @@
 //! The ways into mines, and what's in front of them: into a hillside, or down from a house on level ground.
 
 use super::CELL;
-use super::links::{HALF, HIGH};
-use super::rooms::Door;
 use crate::blocks::{Blocks, rails_along, side_of, square, stairs_up};
 use crate::boulders;
 use crate::caves;
+use crate::dungeons::links::{HALF, HIGH};
+use crate::dungeons::rooms::Door;
 use crate::generate::{bare_ground, is_wet};
 use glam::{IVec2, IVec3, Vec3Swizzles};
 use taiga_matter::Block;

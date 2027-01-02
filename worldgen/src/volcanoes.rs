@@ -156,7 +156,7 @@ impl Volcano {
 }
 
 /// The volcano that a column is on or by, if any, and how far it is from its middle.
-fn at(seed: u32, x: i32, z: i32) -> Option<(Volcano, Vec2)> {
+pub(crate) fn at(seed: u32, x: i32, z: i32) -> Option<(Volcano, Vec2)> {
     let south = closest(z as f32, AROUND as f32 / 4.0);
     if south < NORTHMOST - RADII[1] * OUT {
         return None;
@@ -281,7 +281,7 @@ mod tests {
             let top = WATER_LEVEL + LAVA;
             let on_lake = v.off(pos.x * SIZE + x, pos.z * SIZE + z).as_ivec2();
             // Neither the wall of the pit nor the island.
-            if ground >= top || forge.has_column(on_lake) {
+            if ground >= top || forge.has_column(v.middle + on_lake) {
                 continue;
             }
             assert!((ground + 1..=top).all(|y| chunk.get(x, y, z) == Block::Lava), "{x} {z} {ground}");

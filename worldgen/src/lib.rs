@@ -15,6 +15,7 @@ pub mod cones;
 pub mod copper;
 pub mod craters;
 pub mod depths;
+pub mod dungeons;
 pub mod flowers;
 pub mod forges;
 pub mod generate;
