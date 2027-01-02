@@ -579,7 +579,16 @@ impl Player {
     fn ledge(&self, world: &World, input: &Input, direction: Vec3) -> Option<(f32, IVec3)> {
         let is_free = input.jump && !input.dig && !input.use_held && !self.guards;
         let gets_hold = is_free && (-SLIPS..PULLS_UP).contains(&self.velocity.y);
-        if gets_hold { self.over(world, direction, LEDGE) } else { None }
+        let edge = if gets_hold { self.over(world, direction, LEDGE) } else { None };
+        edge.filter(|&(rise, way)| !self.is_fenced(world, rise, way))
+    }
+
+    /// Whether it's a fence or a gate that's so far over their feet, that way. Those are there to keep others out.
+    fn is_fenced(&self, world: &World, rise: f32, way: IVec3) -> bool {
+        // They're a block and a half high.
+        let at = self.pos + way.as_vec3() * (WIDTH / 2.0 + 0.1) + Vec3::Y * (rise - 0.75);
+        let side = way.as_vec3().cross(Vec3::Y) * (WIDTH / 2.0);
+        [side, -side].into_iter().any(|side| world.at((at + side).floor().as_ivec3()).is_some_and(Block::is_fence))
     }
 
     /// How far up someone has to get to go in a direction, if something is in the way, and there's room for them on top of it
@@ -797,6 +806,21 @@ mod tests {
         assert_eq!(climbs(3, UP, 0.0), None);
         for busy in [Input { jump: false, ..UP }, Input { dig: true, ..UP }, Input { use_held: true, ..UP }] {
             assert_eq!(climbs(2, busy, 0.0), None, "{busy:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_climbs_over_a_fence() {
+        let (mut world, start, floor) = before_a_drift(Block::Air);
+        let goes = |world: &World| {
+            let mut player = start.clone();
+            (0..120).for_each(|_| player.tick(world, &UP));
+            north(&player)
+        };
+        assert!(goes(&world) > 3.0);
+        for fence in [Block::Fence, Block::Gate, Block::StoneWall] {
+            (-6..=6).for_each(|x| _ = world.set(IVec3::new(x, floor as i32, -2), fence));
+            assert!(goes(&world) < 1.0, "{fence:?}");
         }
     }
 
