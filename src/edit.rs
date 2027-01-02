@@ -9,16 +9,14 @@ use std::path::{Path, PathBuf};
 use taiga_sim::animals::Kind;
 use taiga_sim::character::type_name;
 use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
-use taiga_sim::food::Stored;
 use taiga_sim::regions::real::number;
 use taiga_sim::save::Schematic;
 use taiga_sim::signs::{LETTERS, ROWS, type_on};
-use taiga_sim::tables::TABLE_SLOTS;
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::near;
 use taiga_sim::{
-    Block, Chest, DAY, Input, Inventory, Item, LOAD_RADIUS, Me, Origin, Player, PlayerId, Point, Rules, Sim, Stack,
-    TICK, kept, worlds,
+    Block, Chest, DAY, Input, Inventory, Item, LOAD_RADIUS, Me, Origin, Player, PlayerId, Point, Rules, Sim, TICK,
+    kept, worlds,
 };
 
 pub const USAGE: &str = "\
@@ -88,7 +86,6 @@ enum Command {
     Door(IVec3),
     Fire(IVec3, f32),
     Chest(Block, IVec3, Vec<(u32, Item)>),
-    Store(IVec3, u32, Item),
     /// How high it is between two corners.
     Ground([i32; 4]),
     /// On a sign that's there.
@@ -279,11 +276,6 @@ impl Command {
                 let items = items.split(',').filter(|s| !s.trim().is_empty()).map(some).collect::<Result<_, _>>()?;
                 Self::Chest(kind, place(at)?, items)
             }
-            "store" => {
-                let (at, what) = word(rest);
-                let (count, item) = some(what)?;
-                Self::Store(place(at)?, count, item)
-            }
             "ground" => Self::Ground(numbers(rest)?),
             "write" => {
                 let (at, text) = word(rest);
@@ -381,7 +373,7 @@ fn parse(script: &str) -> Result<Vec<(usize, Command)>, String> {
 }
 
 /// Put a block there, with what it needs to work. What was in the one before is gone.
-pub fn put(sim: &mut Sim, p: IVec3, block: Block) {
+fn put(sim: &mut Sim, p: IVec3, block: Block) {
     sim.forget_things(p);
     if block == Block::Air {
         sim.world.empty(p);
@@ -406,22 +398,10 @@ pub fn put(sim: &mut Sim, p: IVec3, block: Block) {
 }
 
 /// Let time pass, which doesn't harm the player.
-pub fn pass(sim: &mut Sim, seconds: f32) {
+fn pass(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds / TICK) as u32 {
         sim.heal();
         sim.tick(&Input::default());
-    }
-}
-
-/// Put things on a table or a shelf, each in the next slot, or else in a crate, a rack, a cast or a pot.
-fn store(sim: &mut Sim, at: IVec3, count: u32, item: Item) {
-    if sim.world.at(at).is_some_and(Block::has_slots) {
-        let free = (0..TABLE_SLOTS).filter(|&slot| sim.tables.get(&at).is_none_or(|laid| laid.0[slot].is_none()));
-        for slot in free.take(count as usize).collect::<Vec<_>>() {
-            sim.lay_on_table(at, slot, Stack::new(item, 1));
-        }
-    } else {
-        sim.crates.insert(at, Stored::of(Stack::new(item, count)));
     }
 }
 
@@ -581,7 +561,6 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             put(sim, o + p, kind);
             sim.chests.insert(o + p, chest);
         }
-        Command::Store(p, count, item) => store(sim, o + p, count, item),
         Command::Ground([x0, z0, x1, z1]) => print_ground(sim, [o.x + x0, o.z + z0, o.x + x1, o.z + z1]),
         Command::Write(p, text) => {
             sim.world.prepare(o.x + p.x, o.z + p.z);
@@ -778,7 +757,6 @@ mod tests {
         assert_eq!(line("replace -1,0,2 3,4,5 snow -> air"), Command::Replace(area, Block::Snow, Block::Air));
         assert_eq!(line("give 12 arrow"), Command::Give(12, Item::Arrow));
         assert_eq!(line("give bow"), Command::Give(1, Item::Bow));
-        assert_eq!(line("store 1,2,3 4 coal"), Command::Store(IVec3::new(1, 2, 3), 4, Item::Coal));
         assert_eq!(line("origin 5,-6"), Command::Origin(5, None, -6));
         assert_eq!(line("bed 1,2,3 west"), Command::Bed(IVec3::new(1, 2, 3), 3));
         let items = vec![(2, Item::Coal), (1, Item::Bow)];

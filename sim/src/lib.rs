@@ -383,8 +383,12 @@ impl Sim {
 
     /// Wait until there's land around the players, and as far as they see, without time passing: for tools.
     pub fn finish_far_view(&mut self) {
-        while !self.world.is_settled() || !self.world.chunks.has_far() {
+        loop {
+            // First, as they may have moved.
             self.stream();
+            if self.world.is_settled() && self.world.chunks.has_far() {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }

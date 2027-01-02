@@ -113,7 +113,9 @@ pub fn take(options: &Options) -> Result<(), String> {
         (player.yaw, player.pitch) = (yaw.to_radians(), pitch.to_radians());
     }
     set.place_eye();
-    set.sim.finish_far_view();
+    set.load();
+    // Only now is it known what's there.
+    set.place_eye();
     set.sim.notice_move();
 
     let [width, height] = options.size.unwrap_or(SIZE.into());
