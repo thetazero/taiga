@@ -946,6 +946,12 @@ blocks! {
     PaleHeart = "pale heart",
     /// The same, while it's too hot for that.
     DarkHeart = "dark heart",
+    /// What volcanoes are made of, and what lava turns into where water gets to it: see `lava`.
+    Basalt = "basalt",
+    Obsidian = "obsidian",
+    /// Worn-down basalt, on the shores of volcanoes.
+    BlackSand = "black sand",
+    Lava = "lava",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1205,7 +1211,7 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        let other = if self.hue() == Hue::Pale { 0.35 } else { self.fire() };
+        let other = if self.hue() == Hue::Pale { 0.35 } else { f32::from(u8::from(self.is_lava())).max(self.fire()) };
         kind.map_or(other, |kind| 0.8 * kind.brightness())
     }
 
@@ -1372,7 +1378,7 @@ impl Block {
     }
 
     fn find_solid(self) -> bool {
-        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::ThinIce)
+        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::Lava | Block::ThinIce)
             || self.is_strewn()
             || self.is_opened()
             || self.is_campfire()
@@ -2011,7 +2017,11 @@ pub fn sunk(layers: u8, sinks: u8) -> u8 {
 impl Block {
     pub fn is_ground(self) -> bool {
         use Block::*;
-        matches!(self, Gravel | Clay) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
+        matches!(self, Gravel | Clay | BlackSand)
+            || self.is_tilled()
+            || self.is_rock()
+            || self.is_spring()
+            || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.
@@ -2022,7 +2032,7 @@ impl Block {
 
     /// Whether it comes and goes without the player.
     pub fn is_wild(self) -> bool {
-        (self == Block::Air || self.is_water() || self.is_frozen())
+        (self == Block::Air || self.is_water() || self.is_lava() || self.is_frozen())
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop() && self.lone().is_none())
             || self.is_dug_out()
@@ -2065,7 +2075,7 @@ mod tests {
     #[test]
     fn work_is_what_does_not_come_about_by_itself() {
         use Block::*;
-        for block in [Air, Stone, Dirt, Grass, Water, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3)] {
+        for block in [Air, Stone, Dirt, Grass, Water, Lava, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3)] {
             assert!(!is_work(block), "{block:?}");
         }
         assert!([Planks, Torch, LarchTable, PackedSnow].into_iter().all(is_work));

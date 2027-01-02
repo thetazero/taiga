@@ -28,6 +28,7 @@ use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
+use crate::lava::{self, Plume};
 use crate::ops::Names;
 use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId};
@@ -438,6 +439,8 @@ pub struct News {
     current: Vec3,
     /// As `climate::aurora`.
     aurora: f32,
+    /// As `lava::plumes`.
+    plumes: Vec<Plume>,
     /// These hardly ever stay the same.
     animals: Shown,
     flocks: Vec<Flock>,
@@ -548,6 +551,7 @@ impl Teller {
             here: self.here.news(&sim.entities.me.here),
             current: sim.entities.me.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
+            plumes: lava::plumes(&sim.world.land, sim.entities.me.player.pos),
             animals: match roll {
                 Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
                 None => Shown::Whole(sim.entities.animals.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
@@ -725,6 +729,7 @@ impl News {
             seen.entities.me.here = here;
         }
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
+        seen.world.told_plumes = self.plumes;
         (seen.entities.animals, seen.animals.flocks, seen.noises) =
             (self.animals.all().into(), self.flocks, self.noises);
         seen.moved.learn(self.swung);

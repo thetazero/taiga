@@ -5,8 +5,8 @@ use crate::moves::{DOWN, Moves};
 use crate::{Gait, Ground};
 use glam::Vec3;
 use std::f32::consts::FRAC_PI_2;
-use taiga_matter::bodies::GAP;
-use taiga_matter::{Point, heading};
+use taiga_matter::bodies::{GAP, burned_from};
+use taiga_matter::{Block, Point, heading};
 
 /// How far ahead those that run without looking for a way want it to be clear, or at least, where it's narrow, and every how
 /// far they check, in blocks.
@@ -36,6 +36,10 @@ impl Moves<'_> {
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = aside(way, width);
         let (mut here, mut meets_water) = (start, false);
+        let burns = |pos: Point| {
+            burned_from(pos, width, 1.0).any(|p| self.ground.chunks.at(p).is_some_and(Block::burns_bodies))
+        };
+        let mut burning = burns(pos);
         let mut at = pos.floor().as_ivec3();
         for i in 1..=(far / CHECKS) as i32 {
             let leaps = self.leaps_from(at.with_y(here.y()), here.is_wet());
@@ -51,10 +55,16 @@ impl Moves<'_> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
+            // They may not get over lava or a fire, though, only out of what it's in.
+            let was_burning = burning;
+            burning = burns((pos + way * (i as f32 * CHECKS)).with_y(here.height()));
+            if burning && !was_burning {
+                return None;
+            }
             at = (pos + way * (i as f32 * CHECKS)).floor().as_ivec3();
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
         }
-        Some(if start.is_wet() { here.is_wet() } else { meets_water })
+        (!burning).then_some(if start.is_wet() { here.is_wet() } else { meets_water })
     }
 }
 

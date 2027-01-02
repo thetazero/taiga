@@ -31,6 +31,7 @@ pub mod rock;
 pub mod soil;
 pub mod species;
 pub mod veins;
+pub mod volcanoes;
 
 use glam::IVec2;
 

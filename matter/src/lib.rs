@@ -37,6 +37,7 @@ pub mod ingots;
 pub mod item;
 pub mod ladders;
 pub mod latitude;
+pub mod lava;
 pub mod loot;
 pub mod meat;
 pub mod metal;

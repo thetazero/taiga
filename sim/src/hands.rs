@@ -1412,7 +1412,7 @@ impl Sim {
 
     /// Place a block that's in hand, if there's room.
     pub(crate) fn place(&mut self, block: Block, target: Target) {
-        let way = self.engine_way(self.place_at(target));
+        let way = self.engine_way(block, self.place_at(target));
         let had = self.entities.me.inventory.count(block.placed_from());
         let Some((pos, placed)) = self.put(block, target) else { return };
         // Of ice, that's as much as there was room for.
@@ -1499,7 +1499,7 @@ impl Sim {
         if self.is_in_the_way(target.pos) {
             return Vec::new();
         }
-        let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
+        let replaces = self.gives_way(target.pos, block);
         let pos = if replaces { target.pos } else { target.front };
         if block.lone().is_some() {
             return self.placed_lone(block, pos).into_iter().collect();
@@ -1515,7 +1515,7 @@ impl Sim {
         let on_floor = || !in_water && self.world.at(pos - IVec3::Y).is_some_and(Block::is_level);
         match block {
             _ if block.is_ladder() => return self.placed_ladder(block, target, pos).into_iter().collect(),
-            _ if !self.has_room(pos) => return Vec::new(),
+            _ if !self.has_room(pos, block) => return Vec::new(),
             _ if block.is_sign() => return self.placed_sign(block, target, pos).into_iter().collect(),
             _ if block.is_antlers() => return self.placed_antlers(target, pos).into_iter().collect(),
             _ if block.is_tooth() => return self.placed_tooth(target, pos).into_iter().collect(),
@@ -1523,7 +1523,7 @@ impl Sim {
             Block::LargeBed => return self.placed_large_bed(pos),
             _ if block.in_spruce() == Block::Door => return self.placed_door(block, pos),
             _ if let Some(size) = block.engine() => {
-                let rest = size.rest(self.engine_way(target)).map(|d| (pos + d, Block::EnginePart));
+                let rest = size.rest(self.engine_way(block, target)).map(|d| (pos + d, Block::EnginePart));
                 let blocks: Vec<_> = std::iter::once((pos, block)).chain(rest).collect();
                 return if blocks.iter().all(|&(p, block)| self.fits(p, block)) { blocks } else { Vec::new() };
             }
@@ -1548,7 +1548,7 @@ impl Sim {
             }
             _ if block.rails().is_some() => block.rails_along(self.entities.me.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
-            _ if block.turner().is_some() => block.turned(self.engine_way(target)),
+            _ if block.turner().is_some() => block.turned(self.engine_way(block, target)),
             _ if top => block.other_slab(),
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
@@ -1556,13 +1556,19 @@ impl Sim {
         if self.world.lets_turn(pos, block) { vec![(pos, block)] } else { Vec::new() }
     }
 
+    /// Whether what's looked at is replaced by a block that's put there, rather than built against.
+    fn gives_way(&self, p: IVec3, block: Block) -> bool {
+        self.world.at(p).is_some_and(|b| b.is_junk() || block.fills_in(b))
+    }
+
     /// Whether a block could be built here, if nobody is in the way.
-    pub(crate) fn has_room(&self, p: IVec3) -> bool {
-        (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(|b| b.is_water() || b.has_room())
+    pub(crate) fn has_room(&self, p: IVec3, block: Block) -> bool {
+        let is_open = |b: Block| b.is_water() || block.fills_in(b) || b.has_room();
+        (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(is_open)
     }
 
     fn fits(&self, p: IVec3, block: Block) -> bool {
-        self.has_room(p) && !self.is_occupied(p, block)
+        self.has_room(p, block) && !self.is_occupied(p, block)
     }
 
     /// The stack that an ingot goes on, and what that becomes: the one that's looked at, or that's on what's looked at.
@@ -1592,9 +1598,9 @@ impl Sim {
 
     /// Which way an engine, an axle or a wheel faces that's put there: away from the side of what it's against, or else from
     /// the player.
-    fn engine_way(&self, target: Target) -> IVec3 {
+    fn engine_way(&self, block: Block, target: Target) -> IVec3 {
         let out = target.front - target.pos;
-        let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
+        let replaces = self.gives_way(target.pos, block);
         if replaces || out.y != 0 || out == IVec3::ZERO { self.entities.me.player.way() } else { out }
     }
 

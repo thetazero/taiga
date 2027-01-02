@@ -415,7 +415,7 @@ impl Turn<'_> {
         let fire = self.world.fire_at(&animal.body());
         let smoke = self.world.chokes(animal.middle().floor().as_ivec3());
         let dangers = Dangers {
-            burning: fire.is_some(),
+            burning: self.world.burning_at(&animal.body()),
             smothered: animal.is_smothered(&self.world),
             smoke,
             under_water: animal.is_short_of_air(&self.world),

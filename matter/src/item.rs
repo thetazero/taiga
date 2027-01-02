@@ -394,6 +394,8 @@ static STONES: Kinds = Kinds {
         Item::Block(Block::Granite),
         Item::Block(Block::Slate),
         Item::Block(Block::Limestone),
+        Item::Block(Block::Basalt),
+        Item::Block(Block::Obsidian),
     ],
 };
 

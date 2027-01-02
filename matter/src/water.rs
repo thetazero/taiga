@@ -71,6 +71,7 @@ impl Block {
             _ if self.is_opened() || self.is_ladder() || self.is_sign() || self.is_trophy() || self.is_bone_heap() => {
                 InWater::Holds
             }
+            Block::Lava => InWater::Stops,
             _ if !self.is_solid() => InWater::Breaks,
             // They're there to be shut.
             _ if self.is_door() || self.is_shut_trapdoor() => InWater::Stops,

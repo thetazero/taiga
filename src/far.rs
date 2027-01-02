@@ -44,6 +44,8 @@ pub const TREE_SIDE: u8 = 64;
 /// `color[3]` of rock on cliffs, where no snow stays, and what that is on their sides.
 const ROCK: u8 = 254;
 pub const ROCK_SIDE: u8 = 215;
+/// `color[3]` of lava, on its sides too: no snow stays on it, and it glows.
+pub const LAVA: u8 = 240;
 /// Added to water's `color[3]` where it steps down.
 pub const WATER_SIDE: u8 = 4;
 /// Water of a river that's one block deep. That has less water in it than other blocks, and no more ice than that.
@@ -429,7 +431,12 @@ fn is_inside(x: i32, z: i32, margin: i32) -> bool {
 /// The color of a block from far away.
 pub fn color(block: Block) -> [u8; 4] {
     let [r, g, b] = textures::average(block, 1);
-    [r, g, b, if block == Block::Water { 0 } else { 255 }]
+    let kind = match block {
+        Block::Water => 0,
+        Block::Lava => LAVA,
+        _ => 255,
+    };
+    [r, g, b, kind]
 }
 
 /// How thick the ice is on water of a kind, as in the last number of `water`, by how thick it is on each of `cover::DEPTHS`.
@@ -685,6 +692,7 @@ fn add_face(out: &mut Mesh, face: usize, min: Vec3, max: Vec3, color: [u8; 4]) {
         color[3] = match color[3] {
             255 => 220,
             ROCK => ROCK_SIDE,
+            LAVA => LAVA,
             tree => tree - TREE_SIDE,
         };
     }

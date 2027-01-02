@@ -1,4 +1,4 @@
-use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
+use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, plunges, slowed, step_up};
 use crate::falling::{GRAVITY, height_for};
 use crate::ladders::Hold;
 use crate::news::{VITALS_STEPS, part};
@@ -6,6 +6,7 @@ use crate::spiders::{HELD, SAGS};
 use crate::{Block, Entity, Point, TICK, World, chunk, eases, faces, heading, is_entity, ladders, load, skis, vitals};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use taiga_matter::bodies;
 
 pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
@@ -39,9 +40,6 @@ const WATER_DRAG: f32 = 8.0;
 /// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it, even where
 /// the water is low.
 const CLIMB_OUT: f32 = 2.5;
-
-/// How far into a fire's cell they can be without being burned.
-const FIRE_EDGE: f32 = 0.2;
 
 /// How fast someone who only looks around can fly, in blocks a second.
 pub const FASTEST_FLIGHT: f32 = 500.0;
@@ -117,9 +115,7 @@ is_entity!(Player);
 
 /// The cells that a fire burns a body from.
 fn burned_from(body: &Body) -> impl Iterator<Item = IVec3> + use<> {
-    let edge = Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE);
-    let (lo, hi) = body.cells_within(edge - Vec3::Y * 0.1, -edge);
-    columns_between(lo, hi).flat_map(move |(x, z)| (lo.y..=hi.y).map(move |y| IVec3::new(x, y, z)))
+    bodies::burned_from(body.pos, body.width, body.height)
 }
 
 /// How fast someone goes on after a tick in the air, who'd walk like that: as before, but for a push. That gets nobody faster
@@ -138,7 +134,13 @@ impl World {
 
     /// The fire that a body is in, if it is.
     pub(crate) fn fire_at(&self, body: &Body) -> Option<IVec3> {
-        burned_from(body).find(|&p| self.at(p).is_some_and(|b| b.fire() > 0.0))
+        burned_from(body).find(|&p| self.at(p).is_some_and(Block::burns_bodies))
+    }
+
+    /// How much health that takes, per second.
+    pub(crate) fn burning_at(&self, body: &Body) -> f32 {
+        let burnt = burned_from(body).filter_map(|p| self.at(p)).filter(|b| b.burns_bodies());
+        burnt.map(vitals::burning_hurts).fold(0.0, f32::max)
     }
 }
 
@@ -289,7 +291,7 @@ impl Player {
         (self.pos + Vec3::Y * SWIMS).floor().as_ivec3()
     }
 
-    /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
+    /// Whether they're standing in a lit fire or lava, or right on top of one. Brushing past its edge is fine.
     pub(crate) fn in_fire(&self, world: &World) -> bool {
         world.fire_at(&self.body()).is_some()
     }

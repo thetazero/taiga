@@ -52,6 +52,12 @@ The land is then shaped around it: hills and mountains stay out of lakes and the
 - **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the big lakes. Rivers go around them.
 - **Nests of ice dragons** can be on any 8 × 8 patch of ground inside one chunk that's at y 160 or higher, with at most 4 blocks between its lowest and highest point. No two are closer than 1,250 blocks. A new world starts with as many as fit by its rough shape, and they're saved with it. When a chunk loads, its real ground decides: a site that doesn't fit goes, and where there's none around, one that fits is added. The first 20 to 30 dragons live in the far north, each in a ring of ice. Their young move to the closest site that's free.
 
+## Volcanoes
+
+A few in each world, each an island by itself in the deep ocean in the south. The first is never far to the east or west of where new players start. They're put on top once all else is planned, only where there's nothing but ocean, so no lake, river or other island depends on them.
+
+Each is up to 100 blocks high, with beaches of black sand, woods on the good soil above those, bare basalt higher up, and a pit in the top with a lake of lava. Smoke rises from it, which shows from far off. Lava shines, burns whoever falls in and whatever is dropped into it, and turns into obsidian where water, ice or snow touches it. See `worldgen/src/volcanoes.rs`.
+
 ## Soil, and what grows
 
 Three things change from region to region, each on its own: how well the soil drains (clay to sand), how deep it is, and how rich. The shape of the land changes them too: hollows are deeper and wetter, ridges and slopes thinner and drier, and rivers leave rich silt.

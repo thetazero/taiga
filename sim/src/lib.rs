@@ -76,6 +76,7 @@ mod kicks;
 pub mod kills;
 pub mod ladders;
 pub mod land;
+pub mod lava;
 mod limits;
 mod lists;
 pub mod litter;
@@ -218,7 +219,7 @@ pub use taiga_climate::{Forced, Season, Weather};
 // The chunks, and what was there before anyone touched it. Making one is only for `ChunkManager`: see `taiga_chunks`.
 pub use taiga_chunks::{
     areas, atlas, background, boulders, caves, changes, coal, copper, craters, depths, generate, geothermal, iron,
-    lairs, lakes, mines, mountains, overview, plan, rivers, rock, veins,
+    lairs, lakes, mines, mountains, overview, plan, rivers, rock, veins, volcanoes,
 };
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
@@ -623,7 +624,7 @@ impl Sim {
         }
         self.entities.me.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let dangers = Dangers {
-            burning: self.entities.me.player.in_fire(&self.world),
+            burning: self.world.burning_at(&self.entities.me.player.body()),
             // Those in a bed or a boat are where that has them.
             smothered: self.walks() && self.entities.me.player.is_smothered(&self.world),
             smoke: self.world.chokes(self.entities.me.player.head()),

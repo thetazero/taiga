@@ -449,7 +449,7 @@ impl Turn<'_> {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::body::GAP;
+    use crate::body::{Body, GAP};
     use crate::snow::DEEPEST;
     use crate::torus::off;
     use crate::{Block, made};
@@ -675,6 +675,51 @@ mod tests {
         let mut deer = Animal::at(Kind::Deer, center(middle) + Vec3::Z * 0.3);
         let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
         assert!(way.x > 5.9, "{way}");
+    }
+
+    #[test]
+    fn a_deer_never_runs_into_lava() {
+        let (mut sim, middle) = bare();
+        // All along the east, over a floor.
+        for (x, z) in (2..=12).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+            sim.world.put(middle + IVec3::new(x, -4, z), Block::Stone);
+            (-3..0).for_each(|y| sim.world.put(middle + IVec3::new(x, y, z), Block::Lava));
+        }
+        let mut deer = Animal::at(Kind::Deer, center(middle + IVec3::X));
+        let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 1.0);
+        assert!(way.x < 0.1 && way.length() > 0.9, "{way}");
+    }
+
+    #[test]
+    fn a_deer_that_runs_along_lava_keeps_its_sides_out_of_it() {
+        let (mut sim, middle) = bare();
+        for (x, z) in (-5..=12).flat_map(|x| (1..=5).map(move |z| (x, z))) {
+            sim.world.put(middle + IVec3::new(x, -1, z), Block::Lava);
+        }
+        let mut deer = Animal::at(Kind::Deer, center(middle));
+        // Straight on, only its side would get over the lava.
+        let way = deer.run_from(&sim.world, deer.pos + Vec3::new(-5.0, 0.0, -0.8), 3.0);
+        assert!(way.length() > 2.9, "{way}");
+        for part in 0..=10 {
+            let there = Body { pos: deer.pos + way * (part as f32 / 10.0), ..deer.body() };
+            assert_eq!(sim.world.fire_at(&there), None, "{way}");
+        }
+    }
+
+    #[test]
+    fn a_deer_runs_out_of_a_fire_and_never_farther_into_lava() {
+        let (mut sim, middle) = bare();
+        sim.world.put(middle, Block::LitCampfire);
+        let runs = |sim: &Sim, at: Point, from: Vec3| Animal::at(Kind::Deer, at).run_from(&sim.world, at + from, 3.0);
+        let out = runs(&sim, center(middle), Vec3::X * -5.0);
+        assert!(out.length() > 2.9, "{out}");
+        // With one side over a pool.
+        sim.world.put(middle, Block::Air);
+        for (x, z) in (1..=12).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
+            sim.world.put(middle + IVec3::new(x, -1, z), Block::Lava);
+        }
+        let back = runs(&sim, center(middle) + Vec3::X * 0.4, Vec3::new(-5.0, 0.0, -5.0));
+        assert!(back.length() > 2.9 && back.x < 0.0, "{back}");
     }
 
     #[test]

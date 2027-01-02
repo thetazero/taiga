@@ -1,5 +1,5 @@
 use crate::death::Hazard;
-use crate::{DAY, Item, TICK};
+use crate::{Block, DAY, Item, TICK};
 use serde::{Deserialize, Serialize};
 use taiga_matter::bodies::SAFE_FALL;
 
@@ -19,6 +19,8 @@ const WATER_TAKES: f32 = 5.0;
 
 /// How much health standing in a fire takes, per second.
 const BURNING_HURTS: f32 = 10.0;
+/// The same in lava. Nobody gets out of that alive but who's right at its edge.
+const LAVA_HURTS: f32 = 40.0;
 /// The same for having one's head in a block.
 const SUFFOCATING_HURTS: f32 = 10.0;
 /// The same for breathing smoke.
@@ -33,6 +35,11 @@ const FALL_HURTS: f32 = 7.0;
 /// The same as `SAFE_FALL` for a crash.
 const SAFE_CRASH: f32 = 1.0;
 
+/// How much health what burns someone takes, per second.
+pub(crate) fn burning_hurts(by: Block) -> f32 {
+    if by.is_lava() { LAVA_HURTS } else { BURNING_HURTS }
+}
+
 /// How much health a fall takes, from how many blocks: or that would end as fast as this one, if water or snow broke it.
 pub(crate) fn fall_damage(fell: f32) -> f32 {
     (fell - SAFE_FALL).max(0.0) * FALL_HURTS
@@ -46,8 +53,8 @@ pub(crate) fn crash_damage(crashed: f32) -> f32 {
 /// What's dangerous where anyone is, player or animal.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Dangers {
-    /// They're in a fire.
-    pub burning: bool,
+    /// How much health a fire or lava that they're in takes, per second: 0 if they're in none.
+    pub burning: f32,
     /// Their head is in a block.
     pub smothered: bool,
     /// They breathe smoke.
@@ -63,7 +70,7 @@ impl Dangers {
         let passes = if self.under_water { seconds } else { -CATCHES_BREATH * seconds };
         *without_air = (*without_air + passes).clamp(0.0, BREATH);
         let all = [
-            (self.burning, BURNING_HURTS, Hazard::Fire),
+            (self.burning > 0.0, self.burning, Hazard::Fire),
             (self.smothered, SUFFOCATING_HURTS, Hazard::Buried),
             (self.smoke, SMOKE_HURTS, Hazard::Smoke),
             (self.under_water && *without_air >= BREATH, DROWNING_HURTS, Hazard::Water),

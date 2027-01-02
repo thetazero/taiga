@@ -291,6 +291,7 @@ impl Sim {
         }
         self.heap_up();
         self.entities.drops.retain(|drop| drop.age < LASTS);
+        self.burn_drops();
         self.each_up(|sim| {
             let Person { player, inventory, .. } = &mut *sim.entities.me;
             sim.entities.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.stack.clone())));

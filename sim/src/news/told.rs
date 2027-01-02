@@ -29,6 +29,7 @@ pub(crate) struct NewsKnown {
     theirs: Vec<u8>,
     current: Vec<u8>,
     aurora: Vec<u8>,
+    plumes: Vec<u8>,
     centers: Vec<u8>,
     others: Vec<Vec<u8>>,
     animals: RollSeen,
@@ -55,6 +56,7 @@ impl Default for NewsKnown {
             theirs: Vec::new(),
             current: Vec::new(),
             aurora: Vec::new(),
+            plumes: Vec::new(),
             centers: Vec::new(),
             others: Vec::new(),
             animals: RollSeen::default(),
@@ -270,6 +272,7 @@ impl Message for News {
             here,
             current,
             aurora,
+            plumes,
             animals,
             flocks,
             noises,
@@ -293,6 +296,7 @@ impl Message for News {
         out.put(&(not_saved, finished, opened, names, sent_away, said, loading, ticks_per_second));
         out.news(current, &mut known.current);
         out.news(aurora, &mut known.aurora);
+        out.news(plumes, &mut known.plumes);
         out.news(centers, &mut known.centers);
         write_new(&mut out, death.as_ref().map(|d| &d.0), &mut known.death);
         out.put(swung);
@@ -364,6 +368,7 @@ impl Message for News {
         let heard = known.heard;
         let (not_saved, finished, opened, names, sent_away, said, loading, ticks_per_second) = from.get()?;
         let (current, aurora) = (from.news(&mut known.current)?, from.news(&mut known.aurora)?);
+        let plumes = from.news(&mut known.plumes)?;
         let centers = from.news(&mut known.centers)?;
         let death = read_new::<Option<Death>>(from, &mut known.death)?;
         let (swung, noises) = (from.get()?, from.get()?);
@@ -425,6 +430,7 @@ impl Message for News {
             here,
             current,
             aurora,
+            plumes,
             animals,
             flocks,
             noises,
