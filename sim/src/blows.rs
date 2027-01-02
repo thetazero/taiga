@@ -47,8 +47,8 @@ pub(crate) struct Arm {
     /// Seconds since it began to swing, if it's swinging.
     swing: Option<f32>,
     pub stroke: Option<Stroke>,
-    /// Whether the last of those was the second.
-    was_second: bool,
+    /// Whether the next of those is the second of two.
+    next_is_second: bool,
     /// Whether the other arm swings along, to hit with a knife in each hand.
     both_swing: bool,
     pub guard: Guard,
@@ -85,8 +85,8 @@ impl Arm {
         // One that hits nobody doesn't keep the next from hitting, nor does it begin while another is still to be seen.
         let is_free = self.stroke.is_none_or(|stroke| pressed && stroke.time > SWING);
         if let Some(hits) = due.filter(|hits| *hits || is_free) {
-            self.was_second = !self.was_second;
-            self.stroke = Some(Stroke { time: 0.0, with, hits, is_second: self.was_second });
+            self.stroke = Some(Stroke { time: 0.0, with, hits, is_second: self.next_is_second });
+            self.next_is_second = !self.next_is_second;
         }
     }
 
@@ -283,6 +283,7 @@ mod tests {
     use super::*;
     use crate::animals::Kind;
     use crate::hands::Did;
+    use crate::metal::Metal;
     use crate::{Action, Animal, made};
 
     #[test]
@@ -298,6 +299,28 @@ mod tests {
             sim.entities.me.hands.takes_aim()
         };
         assert_eq!([0, 1].map(raises), [false, true]);
+    }
+
+    #[test]
+    fn strokes_go_from_side_to_side_and_end_with_what_they_are_with() {
+        let (sword, axe) = (Some(Item::Tool(Tool::Sword, Metal::Iron)), Some(Item::Tool(Tool::Axe, Metal::Iron)));
+        let mut arm = Arm::default();
+        let mut go_on = |with: Option<Item>, due: Option<bool>, pressed: bool| {
+            arm.go_on_striking(with, due, pressed);
+            arm.stroke
+        };
+        let first = go_on(sword, Some(true), true).unwrap();
+        assert!(first.hits && first.time == 0.0 && !first.is_second, "the first is from where it's held");
+        assert!(go_on(sword, Some(false), false).unwrap().hits, "the button is held, and it's yet to be seen");
+        let second = go_on(sword, Some(true), false).unwrap();
+        assert!(second.time == 0.0 && second.is_second != first.is_second);
+        assert_eq!(go_on(axe, None, false), None, "it isn't gone on with by what's taken in hand next");
+
+        let missed = |stroke: Option<Stroke>| stroke.filter(|stroke| !stroke.hits).map(|stroke| stroke.time);
+        assert_eq!(missed(go_on(axe, Some(false), true)), Some(0.0));
+        (0..(SWING / TICK) as u32 + 2).for_each(|_| _ = go_on(axe, None, false));
+        assert!(missed(go_on(axe, Some(false), false)) > Some(SWING));
+        assert_eq!(missed(go_on(axe, Some(false), true)), Some(0.0), "every click is seen");
     }
 
     #[test]
