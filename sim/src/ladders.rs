@@ -2,7 +2,7 @@
 
 use crate::block::WAYS;
 use crate::hands::REACH;
-use crate::player::Player;
+use crate::player::{Player, WIDTH};
 use crate::{Block, Input, Item, Point, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,8 @@ pub struct Hold {
     pub firm: f32,
     /// Whether there's no ladder, and it's with a climbing pick in each hand. Then `top` is right ahead of them.
     pub picks: bool,
+    /// Whether it's the edge of a ledge that they pull themselves up onto.
+    pub ledge: bool,
     /// How far they've got on a face since they took hold of it, in any direction, but less again on the way down. Hands and
     /// feet go by that.
     pub climbed: f32,
@@ -57,6 +59,7 @@ impl Hold {
                 on,
                 firm: (firm + step).min(1.0),
                 picks,
+                ledge: false,
                 climbed: before.map_or(0.0, |hold| hold.climbed),
             }),
             None => before.map(|hold| Self { firm: firm - step, ..hold }).filter(|hold| hold.firm > 0.0),
@@ -104,8 +107,9 @@ impl Player {
         !self.on_ground && !self.in_water(world) && (self.ladder(world).is_some() || self.face(world).is_some())
     }
 
-    /// Get hold of the ladder or the face that they hang on, or let go.
-    pub(crate) fn hold_on(&mut self, world: &World) {
+    /// Get hold of the ladder or the face that they hang on, or the ledge that they pull themselves up onto, this high over
+    /// their feet and that way. Or let go.
+    pub(crate) fn hold_on(&mut self, world: &World, ledge: Option<(f32, IVec3)>) {
         let at = self.ladder_at(world).filter(|_| self.hangs(world)).map(|(p, on)| {
             let goes_on = |up: &i32| world.climbed_at(p + IVec3::Y * *up) == Some(on);
             let parts = (0..=REACHES).take_while(goes_on).count();
@@ -113,8 +117,13 @@ impl Player {
             (top.into(), on)
         });
         let face = || self.face(world).filter(|_| self.hangs(world)).map(|on| (self.top_of_face(world, on), on));
-        let (at, picks) = at.map_or_else(|| (face(), true), |at| (Some(at), false));
+        let edge = ledge.map(|(up, on)| (self.pos + on.as_vec3() * (WIDTH / 2.0) + Vec3::Y * up, on));
+        let is_ledge = at.is_none() && edge.is_some();
+        let (at, picks) = at.or(edge).map_or_else(|| (face(), true), |at| (Some(at), false));
         self.hold = Hold::next(self.hold, at, picks);
+        if let Some(hold) = self.hold.as_mut().filter(|_| is_ledge) {
+            hold.ledge = true;
+        }
         if let Some(hold) = self.hold.as_mut().filter(|hold| hold.picks) {
             hold.climbed += further(self.entity.moved());
         }

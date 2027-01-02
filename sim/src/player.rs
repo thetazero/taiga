@@ -39,6 +39,14 @@ const WATER_DRAG: f32 = 8.0;
 /// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it, even where
 /// the water is low.
 const CLIMB_OUT: f32 = 2.5;
+/// How far over their feet a ledge can be that someone in the air pulls themselves up onto, in blocks. With a jump, that's two
+/// blocks with some snow on them, but never three. And how fast they get up there, in blocks per second.
+const LEDGE: f32 = 1.25;
+const PULLS_UP: f32 = 3.2;
+/// From how far below the edge on they slow down, so that they step onto it, and don't fly over it and land.
+const SLOWS_BELOW: f32 = 0.5;
+/// Who falls faster than this, in blocks per second, can't get hold of one any more: it's no way to break a fall.
+const SLIPS: f32 = 3.0;
 
 /// How far into a fire's cell they can be without being burned.
 const FIRE_EDGE: f32 = 0.2;
@@ -392,7 +400,10 @@ impl Player {
         if !(skis && flies) {
             self.stood = self.pos.y;
         }
+        let may_hold = !(self.on_ground || swimming || hangs || webbed || skis || self.aboard);
+        let ledge = if may_hold { self.ledge(world, input, direction) } else { None };
         let level = match () {
+            _ if ledge.is_some() => Vec2::new(direction.x, direction.z) * PULLS_UP,
             _ if glides => {
                 let wants = Vec2::new(direction.x, direction.z);
                 let load = self.load + self.pull;
@@ -430,6 +441,9 @@ impl Player {
                 _ => -SINK_SPEED,
             };
             self.velocity.y += (target - self.velocity.y) * eases(WATER_DRAG);
+        } else if let Some((rise, _)) = ledge {
+            let target = pulls_up(rise) * load::speed(self.load + self.pull);
+            self.velocity.y += (target - self.velocity.y) * eases(GRIP);
         } else {
             // Out of loose snow, they first have to get up to where it holds them.
             if input.jump && self.on_ground && under < GAP && !webbed {
@@ -515,7 +529,7 @@ impl Player {
         if glides && self.velocity.y <= 0.0 {
             self.ride(world);
         }
-        self.hold_on(world);
+        self.hold_on(world, ledge);
     }
 
     /// Whether what stops them along an axis is only land that hasn't come yet.
@@ -556,7 +570,21 @@ impl Player {
         if world.has_water(head) {
             return None;
         }
-        let up = self.free_distance(world, 1, CLIMB_OUT);
+        self.over(world, direction, CLIMB_OUT).map(|(rise, _)| rise)
+    }
+
+    /// The ledge that someone pulls themselves up onto, who jumped at it, rises no faster than that gets them up, and has free
+    /// hands: how high over their feet it is, and which way.
+    fn ledge(&self, world: &World, input: &Input, direction: Vec3) -> Option<(f32, IVec3)> {
+        let is_free = input.jump && !input.dig && !input.use_held && !self.guards;
+        let gets_hold = is_free && (-SLIPS..PULLS_UP).contains(&self.velocity.y);
+        if gets_hold { self.over(world, direction, LEDGE) } else { None }
+    }
+
+    /// How far up someone has to get to go in a direction, if something is in the way, and there's room for them on top of it
+    /// no higher than this. And which way that is.
+    fn over(&self, world: &World, direction: Vec3, highest: f32) -> Option<(f32, IVec3)> {
+        let up = self.free_distance(world, 1, highest);
         // Not for brushing along a bank.
         let axes = [0, 2].into_iter().filter(|&axis| direction[axis].abs() > 0.3);
         axes.filter_map(|axis| {
@@ -568,9 +596,11 @@ impl Player {
             };
             // Snow comes in eighths of a block.
             let mut rises = (1..).map(|i| i as f32 / 8.0).take_while(|&rise| rise <= up);
-            if is_free(0.0) { None } else { rises.find(|&rise| is_free(rise)) }
+            let rise = if is_free(0.0) { None } else { rises.find(|&rise| is_free(rise)) };
+            let way = if axis == 0 { IVec3::X } else { IVec3::Z } * direction[axis].signum() as i32;
+            rise.map(|rise| (rise, way))
         })
-        .min_by(f32::total_cmp)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// Try to get further along an axis than `moved` by stepping up this high at most. Returns how far they get then.
@@ -713,6 +743,11 @@ impl Player {
     }
 }
 
+/// How fast someone pulls themselves up onto a ledge that's still this far over their feet.
+fn pulls_up(rise: f32) -> f32 {
+    PULLS_UP * (rise / SLOWS_BELOW).clamp(0.4, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,6 +771,66 @@ mod tests {
             world.set(IVec3::new(x, floor - 1, z), Block::Stone);
         }
         (world, Player::at(Vec3::new(0.5, floor as f32, 0.5)), floor as f32)
+    }
+
+    /// Someone who walks north and jumps at a wall this high, and the ticks until they stand on it, if they get up there.
+    fn climbs(high: i32, input: Input, load: f32) -> Option<usize> {
+        let (mut world, player, floor) = before_a_drift(Block::Stone);
+        for (x, z) in (-6..=6).flat_map(|x| (-6..=-2).map(move |z| (x, z))) {
+            world.set(IVec3::new(x, floor as i32 + 2, z), if high == 3 { Block::Stone } else { Block::Air });
+        }
+        let mut player = Player { load, ..player };
+        (0..120).position(|_| {
+            player.tick(&world, &input);
+            player.on_ground && player.pos.y > floor + high as f32 - 0.1
+        })
+    }
+
+    const UP: Input =
+        Input { walk: Vec2::Y, jump: true, run: false, crouch: false, dig: false, use_held: false, flies: 0.0 };
+
+    #[test]
+    fn they_pull_themselves_up_two_blocks_but_not_three_nor_with_busy_hands() {
+        let (light, heavy) = (climbs(2, UP, 0.0), climbs(2, UP, 90.0));
+        assert!(light.is_some_and(|ticks| ticks < 75) && heavy > light, "{light:?} {heavy:?}");
+        assert_eq!(climbs(3, UP, 0.0), None);
+        for busy in [Input { jump: false, ..UP }, Input { dig: true, ..UP }, Input { use_held: true, ..UP }] {
+            assert_eq!(climbs(2, busy, 0.0), None, "{busy:?}");
+        }
+    }
+
+    #[test]
+    fn who_gets_onto_a_ledge_slows_down_but_never_stops() {
+        assert_eq!(pulls_up(1.0), PULLS_UP);
+        assert!(pulls_up(0.25) < PULLS_UP && pulls_up(0.125) > 1.0);
+    }
+
+    #[test]
+    fn a_ledge_breaks_no_fall() {
+        let (world, start, _) = before_a_drift(Block::Stone);
+        let lands = |input: Input| {
+            let mut player = start.clone();
+            player.pos.go(2, -1.1);
+            // They come by the top of the wall, right beside it.
+            player.pos.y += 2.0;
+            player.velocity.y = -15.0;
+            (0..60).fold(0.0_f32, |most, _| {
+                player.tick(&world, &input);
+                most.max(player.fell)
+            })
+        };
+        assert_eq!(lands(UP), lands(Input::default()));
+    }
+
+    #[test]
+    fn who_jumps_along_a_wall_is_not_slowed_as_they_rise() {
+        let (world, mut player, _) = before_a_drift(Block::Stone);
+        player.pos.go(2, -1.1);
+        // At an angle to it.
+        player.look_along(Vec3::new(1.0, 0.0, -1.0).normalize());
+        (player.velocity, player.on_ground) = (Vec3::X * 4.9, true);
+        (0..8).for_each(|_| player.tick(&world, &Input { run: true, ..UP }));
+        assert!(player.velocity.y > PULLS_UP && player.velocity.x > 4.5, "{}", player.velocity);
     }
 
     /// How much health it takes to fall onto a place from so far above it.

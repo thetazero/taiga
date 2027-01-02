@@ -54,6 +54,9 @@ const CLIMBS_UP: f32 = 1.9;
 const CLIMBS_AWAY: f32 = 0.6;
 /// How far from the middle of the ladder they are, in blocks, which is less than others see, or they'd be out of view.
 const CLIMBS_APART: f32 = 0.13;
+/// The same for the edge of a ledge, and where hands are seen on one, at the lowest.
+const LEDGE_APART: f32 = 0.3;
+const LEDGE_SEEN: Vec3 = Vec3::new(0.34, -0.3, -0.75);
 /// The same three with picks, which take more room, and stick out over the hands.
 const PICKS_UP: f32 = 1.7;
 const PICKS_AWAY: f32 = 0.85;
@@ -142,7 +145,7 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
 /// far it does, 0 to 1. The left one is a mirror image. Those who look away from what they climb don't see it.
 fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let holds = if is_left { sim.entities.me.inventory.off_hand() } else { sim.entities.me.inventory.held() };
-    let hold = sim.entities.me.player.hold.as_ref().filter(|hold| holds.is_none() || hold.picks)?;
+    let hold = sim.entities.me.player.hold.as_ref().filter(|hold| holds.is_none() || hold.picks || hold.ledge)?;
     let faces = (climbing::yaw(hold) - sim.entities.me.player.facing(t)).cos();
     let firm = climbing::smooth(hold.firm) * climbing::smooth(((faces - 0.2) / 0.4).clamp(0.0, 1.0));
     let feet = sim.entities.me.player.drawn_at(t).raw();
@@ -150,10 +153,15 @@ fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let (up, away, apart) =
         if hold.picks { (PICKS_UP, PICKS_AWAY, PICKS_APART) } else { (CLIMBS_UP, CLIMBS_AWAY, CLIMBS_APART) };
     let (up, _) = climbing::hand(hold, feet, yet(sim, t), up, is_left);
+    // On top of the edge, for as long as it takes.
+    let (up, apart) = if hold.ledge { (hold.top.y - feet.y + 0.04, LEDGE_APART) } else { (up, apart) };
     let (on, side) = (hold.on.as_vec3(), if is_left { -1.0 } else { 1.0 });
     let at = climbing::ahead(hold, feet) + on.cross(Vec3::Y) * side * apart + on * -climbing::HAND_OUT;
     let seen = from_eye(sim, Point::from(at.with_y(feet.y + up)) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
-    (firm > 0.0).then(|| (in_view(seen, away), firm))
+    let at = in_view(seen, away);
+    // That's far under them in the end, but it has to be seen that they hold on.
+    let at = if hold.ledge { Vec3::new(LEDGE_SEEN.x, at.y.max(LEDGE_SEEN.y), LEDGE_SEEN.z) } else { at };
+    (firm > 0.0).then_some((at, firm))
 }
 
 /// Where to draw a hand that's seen there. In the middle of the view it's right there, only at least so far `away`, and it doesn't
