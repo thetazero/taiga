@@ -24,6 +24,7 @@ use crate::geese::{Flock, Plan, Raft};
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::herding::{Gathering, Headway};
+use crate::hidebehind;
 use crate::hindsight::flown_since;
 use crate::item::Item;
 use crate::jobs::Job;
@@ -484,6 +485,9 @@ pub struct Animal {
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop.
     pub stands: f32,
+    /// How a hidebehind goes after someone.
+    #[serde(skip)]
+    pub(crate) stalk: hidebehind::Stalk,
 }
 
 /// For how many seconds after a hit it can be seen.
@@ -904,6 +908,8 @@ impl Animal {
             // Birds don't all call at once.
             until_voice: if kind.flies() { UNTIL_CALL * pos.xz().luck(0xCA11) } else { 0.0 },
             stands: walker::TALL,
+            // Whoever it appears by gets to look around first.
+            until_attack: if kind == Kind::Hidebehind { hidebehind::RESTS } else { 0.0 },
             ..Self::default()
         }
     }
@@ -1508,7 +1514,7 @@ impl Animal {
     }
 
     /// Run from a point, to the best place around. See `run_from` for those that don't look for one.
-    fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
+    pub(crate) fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
             return self.flee_to_water(world, self.pos - from, speed, random);
         }
@@ -2046,6 +2052,8 @@ impl Sim {
                 turn.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 turn.tick_walker(animal, warm);
+            } else if animal.kind == Kind::Hidebehind {
+                turn.tick_hidebehind(animal, &feared);
             } else if animal.fights() {
                 if animal.kind == Kind::IceDragon {
                     turn.tick_dragon(animal, &feared, for_dragons, dragons);

@@ -471,6 +471,33 @@ fn yelp(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A hoarse cackle, each note shorter and lower than the last. The first ones are heard at once: whoever hears it has to turn
+/// around.
+fn laugh(random: &mut Random) -> Vec<f32> {
+    let pitch = random.between(330.0, 400.0);
+    let throat = Throat {
+        resonances: [(560.0, 2.5, 1.0), (1350.0, 4.0, 1.2), (2700.0, 4.0, 0.5), (4100.0, 3.0, 0.15)],
+        top: 3200.0,
+        breath: 0.55,
+        shudder: (31.0, 0.4),
+    };
+    let mut out = silence(2.0);
+    let mut at = 0.0;
+    for i in 0..8 {
+        let length = random.between(0.11, 0.14);
+        let sinks = 0.93f32.powi(i);
+        let note = cry(random, length, &throat, |t| Moment {
+            pitch: pitch * sinks * (1.25 - 0.45 * t / length),
+            gain: envelope(t, length, 0.012, length * 0.5),
+            open: 1.15 - 0.3 * t / length,
+            rough: 0.4,
+        });
+        add(&mut out, at, &note, 0.9f32.powi(i));
+        at += length + random.between(0.03, 0.06);
+    }
+    out
+}
+
 /// A few bees, each at its own pitch, which wavers.
 fn buzz(random: &mut Random) -> Vec<f32> {
     let length = 2.6;
@@ -755,7 +782,7 @@ pub fn all() -> Vec<Sound> {
         Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Leap, Dip, Strike, Bite, Cut, Eat, Snap, Howl,
         Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Bleat, Roar, WingBeat, ColdBreath, Hiss, Chatter]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Bleat, Roar, WingBeat, ColdBreath, Hiss, Chatter, Laugh]);
     all.push(Seet);
     for (i, kind) in Kind::songbirds().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -823,6 +850,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::ColdBreath => dragon::cold_breath(random),
         Sound::Hiss => spider::hiss(random),
         Sound::Chatter => birds::chatter(random),
+        Sound::Laugh => laugh(random),
     };
     normalize(&mut out);
     out
@@ -880,6 +908,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::ColdBreath => (0.75, 70.0),
         Sound::Hiss => (0.6, 45.0),
         Sound::Chatter => (0.45, 60.0),
+        Sound::Laugh => (0.9, 45.0),
     }
 }
 

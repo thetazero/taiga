@@ -1,13 +1,13 @@
 //! What each kind of animal looks like: one file per kind, as named values. What they mean is here, and `animals` draws them
 //! all by these. What an animal is stands in `species` in `sim`.
 //!
-//! Ice dragons, cave spiders and frost walkers are made of parts that bend, and their own files draw them: `dragons`, `spiders`
-//! and `walker`.
+//! Ice dragons, cave spiders, frost walkers and the hidebehind are made of parts that bend, and their own files draw them:
+//! `dragons`, `spiders`, `walker` and `hidebehind`.
 
 use crate::light::Lights;
 use crate::mesh::Vertex;
 use crate::textures::FUR;
-use crate::{dragons, spiders, walker};
+use crate::{dragons, hidebehind, spiders, walker};
 use taiga_sim::animals::Kind;
 use taiga_sim::species::{Eggs, Site, Species};
 use taiga_sim::{Animal, Sim};
@@ -110,6 +110,7 @@ looks! {
     IceDragon = dragons;
     CaveSpider = spiders;
     FrostWalker = walker;
+    Hidebehind = hidebehind;
 }
 
 /// Two opposite corners of a box.
