@@ -7,7 +7,7 @@ use crate::limits::Doing;
 use crate::players::Motion;
 use crate::senses::Who;
 use crate::shields::Guard;
-use crate::{Input, Sim, TICK, hindsight};
+use crate::{Input, Sim, TICK, Tool, hindsight};
 use serde::{Deserialize, Serialize};
 
 /// Seconds that the button is held to throw a spear or shoot rather than stab or hit, and after which the arm is raised.
@@ -17,6 +17,23 @@ const RAISE: f32 = 0.1;
 const DRAW: f32 = 1.0;
 /// Seconds that a swing of the arm takes: one to each sound of digging.
 pub(crate) const SWING: f32 = crate::hands::DIG_SOUND;
+
+/// A strike with what's in hand, at someone or at nobody, as it's seen. It begins as the button is pressed, and that's also when it
+/// hits.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Stroke {
+    /// Seconds since it began.
+    time: f32,
+    pub with: Option<Item>,
+    /// Whether it meets someone.
+    pub hits: bool,
+    /// Whether it's another one than the last, as those go from side to side.
+    pub is_second: bool,
+}
+
+/// Seconds after which a stroke is over, however long it's seen to take: until they can hit again.
+pub const STROKE: f32 = HIT_INTERVAL;
+
 /// The arm that hits, throws and shoots. A client has its own player's right away, and only hears of those of others.
 #[derive(Default, Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) struct Arm {
@@ -29,6 +46,9 @@ pub(crate) struct Arm {
     pub until_next_hit: f32,
     /// Seconds since it began to swing, if it's swinging.
     swing: Option<f32>,
+    pub stroke: Option<Stroke>,
+    /// Whether the last of those was the second.
+    was_second: bool,
     /// Whether the other arm swings along, to hit with a knife in each hand.
     both_swing: bool,
     pub guard: Guard,
@@ -50,6 +70,24 @@ impl Arm {
 
     pub fn swing(&self, t: f32) -> Option<f32> {
         self.swing.map(|time| (self.drawn(time, t) / SWING).clamp(0.0, 1.0))
+    }
+
+    /// The stroke that it's at, if it is, and how many seconds that has been.
+    pub fn stroke(&self, t: f32) -> Option<(Stroke, f32)> {
+        self.stroke.map(|stroke| (stroke, self.drawn(stroke.time, t).max(0.0)))
+    }
+
+    /// Go on with a stroke for a tick, unless something else is in hand by now, and begin one if it's `due`: whether that hits.
+    /// `pressed` is whether the button just was.
+    fn go_on_striking(&mut self, with: Option<Item>, due: Option<bool>, pressed: bool) {
+        let goes_on = |stroke: Stroke| Stroke { time: stroke.time + TICK, ..stroke };
+        self.stroke = self.stroke.map(goes_on).filter(|stroke| stroke.with == with && stroke.time < STROKE);
+        // One that hits nobody doesn't keep the next from hitting, nor does it begin while another is still to be seen.
+        let is_free = self.stroke.is_none_or(|stroke| pressed && stroke.time > SWING);
+        if let Some(hits) = due.filter(|hits| *hits || is_free) {
+            self.was_second = !self.was_second;
+            self.stroke = Some(Stroke { time: 0.0, with, hits, is_second: self.was_second });
+        }
     }
 
     pub fn both_swing(&self) -> bool {
@@ -79,7 +117,7 @@ impl Arm {
     }
 
     pub fn hold_still(&mut self) {
-        self.swing = None;
+        (self.swing, self.stroke) = (None, None);
         self.guard.rest();
         self.lower();
     }
@@ -147,6 +185,7 @@ impl Sim {
     /// Move the player's arm for a tick. `guards` is whether the button holds up a shield, if their client said so.
     pub(crate) fn move_arm(&mut self, input: &Input, guards: Option<bool>) -> Moved {
         self.entities.me.hands.arm.until_next_hit -= TICK;
+        let pressed = input.dig && !self.entities.me.hands.arm.dig_held;
         let held_shield = self.entities.me.hands.arm.guard.holds();
         self.move_shield(input, guards);
         // Without arrows, a bow is like anything else.
@@ -177,6 +216,14 @@ impl Sim {
             self.entities.me.hands.arm.until_next_hit = HIT_INTERVAL;
             self.entities.me.hands.arm.both_swing = self.entities.me.inventory.second_knife().is_some();
         }
+        // At nobody, only with a tool, and where it has nothing to dig.
+        let held = self.entities.me.inventory.held();
+        let misses = || {
+            let tool = if digs && victim.is_none() { held.and_then(Item::tool) } else { None };
+            tool.is_some_and(|tool| matches!(tool, Tool::Sword | Tool::Spear) || self.target().is_none())
+        };
+        let due = if strikes { Some(true) } else { misses().then_some(false) };
+        self.entities.me.hands.arm.go_on_striking(held, due, pressed || stabs);
         let blow =
             what.map(|what| Blow { what, yaw: self.entities.me.player.yaw, pitch: self.entities.me.player.pitch });
         Moved { aims: aims_with.is_some(), digs, victim, blow }

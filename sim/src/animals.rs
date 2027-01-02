@@ -260,6 +260,8 @@ pub struct Animal {
     pub walked: f32,
     /// How long ago it was hit, in seconds.
     pub since_hit: f32,
+    /// Whether that was a blow, as with a weapon, that makes it flinch: see `flinches`.
+    pub(crate) was_struck: bool,
     /// How scared that gets it, and the tick when it was: from its first turn after that.
     #[serde(skip)]
     pub(crate) scare: Option<(u32, f32)>,
@@ -757,7 +759,7 @@ impl Animal {
             .iter()
             .chain(&grips)
             .chain(&[self.bed.is_some(), self.too_warm, self.raids.is_some(), self.raids.is_some_and(|r| r.eats)])
-            .chain(&[life.saddled])
+            .chain(&[life.saddled, self.was_struck])
             .enumerate()
             .map(|(i, is)| i32::from(*is) << i)
             .sum();
@@ -826,6 +828,7 @@ impl Animal {
             walked: fine(*walked),
             airborne: time(*airborne),
             since_hit: if *since_hit == i32::MAX { f32::MAX } else { time(*since_hit) },
+            was_struck: is(14),
             dead_for: time(*dead_for),
             food: fine(*food),
             life: Life {
@@ -892,6 +895,7 @@ impl Animal {
             kind,
             entity: Entity { health: kind.health(), ..Entity::at(pos) },
             since_hit: f32::MAX,
+            was_struck: false,
             food: FED,
             feels: COMFORTABLE,
             habit: pos.xz().luck(0x51EE),
@@ -1990,8 +1994,12 @@ impl Sim {
                 turn.note_death(animal, why);
                 turn.shed_saddle(animal);
             }
-            animal.kick_on();
             let walked = animal.walked;
+            if animal.flinch() > 0.0 && !ridden.contains(&animal.life.id) {
+                animal.reel(&turn.world);
+                continue;
+            }
+            animal.kick_on();
             if animal.kind.swims() && !animal.is_dead() {
                 turn.startle(animal);
             }

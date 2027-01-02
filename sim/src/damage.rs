@@ -115,6 +115,11 @@ impl Harm {
         Self { push, ..Self::new(amount, None) }
     }
 
+    /// Whether it strikes, like a weapon, rather than hold on like teeth, or burn.
+    fn is_blow(&self) -> bool {
+        self.push != Vec3::ZERO || self.flew.is_some()
+    }
+
     /// The same, but it flew there, this way.
     pub fn flying(self, way: Vec3) -> Self {
         Self { flew: Some(way), ..self }
@@ -160,7 +165,7 @@ impl Damage {
 }
 
 /// How much of a push an animal gets: heavy ones hardly budge.
-fn budges(animal: &Animal) -> f32 {
+pub(crate) fn budges(animal: &Animal) -> f32 {
     let budges = animal.kind.species().budges;
     if animal.kind == Kind::IceDragon { budges / animal.life.size(animal.kind) } else { budges }
 }
@@ -348,6 +353,7 @@ impl Setting {
         animal.health -= harm.amount;
         let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
+            animal.was_struck = harm.is_blow() && animal.can_flinch();
             animal.blame(by.who(), from);
             animal.resent(by, from);
         }
