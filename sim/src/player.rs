@@ -270,7 +270,7 @@ impl Player {
         self.previous_rise + (self.rise - self.previous_rise) * t
     }
 
-    pub(crate) fn in_water(&self, world: &World) -> bool {
+    pub fn in_water(&self, world: &World) -> bool {
         !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * SWIMS)
     }
 
