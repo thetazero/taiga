@@ -85,7 +85,7 @@ pub fn record(folder: &Path, origin: Origin, years: usize, trials: bool) -> Resu
     let mut burns = table(folder, "burns.csv", "year,animal,burns")?;
     write_land(folder, &world)?;
     let mut by_dragons = vec![[0.0f64; KINDS.len()]; BANDS];
-    let mut colony = Colony::new(seed);
+    let mut colony = Colony::new(origin);
     let mut dragons = table(folder, "dragons.csv", &format!("year,{}", Colony::COLUMNS))?;
     let mut last_year = table(folder, "year.csv", "day,animal,x,z,count")?;
     for day in 0..=years * YEAR_DAYS {

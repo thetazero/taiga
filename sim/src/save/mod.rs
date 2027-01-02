@@ -59,7 +59,10 @@ use taiga_chunks::restored::{Restored, known};
 pub(crate) use taiga_chunks::shelf::Squares;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
-const VERSION: u32 = 6;
+pub(crate) const VERSION: u32 = 6;
+/// Of worlds that aren't of the first world gen. Releases from before there were others would go on with that one's land, so
+/// they mustn't open these.
+const VERSION_OF_OTHER_LAND: u32 = 7;
 /// The oldest that can still be loaded.
 const OLDEST: u32 = 6;
 /// The same for a schematic, which has no chunks in it.
@@ -88,7 +91,7 @@ pub(crate) fn check_version(version: u32) -> Result<(), String> {
 fn check_since(version: u32, oldest: u32) -> Result<(), String> {
     if version < oldest {
         Err("it's of an older version of the game, which this one can't open".into())
-    } else if version > VERSION {
+    } else if version > VERSION_OF_OTHER_LAND {
         Err("it's of a newer version of the game".into())
     } else {
         Ok(())
@@ -442,10 +445,11 @@ impl Sim {
         // The rest have when that was in `Chunk::snowed`.
         let caught_up = world.caught_up.iter().filter(|pos| world.chunks.has(pos));
         let caught_up = caught_up.map(|pos| settle_chunk(*pos)).map(|pos| (pos.x, pos.z)).collect();
+        let Origin { worldgen, seed } = world.land.origin();
         State {
-            version: VERSION,
-            seed: world.seed(),
-            worldgen: world.land.origin().worldgen.name().into(),
+            version: if worldgen == WorldGen::V1 { VERSION } else { VERSION_OF_OTHER_LAND },
+            seed,
+            worldgen: worldgen.name().into(),
             hardcore: self.rules.hardcore,
             cheats: self.rules.cheats,
             advancements: self.rules.advancements,
@@ -1428,6 +1432,8 @@ mod tests {
         let land = || Arc::new(Land::on(origin, Box::new(made::Around)));
         let mut save = Sim::on_land(land(), 1).save();
         assert_eq!(save.state.origin(), Ok(origin));
+        // So that releases that don't know of it refuse it, but still open the others.
+        assert_eq!([save.state.version, made::sim(1, 1).save().state.version], [7, 6]);
         assert!(Sim::load_on(&save, 1, Some(land())).is_ok() && Sim::load_on(&save, 1, Some(made::land(1))).is_err());
         // Older saves don't say.
         save.state.worldgen = "".into();
@@ -1608,7 +1614,7 @@ mod tests {
 
         assert!(check_version(OLDEST).is_ok() && check_version(VERSION).is_ok());
         assert!(check_version(OLDEST - 1).unwrap_err().contains("older"));
-        assert!(check_version(VERSION + 1).unwrap_err().contains("newer"));
+        assert!(check_version(VERSION_OF_OTHER_LAND + 1).unwrap_err().contains("newer"));
     }
 
     #[test]
@@ -1627,7 +1633,7 @@ mod tests {
     #[test]
     fn schematics_are_pasted_from_versions_whose_worlds_are_too_old() {
         for (version, is_world, is_schematic) in
-            [(3, false, false), (4, false, true), (5, false, true), (6, true, true), (7, false, false)]
+            [(3, false, false), (4, false, true), (5, false, true), (6, true, true), (7, true, true), (8, false, false)]
         {
             assert_eq!(check_version(version).is_ok(), is_world, "{version}");
             assert_eq!(check_since(version, OLDEST_SCHEMATIC).is_ok(), is_schematic, "{version}");

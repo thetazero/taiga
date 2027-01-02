@@ -19,7 +19,7 @@ use crate::noise::Random;
 use crate::ranks::Sorts;
 use crate::regions::Regions;
 use crate::young::Life;
-use crate::{DAY, Flat, Land, TICK};
+use crate::{DAY, Flat, Land, Origin, TICK};
 use std::sync::Arc;
 
 /// How much of what it flies over it sees, 0 to 1: most hides under trees.
@@ -282,8 +282,8 @@ impl Colony {
     /// The columns of `row`.
     pub const COLUMNS: &str = "dragons,nests,born,starved or old,melted,killed,fights,farthest south";
 
-    pub fn new(seed: u32) -> Self {
-        let land = Arc::new(Land::new(seed));
+    pub fn new(origin: Origin) -> Self {
+        let land = Arc::new(Land::new(origin));
         let mut ecology = Ecology::on(land.clone());
         ecology.dragons = land.lairs().iter().filter(|l| l.is_first()).map(|l| dragon_of(l, 0.8, 0.0)).collect();
         Self { ecology, land, became: Became::default(), born: 0, starved: 0 }
