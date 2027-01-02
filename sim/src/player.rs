@@ -45,8 +45,9 @@ const LEDGE: f32 = 1.25;
 const PULLS_UP: f32 = 3.2;
 /// From how far below the edge on they slow down, so that they step onto it, and don't fly over it and land.
 const SLOWS_BELOW: f32 = 0.5;
-/// Who falls faster than this, in blocks per second, can't get hold of one any more: it's no way to break a fall.
-const SLIPS: f32 = 3.0;
+/// Who falls faster than this, in blocks per second, can't get hold of one any more: it's no way to break a fall. Whoever jumps at
+/// one from a few steps off comes down no faster than that while it's still in reach.
+const SLIPS: f32 = 5.7;
 
 /// How far into a fire's cell they can be without being burned.
 const FIRE_EDGE: f32 = 0.2;
@@ -803,6 +804,27 @@ mod tests {
     fn who_gets_onto_a_ledge_slows_down_but_never_stops() {
         assert_eq!(pulls_up(1.0), PULLS_UP);
         assert!(pulls_up(0.25) < PULLS_UP && pulls_up(0.125) > 1.0);
+    }
+
+    #[test]
+    fn one_jump_gets_hold_of_a_ledge_from_any_distance_that_it_reaches() {
+        let (mut world, start, floor) = before_a_drift(Block::Stone);
+        for (x, z) in (-6..=6).flat_map(|x| (-6..=-2).map(move |z| (x, z))) {
+            world.set(IVec3::new(x, floor as i32 + 2, z), Block::Air);
+        }
+        for away in [0.0, 0.5, 1.0, 1.5, 2.0] {
+            let mut player = start.clone();
+            player.pos.go(2, -1.5 + WIDTH / 2.0 + away);
+            (player.velocity, player.on_ground) = (Vec3::NEG_Z * WALK_SPEED, true);
+            let landed = (0..120).find_map(|_| {
+                player.tick(&world, &UP);
+                player.on_ground.then_some(player.pos.y)
+            });
+            assert!(
+                landed.is_some_and(|y| y > floor + 1.9),
+                "from {away} blocks off they land at {landed:?} over {floor}"
+            );
+        }
     }
 
     #[test]
