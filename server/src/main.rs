@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use taiga_say::say;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
-use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, opening, worlds};
+use taiga_sim::{Guard, LOAD_RADIUS, Rules, banned_file, countdown, crash, kept, metrics, opening, ops_file, worlds};
 
 const USAGE: &str = "\
 usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--advancements] [--ticks]
@@ -166,7 +166,14 @@ fn run(options: Options) -> Result<(), String> {
         start,
         LOAD_RADIUS,
         settings.port,
-        Guard { password: settings.password, whitelist, most: settings.max_players, opens },
+        Guard {
+            password: settings.password,
+            whitelist,
+            ops: Some(ops_file(&file)),
+            banned: Some(banned_file(&file)),
+            most: settings.max_players,
+            opens,
+        },
         settings.public_waypoints,
         advancements,
         options.ticks.then_some(tell_ticks),
@@ -194,6 +201,10 @@ fn run(options: Options) -> Result<(), String> {
     );
     let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
     say!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
+    say!(
+        "Its ops are in {}: add yourself, by the ID that the game shows under Join a server.",
+        ops_file(&file).display()
+    );
     // Players can do without this too.
     match ask::serve(settings.ask_port, host.asker()) {
         Ok(()) => say!(

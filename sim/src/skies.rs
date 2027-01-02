@@ -332,7 +332,7 @@ impl Sim {
     /// it. That's saved with it. Without this, the weather is as if nothing ever changed it.
     pub fn keep_weather(&mut self) {
         self.world.time = self.time;
-        self.world.skies.keep(self.time);
+        self.around.world.skies.keep(self.around.time);
         self.world.covering.get_or_insert_default();
         self.world.keep_up_weather();
     }
@@ -348,7 +348,7 @@ impl Sim {
     /// Have there be weather of this kind around the player, if there's such a kind, see `Forced::NAMES`.
     pub fn conjure(&mut self, name: &str) {
         if let Some(name) = Forced::NAMES.into_iter().find(|known| *known == name) {
-            self.world.skies.keep(self.time).conjure(name, self.player.pos, self.time);
+            self.around.world.skies.keep(self.around.time).conjure(name, self.entities.me.player.pos, self.around.time);
         }
     }
 }
@@ -496,6 +496,6 @@ mod tests {
         sim.act(&conjure);
         assert_eq!(sim.world.skies.kept().unwrap().conjured.len(), 1);
         sim.tick(&Input::default());
-        assert!(sim.weather().at(sim.player.pos).clouds >= 0.0);
+        assert!(sim.weather().at(sim.entities.me.player.pos).clouds >= 0.0);
     }
 }

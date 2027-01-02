@@ -4,9 +4,9 @@ use crate::feats::Page;
 use glam::Vec2;
 use taiga_sim::advancements::Feats;
 use taiga_sim::boats::{Boat, Fitting, Hull, Section, WIDEST};
-use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
+use taiga_sim::food::{CRATE_HOLDS, Stored};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Advancements, Block, Input, Item, PlayerId, Sim, Stat, Stats, TICK};
+use taiga_sim::{Advancements, Block, Input, Item, PlayerId, Sim, Stack, Stat, Stats, TICK};
 
 /// What's on the hook of those who fish.
 const BAIT: &str = "small raw meat";
@@ -115,23 +115,22 @@ impl Moored {
         boat.sections = self.sections.clone();
         boat.rowers =
             self.taken.iter().map(|&seat| (rowers.next().expect("there aren't enough friends to row"), seat)).collect();
-        sim.boats.push(boat);
+        sim.entities.boats.push(boat);
     }
 }
 
 pub fn full_crate(item: Item) -> Loaded {
-    let mut stored = Stored::new(item);
-    stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / item.weight()) as u32 });
+    let stored = Stored::of(Stack::new(item, (CRATE_HOLDS / item.weight()) as u32));
     Loaded { stored: Some(stored), chest: None, ..Default::default() }
 }
 
 /// Cast the rod that a player holds, and wait.
 pub fn cast(sim: &mut Sim, id: PlayerId, seconds: f32) {
     sim.as_player(id, |sim| {
-        sim.inventory.add(Item::named(BAIT).expect("it's an item"), 1);
+        sim.entities.me.inventory.add(Item::named(BAIT).expect("it's an item"), 1);
         sim.tick(&Input { use_held: true, ..Default::default() });
         (0..(seconds / TICK) as u32).for_each(|_| sim.tick(&Input::default()));
-        let line = sim.line.as_ref().expect("they have no rod, or pulled it out");
+        let line = sim.entities.me.line.as_ref().expect("they have no rod, or pulled it out");
         println!("a float is at {}, {}", line.pos, if line.floats { "in water" } else { "not in water" });
     });
 }

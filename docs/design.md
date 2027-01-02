@@ -39,4 +39,4 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Dangers:** the strongest creatures live where you choose to go, like dragons in the far north, and what lives in rare, deep caves.
 - **Old mines:** the dungeons of the north, found by seeing the entrance. Magic went wrong in them, and still holds the dead miners together, who kill anything alive that comes near. The fights are hard, and one goes there by choice. They show how people lived and smelted. The magic is small, and nothing explains it. What they found in the last room keeps making more miners, but only while it's cold: a fire next to it stops it. All else in a mine can be taken home.
 - **Progress:** stone, then metals.
-- **Worlds:** in a hardcore one, dying keeps you out for a while. Cheats, like spectating, are off unless a world allows them.
+- **Worlds:** in a hardcore one, dying keeps you out for a while. Cheats, like spectating, are off unless a world allows them, or you're an op on its server.

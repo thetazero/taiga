@@ -8,7 +8,7 @@ use taiga_sim::character::{Dye, HairColor, Skin};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Piece, Tool, Vessel};
+use taiga_sim::{Berry, Block, Cure, EggOf, Item, Meat, Metal, Noodles, Piece, Tool, Vessel};
 
 pub const SIZE: usize = 16;
 
@@ -105,6 +105,8 @@ layers! {
     UnhealthyRaspberryBush,
     DeadBush,
     DeadRaspberryBush,
+    SmallClover,
+    Clover,
     Sprout,
     Turnip2,
     Turnip3,
@@ -438,7 +440,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::BlackSand => BlackSand,
         Block::Lava => Lava,
         Block::Gravel => Gravel,
-        Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
+        _ if let Some((ground, _)) = block.dug_out() => return self::layer(ground, up),
+        Block::Dirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
         Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
         Block::Moss => pick(MossTop, MossSide, Dirt),
@@ -507,7 +510,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.is_beehive() => Planks,
         Block::Cast => pick(Clay, CastSide, Clay),
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
-        Block::Pot => Earthenware,
+        _ if block.is_pot() => Earthenware,
         Block::PaleLantern | Block::PaleHeart | Block::DarkHeart => Stone,
         _ if block.forge_door().is_some() => Clay,
         _ if block.bed().is_some() => Blanket,
@@ -533,6 +536,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::UnhealthyRaspberryBush => UnhealthyRaspberryBush,
         Block::DeadBlueberryBush | Block::DeadLingonberryBush => DeadBush,
         Block::DeadRaspberryBush => DeadRaspberryBush,
+        Block::SmallClover => SmallClover,
+        Block::Clover => Clover,
         Block::Mushroom => Mushroom,
         Block::Shrub => Shrub,
         Block::Sedge => Sedge,
@@ -829,6 +834,7 @@ pub fn spear_head(spear: Item) -> u16 {
 pub fn icon(item: Item) -> u16 {
     let item = match item {
         Item::Block(block) if !block.is_ladder() && !block.is_planks() => Item::Block(block.in_spruce()),
+        Item::Noodles(_, noodles) => Item::Noodles(EggOf::Goose, noodles),
         _ => item,
     };
     if let Some(i) = ICONS.iter().position(|i| i.0 == item) {
@@ -898,10 +904,10 @@ pub fn icon(item: Item) -> u16 {
         Item::FurCoat => FurCoatIcon,
         Item::FurTrousers => FurTrousersIcon,
         Item::FurBoots => FurBootsIcon,
-        Item::Egg => Egg,
-        Item::RoastEgg => RoastEgg,
-        Item::DragonEgg => DragonEgg,
-        Item::RoastDragonEgg => RoastDragonEgg,
+        Item::Egg(EggOf::Goose) => Egg,
+        Item::RoastEgg(EggOf::Goose) => RoastEgg,
+        Item::Egg(EggOf::Dragon) => DragonEgg,
+        Item::RoastEgg(EggOf::Dragon) => RoastDragonEgg,
         Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
@@ -949,6 +955,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         DeadRaspberryBush => ["", "  ~  ~  ", " ~ ~ ~ ~", "  ~  ~~ ", "  ~~ ~  ", "   ~~~  ", "   ~~   ", "  ~  ~  "],
         RaspberryBush => ["", "  U  u  ", " uUu Uu ", "  UuUuU ", " uUbuUu ", "uUuUbuUu", " ubUubu ", "  b  b  "],
         RipeRaspberryBush => ["", "  U  u  ", " uJu Uu ", "  UuUjU ", " jUbuJu ", "uUuJbuUj", " ubUubu ", "  b  b  "],
+        // Low and dense, and once it's grown, with small red heads.
+        SmallClover => ["", "", "", "", "", "  G  G  ", " GgGGgG ", "  g  g  "],
+        Clover => ["", "", "", " 4   J  ", " gG4 gG ", "GGgGGgGG", "gGYgGYGg", " gGggGg "],
         Sprout => ["", "", "", "", "", "", " YG GY  ", "  G G   "],
         Turnip2 => ["", "", "", "", " G  G G ", " GGgGGG ", "  gGGg  ", "   aa   "],
         Turnip3 => ["", "", " G   G  ", " GG GGG ", "GGgGgGGG", " gGGGGg ", "  gGGg  ", "  aaaa  "],
@@ -1060,6 +1069,22 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
+    (Item::Egg(EggOf::Songbird), ["", "", "", "   WW   ", "  WSWS  ", "  SWSs  ", "   Ss   ", ""]),
+    (Item::RoastEgg(EggOf::Songbird), ["", "", "", "   tt   ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Jay), ["", "", "   cc   ", "  cGct  ", "  cctG  ", "  Gctt  ", "   tt   ", ""]),
+    (Item::RoastEgg(EggOf::Jay), ["", "", "   tt   ", "  ttth  ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Grouse), ["", "   tt   ", "  tBtt  ", "  tttB  ", " tBttth ", " ttthBh ", "  Bthh  ", ""]),
+    (Item::RoastEgg(EggOf::Grouse), ["", "   tt   ", "  tHtt  ", "  tttH  ", " tHttth ", " ttthHh ", "  Hthh  ", ""]),
+    (Item::Egg(EggOf::Owl), ["", "", "  WWWc  ", " WWWWWc ", " WWWWcc ", " WWWccc ", "  cccc  ", ""]),
+    (Item::RoastEgg(EggOf::Owl), ["", "", "  ttth  ", " tttHth ", " tHtthh ", " ttthhh ", "  hhhh  ", ""]),
+    (
+        Item::Egg(EggOf::Eagle),
+        ["   WW   ", "  WWtc  ", " WWWWWc ", " WtWWtc ", "WWWWWWcc", "WWtWWccc", " WWcctc ", "  cccc  "],
+    ),
+    (
+        Item::RoastEgg(EggOf::Eagle),
+        ["   tt   ", "  tttH  ", " ttHtth ", " tttttH ", "tHttttHh", "tttHtthh", " ttthhh ", "  hhhh  "],
+    ),
     (Item::Shield, ["BBBBBBBB", "BMMbMMbB", "BMMbMMbB", "BMMBBMbB", "BMMBBMbB", "BMMbMMbB", " BMbMbB ", "  BBBB  "]),
     (
         Item::Block(Block::Antlers),
@@ -1116,6 +1141,23 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::PaleLantern),
         ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
+    ),
+    // Without its lid.
+    (Item::Block(Block::PotOfWater), ["", " H[[[[H ", " HH[[HH ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    // A tangle, the same of every egg.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Raw),
+        ["", "  (( (  ", " ()()(( ", "()(()()(", "(()()(()", " ()(()( ", "  (()(  ", ""],
+    ),
+    // Hung up in a bundle.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Dried),
+        [" )))))) ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " ) ) )  ", ""],
+    ),
+    // Loose and swollen.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Boiled),
+        ["", " ((W((  ", "((()(((W", "()((W)((", "W(()((((", "((((()(W", " (W(((( ", ""],
     ),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
@@ -1363,6 +1405,9 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::ClimbingPick, _) => {
             ["  AASS  ", " AS  Ss ", "AS   bSs", "S   bB s", "   bB   ", "  bB    ", " bB     ", "s       "]
         }
+        Item::Tool(Tool::Scythe, _) => {
+            [" AAAAS  ", "AS  sSSb", "S     bB", "     bB ", "    bB  ", "  bbB   ", "  bB    ", " bB     "]
+        }
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
         }
@@ -1564,6 +1609,10 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'=' => [212, 188, 144],
         b'~' => [88, 84, 78],
         b'^' => [128, 124, 116],
+        // Noodles, and water in a pot.
+        b'(' => [246, 220, 142],
+        b')' => [214, 176, 94],
+        b'[' => [66, 104, 140],
         _ => return None,
     })
 }

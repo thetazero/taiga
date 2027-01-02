@@ -141,7 +141,8 @@ fn shown(count: f64, unit: Unit) -> String {
     }
 }
 
-fn capital(text: &str) -> String {
+/// With its first letter as a capital.
+pub fn capital(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }

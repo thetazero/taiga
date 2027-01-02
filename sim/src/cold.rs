@@ -7,10 +7,12 @@
 //! A sheep stands less while its fleece is short: see `wool`.
 
 use crate::animals::{Animal, Kind, RESTLESS};
+use crate::death::Hazard;
 use crate::ecology::HEALS;
 use crate::paths;
+use crate::species::Home;
 use crate::vitals::COMFORTABLE;
-use crate::{DAY, Point, Sim, TICK, TICK_RATE};
+use crate::{DAY, Point, Setting, Sim, TICK, TICK_RATE, Turn};
 
 /// By how many degrees it has to be too cold to kill a healthy animal in a day.
 const FREEZES: f32 = 15.0;
@@ -58,7 +60,7 @@ impl Kind {
 
     /// Whether it goes somewhere warmer when it's too cold for it.
     fn shelters(self) -> bool {
-        self.sleeps_in_burrow(false) || self == Kind::Grouse
+        matches!(self.species().home, Home::Burrow(_) | Home::Snow)
     }
 
     /// Whether those that are only numbers sit out the cold somewhere: in a burrow, a den, a lodge, snow, or under the ice.
@@ -80,10 +82,10 @@ impl Kind {
 }
 
 impl Animal {
-    /// Get weaker from the cold for some days, where it feels this warm.
-    pub(crate) fn chill(&mut self, feels: f32, days: f32) {
+    /// Be for some days where it feels this warm. Returns how much health the cold takes.
+    fn chill(&mut self, feels: f32, days: f32) -> f32 {
         self.feels = feels;
-        self.health -= self.life.health(self.kind) * lost_to_cold(self.stands_cold(), feels, days);
+        self.life.health(self.kind) * lost_to_cold(self.stands_cold(), feels, days)
     }
 
     /// The coldest that it endures. That's less cold while its fleece is short.
@@ -108,10 +110,10 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// An animal near players gets weaker where it's too cold for it.
-    pub(crate) fn chill_animal(&self, animal: &mut Animal) {
-        let is_due = self.ticks.wrapping_add(animal.tag).is_multiple_of(TICK_RATE as u32);
+    pub(crate) fn chill_animal(&mut self, animal: &mut Animal) {
+        let is_due = self.ticks.wrapping_add(animal.id).is_multiple_of(TICK_RATE as u32);
         // What isn't loaded yet may be a warm room.
         if !is_due || animal.is_dead() || !self.is_home_loaded(animal) {
             return;
@@ -121,10 +123,13 @@ impl Sim {
             && self.weather().outdoors(animal.pos) < animal.stands_cold();
         self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
-        animal.chill(self.feels(animal.middle()), days);
-        self.scorch(animal);
+        let cold = animal.chill(self.feels(animal.middle()), days);
+        self.drain(Hazard::Cold, animal, cold);
+        self.drain(Hazard::Sun, animal, self.scorch(animal));
     }
+}
 
+impl Setting {
     /// Have a tame animal that digs burrows leave its bed for one if it's too cold for it there. If it can't dig one, the bed is
     /// still better than nothing, and it tries again some time later: see `turn_in`.
     fn mind_cold_bed(&self, animal: &mut Animal) {
@@ -145,7 +150,9 @@ impl Sim {
             (animal.asleep, animal.is_idle) = (false, false);
         }
     }
+}
 
+impl Sim {
     /// Whether an animal stays in its shelter because of the weather.
     pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Point) -> bool {
         kind.keeps_in_at(self.weather().outdoors(pos))
@@ -184,7 +191,7 @@ mod tests {
     #[test]
     fn a_hare_only_shuns_a_bed_that_it_can_tell_is_cold() {
         let mut sim = crate::made::sim(1, 1);
-        let here = sim.player.pos.floor().as_ivec3();
+        let here = sim.entities.me.player.pos.floor().as_ivec3();
         let is_cold = |sim: &Sim| sim.feels(paths::center(here)) < Kind::Hare.species().stands - 1.0;
         while !is_cold(&sim) {
             sim.time += DAY / 8.0;
@@ -193,7 +200,7 @@ mod tests {
         let far = here + glam::IVec3::X * 200;
         assert!(sim.world.at(far).is_none());
         for (bed, shuns) in [(here, true), (far, false)] {
-            let mut hare = Animal::at(Kind::Hare, sim.player.pos);
+            let mut hare = Animal::at(Kind::Hare, sim.entities.me.player.pos);
             (hare.life.tame, hare.bed, hare.home) = (true, Some(bed), Some(here));
             sim.mind_cold_bed(&mut hare);
             assert_eq!(hare.shuns_bed, shuns);
@@ -205,7 +212,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 4);
         // It's left alone until all land around it is there.
         crate::made::settle(&mut sim);
-        let mut deer = Animal::at(Kind::Deer, sim.player.pos);
+        let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         let is_cold = |sim: &Sim| sim.feels(deer.middle()) < Kind::Deer.species().stands - 1.0;
         while !is_cold(&sim) {
             sim.time += DAY / 8.0;
@@ -214,7 +221,7 @@ mod tests {
         let was = deer.health;
         // It's only due once a second.
         for _ in 0..TICK_RATE as u32 {
-            sim.chill_animal(&mut deer);
+            sim.turn().chill_animal(&mut deer);
             sim.ticks += 1;
         }
         assert_eq!(deer.feels, sim.feels(deer.middle()));
@@ -245,9 +252,7 @@ mod tests {
         assert_eq!((full.0, none.0), (Kind::Sheep.species().stands, SHORN_STANDS));
         assert!(full.0 < half.0 && half.0 < none.0, "{full:?} {half:?} {none:?}");
         assert!(full.1 < half.1 && half.1 < none.1, "it needs more food too: {full:?} {half:?} {none:?}");
-        let healthy = sheep.health;
-        sheep.chill(-15.0, 1.0);
-        assert!(sheep.health < healthy);
+        assert!(sheep.chill(-15.0, 1.0) > 0.0);
     }
 
     #[test]
@@ -264,12 +269,10 @@ mod tests {
             let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
             deer.life.tame = tame;
             let (healthy, stands) = (deer.health, Kind::Deer.species().stands);
-            deer.chill(stands, 10.0);
-            assert_eq!(deer.health, healthy);
-            deer.chill(stands - FREEZES, 0.5);
-            assert!((deer.health / healthy - 0.5).abs() < 0.01 && !deer.is_dead(), "{}", deer.health);
-            deer.chill(stands - FREEZES, 0.51);
-            assert!(deer.is_dead());
+            assert_eq!(deer.chill(stands, 10.0), 0.0);
+            let lost = deer.chill(stands - FREEZES, 0.5);
+            assert!((lost / healthy - 0.5).abs() < 0.01, "{lost}");
+            assert!(lost + deer.chill(stands - FREEZES, 0.51) > healthy);
         }
     }
 }

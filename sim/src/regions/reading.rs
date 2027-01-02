@@ -340,7 +340,9 @@ mod tests {
     fn a_plant_is_worth_the_same_wherever_it_grows() {
         // However much the numbers have there.
         for fits in [0.1, 1.0] {
-            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
+            let mut world = Regions::on_good_land_with(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
+            let there = world.all[0].full[GRASS] / most(GRASS) / 400.0;
+            assert!((there - fits).abs() < 1e-3, "{there}");
             world.load(POS, |_| false);
             let eats = |stands: f32, world: &mut Regions| {
                 world.read_chunk(POS, [stands; FOOD], || [6000.0; FOOD]);
@@ -385,7 +387,7 @@ mod tests {
             // The numbers have no trees there either way.
             let mut fits = [1.0; FOOD];
             (fits[TREES], fits[Food::ShorePlants as usize]) = (0.0, by_water);
-            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| fits));
+            let mut world = Regions::on_good_land_with(Ways::all_land(), Fits::by(move |_| fits));
             (world.all[0].full[TREES], world.all[0].has[TREES]) = (100.0, 40.0);
             let left = world.left_as_it_loads(POS, Food::Trees, 0.0);
             assert_eq!(left, if by_water > 0.0 { 0.4 } else { 1.0 });
@@ -486,7 +488,7 @@ mod tests {
         let mut chunks = 0;
         for _ in 0..100 {
             let [x, z] = [0, 1].map(|_| random.next() * crate::torus::AROUND as f32);
-            (sim.player.pos.x, sim.player.pos.z) = (x.into(), z.into());
+            (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) = (x.into(), z.into());
             for _ in 0..3 {
                 sim.stream();
                 while !sim.world.is_settled() {
@@ -495,7 +497,7 @@ mod tests {
                 }
             }
             let mut here = [[0.0; FOOD]; 2];
-            for pos in ChunkPos::containing(sim.player.pos).within(3) {
+            for pos in ChunkPos::containing(sim.entities.me.player.pos).within(3) {
                 let chunk = &sim.world.chunks[&pos];
                 chunks += 1;
                 for i in 0..2 {
@@ -511,7 +513,7 @@ mod tests {
             println!("{x:>7.0} {z:>7.0} {}", shares.collect::<Vec<_>>().join("  "));
             let start = std::time::Instant::now();
             let mut new = [0.0; FOOD];
-            for pos in ChunkPos::containing(sim.player.pos).within(3) {
+            for pos in ChunkPos::containing(sim.entities.me.player.pos).within(3) {
                 for (x, z) in pos.columns().filter(|(x, z)| x % 4 == 0 && z % 4 == 0) {
                     let some = crate::forage::borne_on_new_land(1, x, z).unwrap_or_default();
                     new.iter_mut().zip(some).for_each(|(sum, some)| *sum += some * 16.0);

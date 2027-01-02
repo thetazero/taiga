@@ -9,7 +9,7 @@ fn cave() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     (sim.collapses, sim.flows) = (false, false);
     common::settle(&mut sim);
-    let feet = sim.player.pos.floor().as_ivec3().with_y(24);
+    let feet = sim.entities.me.player.pos.floor().as_ivec3().with_y(24);
     for (x, z) in (-6..=16).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
         for y in -3..=8 {
             let is_open = (-3..=13).contains(&x) && (-3..=3).contains(&z) && (0..=5).contains(&y);
@@ -20,8 +20,8 @@ fn cave() -> (Sim, IVec3) {
         sim.world.set(feet + IVec3::new(3, y, z), Block::Planks);
     }
     let spider = spiders::put_at(&sim.world, feet + IVec3::new(13, 3, 0), Vec3::NEG_X, Life::default());
-    sim.animals.all.push(spider);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    sim.entities.animals.push(spider);
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim, feet)
 }
 
@@ -36,19 +36,19 @@ fn until(sim: &mut Sim, seconds: f32, input: &Input, mut done: impl FnMut(&Sim) 
 fn one_comes_through_planks_for_who_mines_and_webs_them() {
     let (mut sim, feet) = cave();
     let walks = Input { walk: glam::Vec2::Y, run: true, ..Default::default() };
-    assert!(!until(&mut sim, 8.0, &walks, |sim| sim.animals.all[0].is_roused()), "that was only someone walking");
+    assert!(!until(&mut sim, 8.0, &walks, |sim| sim.entities.animals[0].is_roused()), "that was only someone walking");
     assert_eq!(sim.world.at(feet + IVec3::new(3, 0, 0)), Some(Block::Planks));
 
     // Into the rock under them.
-    sim.player.pitch = -1.5;
+    sim.entities.me.player.pitch = -1.5;
     let mines = Input { dig: true, ..Default::default() };
-    assert!(until(&mut sim, 5.0, &mines, |sim| sim.animals.all[0].is_roused()));
+    assert!(until(&mut sim, 5.0, &mines, |sim| sim.entities.animals[0].is_roused()));
     let (mut webbed, mut hurt) = (false, false);
     assert!(
         until(&mut sim, 60.0, &mines, |sim| {
-            let at = sim.player.pos.floor().as_ivec3();
+            let at = sim.entities.me.player.pos.floor().as_ivec3();
             webbed |= (0..2).any(|y| sim.world.at(at + IVec3::Y * y) == Some(Block::Web));
-            hurt |= sim.vitals.health < 60.0;
+            hurt |= sim.entities.me.player.health < 60.0;
             webbed && hurt
         }),
         "webbed: {webbed}, hurt: {hurt}"
