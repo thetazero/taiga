@@ -65,8 +65,11 @@ impl World {
             (-BESIDE..=BESIDE).flat_map(|x| (-BESIDE..=BESIDE).map(move |z| (x, z))).filter(|&way| way != (0, 0));
         let cells = ways.flat_map(|(x, z)| (-2..=1).map(move |y| middle + IVec3::new(x, y, z)));
         let fits = |p: &IVec3| {
-            let is_free = |p: IVec3| self.at(p).is_some_and(|b| b.has_room() && !b.is_wet()) && !self.stops_birds(p);
-            is_free(*p) && self.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_fence())
+            // On rugs and rails too, but not in a fire.
+            let is_free = |b: Block| !b.is_solid() && !b.is_wet() && b.fire() == 0.0;
+            self.at(*p).is_some_and(is_free)
+                && !self.stops_birds(*p)
+                && self.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_fence())
         };
         let on = |p: IVec3| Point::from(p.as_vec3() + Vec3::new(0.5, self.standing_height(p.x, p.y, p.z), 0.5));
         let is_seen = |at: &Point| is_clear(self, eyes, *at + Vec3::Y * 0.3);
@@ -258,6 +261,18 @@ mod tests {
         for item in Item::all().filter(|&item| Kind::Rarog.likes(item)) {
             let fills = Kind::Rarog.filled_by_piece(item.feeds());
             assert!(0.5 + fills <= 1.0, "{}: {fills}", item.name());
+        }
+    }
+
+    #[test]
+    fn it_comes_down_on_rugs_and_rails_but_not_in_fires() {
+        for (block, comes) in [(Block::RailsX, true), (Block::Rug, true), (Block::LitCampfire, false)] {
+            let (mut sim, middle) = on_floor();
+            for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
+                sim.world.set(middle + IVec3::new(x, 0, z), block);
+            }
+            let (feet, eyes) = (sim.entities.me.player.pos, sim.entities.me.player.eye(1.0));
+            assert_eq!(!sim.world.places_beside(feet, eyes, Vec3::X).is_empty(), comes, "{}", block.name());
         }
     }
 
