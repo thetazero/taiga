@@ -6,10 +6,10 @@ pub(super) const SPECIES: Species = Species {
     seed: 29,
     size: (0.45, 0.7),
     hitboxes: Hitboxes::Long(Long {
-        body: [-6.0, 6.0],
+        body: [-6.8, 6.0],
         asleep: 6.0,
         out: &[
-            Out { half: 2.6, up: [8.6, 16.0], along: [-13.5, -6.0], asleep: 7.4 },
+            Out { half: 2.6, up: [8.6, 16.0], along: [-13.5, -6.8], asleep: 7.4 },
             Out { half: 2.6, up: [5.6, 10.6], along: [6.0, 19.5], asleep: 5.0 },
         ],
     }),

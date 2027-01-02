@@ -22,7 +22,7 @@ const LAST: f64 = 1.6;
 
 /// How far off the sparks that a tulikettu strikes are drawn, in blocks, and how high they rise before they burn up.
 const STRUCK_SEEN: f32 = 96.0;
-const STRUCK_RISE: f32 = 3.0;
+const STRUCK_RISE: f32 = 2.4;
 
 /// The campfires that have flames.
 fn campfires(sim: &Sim, eye: Point, seen: f32) -> impl Iterator<Item = IVec3> {
@@ -154,7 +154,7 @@ fn struck(out: &mut Vec<Vertex>, sim: &Sim, eye: Point, time: f64) {
         let aside = Vec3::new(angle.cos(), 0.0, angle.sin()) * (0.15 + 0.7 * random(1)) * age.sqrt();
         let up = STRUCK_RISE * (0.3 + 0.7 * random(2)) * age;
         let sway = 0.1 * age * (age * 11.0 + random(3) * 6.0).sin();
-        let half = Vec3::splat((0.02 + 0.02 * random(4)) * (1.0 - age));
+        let half = Vec3::splat((0.012 + 0.013 * random(4)) * (1.0 - age));
         let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
         let at = aside + Vec3::new(sway, up + 0.05, -sway);
         add_box(out, at - half, at + half, textures::EMBERS, lit, |p| from + p);

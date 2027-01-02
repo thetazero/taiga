@@ -22,7 +22,7 @@ const LIT: f32 = 512.0;
 
 /// How far it goes from one spark to the next, in blocks, and how many seconds those last.
 const SPARK_EVERY: f32 = 0.12;
-pub const SPARKS_LAST: f32 = 2.2;
+pub const SPARKS_LAST: f32 = 1.3;
 /// How far behind its middle its tail brushes the snow, in blocks.
 const TAIL: f32 = 0.8;
 
