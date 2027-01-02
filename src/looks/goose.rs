@@ -1,0 +1,24 @@
+use super::*;
+
+pub(super) const LOOK: Look = Look {
+    parts: &[
+        part([-3.2, 3.2, -5.0], [3.2, 8.8, 5.0], RAT),
+        part([-2.6, 3.8, -6.4], [2.6, 9.2, -4.0], PALE),
+        part([-2.6, 2.7, -4.0], [2.6, 3.4, 6.0], PALE),
+        // The neck and the head.
+        part([-1.1, 7.5, -7.0], [1.1, 14.5, -4.8], DARK),
+        part([-1.4, 13.5, -8.2], [1.4, 16.4, -4.6], DARK),
+        part([-0.8, 13.7, -10.2], [0.8, 14.9, -8.2], RUST),
+        part([-1.5, 13.4, -6.8], [1.5, 15.0, -5.4], PALE),
+        // The tail.
+        part([-2.4, 4.6, 5.0], [2.4, 8.0, 7.0], PALE),
+        part([-2.2, 6.4, 6.0], [2.2, 7.6, 9.0], DARK),
+    ],
+    legs: Legs { long: 3.4, thick: 1.0, aside: 1.5, along: 0.0, layer: RUST },
+    half: 3.3,
+    middle: 6.0,
+    lies: 2.6,
+    wings: Some(Wings { span: 17.0, thick: 0.8, along: (-3.8, 3.2), height: 8.2, layer: RAT, tip: DARK, beats: 12.0 }),
+    chick: Some(Chick { down: YELLOW, back: OLIVE }),
+    ..Look::DEFAULT
+};

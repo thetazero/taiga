@@ -44,6 +44,7 @@ mod keys;
 mod laps;
 mod light;
 mod locomotive;
+mod looks;
 mod map;
 mod menu;
 mod mesh;
