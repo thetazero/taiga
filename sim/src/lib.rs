@@ -62,6 +62,7 @@ pub mod grass;
 pub mod hands;
 pub mod hardcore;
 pub mod hearing;
+mod hearts;
 pub mod heat;
 mod herding;
 mod hindsight;
@@ -217,7 +218,7 @@ pub use taiga_climate::{Forced, Season, Weather};
 // The chunks, and what was there before anyone touched it. Making one is only for `ChunkManager`: see `taiga_chunks`.
 pub use taiga_chunks::{
     areas, atlas, background, boulders, caves, changes, coal, copper, craters, depths, generate, geothermal, iron,
-    lairs, lakes, mountains, overview, plan, rivers, rock, veins,
+    lairs, lakes, mines, mountains, overview, plan, rivers, rock, veins,
 };
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 

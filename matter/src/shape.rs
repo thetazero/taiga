@@ -117,6 +117,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Pot => pot(),
         Block::PotOfWater => pot_of_water().to_vec(),
         Block::PaleLantern => pale_lantern(),
+        _ if block.is_heart() => heart(),
         _ if let Some((_, count)) = block.ingots() => crate::ingots::stack(count),
         Block::DragonNest | Block::DragonNest1 => {
             dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()
@@ -128,12 +129,17 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         // Its corners, or the straps around it. The boards between them are a bit further in.
         // Those of wooden and stone chests are only in front and at the back.
-        Block::Chest | Block::StoneChest => vec![Part::pixels([1.0, 0.0, 0.0], [15.0, 16.0, 16.0])],
-        Block::Crate | Block::IronBoundChest | Block::StoneCrate | Block::IronBoundCrate => {
+        Block::Chest | Block::StoneChest | Block::OldChest => vec![Part::pixels([1.0, 0.0, 0.0], [15.0, 16.0, 16.0])],
+        Block::Crate | Block::IronBoundChest | Block::ForemansChest | Block::StoneCrate | Block::IronBoundCrate => {
             vec![Part::CELL]
         }
         Block::SpiderEggs => spider_eggs(at),
         Block::BoneHeap => bone_heap(at),
+        Block::BonesWithHelmet => {
+            let bones = bone_heap(at);
+            let helmet = bones.last().map(helmet_on);
+            bones.into_iter().chain(helmet.into_iter().flatten()).collect()
+        }
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -472,6 +478,16 @@ fn bone_heap(at: IVec3) -> Vec<Part> {
         heap.extend((0..PLACES).map(lies).min_by(|a, b| a.min.y.total_cmp(&b.min.y)));
     }
     heap
+}
+
+/// How many parts of a heap are its helmet: the last ones.
+pub const HELMET_PARTS: usize = 2;
+
+/// The rim and the top of a helmet on a skull that lies there.
+fn helmet_on(skull: &Part) -> [Part; HELMET_PARTS] {
+    let (low, high) = (skull.min.with_y(skull.max.y), skull.max);
+    let (out, up) = (Vec3::new(PIXEL, 0.0, PIXEL), Vec3::Y * PIXEL);
+    [Part::new(low - out, high + out + up), Part::new(low + up, high + up * 2.0)]
 }
 
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They
@@ -1104,6 +1120,27 @@ pub fn pale_lantern() -> Vec<Part> {
     ];
     let ends = [(4.0, 5.0), (11.0, 12.0)];
     parts.extend(ends.into_iter().flat_map(|x| ends.map(|z| part([x.0, 1.0, z.0], [x.1, 9.0, z.1]))));
+    parts
+}
+
+/// How many parts of a heart are what shines: the first ones.
+pub const HEART_CORE: usize = 7;
+
+/// What shines, and then the rock around it, which has split along the middle of each side. They only meet, so what shines is in
+/// slices, a bit further in than the rock.
+pub fn heart() -> Vec<Part> {
+    let (split, halves) = ((6.0, 10.0), [(1.0, 6.0), (10.0, 15.0)]);
+    let part = |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::pixels([x.0, y.0, z.0], [x.1, y.1, z.1]);
+    let mut parts = vec![part((1.0, 15.0), split, (1.0, 15.0))];
+    for y in halves {
+        parts.push(part(split, y, (1.0, 15.0)));
+        parts.extend(halves.map(|x| part(x, y, split)));
+    }
+    // Some corners are a bit bigger than others.
+    for (i, big) in [6.0, 5.0, 5.0, 6.0, 5.0, 6.0, 6.0, 5.0].into_iter().enumerate() {
+        let min = [i & 1, i >> 1 & 1, i >> 2 & 1].map(|at| at as f32 * (16.0 - big));
+        parts.push(Part::pixels(min, min.map(|v| v + big)));
+    }
     parts
 }
 

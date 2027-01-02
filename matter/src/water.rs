@@ -68,12 +68,7 @@ impl Block {
     /// What's new goes by its shape: see `shape::parts`.
     fn find_in_water(self) -> InWater {
         match self {
-            _ if self.is_opened()
-                || self.is_ladder()
-                || self.is_sign()
-                || self.is_trophy()
-                || self == Block::BoneHeap =>
-            {
+            _ if self.is_opened() || self.is_ladder() || self.is_sign() || self.is_trophy() || self.is_bone_heap() => {
                 InWater::Holds
             }
             _ if !self.is_solid() => InWater::Breaks,

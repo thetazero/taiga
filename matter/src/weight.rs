@@ -54,6 +54,7 @@ impl Block {
                 | StoneChest
                 | IronBoundChest
                 | OldChest
+                | ForemansChest
                 | StoneCrate
                 | IronBoundCrate
                 | Bellows

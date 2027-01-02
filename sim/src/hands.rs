@@ -950,7 +950,7 @@ impl Turn<'_> {
             (pos, block) = (at, size.block());
         }
         // Whoever takes them apart wakes the one they're of.
-        if block == Block::BoneHeap {
+        if block.is_bone_heap() {
             self.world.disturb_bones(pos);
             return Vec::new();
         }
@@ -990,7 +990,7 @@ impl Turn<'_> {
             |b: Block| (b.is_plant() && !b.lies_on_snow() && !b.is_hive() && b != Block::Web) || b.needs_floor();
         if !left.is_solid() {
             let comes_off = |b: &Block| breaks(*b) || b.is_thin_snow() || b.is_dug_out();
-            if self.world.at(above) == Some(Block::BoneHeap) {
+            if self.world.at(above).is_some_and(Block::is_bone_heap) {
                 self.world.disturb_bones(above);
             } else if let Some(on_it) = self.world.at(above).filter(comes_off) {
                 let given = self.with_its_eggs(above, on_it, all_drops(on_it, above, self.ticks));

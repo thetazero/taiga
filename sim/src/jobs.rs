@@ -43,12 +43,14 @@ pub(crate) enum Job {
     FlockHeight,
     /// Flocks that are down join each other.
     Rafts,
+    /// Pale hearts go dark or wake, and make miners.
+    Hearts,
     /// It's looked at whether players have earned any.
     Advancements,
 }
 
 impl Job {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 22] = [
         Self::Heat,
         Self::Crops,
         Self::Roofed,
@@ -69,6 +71,7 @@ impl Job {
         Self::Geese,
         Self::FlockHeight,
         Self::Rafts,
+        Self::Hearts,
         Self::Advancements,
     ];
 
@@ -96,6 +99,7 @@ impl Job {
             Self::Advancements => (SECOND, 48),
             Self::FlockHeight => (SECOND, 56),
             Self::Rafts => (SECOND, 59),
+            Self::Hearts => (SECOND, 54),
             Self::Roofed => (40 * SECOND, 27),
         }
     }
@@ -120,7 +124,14 @@ impl Job {
     const fn needs_all_animals(self) -> bool {
         matches!(
             self,
-            Self::Nests | Self::Lodges | Self::Squares | Self::Dragons | Self::Burrows | Self::TurnUp | Self::Geese
+            Self::Nests
+                | Self::Lodges
+                | Self::Squares
+                | Self::Dragons
+                | Self::Burrows
+                | Self::TurnUp
+                | Self::Geese
+                | Self::Hearts
         )
     }
 }

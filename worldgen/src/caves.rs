@@ -576,7 +576,7 @@ impl Shape {
 }
 
 /// The y of the highest ground block that nothing is open under: under a bridge of rock, that's the one below.
-fn solid_ground(seed: u32, x: i32, z: i32) -> i32 {
+pub(crate) fn solid_ground(seed: u32, x: i32, z: i32) -> i32 {
     generate::under_bridge(seed, x, z).map_or_else(|| bare_ground(seed, x, z), |[low, _]| low - 1)
 }
 

@@ -232,6 +232,7 @@ mod tests {
             StoneChest,
             IronBoundChest,
             OldChest,
+            ForemansChest,
             StoneCrate,
             IronBoundCrate,
             Mill,

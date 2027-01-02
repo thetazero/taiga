@@ -5,7 +5,7 @@ use crate::generate::{
     plant, under_bridge,
 };
 use crate::lairs::Lairs;
-use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, rock};
+use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, mines, rock};
 use glam::IVec3;
 use taiga_matter::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use taiga_matter::noise::place_hash01;
@@ -119,12 +119,17 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     for system in depths::near(seed, ox, oz, SIZE) {
         system.carve(seed, &mut chunk, pos);
     }
+    let mines = mines::near(seed, ox - GIANT_REACH, oz - GIANT_REACH, SIZE + 2 * GIANT_REACH);
+    for mine in &mines {
+        mine.lay(&mut chunk, pos, &mut tops);
+    }
 
     // Trees rooted outside the chunk can reach into it.
     let cells = |o: i32| (o - GIANT_REACH).div_euclid(TREE_CELL)..=(o + SIZE + GIANT_REACH).div_euclid(TREE_CELL);
     for cx in cells(ox) {
         for cz in cells(oz) {
-            for tree in trees(cx, cz) {
+            let is_free = |tree: &Tree| !mines.iter().any(|mine| mine.has_chimney_at(tree.x, tree.z));
+            for tree in trees(cx, cz).into_iter().filter(is_free) {
                 tree.put_with_cones(seed, &mut |x, y, z, block| {
                     let (x, z) = (x - ox, z - oz);
                     if !(0..SIZE).contains(&x) || !(0..SIZE).contains(&z) || !(0..HEIGHT).contains(&y) {
@@ -146,6 +151,9 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     let cells = |o: i32| (o - LONGEST_LOG).div_euclid(LOG_CELL)..=(o + SIZE).div_euclid(LOG_CELL);
     for (cx, cz) in cells(ox).flat_map(|cx| cells(oz).map(move |cz| (cx, cz))) {
         let Some((cells, block)) = fallen_log(seed, cx, cz) else { continue };
+        if cells.iter().any(|p| mines.iter().any(|mine| mine.has_chimney_at(p.x, p.z))) {
+            continue;
+        }
         for IVec3 { x, y, z } in cells.into_iter().map(|p| p - IVec3::new(ox, 0, oz)) {
             if (0..SIZE).contains(&x) && (0..SIZE).contains(&z) && chunk.get(x, y, z) == Block::Air {
                 chunk.lay(x, y, z, block);
