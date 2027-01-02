@@ -14,8 +14,6 @@ const SEEN: f32 = 40.0;
 /// Half as wide as the biggest is, and how high, in blocks.
 const HALF: f32 = 1.0 / 16.0;
 const HIGH: f32 = 0.02;
-/// How far apart those are at most that fall in the same place, in blocks.
-const SCATTERED: f32 = 0.6;
 
 /// The boxes of a whole puddle, in sixteenths of a block: from where to where it goes, and how high.
 const PUDDLE: [([f32; 2], [f32; 2], f32); 4] = [
@@ -32,12 +30,9 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     for tear in sim.tears().iter().filter(|tear| eye.distance(tear.at) < SEEN) {
         // It dries from its edges.
         let left = (1.0 - (now - tear.since) as f32 / TEARS_LAST).clamp(0.0, 1.0).sqrt();
-        let from = tear.at.raw();
-        // Out of either eye, and not all as big.
-        let [x, z] = [from.x, from.z].map(|v| (v * 64.0) as i32);
-        let random = |n: u32| hash01(0x7EA2 + n, x, z);
-        let at = from + Vec3::new(random(0) - 0.5, 0.0, random(1) - 0.5) * SCATTERED;
-        let left = left * (0.45 + 0.55 * random(2));
+        let at = tear.at.raw();
+        // Not all are as big.
+        let left = left * (0.45 + 0.55 * hash01(0x7EA4, (at.x * 64.0) as i32, (at.z * 64.0) as i32));
         let light = Lit { shade: 1.0, level: level_at(sim, lights, at + Vec3::Y * 0.1) };
         let half = Vec3::new(HALF, 0.0, HALF) * left;
         add_box(&mut out, -half, half + Vec3::Y * HIGH, TEARS, light, |p| at + p);

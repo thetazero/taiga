@@ -20,8 +20,8 @@ use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::stats::{Stats, Trek};
 use crate::{
-    Action, Character, ChunkPos, Entity, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, TICK,
-    Vitals, Waypoint,
+    Action, Character, ChunkPos, Entity, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Setting, Sim, Sleep,
+    TICK, Vitals, Waypoint,
 };
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -583,25 +583,6 @@ impl Sim {
         corners.map(|corner| self.free_toward(from + corner, way, reach)).fold(reach, f32::min)
     }
 
-    /// The same without any room.
-    fn free_toward(&self, from: Point, way: Vec3, reach: f32) -> f32 {
-        let hit = |(p, enters): (IVec3, f32)| {
-            // Nobody knows what's there.
-            let Some(block) = self.world.at(p) else { return Some(enters) };
-            let parts = if block.is_solid() {
-                self.world.shape(p)
-            } else {
-                // Only the snow around it, if there's any.
-                let layers = self.world.snow_at(p).map_or(0, |snow| snow.0);
-                in_snow(vec![], layers).into_iter().map(|snow| snow.moved(p.as_vec3())).collect()
-            };
-            let parts = parts.into_iter().chain(self.world.ice_shape(p));
-            parts.filter_map(|part| Some(part.hit(from, way)?.0)).min_by(f32::total_cmp)
-        };
-        let entered = march(from, way, reach).map(|step| (step.pos, step.enters));
-        std::iter::once((from.floor().as_ivec3(), 0.0)).chain(entered).find_map(hit).map_or(reach, |far| far.min(reach))
-    }
-
     /// Who's the closest to a point.
     pub(crate) fn nearest(&self, to: Point) -> Someone<'_> {
         let far = |p: &Someone| p.player.pos.distance_squared(to);
@@ -914,6 +895,27 @@ impl Sim {
         if self.entities.me.left_at.replace(now) != Some(now) {
             self.entities.me.moves += 1;
         }
+    }
+}
+
+impl Setting {
+    /// The same as `room_toward` without any room.
+    pub(crate) fn free_toward(&self, from: Point, way: Vec3, reach: f32) -> f32 {
+        let hit = |(p, enters): (IVec3, f32)| {
+            // Nobody knows what's there.
+            let Some(block) = self.world.at(p) else { return Some(enters) };
+            let parts = if block.is_solid() {
+                self.world.shape(p)
+            } else {
+                // Only the snow around it, if there's any.
+                let layers = self.world.snow_at(p).map_or(0, |snow| snow.0);
+                in_snow(vec![], layers).into_iter().map(|snow| snow.moved(p.as_vec3())).collect()
+            };
+            let parts = parts.into_iter().chain(self.world.ice_shape(p));
+            parts.filter_map(|part| Some(part.hit(from, way)?.0)).min_by(f32::total_cmp)
+        };
+        let entered = march(from, way, reach).map(|step| (step.pos, step.enters));
+        std::iter::once((from.floor().as_ivec3(), 0.0)).chain(entered).find_map(hit).map_or(reach, |far| far.min(reach))
     }
 }
 

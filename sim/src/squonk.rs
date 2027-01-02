@@ -5,6 +5,7 @@
 use crate::animals::{Animal, Kind};
 use crate::body::{Body, InSnow};
 use crate::hands::Target;
+use crate::noise::hash01;
 use crate::senses::Creature;
 use crate::{Item, Material, Point, Setting, Sim, Sound, TICK, Turn};
 use glam::Vec3;
@@ -28,6 +29,9 @@ const SOBS_AFRAID: f32 = 1.5;
 /// How far it goes from one tear to the next, in blocks, and how many seconds those can be seen.
 const TEAR_EVERY: f32 = 0.5;
 pub const TEARS_LAST: f32 = 150.0;
+/// How far apart those are at most that it cries in the same place, and how deep they fall, in blocks.
+const SCATTERED: f32 = 0.6;
+const FALL: f32 = 2.0;
 
 /// How wide and high the puddle is, in blocks, and from how far off it's scooped up.
 const WIDE: f32 = 1.3;
@@ -132,19 +136,36 @@ impl Setting {
         &self.tears.0
     }
 
-    /// As time has gone by, and animals have moved.
+    /// As time has gone by, animals have moved, and the ground may have changed.
     pub(crate) fn shed_tears(&mut self, animals: &[Animal]) {
         let now = self.time;
+        let mut tears = std::mem::take(&mut self.tears.0);
         // Time may also have been set back.
-        self.tears.0.retain(|tear| (0.0..f64::from(TEARS_LAST)).contains(&(now - tear.since)));
+        tears.retain(|tear| {
+            (0.0..f64::from(TEARS_LAST)).contains(&(now - tear.since)) && self.tear_lands(tear.at, 0.1).is_some()
+        });
         for squonk in animals.iter().filter(|a| a.kind == Kind::Squonk && !a.is_dead() && !a.is_puddle()) {
             let went = squonk.moved().with_y(0.0).length();
             let [before, after] = [squonk.walked - went, squonk.walked].map(|walked| (walked / TEAR_EVERY).floor());
-            if after > before && squonk.airborne == 0.0 && !self.world.is_in_water(squonk.pos) {
-                let at = squonk.pos.with_y(self.world.on_snow(squonk.pos));
-                self.tears.0.push(Tear { at, since: now });
+            if after > before {
+                let pos = squonk.pos.with_y(self.world.on_snow(squonk.pos));
+                let [x, z] = [pos.raw().x, pos.raw().z].map(|v| (v * 64.0) as i32);
+                let [x, z] = [0, 1].map(|n| (hash01(0x7EA2 + n, x, z) - 0.5) * SCATTERED);
+                let lands = self.tear_lands(pos + Vec3::new(x, 0.0, z), FALL);
+                tears.extend(lands.map(|at| Tear { at, since: now }));
             }
         }
+        self.tears.0 = tears;
+    }
+
+    /// Where a tear comes to lie that falls from there, if there's ground or snow less than `fall` below.
+    fn tear_lands(&self, from: Point, fall: f32) -> Option<Point> {
+        // From a bit above, as it may lie right on the ground already.
+        let above = from + Vec3::Y * 0.05;
+        let far = self.free_toward(above, Vec3::NEG_Y, fall);
+        let at = above + Vec3::NEG_Y * far;
+        // Not in a wall, or in water.
+        (far > 0.0 && far < fall && !self.world.is_in_water(at)).then_some(at)
     }
 }
 
@@ -231,8 +252,15 @@ mod tests {
     #[test]
     fn its_tears_show_where_it_went_until_they_dry() {
         let mut sim = made::sim(1, 1);
-        let from = sim.entities.me.player.pos + Vec3::Y * 20.0;
-        let mut squonk = Animal::at(Kind::Squonk, from);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        // Along the edge of a step, so that some fall down that.
+        for (x, z) in (-1..6).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+            (-2..3).for_each(|y| {
+                let is_ground = y < if z < 0 { -1 } else { 0 };
+                sim.world.set(top + IVec3::new(x, y, z), if is_ground { Block::Planks } else { Block::Air })
+            });
+        }
+        let mut squonk = Animal::at(Kind::Squonk, Point::from(top.as_vec3()));
         for _ in 0..40 {
             squonk.previous_pos = squonk.pos;
             squonk.pos += Vec3::X * 0.1;
@@ -240,10 +268,14 @@ mod tests {
             sim.shed_tears(std::slice::from_ref(&squonk));
         }
         assert!((7..=8).contains(&sim.tears().len()), "{}", sim.tears().len());
-        let before = sim.tears().len();
-        (squonk.airborne, squonk.walked) = (0.1, 1000.0 * TEAR_EVERY);
-        sim.shed_tears(&[squonk]);
-        assert_eq!(sim.tears().len(), before, "none hang in the air");
+        let is_down = |tear: &Tear| tear.at.raw().z < top.z as f32;
+        let lies = |tear: &Tear| tear.at.y - top.y as f32 + if is_down(tear) { 1.0 } else { 0.0 };
+        assert!(sim.tears().iter().all(|tear| lies(tear).abs() < 0.01), "none hang in the air");
+        let down = sim.tears().iter().filter(|tear| is_down(tear)).count();
+        assert!(down > 0 && down < sim.tears().len());
+        (-1..6).for_each(|x| (0..=2).for_each(|z| sim.world.set(top + IVec3::new(x, -1, z), Block::Air)));
+        sim.shed_tears(&[]);
+        assert_eq!(sim.tears().len(), down, "those go whose ground is dug out");
         sim.time += f64::from(TEARS_LAST) + 1.0;
         sim.shed_tears(&[]);
         assert!(sim.tears().is_empty());
