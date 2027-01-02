@@ -137,7 +137,7 @@ const RUN_STRIDE: f32 = 2.4;
 /// How far apart swishes of skis are heard.
 const SKI_STRIDE: f32 = 5.0;
 /// How fast a fall has to be to be heard.
-const HEARD_FALL: f32 = 4.0;
+pub const HEARD_FALL: f32 = 4.0;
 
 impl Material {
     pub const ALL: [Material; 7] = [
