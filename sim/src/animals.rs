@@ -1995,7 +1995,7 @@ impl Sim {
                 turn.shed_saddle(animal);
             }
             let walked = animal.walked;
-            if animal.flinch() > 0.0 && !ridden.contains(&animal.life.id) {
+            if animal.flinch(1.0) > 0.0 && !ridden.contains(&animal.life.id) {
                 animal.reel(&turn.world);
                 continue;
             }

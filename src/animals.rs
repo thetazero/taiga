@@ -1,5 +1,6 @@
 //! What animals look like: boxes.
 
+use crate::climbing;
 use crate::light::{Level, Lights};
 use crate::looks::{
     Asleep, CHICK_WIDE, Collar, DARK, Floats, Harness, Holds, Legs, Look, Part, Place, Rears, SIX, Shows, Tails, WOOL,
@@ -40,6 +41,9 @@ const TILTS: f32 = 0.5;
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
+/// How far it's thrown back by a blow, in radians, and as part of how wide it is.
+const THROWN: f32 = 0.3;
+const BACK: f32 = 0.25;
 /// How much of it is bloody when it's nearly dead, 0 to 1.
 const BLOODY: f32 = 0.2;
 /// And once it's about to be cut up.
@@ -119,7 +123,27 @@ pub fn paint(
     for animal in all.filter(|a| is_seen(a) && !sim.world.is_under_snow(a)) {
         // Things look as big as they're far ahead, not as they're far away. The nearest of it counts.
         let ahead = (animal.pos - eye).dot(direction) - reach(animal);
+        let start = out.len();
         paint_one(out, sim, lights, animal, pixel * ahead.max(0.0), t);
+        throw_back(&mut out[start..], animal, t);
+    }
+}
+
+/// How one is drawn that flinches, whatever it looks like: thrown back and to one side, around its middle.
+fn throw_back(drawn: &mut [Vertex], animal: &Animal, t: f32) {
+    // At once, and back to how it was by the time that it goes on.
+    let much = climbing::smooth(animal.flinch(t));
+    if much == 0.0 {
+        return;
+    }
+    let side = if animal.id % 2 == 0 { 1.0 } else { -1.0 };
+    let (facing, size) = (animal.facing().with_y(0.0).normalize_or(Vec3::NEG_Z), animal.size().0);
+    let turn = Mat3::from_axis_angle(facing.cross(Vec3::Y), THROWN * much)
+        * Mat3::from_axis_angle(facing, 0.7 * THROWN * much * side);
+    let middle = animal.drawn_at(t).raw() + Vec3::Y * animal.size().1 / 2.0;
+    for vertex in drawn {
+        let at = middle + turn * (Vec3::from(vertex.pos) - middle) - facing * BACK * size * much;
+        vertex.pos = at.to_array();
     }
 }
 
@@ -685,6 +709,28 @@ mod tests {
             out.len()
         });
         assert!(0 < far && far < near, "{far} of {near}");
+    }
+
+    /// However it's drawn: see `Look::paints`. If it weren't, nobody would know that it does nothing.
+    #[test]
+    fn whatever_flinches_is_seen_to() {
+        let sim = Sim::new(1, 1);
+        for kind in Kind::ALL {
+            let mut animal = Animal::at(kind, Vec3::Y * 100.0);
+            let drawn = |animal: &Animal| {
+                let mut out = Vec::new();
+                paint_one(&mut out, &sim, &Lights::default(), animal, 0.0, 1.0);
+                throw_back(&mut out, animal, 1.0);
+                out.iter().map(|v| Vec3::from(v.pos)).collect::<Vec<_>>()
+            };
+            animal.since_hit = 0.0;
+            let still = drawn(&animal);
+            animal.flinch_now();
+            if animal.flinch(1.0) > 0.0 {
+                let most = still.iter().zip(drawn(&animal)).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
+                assert!(most > 0.1 * animal.size().0, "{kind:?} {most}");
+            }
+        }
     }
 
     #[test]

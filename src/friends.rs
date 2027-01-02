@@ -138,7 +138,8 @@ impl Pose {
         let strike = Strike::of(hands.stroke(t));
         let strikes = match strike {
             Some(strike) => {
-                let raised = strike.much * if strike.way == Way::Chop { mix(CHOPS.0, CHOPS.1, strike.swept) } else { STRIKES };
+                let raised =
+                    strike.much * if strike.way == Way::Chop { mix(CHOPS.0, CHOPS.1, strike.swept) } else { STRIKES };
                 [raised, if hands.both_strike() { raised } else { 0.0 }]
             }
             None => [hands.swing(t), hands.off_hand_swing(t)].map(|swing| hand::struck(swing) * STRIKES),

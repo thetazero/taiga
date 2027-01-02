@@ -9,11 +9,11 @@ use taiga_sim::blows::Stroke;
 use taiga_sim::{Item, Tool};
 
 /// Seconds until it's where it strikes from.
-const LEADS: f32 = 0.03;
+const LEADS: f32 = 0.025;
 /// Seconds that it takes to sweep, how far through that it meets someone, and for how long it stops in them: of a slash, a chop
 /// and a stab. All of it is over by the time that the next can hit.
-const SWEEPS: [f32; 3] = [0.17, 0.19, 0.09];
-const MEETS: [f32; 3] = [0.25, 0.5, 1.0];
+const SWEEPS: [f32; 3] = [0.17, 0.17, 0.065];
+const MEETS: [f32; 3] = [0.25, 0.35, 1.0];
 const STOPS: [f32; 3] = [0.05, 0.08, 0.05];
 /// Seconds for which it stays where it went, and that it takes to get back.
 const STAYS: f32 = 0.03;
@@ -79,22 +79,23 @@ impl Strike {
         let mix = |from: f32, to: f32| from + (to - from) * swept;
         let (hand, along, flat) = match way {
             Way::Slash => {
-                // Down a bit, to the other side.
-                let plane = Mat3::from_rotation_z(0.4 * side) * Mat3::from_rotation_x(0.12);
+                // Down a bit, to the other side. In the middle the blade points up, or it would only be seen from its end.
+                let plane = Mat3::from_rotation_z(0.35 * side) * Mat3::from_rotation_x(0.5);
                 let angle = side * mix(1.5, -1.45);
                 let out = plane * Vec3::new(angle.sin(), 0.0, -angle.cos());
-                (Vec3::new(0.18, -0.34, -0.52) + out * Vec3::new(0.42, 0.42, 0.34), out, plane * Vec3::Y)
+                (Vec3::new(0.14, -0.42, -0.56) + out * Vec3::new(0.42, 0.25, 0.34), out, plane * Vec3::Y)
             }
             Way::Chop => {
-                let angle = mix(2.1, -0.75);
+                let angle = mix(2.0, -0.15);
                 let over = Vec3::new(0.0, angle.sin(), -angle.cos());
-                let out = (over - Vec3::X * 0.12).normalize();
-                let hand = Vec3::new(mix(0.36, 0.2), -0.24, -0.62) + over * 0.3;
-                (hand, out, Vec3::X.reject_from(out).normalize())
+                let out = (over - Vec3::X * 0.35).normalize();
+                let hand = Vec3::new(mix(0.5, 0.26), -0.4, -0.6) + over * Vec3::new(0.0, 0.25, 0.3);
+                // Turned a bit, or its head would only be seen from the edge.
+                (hand, out, Vec3::new(1.0, 0.0, 0.7).reject_from(out).normalize())
             }
             Way::Stab => {
-                let out = Vec3::new(-0.16, 0.14, -1.0).normalize();
-                let hand = Vec3::new(0.5, -0.42, -0.6).lerp(Vec3::new(0.12, -0.27, -1.2), swept);
+                let out = Vec3::new(-0.2, 0.36, -1.0).normalize();
+                let hand = Vec3::new(0.5, -0.42, -0.6).lerp(Vec3::new(0.16, -0.36, -1.15), swept);
                 (hand, out, Vec3::Y.reject_from(out).normalize())
             }
         };
@@ -104,7 +105,8 @@ impl Strike {
     /// How something that's held by its end is turned, whose picture points to the top right, if it's turned like `rest` at rest.
     pub fn turned(&self, rest: Mat3) -> Mat3 {
         let picture = |along: Vec3, flat: Vec3| Mat3::from_cols(along, flat.cross(along), flat);
-        let turn = picture(self.along, self.flat) * picture(Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0), Vec3::Z).transpose();
+        let turn =
+            picture(self.along, self.flat) * picture(Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0), Vec3::Z).transpose();
         Mat3::from_quat(Quat::from_mat3(&rest).slerp(Quat::from_mat3(&turn), self.much))
     }
 }
@@ -128,11 +130,12 @@ mod tests {
     fn a_blade_stops_in_whom_it_hits_right_ahead_and_soon() {
         for way in WAYS {
             let at = |ms: i32| way.goes(true, ms as f32 / 1000.0).0;
-            let stops: Vec<_> = (1..130).filter(|&ms| at(ms) > 0.0 && at(ms) < 1.0 + 1e-6 && at(ms) == at(ms + 20)).collect();
+            let stops: Vec<_> =
+                (1..130).filter(|&ms| at(ms) > 0.0 && at(ms) < 1.0 + 1e-6 && at(ms) == at(ms + 20)).collect();
             let first = *stops.first().expect("it stops");
             assert!(first <= 130, "{way:?} {first}");
             let strike = Strike::at(way, 1.0, true, first as f32 / 1000.0);
-            assert!(strike.along.z < -0.75, "{way:?} {strike:?}");
+            assert!(strike.along.z < -0.6, "{way:?} {strike:?}");
         }
     }
 
