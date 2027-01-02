@@ -13,10 +13,10 @@ A version of the game may not open worlds of older ones. Then steps 1 and 2 are 
 Take screenshots, from several sides and inside:
 
 ```
-taiga --screenshot out.png --save SAVE --eye X,Y,Z --look YAW,PITCH
+taiga picture SAVE out.png --eye X,Y,Z --look YAW,PITCH
 ```
 
-`--eye` can be anywhere that isn't inside a block, also in the air or indoors. A yaw of 0 looks along -z, 90 along +x, and a pitch of -20 a bit down. From above and far enough away, branches are less in the way. `--hour` changes the date too, so leave it out.
+`--eye` can be anywhere that isn't inside a block, also in the air or indoors. A yaw of 0 looks along -z, 90 along +x, and a pitch of -20 a bit down. From above and far enough away, branches are less in the way.
 
 `show` tells exactly where the walls, the floor and the cellar are, and `list` what's in it.
 
@@ -34,13 +34,7 @@ export 0,0,0 11,8,9 house.schematic
 
 ## 3. Find a spot
 
-In the new world, with the same seed as the old one or another. `taiga scout SEED X Z BLOCKS` tells of rivers and lakes, screenshots from above how it looks, and this prints how high the ground is in each column:
-
-```
-taiga --screenshot none.png --save WORLD --ground X,Z,X,Z
-```
-
-For a world that isn't there yet, use `--seed` instead of `--save`.
+In the new world, with the same seed as the old one or another. `taiga scout SEED X Z BLOCKS` tells of rivers and lakes, pictures from above how it looks, and `ground X,Z,X,Z` in a script how high the ground is in each column. For a world that isn't there yet, `taiga picture` takes a seed instead of a file, and `taiga edit` has `--seed`.
 
 ## 4. Paste
 

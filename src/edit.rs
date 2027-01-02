@@ -1,7 +1,7 @@
 //! Commands to look around in a world, change it, and bring things and players from others, from a script. See
 //! `docs/editing-worlds.md`.
 
-use crate::screenshot;
+use crate::scout::print_ground;
 use crate::settings::Identity;
 use glam::{IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -12,9 +12,11 @@ use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
 use taiga_sim::regions::real::number;
 use taiga_sim::save::Schematic;
 use taiga_sim::signs::{LETTERS, ROWS, type_on};
+use taiga_sim::torches::Placed;
 use taiga_sim::torus::near;
 use taiga_sim::{
-    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Origin, Player, PlayerId, Point, Rules, Sim, kept, worlds,
+    Block, Chest, DAY, Input, Inventory, Item, LOAD_RADIUS, Me, Origin, Player, PlayerId, Point, Rules, Sim, TICK,
+    kept, worlds,
 };
 
 pub const USAGE: &str = "\
@@ -84,6 +86,8 @@ enum Command {
     Door(IVec3),
     Fire(IVec3, f32),
     Chest(Block, IVec3, Vec<(u32, Item)>),
+    /// How high it is between two corners.
+    Ground([i32; 4]),
     /// On a sign that's there.
     Write(IVec3, String),
     /// Where they stand, and which way they look, in degrees.
@@ -167,7 +171,7 @@ fn player_id(s: &str) -> Result<PlayerId, String> {
     s.parse().map_err(|()| format!("{s:?} isn't a player: `players` lists them"))
 }
 
-fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Result<[T; N], String> {
+pub fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Result<[T; N], String> {
     let all: Option<Vec<T>> = s.split(',').map(|n| n.trim().parse().ok()).collect();
     all.and_then(|all| all.try_into().ok()).ok_or_else(|| format!("{s:?} isn't {N} numbers with commas in between"))
 }
@@ -272,6 +276,7 @@ impl Command {
                 let items = items.split(',').filter(|s| !s.trim().is_empty()).map(some).collect::<Result<_, _>>()?;
                 Self::Chest(kind, place(at)?, items)
             }
+            "ground" => Self::Ground(numbers(rest)?),
             "write" => {
                 let (at, text) = word(rest);
                 let (mut written, text) = (String::new(), text.trim().replace(" | ", "\n"));
@@ -373,7 +378,31 @@ fn put(sim: &mut Sim, p: IVec3, block: Block) {
     if block == Block::Air {
         sim.world.empty(p);
     }
-    screenshot::put(sim, &[(block, p, p)]);
+    sim.world.set(p, block);
+    if block.fire() > 0.0 {
+        sim.fires.insert(p, 300.0);
+    }
+    if let Some(size) = block.engine() {
+        let engine = taiga_sim::engines::Engine::new(glam::IVec3::Z, size.holds() * 0.7);
+        sim.put_engine(p, size, engine);
+    }
+    if let Some(combs) = block.combs().filter(|_| block.is_beehive()) {
+        // With bees in it.
+        let mut hive = taiga_sim::bees::Hive::built(p);
+        (hive.bees, hive.honey) = (true, f32::from(combs) + 0.5);
+        sim.hives.push(hive);
+    }
+    if let Some(torch) = block.torch().filter(|t| t.lit) {
+        sim.torches.insert(p, Placed { kind: torch.kind, left: 200.0, lit: true });
+    }
+}
+
+/// Let time pass, which doesn't harm the player.
+fn pass(sim: &mut Sim, seconds: f32) {
+    for _ in 0..(seconds / TICK) as u32 {
+        sim.heal();
+        sim.tick(&Input::default());
+    }
 }
 
 /// Fails if it doesn't all fit.
@@ -532,6 +561,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             put(sim, o + p, kind);
             sim.chests.insert(o + p, chest);
         }
+        Command::Ground([x0, z0, x1, z1]) => print_ground(sim, [o.x + x0, o.z + z0, o.x + x1, o.z + z1]),
         Command::Write(p, text) => {
             sim.world.prepare(o.x + p.x, o.z + p.z);
             if !sim.world.at(o + p).is_some_and(Block::is_sign) {
@@ -571,7 +601,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
         // Only ever ahead.
         Command::Hour(hour) => sim.time += DAY * (hour / 24.0 - sim.time / DAY).rem_euclid(1.0),
         Command::Cheats(are_on) => sim.rules.cheats = are_on,
-        Command::Wait(seconds) => screenshot::pass(sim, seconds),
+        Command::Wait(seconds) => pass(sim, seconds),
         Command::Show(area) => show(sim, area.at(o)),
         Command::List(area) => list(sim, area.at(o)),
         Command::Find(part) => find(sim, &part),

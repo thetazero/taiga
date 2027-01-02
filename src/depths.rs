@@ -1,6 +1,6 @@
 //! Draws a deep cave system: from above, and cut away from the side.
 
-use crate::screenshot::write;
+use crate::picture::write;
 use glam::{IVec2, IVec3, Vec3Swizzles};
 use taiga_sim::Origin;
 use taiga_sim::depths::System;

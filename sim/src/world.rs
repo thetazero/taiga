@@ -260,7 +260,7 @@ impl World {
     }
 
     /// Tell `land` about this many of the chunks that changed.
-    pub(crate) fn survey(&mut self, most: usize) {
+    pub fn survey(&mut self, most: usize) {
         for pos in self.chunks.take_unsurveyed(most) {
             let trees = self.trees_in_chunk(pos);
             self.chunks.survey(pos, trees);

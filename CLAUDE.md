@@ -22,7 +22,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Mostly unit tests, and few but good integration tests. Put a rule, like a rate, a threshold or what becomes of something, in a small function, and test that next to it, in `mod tests`. What runs a whole world is only to test that parts work together, about once per feature, and stops once it knows.
 - Test: run only the tests for what you changed, like `cargo test --workspace sled`. Never run the full suite locally: push, and CI runs it.
 - No test takes over 5 seconds in CI, except those in `slow-tests.txt`, which only the user approves. First make it faster: load less land, simulate less time, or test a small function.
-- Screenshot without a window: `cargo run --release -- --screenshot out.png`. Options are in `src/screenshot.rs`.
+- Picture without a window: `cargo run --release -- picture SCENE out.png`. What's there is a function in `src/picture/scenes.rs`; the command's options only say how to look at it. Never add one that stages something. Only commit scenes that are taken again.
 - If a screenshot fails, say so in the PR. Never force the other graphics card, as with `VK_DRIVER_FILES`: that one uses the machine's own memory, and can take down the desktop.
 - Move a house, and the player, from an old world to a new one: `docs/moving-houses.md`.
 - Try something in a world, with things built and gear to wear: `taiga edit` and `taiga play`, in `docs/editing-worlds.md`. Don't write code for it.

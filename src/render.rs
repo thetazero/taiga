@@ -1242,9 +1242,7 @@ impl Renderer {
     /// to be drawn anymore.
     pub fn draw_globe(&mut self, target: &wgpu::TextureView, menu: &mut Menu) {
         let mut hud = hud::Painter::new(self.size);
-        if !menu.globe.as_ref().is_some_and(globe::Globe::is_alone) {
-            menu.paint(&mut hud);
-        }
+        menu.paint(&mut hud);
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {
             (self.land, self.land_of) = (None, None);

@@ -44,11 +44,6 @@ pub enum Topic {
 }
 
 impl Topic {
-    pub fn named(name: &str) -> Option<Self> {
-        let way = || Way::ALL.into_iter().find(|way| way.name() == name).map(Topic::Way);
-        Item::named(name).map(Topic::Item).or_else(way)
-    }
-
     fn name(self) -> &'static str {
         match self {
             Topic::Item(item) => item.name(),

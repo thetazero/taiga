@@ -118,8 +118,6 @@ pub struct Globe {
     typed: bool,
     orbit: Orbit,
     spins: bool,
-    /// Whether there's nothing else on the screen.
-    alone: bool,
     /// Where the mouse last was, if it's dragging it.
     grabbed: Option<Vec2>,
     survey: Survey,
@@ -136,7 +134,6 @@ impl Globe {
             typed: false,
             orbit: Orbit::new(0.0, 0.25, 6.2),
             spins: true,
-            alone: false,
             grabbed: None,
             survey: Survey::start(origin),
             drawn: false,
@@ -206,21 +203,6 @@ impl Globe {
         self.orbit.turn(by);
     }
 
-    /// Look at it from this far around it, and over it, in degrees.
-    pub fn look_from(&mut self, yaw: f32, pitch: f32) {
-        self.orbit.look(yaw.to_radians(), pitch.to_radians());
-    }
-
-    /// Show it in the middle of the screen from this far away, without a menu.
-    pub fn look_alone(&mut self, distance: f32) {
-        self.alone = true;
-        (self.orbit.distance, self.orbit.toward) = (distance, distance);
-    }
-
-    pub fn is_alone(&self) -> bool {
-        self.alone
-    }
-
     pub fn zoom(&mut self, out: i32) {
         self.orbit.zoom(out);
     }
@@ -240,13 +222,6 @@ impl Globe {
         pixels
     }
 
-    /// Wait until the picture is as fine as it gets.
-    pub fn wait(&mut self) {
-        while !self.survey.done.load(Ordering::Acquire) {
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-    }
-
     /// Whether there has been a picture.
     pub fn is_drawn(&self) -> bool {
         self.drawn
@@ -254,7 +229,7 @@ impl Globe {
 
     /// From the world to the screen, where the eye is, and which way the sun is.
     pub fn view(&self, aspect: f32) -> (Mat4, Vec3, Vec3) {
-        self.orbit.view(aspect, if self.alone { 0.0 } else { RAISED })
+        self.orbit.view(aspect, RAISED)
     }
 }
 
@@ -262,21 +237,17 @@ impl Globe {
 struct Survey {
     made: Receiver<Pixels>,
     cancelled: Arc<AtomicBool>,
-    /// Whether there won't be any more.
-    done: Arc<AtomicBool>,
 }
 
 impl Survey {
     fn start(origin: Origin) -> Self {
         let (made_tx, made) = channel();
         let cancelled = Arc::new(AtomicBool::new(false));
-        let done = Arc::new(AtomicBool::new(false));
-        let (is_cancelled, is_done) = (cancelled.clone(), done.clone());
+        let is_cancelled = cancelled.clone();
         background::lead("globe", move || {
             survey(origin, &is_cancelled, &made_tx);
-            is_done.store(true, Ordering::Release);
         });
-        Self { made, cancelled, done }
+        Self { made, cancelled }
     }
 }
 

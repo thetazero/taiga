@@ -44,6 +44,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `wait SECONDS` | Let it all go on for a while, which doesn't harm the player. Chunks load, and what can't stand falls |
 | `show A B` | Print what's there, layer by layer |
 | `list A B` | Print what's in chests, in crates, on tables and lying around, what's on signs, how long fires burn, sleds, boats and tame animals |
+| `ground X,Z,X,Z` | Print how high the ground is in each column between two corners, and how deep the water on it |
 | `find crate` | Print where in the whole world there are blocks with that in their name |
 | `who` | Print the seed, the date, where the player is, and what they have |
 | `players` | Print that of everyone who ever played there |

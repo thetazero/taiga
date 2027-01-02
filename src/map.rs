@@ -375,15 +375,6 @@ impl Map {
         self.center += before - self.at(layout, self.cursor);
     }
 
-    /// Have this block in the middle.
-    pub fn look_at(&mut self, center: Vec2) {
-        self.center = center;
-    }
-
-    pub fn zoom_out(&mut self) {
-        self.zoom = (self.zoom + 1).min(ZOOMS.len());
-    }
-
     pub fn move_cursor(&mut self, layout: &Layout, to: Vec2) {
         let (scale, is_torus) = (self.scale(layout), self.is_torus());
         if let Some((start, dragged)) = &mut self.pressed {
@@ -480,10 +471,6 @@ impl Map {
         }
         self.editing = Some(sim.entities.me.waypoints.len());
         Some(Action::AddWaypoint(Waypoint::new(at.floor().as_ivec2().map(wrap))))
-    }
-
-    pub fn edit(&mut self, waypoint: usize) {
-        (self.editing, self.beside) = (Some(waypoint), self.center);
     }
 
     pub fn is_editing(&self) -> bool {
@@ -1817,7 +1804,7 @@ mod tests {
 
         let (mut sim, layout) = (taiga_sim::made::sim(1, 1), Layout::new(WINDOW));
         let mut map = Map::new(Vec3::new(500.0, 60.0, 0.0), Vec2::new(1590.0, 450.0), Settings::default());
-        (0..ZOOMS.len()).for_each(|_| map.zoom_out());
+        map.zoom = ZOOMS.len();
         // All of it is as high as the screen, so it's there again that far to the side.
         act(&mut sim, |sim| map.mark(&layout, sim));
         map.stop_editing();
