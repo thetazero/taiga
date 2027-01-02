@@ -58,7 +58,7 @@ use crate::overview::Progress;
 use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
-use crate::{DAY, Flat, Land};
+use crate::{DAY, Flat, Land, Origin};
 use kinds::{BEAVER, FOOD, Food, Goes, HUNTERS, SALMON, eats, hunts, layer_of, lives_on, meals};
 use lie::{Fits, Survey};
 use std::collections::BTreeMap;
@@ -337,12 +337,12 @@ fn each_piece(ways: &Ways, layer: Layer, joined: impl Fn(usize, usize) -> bool, 
 impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
-        Self::on(land, &Self::unsaved(land.seed()), &Progress::default(), |_, _| ()).expect("nobody cancels it")
+        Self::on(land, &Self::unsaved(land.origin()), &Progress::default(), |_, _| ()).expect("nobody cancels it")
     }
 
     /// Where what's found out about the land of a world that isn't saved is kept.
-    pub(crate) fn unsaved(seed: u32) -> PathBuf {
-        std::env::temp_dir().join(format!("taiga-{seed}.survey"))
+    pub(crate) fn unsaved(origin: Origin) -> PathBuf {
+        std::env::temp_dir().join(format!("taiga-{origin}.survey"))
     }
 
     /// Where it's kept for the world in this file.

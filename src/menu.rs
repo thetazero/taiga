@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use taiga_sim::character::Feature;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
-use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules, Waiting, countdown};
+use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, Origin, PlayerId, Rules, Waiting, countdown};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -77,14 +77,16 @@ pub enum Action {
     NewLook,
     /// Pick another seed at random.
     Reseed,
+    /// Have its land made by another world gen.
+    SwitchWorldGen,
     /// Have the new world be hardcore, or not.
     SwitchHardcore,
     /// Allow cheats in it, or not.
     SwitchCheats,
     /// Have advancements in it, or not.
     SwitchAdvancements,
-    /// Start a world of this name and seed, with these rules.
-    Create(String, u32, Rules),
+    /// Start a world of this name, with land from this, and with these rules.
+    Create(String, Origin, Rules),
     Load(PathBuf),
     /// Ask first, as it was last played on another release.
     Ask(PathBuf),
@@ -232,7 +234,7 @@ const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many rows of the list are shown at once, with its headings.
 const ROWS: usize = 8;
 /// Which button creates a new world, and which joins one elsewhere.
-const CREATE: usize = 6;
+const CREATE: usize = 7;
 const JOIN: usize = 1;
 /// Which button is done with a character, after its name, its features, and the one for another look.
 const DONE: usize = Feature::ALL.len() + 2;
@@ -397,7 +399,7 @@ impl Menu {
                 vec![button(copy, Action::CopyReport), button("Go on", Action::Show(Page::Main))]
             }
             Page::New => {
-                let seed = self.globe.as_ref().map_or(0, Globe::seed);
+                let origin = self.globe.as_ref().map_or(0.into(), Globe::origin);
                 let name = match self.name.trim() {
                     "" => &self.unnamed,
                     name => name,
@@ -405,12 +407,17 @@ impl Menu {
                 let shown = if self.name.is_empty() { &self.unnamed } else { &self.name };
                 vec![
                     Button { label: "Name".into(), note: shown.clone(), action: Action::Name },
-                    Button { label: "Seed".into(), note: seed.to_string(), action: Action::Seed },
+                    Button { label: "Seed".into(), note: origin.seed.to_string(), action: Action::Seed },
                     button("Another seed", Action::Reseed),
+                    Button {
+                        label: "World gen".into(),
+                        note: origin.worldgen.name().into(),
+                        action: Action::SwitchWorldGen,
+                    },
                     switch("Hardcore", self.rules.hardcore, Action::SwitchHardcore),
                     switch("Cheats", self.rules.cheats, Action::SwitchCheats),
                     switch("Advancements", self.rules.advancements, Action::SwitchAdvancements),
-                    button("Create world", Action::Create(name.into(), seed, self.rules)),
+                    button("Create world", Action::Create(name.into(), origin, self.rules)),
                     button("Back", Action::Show(Page::Play)),
                 ]
             }
@@ -1058,6 +1065,7 @@ impl Menu {
                 Action::Choose(_)
                     | Action::Opened
                     | Action::Switch(_)
+                    | Action::SwitchWorldGen
                     | Action::SwitchHardcore
                     | Action::SwitchCheats
                     | Action::SwitchAdvancements
@@ -1117,6 +1125,7 @@ fn come_back(left: Duration) -> String {
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
+    use taiga_sim::WorldGen;
 
     fn with_worlds(count: usize) -> Menu {
         let world = |i| {
@@ -1275,7 +1284,7 @@ mod tests {
     /// The name and seed of the world that would be created now.
     fn created(menu: &Menu) -> (String, u32) {
         match menu.selected() {
-            Action::Create(name, seed, _) => (name, seed),
+            Action::Create(name, origin, _) => (name, origin.seed),
             other => panic!("{other:?} is selected"),
         }
     }
@@ -1303,7 +1312,7 @@ mod tests {
         let window = (1280, 800);
         let seed = |menu: &Menu| created(menu).1;
         // What's typed replaces the one there was.
-        menu.step(-5);
+        menu.step(-6);
         assert_eq!(menu.selected(), Action::Seed);
         assert!(menu.type_in("4") && menu.type_in("2") && menu.type_in("w"));
         assert_eq!(seed(&menu), 42);
@@ -1335,6 +1344,24 @@ mod tests {
         // Enter creates what was typed, even if it was clicked on first.
         menu.type_in("6");
         assert_eq!(created(&menu), ("5".into(), 499_999_996));
+    }
+
+    #[test]
+    fn a_world_gen_is_picked() {
+        let mut menu = Menu::new(Page::New, Settings::default());
+        let picked = |menu: &Menu| match menu.buttons().swap_remove(CREATE).action {
+            Action::Create(_, origin, _) => origin,
+            other => panic!("{other:?} is there"),
+        };
+        let usual = picked(&menu);
+        assert_eq!(usual.worldgen, WorldGen::V1);
+        menu.globe.as_mut().unwrap().switch_worldgen();
+        assert_eq!(picked(&menu), Origin { worldgen: WorldGen::V2, ..usual });
+        // It stays with another seed.
+        menu.globe.as_mut().unwrap().reseed(7);
+        assert_eq!(picked(&menu), Origin { worldgen: WorldGen::V2, seed: 7 });
+        menu.globe.as_mut().unwrap().switch_worldgen();
+        assert_eq!(picked(&menu), 7.into());
     }
 
     #[test]

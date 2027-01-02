@@ -10,7 +10,7 @@ use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::{YEAR, under_clouds};
 use crate::dark::{Hole, bears_fungus};
-use crate::generate::{MUSHROOM_SHARE, reed_share, sedge_share, shrub_share};
+use crate::generate::MUSHROOM_SHARE;
 use crate::grass::goes_in_snow;
 use crate::jobs::Job;
 use crate::noise::place_hash01;
@@ -18,7 +18,7 @@ use crate::plants::{self, Canopy, Needs};
 use crate::ranks::Sorts;
 use crate::shape::fills_cell;
 use crate::snow::Past;
-use crate::{Berry, Block, Bush, DAY, Sim, World, crops, flowers, grass};
+use crate::{Berry, Block, Bush, DAY, Sim, World, crops, grass};
 use glam::IVec3;
 use std::cell::{Cell, LazyCell};
 use std::sync::LazyLock;
@@ -324,10 +324,10 @@ impl World {
             left.set(after(share, needs));
             left.get() < 0.0
         };
-        let world_seed = self.seed();
+        let origin = self.land.origin();
         let over_water = LazyCell::new(|| self.height_over_water(ground));
-        let block = if on.is_grassy() && is_it(grass::density(world_seed, x, z), &plants::GRASS) {
-            flowers::flower(world_seed, seed, x, z).unwrap_or(Block::TallGrass1)
+        let block = if on.is_grassy() && is_it(origin.grass_density(x, z), &plants::GRASS) {
+            origin.flower(seed, x, z).unwrap_or(Block::TallGrass1)
         } else if is_it(if on.is_forest_floor() { MUSHROOM_SHARE } else { 0.0 }, &plants::MUSHROOMS) {
             Block::Mushroom
         } else if after(3.0, &plants::REEDS) >= 0.0 {
@@ -335,12 +335,12 @@ impl World {
             return None;
         } else if self.at(p + IVec3::Y) == Some(Block::Air)
             && *over_water <= 1.0
-            && is_it(reed_share(world_seed, x, z, (on, ground.y), *over_water as i32), &plants::REEDS)
+            && is_it(origin.reed_share(x, z, (on, ground.y), *over_water as i32), &plants::REEDS)
         {
             Block::Reeds
-        } else if is_it(sedge_share(world_seed, x, z, on, *over_water <= 2.0), &plants::REEDS) {
+        } else if is_it(origin.sedge_share(x, z, on, *over_water <= 2.0), &plants::REEDS) {
             Block::Sedge
-        } else if is_it(shrub_share(world_seed, x, z, on, false), &plants::REEDS) {
+        } else if is_it(origin.shrub_share(x, z, on, false), &plants::REEDS) {
             Block::Shrub
         } else {
             return None;

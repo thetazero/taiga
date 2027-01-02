@@ -4,6 +4,7 @@ use super::kinds::{DEER, Layer, PERCH};
 use super::lie::Survey;
 use super::{BAND, BANDS, FOOD, FOODS, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, grows_back, index};
 use crate::Land;
+use crate::Origin;
 use crate::chunk::ChunkPos;
 use crate::dragons::Colony;
 use crate::overview::Progress;
@@ -60,12 +61,13 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 /// - `refill.csv`: how many live where nearly a square kilometer near the start is hunted empty after a year.
 /// - `hunt.csv`: how big a herd is that all but 10 deer of are killed.
 /// - `lake.csv`: how many perch a lake has that's fished empty, then gets a canal, then a dam in it and is fished again.
-pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()> {
+pub fn record(folder: &Path, origin: Origin, years: usize, trials: bool) -> Result<()> {
     std::fs::create_dir_all(folder)?;
+    let seed = origin.seed;
     let start = Instant::now();
     let mut world = Regions::settled(
         seed,
-        Survey::kept(&Land::new(seed), &Regions::unsaved(seed), &Progress::default(), |what| {
+        Survey::kept(&Land::new(origin), &Regions::unsaved(origin), &Progress::default(), |what| {
             println!("found the {what}, after {:.2} s", start.elapsed().as_secs_f32());
         })
         .expect("nobody cancels it"),

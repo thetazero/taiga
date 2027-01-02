@@ -7,7 +7,7 @@ taiga edit (--save FILE | --seed SEED) --script FILE [--out NEW] [--player ID]
 taiga play NEW
 ```
 
-- `--save` is the world to start from, which isn't changed. `--seed` is for a new one.
+- `--save` is the world to start from, which isn't changed. `--seed` is for a new one: `7`, or `v2-7` for the second world gen.
 - `NEW` mustn't exist yet, and ends in `.taiga`. Without `--out`, nothing is saved: that's for looking around.
 - The player is whoever plays on this computer. For someone else, give their `--player`, which `players` lists.
 - If anything in the script is wrong, it says which lines are, and saves nothing.

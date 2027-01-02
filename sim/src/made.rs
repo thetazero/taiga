@@ -412,7 +412,7 @@ impl Terrain for Made {
 }
 
 /// The same from all the way around the world, as what's generated is.
-struct Around;
+pub(crate) struct Around;
 
 /// How many chunks are remembered, which is about all that the tests see.
 const REMEMBERED: usize = 6000;

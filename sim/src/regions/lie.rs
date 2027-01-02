@@ -18,7 +18,7 @@ use crate::forage::{borne_on_new_land, new_land};
 use crate::hash::HashMap;
 use crate::overview::{Progress, share};
 use crate::ways::{Bits, CHUNKS, Ways};
-use crate::{Land, caves, depths, generate};
+use crate::{Land, Origin, caves, generate};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -78,18 +78,19 @@ impl Survey {
     pub fn of(land: &Land, progress: &Progress, mut done: impl FnMut(&str)) -> Option<Self> {
         let ways = Ways::guess(land, (progress, WATER_FOUND))?;
         done("water");
-        let holes = caves_in_world(land.seed());
+        let holes = caves_in_world(land.origin());
         done("caves");
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
-            let lie = generate::glimpse(land.seed(), p.x, p.y);
-            let plants = plants_around(land.seed(), p, &ways);
+            let lie = land.origin().glimpse(p.x, p.y);
+            let plants = plants_around(land.origin(), p, &ways);
             Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet(), plants }
         };
         let spots = progress.overview(GROUND_FOUND, (n, n), look)?;
         done("ground");
         let rows = (CHUNKS / SIDE) as usize;
-        let tall = share(rows, &AtomicBool::new(false), |row| tall_share(land.seed(), row)).expect("nobody cancels it");
+        let tall =
+            share(rows, &AtomicBool::new(false), |row| tall_share(land.origin(), row)).expect("nobody cancels it");
         Some(Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, holes, tall })
     }
 
@@ -126,22 +127,22 @@ impl Survey {
 
 /// How much of each of `GROW` there is per chunk on the land in the square around a place that stands for it. Where some of that
 /// is water, the rest is like the land.
-fn plants_around(seed: u32, middle: glam::IVec2, ways: &Ways) -> [f32; GROW.len()] {
+fn plants_around(origin: Origin, middle: glam::IVec2, ways: &Ways) -> [f32; GROW.len()] {
     let has_land = || {
         let at = |i: i32| (2 * i + 1 - EVERY) * SIZE / 2;
         let mut chunks = (0..EVERY).flat_map(|x| (0..EVERY).map(move |z| (at(x), at(z))));
         chunks.any(|(x, z)| ways.can_walk(ChunkPos::of_block(middle.x + x, middle.y + z)))
     };
-    let look = |looks| plants_seen(seed, middle, looks);
+    let look = |looks| plants_seen(origin, middle, looks);
     look(LOOKS).or_else(|| has_land().then(|| look(LOOKS_CLOSER)).flatten()).unwrap_or_default()
 }
 
 /// The same from so many columns each way. It's `None` if all of them are in water.
-fn plants_seen(seed: u32, middle: glam::IVec2, looks: i32) -> Option<[f32; GROW.len()]> {
+fn plants_seen(origin: Origin, middle: glam::IVec2, looks: i32) -> Option<[f32; GROW.len()]> {
     let wide = EVERY * SIZE;
     let at = |i: i32| (2 * i + 1 - looks) * wide / looks / 2;
     let columns = (0..looks).flat_map(|x| (0..looks).map(move |z| (at(x), at(z))));
-    let some = columns.filter_map(|(x, z)| new_land(seed, middle.x + x, middle.y + z));
+    let some = columns.filter_map(|(x, z)| new_land(origin, middle.x + x, middle.y + z));
     let (mut all, mut flowers, mut trees, mut count) = ([0.0; GROW.len()], 0.0, 0.0, 0.0);
     for column in some {
         all.iter_mut().zip(GROW).for_each(|(sum, food)| *sum += column.borne[food as usize]);
@@ -171,13 +172,13 @@ impl Sample {
 fn columns_of(land: &Land) -> String {
     let columns = (0..200).map(|i| {
         let [x, z] = [i * 7919, i * 6007].map(|v| (v % (CHUNKS * SIZE)) - CHUNKS * SIZE / 2);
-        (land.seems_deep(x, z), generate::glimpse(land.seed(), x, z), borne_on_new_land(land.seed(), x, z))
+        (land.seems_deep(x, z), land.origin().glimpse(x, z), borne_on_new_land(land.origin(), x, z))
     });
     format!("{:?}", columns.collect::<Vec<_>>())
 }
 
 fn caves_of(land: &Land) -> String {
-    let cave = |i: i32| caves::guess(land.seed(), i % 10 * 9 - 45, i / 10 * 9 - 45).map(|c| (c.mouth, c.dark.len()));
+    let cave = |i: i32| land.origin().guess_cave(i % 10 * 9 - 45, i / 10 * 9 - 45).map(|c| (c.mouth, c.dark.len()));
     format!("{:?}", (0..100).map(cave).collect::<Vec<_>>())
 }
 
@@ -347,11 +348,11 @@ const DEEP: [i16; 2] = [10, 30];
 
 /// About what's dark in the whole world. It's only guessed, so it takes a moment: once someone gets near, what's really there
 /// replaces it, see `Regions::set_holes`.
-fn caves_in_world(seed: u32) -> Holes {
+fn caves_in_world(origin: Origin) -> Holes {
     let around = CHUNKS * SIZE / caves::CELL;
     let row = |z: usize| {
         let cells = (0..around).map(|x| (x - around / 2, z as i32 - around / 2));
-        cells.flat_map(|cell| cave_in(seed, cell)).collect::<Vec<_>>()
+        cells.flat_map(|cell| cave_in(origin, cell)).collect::<Vec<_>>()
     };
     let rows = share(around as usize, &AtomicBool::new(false), row).expect("nobody cancels it");
     let mut chunks: BTreeMap<u32, Vec<Hole>> = BTreeMap::new();
@@ -362,15 +363,15 @@ fn caves_in_world(seed: u32) -> Holes {
 }
 
 /// The dark holes of the cave in a cell, by the `index` of their chunk, and those of what goes on from it far down.
-pub(super) fn cave_in(seed: u32, cell: (i32, i32)) -> Vec<(u32, Vec<Hole>)> {
-    let Some(cave) = caves::guess(seed, cell.0, cell.1) else { return Vec::new() };
+pub(super) fn cave_in(origin: Origin, cell: (i32, i32)) -> Vec<(u32, Vec<Hole>)> {
+    let Some(cave) = origin.guess_cave(cell.0, cell.1) else { return Vec::new() };
     let mut chunks: BTreeMap<u32, Hole> = BTreeMap::new();
     for &(corner, dark) in &cave.dark {
         let pos = ChunkPos::of_block(corner.x, corner.y);
-        chunks.entry(index(pos.x, pos.z) as u32).or_default().add(seed, corner, dark);
+        chunks.entry(index(pos.x, pos.z) as u32).or_default().add(origin.seed, corner, dark);
     }
     let mut all: Vec<_> = chunks.into_iter().map(|(i, hole)| (i, vec![hole])).collect();
-    if let Some((chunks, floor)) = depths::guess(seed, cell, &cave) {
+    if let Some((chunks, floor)) = origin.guess_depths(cell, &cave) {
         all.iter_mut().flat_map(|(_, holes)| holes).for_each(|hole| hole.go_on(DEEP));
         all.extend(chunks.iter().map(|pos| (index(pos.x, pos.z) as u32, vec![Hole::guessed(floor, DEEP)])));
     }
@@ -441,7 +442,7 @@ mod tests {
 
     #[test]
     fn caves_of_the_whole_world_are_joined_and_have_ways_out() {
-        let holes = caves_in_world(1);
+        let holes = caves_in_world(1.into());
         let all = holes.all();
         let caves = holes.joined(all);
         let floor = |cave: &Vec<(usize, u8)>| cave.iter().map(|s| holes.of(s.0)[usize::from(s.1)].floor).sum::<u32>();
@@ -457,16 +458,19 @@ mod tests {
         let wide = EVERY * SIZE;
         let mut squares = (0..3000).map(|i| glam::IVec2::new(i % 60 - 30, i / 60 - 25) * wide);
         let island = squares.find_map(|at| {
-            let some = plants_seen(1, at, LOOKS).is_none().then(|| plants_seen(1, at, LOOKS_CLOSER)).flatten()?;
+            let some = plants_seen(1.into(), at, LOOKS)
+                .is_none()
+                .then(|| plants_seen(1.into(), at, LOOKS_CLOSER))
+                .flatten()?;
             (some[0] > 0.0).then_some((at, some))
         });
         let (at, plants) = island.expect("there's one");
         let mut ways = Ways::all_land();
-        assert_eq!(plants_around(1, at, &ways), plants);
+        assert_eq!(plants_around(1.into(), at, &ways), plants);
         for (x, z) in (-EVERY..EVERY).flat_map(|x| (-EVERY..EVERY).map(move |z| (x, z))) {
             ways.set(ChunkPos::of_block(at.x + x * SIZE, at.y + z * SIZE), false, true);
         }
-        assert_eq!(plants_around(1, at, &ways), [0.0; GROW.len()]);
+        assert_eq!(plants_around(1.into(), at, &ways), [0.0; GROW.len()]);
     }
 
     #[test]

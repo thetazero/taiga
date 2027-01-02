@@ -2,7 +2,6 @@
 //! So do wild turnips, cabbage and flax, in patches here and there, which stand until winter.
 
 use crate::climate::{Season, season, withers};
-pub(crate) use taiga_chunks::flowers::*;
 pub use taiga_matter::flowers::*;
 
 /// Whether flowers bloom at a time and a z.

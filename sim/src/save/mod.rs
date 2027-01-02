@@ -47,8 +47,8 @@ use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
 use crate::{
-    Bait, Block, CHEST_FROM, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown,
-    Stack, World, tables, young,
+    Bait, Block, CHEST_FROM, ChunkPos, Flat, Inventory, Item, Land, Line, Origin, Person, Player, PlayerId, Rules, Sim,
+    Sown, Stack, World, WorldGen, tables, young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -92,6 +92,19 @@ fn check_since(version: u32, oldest: u32) -> Result<(), String> {
         Err("it's of a newer version of the game".into())
     } else {
         Ok(())
+    }
+}
+
+impl State {
+    /// What its land comes from.
+    fn origin(&self) -> Result<Origin, String> {
+        let worldgen = match &*self.worldgen {
+            "" => WorldGen::V1,
+            name => {
+                WorldGen::named(name).ok_or(format!("its land is made by {name}, which this version doesn't have"))?
+            }
+        };
+        Ok(Origin { worldgen, seed: self.seed })
     }
 }
 
@@ -432,6 +445,7 @@ impl Sim {
         State {
             version: VERSION,
             seed: world.seed(),
+            worldgen: world.land.origin().worldgen.name().into(),
             hardcore: self.rules.hardcore,
             cheats: self.rules.cheats,
             advancements: self.rules.advancements,
@@ -636,10 +650,11 @@ impl Sim {
     ) -> Result<(Self, Vec<String>), String> {
         let state = &save.state;
         check_version(state.version)?;
-        if land.as_ref().is_some_and(|l| l.seed() != state.seed) {
+        let origin = state.origin()?;
+        if land.as_ref().is_some_and(|l| l.origin() != origin) {
             return Err("the land has another seed".into());
         }
-        let land = land.unwrap_or_else(|| Arc::new(Land::new(state.seed)));
+        let land = land.unwrap_or_else(|| Arc::new(Land::new(origin)));
         if let Some(lairs) = &state.lairs {
             land.have_lairs(lairs.iter().map(|l| Lair { at: l.at, age: l.age }).collect());
         }
@@ -1223,6 +1238,7 @@ mod tests {
         let state = State {
             version: VERSION,
             seed: 1,
+            worldgen: "v1".into(),
             hardcore: false,
             cheats: false,
             advancements: true,
@@ -1404,6 +1420,20 @@ mod tests {
         let [d] = &again.dragons[..] else { panic!("{} dragons", again.dragons.len()) };
         assert!(again.has_dragons && d.lair.unwrap().middle() == stays.middle() && d.pos.xz() == dragon.pos.xz());
         assert!(d.carcass.as_ref().is_some_and(|c| c.kind == Kind::Bear && c.is_dead()));
+    }
+
+    #[test]
+    fn a_world_keeps_its_world_gen() {
+        let origin = Origin { worldgen: WorldGen::V2, seed: 1 };
+        let land = || Arc::new(Land::on(origin, Box::new(made::Around)));
+        let mut save = Sim::on_land(land(), 1).save();
+        assert_eq!(save.state.origin(), Ok(origin));
+        assert!(Sim::load_on(&save, 1, Some(land())).is_ok() && Sim::load_on(&save, 1, Some(made::land(1))).is_err());
+        // Older saves don't say.
+        save.state.worldgen = "".into();
+        assert_eq!(save.state.origin(), Ok(1.into()));
+        save.state.worldgen = "v0".into();
+        assert!(save.state.origin().unwrap_err().contains("v0"));
     }
 
     #[test]

@@ -12,7 +12,9 @@ use std::time::SystemTime;
 use taiga_say::say;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
-use taiga_sim::{Guard, LOAD_RADIUS, Rules, banned_file, countdown, crash, kept, metrics, opening, ops_file, worlds};
+use taiga_sim::{
+    Guard, LOAD_RADIUS, Origin, Rules, banned_file, countdown, crash, kept, metrics, opening, ops_file, worlds,
+};
 
 const USAGE: &str = "\
 usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--advancements] [--ticks]
@@ -21,6 +23,7 @@ usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardco
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --seed, --cheats, --hardcore and --advancements are for that. Later, change the last three in the .json file next to it.
+       A seed is a number, or like v2-7 to have the land made by the second world gen, which is being worked on.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
        Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
        world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another.
@@ -35,7 +38,7 @@ struct Options {
     /// The file with its settings, if it's another than the one next to the world.
     settings: Option<PathBuf>,
     /// Of a new world.
-    seed: Option<u32>,
+    origin: Option<Origin>,
     /// The same.
     rules: Rules,
     /// Whether to tell how long ticks take.
@@ -44,12 +47,12 @@ struct Options {
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options = Self { file: None, settings: None, seed: None, rules: Rules::default(), ticks: false };
+        let mut options = Self { file: None, settings: None, origin: None, rules: Rules::default(), ticks: false };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--settings" => options.settings = Some(args.next()?.into()),
-                "--seed" => options.seed = Some(args.next()?.parse().ok()?),
+                "--seed" => options.origin = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
                 "--ticks" => options.ticks = true,
                 "--hardcore" => options.rules.hardcore = true,
@@ -132,7 +135,7 @@ fn run(options: Options) -> Result<(), String> {
     };
     crash::report_to(file.with_file_name(crash::FOLDER), "taiga-server");
     let start = if file.exists() {
-        if options.seed.is_some() {
+        if options.origin.is_some() {
             return Err(format!("{} has its seed already", file.display()));
         }
         if options.rules != Rules::default() {
@@ -142,7 +145,7 @@ fn run(options: Options) -> Result<(), String> {
         Start::Load(file.clone())
     } else if file.extension().is_some_and(|e| e == worlds::EXTENSION) {
         say!("Starting a new world in {}. That can take a minute.", file.display());
-        Start::New(file.clone(), options.seed.unwrap_or_else(worlds::new_seed), options.rules)
+        Start::New(file.clone(), options.origin.unwrap_or_else(|| worlds::new_seed().into()), options.rules)
     } else {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
@@ -248,6 +251,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::WorldGen;
 
     #[test]
     fn worlds_go_by_name_or_by_file() {
@@ -282,16 +286,19 @@ mod tests {
         let parse = |text: &str| Options::parse(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
         assert_eq!(
             parse(""),
-            Some(Options { file: None, settings: None, seed: None, rules: Rules::default(), ticks: false })
+            Some(Options { file: None, settings: None, origin: None, rules: Rules::default(), ticks: false })
         );
         let all = Options {
             file: Some("a.taiga".into()),
             settings: Some("b.json".into()),
-            seed: Some(7),
+            origin: Some(Origin { worldgen: WorldGen::V2, seed: 7 }),
             rules: Rules { cheats: true, hardcore: true, advancements: true },
             ticks: true,
         };
-        assert_eq!(parse("--hardcore a.taiga --settings b.json --cheats --advancements --ticks --seed 7"), Some(all));
+        assert_eq!(
+            parse("--hardcore a.taiga --settings b.json --cheats --advancements --ticks --seed v2-7"),
+            Some(all)
+        );
         assert!(
             ["--seed", "--seed x", "--settings", "--password owl", "a.taiga b.taiga", "--help"]
                 .iter()

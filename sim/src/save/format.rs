@@ -36,6 +36,8 @@ taiga_chunks::saved! {
     State {
         version: u32,
         seed: u32,
+        /// The name of the world gen. Empty in older saves, which are all of the first.
+        worldgen: Name,
         hardcore: bool,
         cheats: bool,
         /// Older saves don't say, and have none.

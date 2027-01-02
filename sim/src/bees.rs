@@ -17,7 +17,7 @@ use crate::climate::{self, Season, WINTER, withers};
 use crate::damage::{Actor, Harm};
 use crate::death::Hazard;
 use crate::fires::Fire;
-use crate::flowers::{self, bloom};
+use crate::flowers::bloom;
 use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
 use crate::hands::march;
@@ -29,7 +29,7 @@ use crate::places::same;
 use crate::ranks::Sorts;
 use crate::senses::Who;
 use crate::torus::{near, off};
-use crate::{Block, DAY, Item, Point, Setting, Sim, Sound, TICK, Turn, Weather, World};
+use crate::{Block, DAY, Item, Origin, Point, Setting, Sim, Sound, TICK, Turn, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::bees::*;
@@ -199,8 +199,8 @@ impl Hive {
 }
 
 /// How many flowers grow in a column on average, if this is its ground.
-pub(crate) fn flowers_on(seed: u32, (x, z): (i32, i32), ground: Block) -> f32 {
-    if ground.is_grassy() { crate::grass::density(seed, x, z) * flowers::share(seed, x, z) } else { 0.0 }
+pub(crate) fn flowers_on(origin: Origin, (x, z): (i32, i32), ground: Block) -> f32 {
+    if ground.is_grassy() { origin.grass_density(x, z) * origin.flower_share(x, z) } else { 0.0 }
 }
 
 /// How many kcal of honey fit in the nests in a chunk of new land, on average, where so many flowers grow per column, and
@@ -263,9 +263,10 @@ impl World {
 
     /// Whether enough flowers can grow near a place.
     fn is_flowery(&self, p: IVec3) -> bool {
-        let seed = self.seed();
-        let on =
-            |(x, z)| flowers_on(seed, (x, z), self.ground(x, z).and_then(|y| self.block(x, y, z)).unwrap_or_default());
+        let origin = self.land.origin();
+        let on = |(x, z)| {
+            flowers_on(origin, (x, z), self.ground(x, z).and_then(|y| self.block(x, y, z)).unwrap_or_default())
+        };
         columns_near(p).map(on).sum::<f32>() >= FEW as f32
     }
 
@@ -824,7 +825,7 @@ mod tests {
             let its: Vec<_> = its.into_iter().map(|(x, z)| ChunkPos::new(corner.x + x, corner.z + z)).collect();
             real += sim.hives.iter().filter(|h| its.contains(&h.chunk())).count();
             let columns = its.iter().map(|pos| (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2));
-            let looks: Vec<_> = columns.filter_map(|(x, z)| crate::forage::new_land(1, x, z)).collect();
+            let looks: Vec<_> = columns.filter_map(|(x, z)| crate::forage::new_land(1.into(), x, z)).collect();
             let mean = |all: f32| all / looks.len().max(1) as f32;
             let honey = honey_on_new_land(
                 mean(looks.iter().map(|l| l.flowers).sum()),
