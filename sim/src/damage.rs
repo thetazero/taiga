@@ -595,9 +595,14 @@ mod tests {
             sim.tell_who_starves();
             std::mem::take(&mut sim.to_say)
         };
-        let all = [0.3, 0.2, 0.1, 0.3, 0.2].map(&mut told);
+        let all = [0.3, 0.24, 0.26, 0.24, 0.4, 0.24].map(&mut told);
         let starving = vec!["Bella is starving.".to_string()];
-        assert_eq!(all, [vec![], starving.clone(), vec![], vec![], starving], "the other one is wild");
+        let none = Vec::new;
+        // Not after each bite, and not of the wild one.
+        assert_eq!(all, [none(), starving.clone(), none(), none(), none(), starving.clone()]);
+        sim.tell_again_who_starves();
+        sim.tell_who_starves();
+        assert_eq!(sim.to_say, starving, "someone joined");
     }
 
     /// How much health a deer and the player each lose where `prepare` puts them, in some seconds.

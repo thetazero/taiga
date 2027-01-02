@@ -1217,6 +1217,9 @@ impl Server {
             self.tell_door();
         }
         joined.iter().for_each(|what| self.log(what));
+        if !joined.is_empty() {
+            self.sim.tell_again_who_starves();
+        }
         said.into_iter().for_each(|said| self.say(said));
         let mut noises = Vec::new();
         if self.sim.is_alone() && self.here().is_some_and(|here| here.paused) && !self.sim.has_steps() {

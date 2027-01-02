@@ -3495,6 +3495,11 @@ impl Sim {
         }
     }
 
+    /// Have those that are starving told of once more, for someone who just joined.
+    pub(crate) fn tell_again_who_starves(&mut self) {
+        self.entities.animals.iter_mut().for_each(|animal| animal.told_starving = false);
+    }
+
     fn read_land_on(&mut self, all: bool) {
         if let Some(shares) =
             self.around.populations.read_on(&self.around.world, &self.around.hives, &self.around.searched, all)

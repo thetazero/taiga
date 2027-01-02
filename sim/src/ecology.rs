@@ -44,6 +44,9 @@ pub(crate) const PECKISH: f32 = 0.85;
 /// With less than this, it also hunts what it can't finish, and no longer heals. Players are told that a tame one of any
 /// kind is starving.
 const FAMISHED: f32 = 0.25;
+/// Once it has this much again, players are told if it's starving another time. It's more than a few bites over `FAMISHED`,
+/// or they'd hear it all the time of one that finds just enough to live.
+const RECOVERED: f32 = 0.3;
 /// Animals that don't hunt only heal with more food in them than this. With less, they're glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
 /// How many wolves share what one catches, as far as it knows.
@@ -183,9 +186,10 @@ impl Animal {
         }
     }
 
-    /// Whether players have to be told now that it's starving: once, until it has had more to eat.
+    /// Whether players have to be told now that it's starving: once, until it has eaten well over that.
     pub(crate) fn starts_starving(&mut self) -> bool {
-        let starves = self.life.tame && !self.is_dead() && self.food < FAMISHED;
+        let below = if self.told_starving { RECOVERED } else { FAMISHED };
+        let starves = self.life.tame && !self.is_dead() && self.food < below;
         !std::mem::replace(&mut self.told_starving, starves) && starves
     }
 }
