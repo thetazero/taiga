@@ -6,7 +6,9 @@ use glam::IVec3;
 impl Sim {
     /// How warm what's in a cell is.
     pub(crate) fn looks_warm(&self, p: IVec3) -> f32 {
-        self.fire_temperature(p).or_else(|| self.flame_temperature(p)).unwrap_or_else(|| self.temperature(p))
+        let water = || self.pots.get(&p).copied();
+        let burns = self.fire_temperature(p).or_else(|| self.flame_temperature(p));
+        burns.or_else(water).unwrap_or_else(|| self.temperature(p))
     }
 }
 

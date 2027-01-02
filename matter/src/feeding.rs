@@ -6,30 +6,18 @@ use crate::torches::BARK;
 use crate::{Berry, Block, Bush, Item};
 
 /// How much hay feeds, and grain, which is like the straw it grew on.
-const HAY: f32 = 54.0;
+pub(crate) const HAY: f32 = 6.0;
 /// Grass, reeds, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
 const LEAVES: f32 = 2.0 * HAY;
-const BIRCH_BARK: f32 = 810.0;
+pub(crate) const BIRCH_BARK: f32 = 90.0;
 /// The bark and twigs of a tree.
 pub const TREE: f32 = BARK as f32 * BIRCH_BARK;
-
-impl Item {
-    /// How many kcal are in it, also if only animals eat it.
-    pub fn feeds(self) -> f32 {
-        self.food().unwrap_or(match self {
-            Item::Fiber | Item::Grain | Item::DriedGrain | Item::Flour => HAY,
-            Item::Dough => FLOUR_PER_DOUGH as f32 * HAY,
-            Item::BirchBark => BIRCH_BARK,
-            _ => 0.0,
-        })
-    }
-}
 
 impl Plant {
     /// How many kcal are in one: what's harvested from it.
     pub fn feeds(self) -> f32 {
         match self {
-            Plant::Grass | Plant::Moss => LEAVES,
+            Plant::Grass | Plant::Moss | Plant::Crops => LEAVES,
             Plant::Shrubs => HAY,
             Plant::Mushrooms | Plant::Fungi => Item::Mushroom.feeds(),
             Plant::Berries => Berry::Blueberry.bush(Bush::Ripe).harvested(),
@@ -48,15 +36,17 @@ impl Block {
         if harvested > 0.0 { harvested } else { Plant::of(self).feeds() }
     }
 
-    /// How many kcal are in what's harvested from a crop or a bush that's ripe.
+    /// How many kcal are in what's harvested from a crop, a bush or clover that's ripe.
     fn harvested(self) -> f32 {
-        let ripe = self.harvest().filter(|_| self.is_ripe_crop() || self.is_ripe_bush());
+        let ripe = self.harvest().filter(|_| self.is_ripe_crop() || self.is_ripe_again());
         ripe.iter().flatten().map(|(item, count)| item.feeds() * *count as f32).sum()
     }
 }
 
 /// How much flour dough takes, for one flatbread. A grain gives one.
 pub const FLOUR_PER_DOUGH: u32 = 2;
+/// How many kcal a player gets from flour once it's bread, or in noodles.
+pub const FLOUR_KCAL: f32 = 50.0;
 
 impl Item {
     pub fn is_bait(self) -> bool {
@@ -85,6 +75,8 @@ mod tests {
         assert_eq!(Sown::Turnip.stage(3).worth(), Item::Turnip.feeds());
         assert_eq!(Sown::Cabbage.stage(3).worth(), Item::Cabbage.feeds());
         assert_eq!(Sown::Barley.stage(3).worth(), 3.0 * Item::Grain.feeds() + 2.0 * Item::Fiber.feeds());
+        assert_eq!(Block::Clover.worth(), 18.0 * Item::Fiber.feeds());
+        assert!(Item::Fiber.kcal().is_none());
         // Before it's ripe, or if that's no food, it's like any other plant.
         for block in [Sown::Cabbage.stage(0), Sown::Flax.stage(3)] {
             assert_eq!(block.worth(), 2.0 * Item::Fiber.feeds());

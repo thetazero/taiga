@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
-use taiga_sim::generate::{Species, TREE_CELL};
+use taiga_sim::generate::{Species, TREE_CELL, WATER_LEVEL};
 use taiga_sim::land::{Afar, Rock};
+use taiga_sim::rivers::STANDS;
 use taiga_sim::torus::wrap_cell;
 use taiga_sim::{Block, ChunkPos, FAR_VIEW, Land};
 
@@ -45,6 +46,8 @@ const ROCK: u8 = 254;
 pub const ROCK_SIDE: u8 = 215;
 /// Added to water's `color[3]` where it steps down.
 pub const WATER_SIDE: u8 = 4;
+/// Water of a river that's one block deep. That has less water in it than other blocks, and no more ice than that.
+pub const SHALLOW: u8 = 3;
 const THREADS: usize = 4;
 /// Few enough that the nearest tiles still come first when the player moves, and that uploading all of them in a frame, after
 /// a long one, isn't felt.
@@ -335,8 +338,11 @@ impl Cell {
             return Some(Self { top: ground + tree.height as f32 * 0.75, color, ground });
         }
         let Afar { y, top: block, level } = land.seen(x, z)?;
-        let (top, color) =
-            if y < level { (level as f32 + 0.875, water(level - y, block)) } else { ((y + 1) as f32, color(block)) };
+        let (top, color) = if y < level {
+            (level as f32 + 0.875, water(level, level - y, block))
+        } else {
+            ((y + 1) as f32, color(block))
+        };
         Some(Self { top, color, ground: top })
     }
 
@@ -426,13 +432,20 @@ pub fn color(block: Block) -> [u8; 4] {
     [r, g, b, if block == Block::Water { 0 } else { 255 }]
 }
 
-/// The color of water this deep over a bottom, and which of `cover::DEPTHS` it's like.
-pub fn water(deep: i32, block: Block) -> [u8; 4] {
+/// How thick the ice is on water of a kind, as in the last number of `water`, by how thick it is on each of `cover::DEPTHS`.
+pub fn ice_on(kind: u8, ice: [f32; 3]) -> f32 {
+    if kind == SHALLOW { ice[0].min(STANDS) } else { ice[usize::from(kind)] }
+}
+
+/// The color of water with its topmost block this high up and so deep over a bottom, and which of `cover::DEPTHS` it's like,
+/// or `SHALLOW`.
+pub fn water(level: i32, deep: i32, block: Block) -> [u8; 4] {
     let [r, g, b, _] = match (block, textures::dark_water()) {
         (block, [r, g, b]) if block.darkens_water() => [r, g, b, 0],
         _ => color(Block::Water),
     };
     let depth = match deep {
+        ..=1 if level > WATER_LEVEL => SHALLOW,
         ..=2 => 0,
         3..=5 => 1,
         _ => 2,
@@ -686,6 +699,13 @@ mod tests {
     use super::*;
     use taiga_sim::made;
     use taiga_sim::torus::AROUND;
+
+    #[test]
+    fn shallow_rivers_have_no_more_ice_than_water() {
+        let on = |level, deep| ice_on(water(level, deep, Block::Dirt)[3], [1.0, 0.9, 0.8]);
+        assert_eq!([on(WATER_LEVEL + 5, 1), on(WATER_LEVEL + 5, 2), on(WATER_LEVEL, 1)], [STANDS, 1.0, 1.0]);
+        assert_eq!([on(WATER_LEVEL, 4), on(WATER_LEVEL, 9)], [0.9, 0.8]);
+    }
 
     #[test]
     fn tiles_show_chunks_from_any_way_around() {

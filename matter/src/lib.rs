@@ -5,10 +5,12 @@
 //! looked up in the world is in `taiga-sim`: also animals, players, saves and the network. Time and weather are in
 //! `taiga-climate`.
 
+pub mod about;
 pub mod antlers;
 pub mod beds;
 pub mod bees;
 pub mod block;
+pub mod bodies;
 pub mod by_seed;
 pub mod chairs;
 pub mod charcoal;
@@ -29,6 +31,7 @@ pub mod forge_doors;
 pub mod grass;
 pub mod ground;
 pub mod hash;
+pub mod heading;
 pub mod ice;
 pub mod ingots;
 pub mod item;
@@ -38,14 +41,18 @@ pub mod loot;
 pub mod meat;
 pub mod metal;
 pub mod milk;
+pub mod mowing;
 pub mod nests;
 pub mod noise;
+pub mod noodles;
 pub mod passing;
 pub mod places;
 pub mod placing;
 pub mod point;
+pub mod pots;
 pub mod rails;
 pub mod ranks;
+pub mod rays;
 pub mod reach;
 pub mod reeds;
 pub mod saplings;
@@ -55,6 +62,7 @@ pub mod shields;
 pub mod signs;
 pub mod small;
 pub mod spun;
+pub mod stack;
 pub mod swimming;
 pub mod tables;
 pub mod teeth;
@@ -67,6 +75,7 @@ pub mod water;
 pub mod weight;
 pub mod wood;
 
+pub use about::Keeps;
 pub use block::Block;
 pub use chunk::{Chunk, ChunkPos};
 pub use crops::{Berry, Bush, Sown};
@@ -77,7 +86,10 @@ pub use item::{
 pub use meat::{Cure, Meat, Piece};
 pub use metal::{Metal, Tool};
 pub use milk::Vessel;
+pub use nests::EggOf;
+pub use noodles::Noodles;
 pub use point::{Flat, Point};
+pub use stack::{Bait, Stack};
 
 use glam::IVec3;
 

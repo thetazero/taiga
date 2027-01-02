@@ -139,7 +139,7 @@ impl World {
         let climbs = self.track(next - IVec3::Y).is_some_and(|under| !under.is_level());
         let may_leave = !climbs && self.at(next).is_some_and(|block| block.rails().is_none());
         let wanted = if may_leave { far } else { far.min((0.5 - GAP - spot.out).max(0.0)) };
-        let moved = Body { pos: start, ..body }.free_distance(self, axis, wanted * way[axis] as f32).abs();
+        let moved = Body { pos: start, ..body }.free_distance(&self.chunks, axis, wanted * way[axis] as f32).abs();
         let out = spot.out + moved;
         let on = Spot { out: out.min(0.5), track: spot.track.clone(), ..*spot };
         let pos = on.pos() + way.as_vec3() * (out - on.out);

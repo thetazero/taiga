@@ -1,0 +1,12 @@
+[package]
+name = "taiga-entities"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "What everything that moves has in common."
+
+[dependencies]
+glam = { version = "0.34", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+taiga-chunks = { path = "../chunks" }
+taiga-matter = { path = "../matter" }

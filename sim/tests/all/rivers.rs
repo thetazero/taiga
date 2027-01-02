@@ -14,7 +14,7 @@ fn by_hot_spring(day: f64) -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = day * DAY;
-    sim.player.pos = Vec3::new(spring.x as f32 + 0.5, spring.y as f32 + 1.01, spring.z as f32 + 0.5).into();
+    sim.entities.me.player.pos = Vec3::new(spring.x as f32 + 0.5, spring.y as f32 + 1.01, spring.z as f32 + 0.5).into();
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(spring.x, spring.z);
@@ -26,7 +26,7 @@ fn by_hot_spring(day: f64) -> (Sim, IVec3) {
         }
     }
     for _ in 0..60 {
-        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        (sim.entities.me.vitals.warmth, sim.entities.me.vitals.food) = (100.0, 100.0);
         sim.tick(&Input::default());
     }
     (sim, spring)
@@ -42,7 +42,7 @@ fn springs_stay_open_in_winter_and_hot_ones_are_warm() {
     assert!(sim.world.at(far_down).is_some_and(Block::is_ice), "nothing warm has flowed there yet");
     // The water is warm in a minute, but the ground takes longer.
     for _ in 0..60 * 60 * 4 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
     let stream: Vec<_> = sim.world.surfaces().filter(|s| s.x == p.x && (p.z - 8..p.z).contains(&s.z)).collect();
@@ -60,13 +60,13 @@ fn springs_stay_open_in_winter_and_hot_ones_are_warm() {
     let ground = |x: i32| sim.temperature(IVec3::new(p.x + x, sim.world.land.ground(p.x + x, p.z) - 2, p.z));
     let (beside, off) = (ground(bank), ground(bank + 8));
     assert!(is_dry(bank + 8) && beside > 4.0 && off < 0.0, "{beside} {off}");
-    sim.player.pos = (p.as_vec3() + Vec3::new(1.5, -0.9, 0.5)).into();
-    sim.vitals.warmth = 30.0;
+    sim.entities.me.player.pos = (p.as_vec3() + Vec3::new(1.5, -0.9, 0.5)).into();
+    sim.entities.me.vitals.warmth = 30.0;
     for _ in 0..60 * 10 {
-        (sim.vitals.food, sim.vitals.health) = (100.0, 100.0);
+        (sim.entities.me.vitals.food, sim.entities.me.player.health) = (100.0, 100.0);
         sim.tick(&Input::default());
     }
-    assert!(sim.vitals.warmth > 32.0, "{}", sim.vitals.warmth);
+    assert!(sim.entities.me.vitals.warmth > 32.0, "{}", sim.entities.me.vitals.warmth);
     for spring in made::springs() {
         let (p, tier) = (IVec3::new(spring.x, spring.y, spring.z), spring.tier);
         sim.world.prepare(p.x, p.z);
@@ -99,10 +99,10 @@ fn ponds_fill_holes_and_come_to_rest() {
     for side in [IVec3::X, IVec3::Z, IVec3::NEG_Z] {
         sim.world.set(p + side, Block::Dirt);
     }
-    sim.player.pos = sim.world.prepare(p.x, p.z);
+    sim.entities.me.player.pos = sim.world.prepare(p.x, p.z);
     let flow = |sim: &mut Sim| {
         for _ in 0..60 * 12 {
-            (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+            (sim.entities.me.vitals.warmth, sim.entities.me.vitals.food) = (100.0, 100.0);
             sim.tick(&Input::default());
         }
     };

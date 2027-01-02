@@ -5,7 +5,7 @@ use crate::light;
 use crate::sight::Sight;
 use crate::smoke::What;
 use crate::{cover, far, flow, friends, globe, hud, map, mesh, precipitation, render, shelter, stress, thermal};
-use taiga_sim::{chunk, snow, torus, water, wind};
+use taiga_sim::{chunk, rivers, snow, torus, water, wind};
 
 /// A value as the shader writes it. Whole numbers fit any type of them there.
 trait Value {
@@ -79,6 +79,8 @@ fn constants(samples: u32) -> String {
         ("ICE_CARRIES", &far::ICE_CARRIES),
         ("ICE_THICK", &far::ICE_THICK),
         ("WATER_SIDE", &far::WATER_SIDE),
+        ("SHALLOW", &far::SHALLOW),
+        ("STANDS", &rivers::STANDS),
         ("TURNS", &far::TURNS),
         ("ROCK_SIDE", &far::ROCK_SIDE),
         ("TREE_SIDE", &far::TREE_SIDE),
