@@ -1,12 +1,16 @@
 //! What each kind of animal looks like: one file per kind, as named values. What they mean is here, and `animals` draws them
 //! all by these. What an animal is stands in `species` in `sim`.
 //!
-//! Ice dragons, cave spiders and frost walkers are made of parts that bend, and each have a file that draws them: `dragons`,
-//! `spiders` and `walker`.
+//! Ice dragons, cave spiders and frost walkers are made of parts that bend, and their own files draw them: `dragons`, `spiders`
+//! and `walker`.
 
+use crate::light::Lights;
+use crate::mesh::Vertex;
 use crate::textures::FUR;
+use crate::{dragons, spiders, walker};
 use taiga_sim::animals::Kind;
 use taiga_sim::species::{Eggs, Site, Species};
+use taiga_sim::{Animal, Sim};
 
 mod bat;
 mod bear;
@@ -33,6 +37,8 @@ mod sheep;
 mod squirrel;
 mod warbler;
 mod wolf;
+
+pub use bear::Rears;
 
 const HARE: u16 = FUR[0];
 const DEER: u16 = FUR[1];
@@ -62,7 +68,7 @@ pub const WOOL: u16 = FUR[24];
 const MOOSE: u16 = FUR[25];
 const ANTLER: u16 = FUR[26];
 
-/// Each kind that's made of boxes, and the file that it's in. One that's missing doesn't compile.
+/// Each kind, and the file that it's in. One that's missing doesn't compile.
 macro_rules! looks {
     ($($kind:ident = $file:ident;)*) => {
         $(const _: () = $file::LOOK.check(Kind::$kind.species());)*
@@ -70,7 +76,6 @@ macro_rules! looks {
         pub const fn look(kind: Kind) -> &'static Look {
             match kind {
                 $(Kind::$kind => &$file::LOOK,)*
-                Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker => &Look::ELSEWHERE,
             }
         }
     };
@@ -102,6 +107,9 @@ looks! {
     Squirrel = squirrel;
     Sheep = sheep;
     Moose = moose;
+    IceDragon = dragons;
+    CaveSpider = spiders;
+    FrostWalker = walker;
 }
 
 /// Two opposite corners of a box.
@@ -248,8 +256,11 @@ pub struct Wings {
     pub height: f32,
     pub layer: u16,
     pub tip: u16,
-    /// How fast they beat.
+    /// How fast they beat, and how far up and down, in radians.
     pub beats: f32,
+    pub swings: f32,
+    /// How far forward it leans as it flies, in radians.
+    pub leans: f32,
 }
 
 /// A tail that moves: all that's at least so far back. It turns around where that starts, so high up.
@@ -270,6 +281,39 @@ pub enum Tails {
     Brushes,
 }
 
+/// How it floats: how much higher than where it is it's drawn, and how deep a grown one's feet then are. The young are as deep
+/// for their size.
+pub struct Floats {
+    pub up: f32,
+    pub draft: f32,
+}
+
+/// The strap around one that pulls a sled: from where to where along it, and how high the sled is tied to it.
+#[derive(Clone, Copy)]
+pub struct Harness {
+    pub along: (f32, f32),
+    pub tied: f32,
+}
+
+/// What it may have in its mouth.
+pub enum Holds {
+    Nothing,
+    Cone(Place),
+    /// Across: how long it is; the middle of it, up and lengthwise; and how thick full and thin ones are.
+    Log {
+        long: f32,
+        at: (f32, f32),
+        thick: (f32, f32),
+    },
+}
+
+/// Which side of the body each leg is on, and which end.
+pub const FOUR: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
+pub const SIX: [(f32, f32); 6] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)];
+
+/// What draws one that isn't made of `parts`.
+type Paints = fn(&mut Vec<Vertex>, &Sim, &Lights, &Animal, f32);
+
 /// What color its chicks are, and on the back.
 pub struct Chick {
     pub down: u16,
@@ -281,6 +325,13 @@ pub struct Look {
     /// All but the legs and the wings. The body comes first.
     pub parts: &'static [Part],
     pub legs: Legs,
+    /// Where those are: `FOUR` or `SIX`. Birds only have the first two, and fish none.
+    pub hips: &'static [(f32, f32)],
+    /// How far its legs go out to the sides, in radians.
+    pub sprawls: f32,
+    /// How thick its legs are, and how far apart, of what's in `legs`: the thinnest's, and the fattest's.
+    pub leg_girth: (f32, f32),
+    pub stance: (f32, f32),
     /// From the middle of its body to its side, and from its feet up to its middle.
     pub half: f32,
     pub middle: f32,
@@ -294,6 +345,18 @@ pub struct Look {
     pub tail: Option<Tail>,
     /// If it hatches in a nest.
     pub chick: Option<Chick>,
+    /// Whether it's light enough to stay on top of snow, which would hide it. Those that fly are.
+    pub on_snow: bool,
+    /// If it floats on water.
+    pub floats: Option<Floats>,
+    /// If that isn't where it is on most.
+    pub harness: Option<Harness>,
+    /// If it can be ridden: the saddle on one that's this wide, from its middle to its side.
+    pub saddle: Option<fn(f32) -> [Part; 5]>,
+    pub holds: Holds,
+    /// How far from where it is it's drawn at most, in blocks.
+    pub stretches: f32,
+    pub paints: Option<Paints>,
 }
 
 impl Look {
@@ -309,14 +372,29 @@ impl Look {
         wings: None,
         tail: None,
         chick: None,
+        hips: &FOUR,
+        sprawls: 0.0,
+        leg_girth: (1.0, 1.0),
+        stance: (1.0, 1.0),
+        on_snow: false,
+        floats: None,
+        harness: None,
+        saddle: None,
+        holds: Holds::Nothing,
+        stretches: 3.5,
+        paints: None,
     };
 
-    /// Of one that another file draws.
-    const ELSEWHERE: Look = Look { legs: Legs::NONE, half: 0.0, middle: 0.0, lies: 0.0, ..Look::DEFAULT };
+    /// Of one that isn't made of `parts`, but has its own way to draw it.
+    pub const fn painted(paints: Paints) -> Look {
+        Look { paints: Some(paints), ..Look::BENDS }
+    }
+
+    const BENDS: Look = Look { legs: Legs::NONE, half: 0.0, middle: 0.0, lies: 0.0, ..Look::DEFAULT };
 
     /// Fails to compile if a file leaves out what nothing is usual for.
     const fn check(&self, species: &Species) {
-        assert!(!self.parts.is_empty(), "it has no `parts`");
+        assert!(!self.parts.is_empty() || self.paints.is_some(), "it has no `parts`");
         assert!(!self.legs.long.is_nan(), "it has no `legs`");
         assert!(!self.half.is_nan(), "it isn't said how wide `half` of it is");
         assert!(!self.middle.is_nan(), "it isn't said how high its `middle` is");

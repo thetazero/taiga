@@ -18,5 +18,6 @@ pub(super) const LOOK: Look = Look {
     middle: 2.6,
     lies: 0.8,
     tail: Some(Tail { up: 0.0, back: 4.6, moves: Tails::Follows }),
+    sprawls: 0.75,
     ..Look::DEFAULT
 };

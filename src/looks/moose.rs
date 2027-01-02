@@ -1,4 +1,6 @@
 use super::*;
+use crate::animals::STRAP_THICK;
+use crate::textures::TANNED;
 
 pub(super) const LOOK: Look = Look {
     parts: &[
@@ -37,5 +39,20 @@ pub(super) const LOOK: Look = Look {
     half: 7.6,
     middle: 21.3,
     lies: 17.5,
+    harness: Some(Harness { along: (-9.3, -7.0), tied: 23.8 }),
+    saddle: Some(saddle),
     ..Look::DEFAULT
 };
+
+/// The saddle on a moose whose body is this wide, from its middle to its side: a strap around it, a flap over both sides,
+/// and the seat between what's in front of it and behind it.
+fn saddle(half: f32) -> [Part; 5] {
+    let half = half + STRAP_THICK;
+    [
+        part([-half, 18.2, 2.5], [half, 33.0, 4.5], DARK),
+        part([-half - 0.8, 23.8, -0.8], [half + 0.8, 33.5, 9.5], TANNED),
+        part([-4.2, 33.2, -0.2], [4.2, 34.4, 9.0], TANNED),
+        part([-2.4, 33.2, -2.0], [2.4, 36.8, -0.4], TANNED),
+        part([-3.9, 33.2, 8.2], [3.9, 36.2, 10.0], TANNED),
+    ]
+}

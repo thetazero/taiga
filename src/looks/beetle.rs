@@ -24,5 +24,7 @@ pub(super) const LOOK: Look = Look {
     half: 4.9,
     middle: 5.2,
     lies: 1.4,
+    hips: &SIX,
+    sprawls: 0.75,
     ..Look::DEFAULT
 };

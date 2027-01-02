@@ -24,5 +24,6 @@ pub(super) const LOOK: Look = Look {
     half: 4.0,
     middle: 13.0,
     lies: 10.5,
+    harness: Some(Harness { along: (-5.6, -4.2), tied: 14.0 }),
     ..Look::DEFAULT
 };

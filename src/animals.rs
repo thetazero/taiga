@@ -1,11 +1,13 @@
 //! What animals look like: boxes.
 
 use crate::light::{Level, Lights};
-use crate::looks::{Asleep, CHICK_WIDE, Collar, DARK, Legs, Look, Part, Place, Shows, Tails, WOOL, look, part};
+use crate::looks::{
+    Asleep, CHICK_WIDE, Collar, DARK, FOUR, Floats, Harness, Holds, Legs, Look, Part, Place, Rears, SIX, Shows, Tails,
+    WOOL, look,
+};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
-use crate::textures::{self, COLLAR, CONE};
+use crate::textures::{COLLAR, CONE};
 use crate::thermal;
-use crate::{dragons, spiders, walker};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
@@ -14,37 +16,18 @@ use taiga_sim::shape::Flap;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Point, Sim, TICK};
 
-/// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
-const AFLOAT: f32 = 0.5;
-/// How deep a grown one's feet then are. Goslings are as deep for their size.
-const DRAFT: f32 = 4.9;
-
-/// The log that a beaver has in its mouth, across: how long it is; the middle of it, up and lengthwise; and how thick
-/// full and thin ones are, in sixteenths of a block.
-const LOG_LONG: f32 = 14.0;
-const LOG_AT: (f32, f32) = (3.3, -11.6);
-const LOG_THICK: (f32, f32) = (4.2, 3.2);
-
-/// How far forward an owl leans as it flies, in radians.
-const OWL_LEANS: f32 = 0.8;
-
 /// How far straps around an animal stick out, in sixteenths of a block.
-const STRAP_THICK: f32 = 0.35;
+pub const STRAP_THICK: f32 = 0.35;
 
-/// The strap around one that pulls a sled: from where to where along it, and how high the sled is tied to it, in
-/// sixteenths of a block.
-fn harness(kind: Kind) -> ((f32, f32), f32) {
-    match kind {
-        Kind::Moose => ((-9.3, -7.0), 23.8),
-        Kind::Deer => ((-5.6, -4.2), 14.0),
-        // Behind the forelegs of any other, and a bit over the middle of its body.
-        _ => {
-            let body = &look(kind).parts[0];
-            let (from, to) = (body.min[2], body.max[2]);
-            let along = from + (to - from) * 0.3;
-            ((along, along + 1.2), look(kind).middle + 1.0)
-        }
-    }
+/// The strap around one that pulls a sled. If its file doesn't say, it's behind the forelegs, and the sled is tied a bit over the
+/// middle of its body.
+fn harness(look: &Look) -> Harness {
+    look.harness.unwrap_or_else(|| {
+        let body = &look.parts[0];
+        let (from, to) = (body.min[2], body.max[2]);
+        let along = from + (to - from) * 0.3;
+        Harness { along: (along, along + 1.2), tied: look.middle + 1.0 }
+    })
 }
 
 /// How far the collar of a tame animal sticks out, in sixteenths of a block. A chick has it under its head.
@@ -66,17 +49,8 @@ const COOLS: f32 = 240.0;
 const FALLS: f32 = 0.5;
 const SHRINKS: f32 = 0.4;
 
-/// How far from where it is an animal is drawn, in blocks: this, and for its size, this again, or that for a dragon.
+/// How far from where it is an animal is drawn, in blocks, besides what it `stretches` for its size.
 const REACHES: f32 = 1.0;
-const STRETCHES: f32 = 3.5;
-const DRAGON_STRETCHES: f32 = 8.0;
-
-/// Which side of the body each leg is on, and which end.
-const LEGS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
-
-/// Those of a beetle. Its legs, and those of a salamander, go out to the sides: by how much, in radians.
-const SIX_LEGS: [(f32, f32); 6] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)];
-const SPRAWLS: f32 = 0.75;
 
 /// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker.
 const APART: f32 = 0.04;
@@ -126,8 +100,7 @@ impl Boxes {
 /// How far from where an animal is any of it is drawn, at most, in blocks. That includes how far it goes in a tick, and
 /// how far snow lifts it.
 pub fn reach(animal: &Animal) -> f32 {
-    let stretches = if animal.kind == Kind::IceDragon { DRAGON_STRETCHES } else { STRETCHES };
-    REACHES + stretches * animal.life.size(animal.kind)
+    REACHES + look(animal.kind).stretches * animal.life.size(animal.kind)
 }
 
 /// Where the animals are that may be seen, `t` (0 to 1) of the way from the last tick to this one.
@@ -173,20 +146,20 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
     for (min, max) in parts.iter().filter_map(|part| part.wool) {
         add(min, max, WOOL);
     }
-    for (side, end) in LEGS {
+    for &(side, end) in &FOUR {
         let (x, z, half) = (side * aside, end * along, thick / 2.0);
         add([x - half, 0.0, z - half], [x + half, length + 0.5, z + half], fur);
     }
     out
 }
 
-/// Where an animal's feet are drawn, and whether it's a goose that floats there, `t` (0 to 1) of the way from the last tick to
+/// Where an animal's feet are drawn, and whether it floats there, `t` (0 to 1) of the way from the last tick to
 /// this one.
 fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
     let mut pos = animal.drawn_at(t).raw();
     // Snow would hide it, and it's light enough to stay on top.
-    let stays_on_top =
-        matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Beaver) || animal.kind.flies();
+    let look = look(animal.kind);
+    let stays_on_top = look.on_snow || animal.kind.flies();
     if animal.is_on_trunk() && !animal.is_dead() {
         // Its feet are on the bark.
         let half = animal.size().1 / 2.0;
@@ -194,14 +167,14 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
     } else if (stays_on_top || animal.asleep) && !animal.is_flying() {
         pos.y = sim.world.on_snow(pos.into());
     }
-    let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
-    if floats {
-        pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size(animal.kind))) / 16.0;
+    let floats = look.floats.as_ref().filter(|_| !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3));
+    if let Some(Floats { up, draft }) = floats {
+        pos.y += (up + draft * (1.0 - animal.life.size(animal.kind))) / 16.0;
     }
-    (pos, floats)
+    (pos, floats.is_some())
 }
 
-/// How far out a moose's leg is while it kicks, in radians, and after how many seconds it's out the farthest.
+/// How far out a leg is while it kicks, in radians, and after how many seconds it's out the farthest.
 const KICKS: f32 = 1.4;
 const KICKS_OUT: f32 = 0.12;
 
@@ -317,7 +290,7 @@ pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     }
     let half = strap_around(deer).0;
     let turn = Mat3::from_rotation_y(-deer.yaw);
-    let ((from, to), tied) = harness(deer.kind);
+    let Harness { along: (from, to), tied } = harness(look(deer.kind));
     let at = |side: f32| Vec3::new(side * half, tied, (from + to) / 2.0) * deer.life.size(deer.kind) / 16.0;
     [-1.0, 1.0].map(|side| pos + turn * at(side))
 }
@@ -328,58 +301,6 @@ fn asleep(part: &Part, ([x, y, z], [x2, y2, z2]): Place) -> Option<Place> {
         Asleep::Down(by) => Some(([x, y - by, z], [x2, y2 - by, z2])),
         Asleep::At(place) => Some(place),
         Asleep::Shut => None,
-    }
-}
-
-/// How far a bear's head moves while it eats from a bees' nest, in sixteenths of a block, and its paws, as a part of how far
-/// they're up.
-const CHEWS: f32 = 0.6;
-const PAWS: f32 = 0.3;
-/// How high its mouth is when it stands on all fours, and at most on its hind legs, in blocks.
-const MOUTH: (f32, f32) = (0.9, 2.9);
-/// How steep it stands then, in radians, how much farther up its hips are, in blocks, and its paws, in radians.
-const STEEPEST: f32 = 1.4;
-const HIPS_UP: f32 = 0.31;
-const PAWS_UP: f32 = 1.0;
-/// From its hips to its mouth, in blocks: ahead, and up.
-const TO_MOUTH: (f32, f32) = (2.06, 0.41);
-/// How far its hips are behind the middle of it.
-const HIPS_BACK: f32 = 0.59;
-/// How far its mouth is from the middle of the nest, in blocks.
-const EATS_FROM: f32 = 0.5;
-
-/// How a bear stands to eat from a bees' nest.
-#[derive(Debug)]
-struct Rears {
-    /// How far it's up, 0 to 1.
-    up: f32,
-    /// In radians.
-    pitch: f32,
-    /// How far its hips are over where they usually are, and ahead of that, in blocks.
-    hips: f32,
-    ahead: f32,
-    /// How far its paws are up, in radians.
-    paws: f32,
-    /// How far its head is down, in sixteenths of a block, for a nest near the ground.
-    head_down: f32,
-}
-
-impl Rears {
-    /// Where the nest's middle is from its feet, in blocks as big as it, and how far it's up, 0 to 1.
-    fn to(nest: Vec3, up: f32) -> Self {
-        let height = nest.y.min(MOUTH.1);
-        let steep = ((height - MOUTH.0) / (MOUTH.1 - MOUTH.0)).clamp(0.0, 1.0);
-        let pitch = (steep * STEEPEST.sin()).asin();
-        // Where its mouth would be if it didn't move ahead.
-        let mouth = TO_MOUTH.0 * pitch.cos() - TO_MOUTH.1 * pitch.sin() - HIPS_BACK;
-        Self {
-            up,
-            pitch: pitch * up,
-            hips: HIPS_UP * steep * up,
-            ahead: (nest.with_y(0.0).length() - EATS_FROM - mouth) * up,
-            paws: PAWS_UP * steep * up,
-            head_down: ((MOUTH.0 - height).clamp(0.0, 0.5)) * 16.0 * up,
-        }
     }
 }
 
@@ -404,19 +325,6 @@ const THIN: f32 = 0.2;
 /// How fat an animal looks, 0 to 1.
 fn fatness(animal: &Animal) -> f32 {
     ((animal.food - THIN) / (1.0 - THIN)).clamp(0.0, 1.0)
-}
-
-/// The saddle on a moose whose body is this wide, from its middle to its side: a strap around it, a flap over both sides,
-/// and the seat between what's in front of it and behind it.
-fn saddle(half: f32) -> [Part; 5] {
-    let half = half + STRAP_THICK;
-    [
-        part([-half, 18.2, 2.5], [half, 33.0, 4.5], DARK),
-        part([-half - 0.8, 23.8, -0.8], [half + 0.8, 33.5, 9.5], textures::TANNED),
-        part([-4.2, 33.2, -0.2], [4.2, 34.4, 9.0], textures::TANNED),
-        part([-2.4, 33.2, -2.0], [2.4, 36.8, -0.4], textures::TANNED),
-        part([-3.9, 33.2, 8.2], [3.9, 36.2, 10.0], textures::TANNED),
-    ]
 }
 
 /// How far a hare has turned aside that's been in the air for so many seconds, in radians. It lands as it leapt.
@@ -492,16 +400,10 @@ fn lit_at(animal: &Animal, pos: Vec3) -> Option<Vec3> {
 
 /// `pixel` is how many blocks a pixel covers there: parts that are thinner are left out.
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, pixel: f32, t: f32) {
-    if animal.kind == Kind::IceDragon {
-        return dragons::paint_one(out, sim, lights, animal, t);
-    }
-    if animal.kind == Kind::CaveSpider {
-        return spiders::paint_one(out, sim, lights, animal, t);
-    }
-    if animal.kind == Kind::FrostWalker {
-        return walker::paint_one(out, lights, animal, t);
-    }
     let look = look(animal.kind);
+    if let Some(paints) = look.paints {
+        return paints(out, sim, lights, animal, t);
+    }
     let start = out.len();
     let flying = animal.is_flying();
     let on_trunk = animal.is_on_trunk() && !animal.is_dead();
@@ -532,7 +434,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         pos.y += animal.size().1;
     }
     // An owl sits upright, but doesn't fly like that.
-    let leans = if flying && animal.kind == Kind::Owl { OWL_LEANS } else { 0.0 };
+    let leans = look.wings.as_ref().filter(|_| flying).map_or(0.0, |wings| wings.leans);
     let mut turn = level * Mat3::from_rotation_x(-leans);
     if animal.leap.is_some() && !animal.is_dead() {
         // Up, and then down again, around its middle.
@@ -561,11 +463,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     // It tears at it.
     let chews = rears.as_ref().map_or(0.0, |r| r.up * wave(sim.time + f64::from(t * TICK), 9.0, 0.0));
-    // A bear's legs follow, less.
-    let (thick, aside) = match animal.kind {
-        Kind::Bear => (thick * mix((0.8, 1.1), fat), aside * mix((0.75, 1.2), fat)),
-        _ => (thick, aside),
-    };
+    // Its legs follow how fat it is.
+    let (thick, aside) = (thick * mix(look.leg_girth, fat), aside * mix(look.stance, fat));
     let lying = animal.asleep && !animal.is_dead();
     let sits = lying || animal.in_nest;
     let lower = Vec3::Y * lowered(animal, floats);
@@ -609,7 +508,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let Shown { part, is_wool, place } = shown;
         let place = match &rears {
             Some(rears) if part.head => {
-                let by = Vec3::new(0.0, chews * CHEWS - rears.head_down, 0.0);
+                let by = Vec3::new(0.0, chews * Rears::CHEWS - rears.head_down, 0.0);
                 ((Vec3::from(place.0) + by).into(), (Vec3::from(place.1) + by).into())
             }
             _ => place,
@@ -634,33 +533,34 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let pulls = |s: &taiga_sim::Sled| s.is_pulled_by(Puller::Animal(animal.life.id));
     if !animal.is_dead() && sim.entities.sleds.iter().any(pulls) {
-        let ((half, low, high), (from, to)) = (strap_around(animal), harness(animal.kind).0);
+        let ((half, low, high), (from, to)) = (strap_around(animal), harness(look).along);
         let (min, max) = boxes.add([-half, low, from], [half, high, to], Joint::Body);
         add_box(out, min / 16.0, max / 16.0, DARK, light, &|p| pos - lower + turn * p);
     }
-    if animal.life.saddled && !animal.is_dead() {
+    if let Some(saddle) = look.saddle.filter(|_| animal.life.saddled && !animal.is_dead()) {
         for part in saddle(half) {
             let (min, max) = boxes.add(part.min, part.max, Joint::Body);
             add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos - lower + turn * p);
         }
     }
-    let cone = animal.carries.filter(|b| b.cones().is_some());
-    if cone.is_some() {
-        let (min, max) = boxes.add([-1.7, 2.3, -7.0], [1.7, 3.7, -5.5], Joint::Body);
-        add_box(out, min / 16.0, max / 16.0, CONE, light, &|p| pos - lower + turn * p);
-    }
-    if let Some(log) = animal.carries.filter(|_| cone.is_none()) {
-        let half = Vec3::new(LOG_LONG, 0.0, 0.0) / 2.0
-            + Vec3::new(0.0, 0.5, 0.5) * if log.is_thin_log() { LOG_THICK.1 } else { LOG_THICK.0 };
-        let middle = Vec3::new(0.0, LOG_AT.0, LOG_AT.1);
-        let (min, max) = boxes.add((middle - half).into(), (middle + half).into(), Joint::Body);
-        // Upright, and then laid on its side.
-        let (low, high) = (Vec3::new(min.y, -max.x, min.z), Vec3::new(max.y, -min.x, max.z));
-        add_log(out, low / 16.0, high / 16.0, log, light, |p| pos - lower + turn * Vec3::new(-p.y, p.x, p.z));
+    match (animal.carries, &look.holds) {
+        (Some(_), &Holds::Cone((min, max))) => {
+            let (min, max) = boxes.add(min, max, Joint::Body);
+            add_box(out, min / 16.0, max / 16.0, CONE, light, &|p| pos - lower + turn * p);
+        }
+        (Some(log), &Holds::Log { long, at, thick }) => {
+            let half = Vec3::new(long, 0.0, 0.0) / 2.0
+                + Vec3::new(0.0, 0.5, 0.5) * if log.is_thin_log() { thick.1 } else { thick.0 };
+            let middle = Vec3::new(0.0, at.0, at.1);
+            let (min, max) = boxes.add((middle - half).into(), (middle + half).into(), Joint::Body);
+            // Upright, and then laid on its side.
+            let (low, high) = (Vec3::new(min.y, -max.x, min.z), Vec3::new(max.y, -min.x, max.z));
+            add_log(out, low / 16.0, high / 16.0, log, light, |p| pos - lower + turn * Vec3::new(-p.y, p.x, p.z));
+        }
+        _ => {}
     }
     if let Some(wing) = look.wings.as_ref().filter(|_| !is_chick) {
-        let reach = if animal.kind == Kind::Goose { 0.55 } else { 0.8 };
-        let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * reach + 0.15;
+        let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * wing.swings + 0.15;
         for side in [-1.0, 1.0] {
             let shoulder = Vec3::new(side * (half - 0.4), wing.height, 0.0) / 16.0;
             // Out to the side, or folded.
@@ -690,13 +590,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let pace = if on_trunk { animal.velocity } else { animal.velocity.with_y(0.0) }.length();
     let swing = (pace * 0.2).min(0.8);
     // Fish have no legs.
-    let legs: &[_] = match animal.kind {
-        kind if kind.swims() => &[],
-        Kind::Beetle => &SIX_LEGS,
-        _ => &LEGS,
-    };
-    let sprawls = if matches!(animal.kind, Kind::Beetle | Kind::Salamander) { SPRAWLS } else { 0.0 };
-    for &(side, end) in legs {
+    let hips = if animal.kind.swims() { &[] } else { look.hips };
+    let sprawls = look.sprawls;
+    for &(side, end) in hips {
         // Birds have two, which they sit on and tuck in.
         if animal.kind.flies() && (end > 0.0 || sits || flying || floats) {
             continue;
@@ -716,7 +612,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             continue;
         }
         // The one in the middle of a side goes with the other two across from it.
-        let is_first = if animal.kind == Kind::Beetle { (side < 0.0) == (end != 0.0) } else { side == end };
+        let is_first = if hips.len() == SIX.len() { (side < 0.0) == (end != 0.0) } else { side == end };
         let angle = (animal.walked * 3.5 + if is_first { 0.0 } else { PI }).sin() * swing;
         let kicks = kicks(animal, (side, end), t);
         let angle = if kicks == 0.0 { angle } else { kicks };
@@ -727,7 +623,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         // One that rears stands on its hind legs, and has its paws on what it eats from.
         let (stands, swung, length) = match &rears {
             Some(rears) if end > 0.0 => (level, swung, length + rears.hips * 16.0),
-            Some(rears) => (turn, Mat3::from_rotation_x(rears.paws + rears.paws * chews * side * PAWS), length),
+            Some(rears) => (turn, Mat3::from_rotation_x(rears.paws + rears.paws * chews * side * Rears::PAWS), length),
             None => (turn, swung, length),
         };
         let length = length / sprawls.cos();
@@ -772,18 +668,6 @@ mod tests {
         }
         squirrel.crawl.up = Vec3::Y;
         assert_eq!(lit_at(&squirrel, pos), None);
-    }
-
-    #[test]
-    fn a_bears_mouth_gets_to_a_nest() {
-        for up in 0..=3 {
-            let nest = Vec3::new(0.0, up as f32 + 0.5, -1.1);
-            let rears = Rears::to(nest, 1.0);
-            let hips = Vec3::new(0.0, 0.5 + rears.hips, HIPS_BACK - rears.ahead);
-            let to_mouth = Vec3::new(0.0, TO_MOUTH.1 - rears.head_down / 16.0, -TO_MOUTH.0);
-            let mouth = hips + Mat3::from_rotation_x(rears.pitch) * to_mouth;
-            assert!(mouth.distance(nest) < 0.85, "{up} up: {mouth}, {rears:?}");
-        }
     }
 
     #[test]
@@ -869,7 +753,8 @@ mod tests {
                 }
             }
             // No more than a pixel of air over one that lies there, or what a goose is higher on the water.
-            let air = if kind == Kind::Goose { (1.0 + look(kind).lies + AFLOAT) / 16.0 } else { 1.0 / 16.0 };
+            let floats = look(kind).floats.as_ref().map_or(0.0, |floats| look(kind).lies + floats.up);
+            let air = (1.0 + floats) / 16.0;
             let is_close = |(b, top): (&taiga_sim::hitboxes::Hitbox, &f32)| b.max.y < top + air;
             assert!(!asleep || boxes.iter().zip(&tops).all(is_close), "{kind:?}: {tops:?}, {boxes:?}");
         }

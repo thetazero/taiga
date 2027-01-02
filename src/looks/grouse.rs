@@ -28,6 +28,8 @@ pub(super) const LOOK: Look = Look {
         layer: PLUMAGE,
         tip: DARK,
         beats: 26.0,
+        swings: 0.8,
+        leans: 0.0,
     }),
     chick: Some(Chick { down: YELLOW, back: PLUMAGE }),
     ..Look::DEFAULT

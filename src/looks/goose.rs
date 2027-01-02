@@ -24,7 +24,18 @@ pub(super) const LOOK: Look = Look {
     half: 3.3,
     middle: 6.0,
     lies: 2.6,
-    wings: Some(Wings { span: 17.0, thick: 0.8, along: (-3.8, 3.2), height: 8.2, layer: RAT, tip: DARK, beats: 12.0 }),
+    wings: Some(Wings {
+        span: 17.0,
+        thick: 0.8,
+        along: (-3.8, 3.2),
+        height: 8.2,
+        layer: RAT,
+        tip: DARK,
+        beats: 12.0,
+        swings: 0.55,
+        leans: 0.0,
+    }),
     chick: Some(Chick { down: YELLOW, back: OLIVE }),
+    floats: Some(Floats { up: 0.5, draft: 4.9 }),
     ..Look::DEFAULT
 };

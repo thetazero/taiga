@@ -28,5 +28,7 @@ pub(super) const LOOK: Look = Look {
     middle: 5.0,
     lies: 1.0,
     tail: Some(Tail { up: 2.0, back: TAIL, moves: Tails::Flaps }),
+    on_snow: true,
+    holds: Holds::Log { long: 14.0, at: (3.3, -11.6), thick: (4.2, 3.2) },
     ..Look::DEFAULT
 };

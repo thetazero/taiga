@@ -27,6 +27,8 @@ pub(super) const LOOK: Look = Look {
         layer: OLIVE,
         tip: OLIVE,
         beats: 26.0,
+        swings: 0.8,
+        leans: 0.0,
     }),
     chick: Some(Chick { down: RAT, back: OLIVE }),
     ..Look::DEFAULT
