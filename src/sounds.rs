@@ -318,6 +318,36 @@ fn howl(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A wail that sinks, and then a few sobs, each shorter and lower than the last.
+fn weep(random: &mut Random) -> Vec<f32> {
+    let pitch = random.between(430.0, 520.0);
+    let throat = Throat {
+        resonances: [(620.0, 3.0, 1.0), (1250.0, 5.0, 0.9), (2500.0, 5.0, 0.3), (3600.0, 4.0, 0.1)],
+        top: 2600.0,
+        breath: 0.16,
+        shudder: (7.0, 0.35),
+    };
+    let sobs = 2 + (random.between(0.0, 1.99) as usize);
+    let mut out = silence(3.2);
+    let mut at = 0.0;
+    for i in 0..=sobs {
+        let length = if i == 0 { random.between(0.8, 1.1) } else { random.between(0.2, 0.3) };
+        let pitch = pitch * 0.93f32.powi(i as i32);
+        let sob = cry(random, length, &throat, |t| {
+            let x = t / length;
+            Moment {
+                pitch: pitch * (1.08 - 0.3 * x) * (1.0 + 0.03 * (t * 6.5 * TAU).sin()),
+                gain: envelope(t, length, 0.05, length * 0.5),
+                open: 1.0 - 0.2 * x,
+                rough: 0.08,
+            }
+        });
+        add(&mut out, at, &sob, 0.85f32.powi(i as i32));
+        at += length + random.between(0.08, 0.16);
+    }
+    out
+}
+
 /// A rough sound: separate pulses, shaped by a throat, or by a hinge.
 fn rasp(
     random: &mut Random,
@@ -755,7 +785,7 @@ pub fn all() -> Vec<Sound> {
         Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Leap, Dip, Strike, Bite, Cut, Eat, Snap, Howl,
         Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Bleat, Roar, WingBeat, ColdBreath, Hiss, Chatter]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Bleat, Roar, WingBeat, ColdBreath, Hiss, Chatter, Weep]);
     all.push(Seet);
     for (i, kind) in Kind::songbirds().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -823,6 +853,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::ColdBreath => dragon::cold_breath(random),
         Sound::Hiss => spider::hiss(random),
         Sound::Chatter => birds::chatter(random),
+        Sound::Weep => weep(random),
     };
     normalize(&mut out);
     out
@@ -880,6 +911,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::ColdBreath => (0.75, 70.0),
         Sound::Hiss => (0.6, 45.0),
         Sound::Chatter => (0.45, 60.0),
+        Sound::Weep => (0.5, 48.0),
     }
 }
 

@@ -33,6 +33,7 @@ use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
 use crate::stress::Stress;
+use crate::tears;
 use crate::textures;
 use crate::thermal::Thermal;
 use crate::turning;
@@ -279,6 +280,7 @@ impl Camera {
                 boats::paint(sim, lights, seen_from, t),
                 turning::paint(sim, lights, seen_from, t),
                 flames::sparks(sim, seen_from, t),
+                tears::paint(sim, lights, seen_from, t),
                 falling::paint(sim, lights, seen_from, t),
                 bees::paint(sim, lights, seen_from, t),
                 if playing { needs::paint(sim, lights, &screen, t) } else { Vec::new() },

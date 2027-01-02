@@ -221,6 +221,7 @@ impl Item {
             Item::Wax => thing("wax", 0.02),
             Item::UnfiredPot => made("unfired pot"),
             Item::Bucket => made("copper bucket"),
+            Item::BucketOfTears => thing("bucket of tears", Item::Bucket.weight() + WATER_WEIGHS * 2.0),
             // In fleeces.
             Item::Shears => About { durability: Some(40), ..made("copper shears") },
             Item::Milk(vessel) => {

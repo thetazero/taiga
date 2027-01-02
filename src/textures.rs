@@ -256,6 +256,8 @@ layers! {
     SquirrelFur,
     MooseFur,
     Antler,
+    SquonkSkin,
+    Tears,
     /// The scales of a cone.
     Cone,
     SpiderLeg,
@@ -737,6 +739,10 @@ pub const FUR: [u16; 27] = [
     Antler as u16,
 ];
 
+/// The skin of squonks, and what they cry.
+pub const WARTY: u16 = SquonkSkin as u16;
+pub const TEARS: u16 = Tears as u16;
+
 pub const CONE: u16 = Cone as u16;
 
 /// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
@@ -1215,6 +1221,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Milk(Vessel::Bucket),
         ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
+    (Item::BucketOfTears, ["  6666  ", " 6    6 ", "5[[[[[[6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""]),
     (Item::Shears, ["7    7  ", "57   57 ", " 57 57  ", "  5757  ", "   65   ", "  6  6  ", " 6    6 ", "  6666  "]),
     (Item::Wool, ["", "  WWcW  ", " WcWWWc ", "WWWcWWWW", "cWWWWcWW", "WWcWWWWc", " cWWcWc ", "  cccc  "]),
     (Item::WoolHat, ["   WW   ", "   WW   ", "  cccc  ", " cTccTc ", " ccTccT ", " cccccc ", "WWWWWWWW", "WWWWWWWW"]),
@@ -2620,6 +2627,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         DeerFur => rough([128, 88, 56], 0.1),
         MooseFur => rough([66, 48, 36], 0.12),
         Antler => rough([206, 190, 160], 0.07),
+        SquonkSkin => {
+            let wart = hash01(seed + 3, x / 2, y / 2) < 0.14;
+            rough(if wart { [148, 112, 92] } else { [116, 112, 84] }, 0.12)
+        }
+        Tears => rough([128, 176, 206], 0.05),
         WolfFur => rough([98, 98, 102], 0.16),
         PaleFur => rough([206, 198, 184], 0.06),
         DarkFur => rough([44, 38, 36], 0.12),

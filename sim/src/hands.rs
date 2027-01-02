@@ -300,6 +300,8 @@ enum Click {
     Fertilize(IVec3),
     PlaceSled(Target, SledKind),
     LayKeel(Target),
+    /// A squonk out of a bucket.
+    PourOut(Target),
     Place(Block, Target),
     /// Take the bark off a birch.
     Peel(IVec3),
@@ -767,6 +769,7 @@ impl Sim {
         self.target().is_some()
             || self.entities.me.line.is_some()
             || self.animal_in_reach().is_some()
+            || self.to_scoop().is_some()
             || self.sled_in_reach().is_some()
             || self.boat_in_reach().is_some()
     }
@@ -1141,6 +1144,7 @@ impl Sim {
             Item::Bone => Click::Fertilize(target?.pos),
             _ if let Some(kind) = SledKind::of(item) => Click::PlaceSled(target?, kind),
             Item::Keel => Click::LayKeel(target?),
+            Item::BucketOfTears => Click::PourOut(target?),
             _ => {
                 let (block, target) = (item.places()?, target?);
                 // Or else it would be planted again right after it's pulled up. Nor is it a row of torches.
@@ -1284,6 +1288,7 @@ impl Sim {
             }
             Click::PlaceSled(target, kind) => self.place_sled(target, kind),
             Click::LayKeel(target) => self.lay_keel(target),
+            Click::PourOut(target) => self.pour_out(target),
             Click::Peel(pos) => {
                 self.peel(pos);
                 self.entities.me.hands.swing = Some(0.0);

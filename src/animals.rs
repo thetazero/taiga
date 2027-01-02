@@ -6,6 +6,7 @@ use crate::looks::{
     look,
 };
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
+use crate::tears::paint_puddle;
 use crate::textures::{COLLAR, CONE};
 use crate::thermal;
 use glam::{IVec3, Mat3, Vec3};
@@ -378,7 +379,7 @@ pub fn redness(animal: &Animal) -> f32 {
 
 /// The light that an animal is in. There's none in the cell of a flap, so it goes from that on one side to that on the
 /// other as one walks through.
-fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
+pub fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
     let below = at.floor().as_ivec3();
     let cell = sim.world.over_loose_snow(below);
     let at = at + (cell - below).as_vec3();
@@ -634,8 +635,13 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let warmth = (1.0 - dead_for / COOLS).max(0.0);
     let left = (if animal.is_dead() { animal.gone_in() / SHRINKS } else { 1.0 }).clamp(0.0, 1.0);
     let red = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
+    // It sinks into its puddle.
+    let sinks = Vec3::new(1.0 - 0.35 * animal.dissolved, 1.0 - animal.dissolved, 1.0 - 0.35 * animal.dissolved);
     for vertex in &mut out[start..] {
         vertex.pos = pos.lerp(vertex.pos.into(), size).to_array();
+        if animal.dissolved > 0.0 {
+            vertex.pos = (ground + (Vec3::from(vertex.pos) - ground) * sinks).to_array();
+        }
         // Fish are as cold as the water.
         if !animal.kind.swims() {
             vertex.set_heat((f32::from(thermal::BODY) * warmth) as u8);
@@ -644,6 +650,13 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         if left < 1.0 {
             vertex.pos = ground.lerp(vertex.pos.into(), left).to_array();
         }
+    }
+    if animal.dissolved >= 1.0 {
+        out.truncate(start);
+    }
+    if animal.dissolved > 0.0 {
+        // That spreads before it's gone.
+        paint_puddle(out, ground, animal.dissolved.sqrt(), light);
     }
 }
 

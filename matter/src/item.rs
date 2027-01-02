@@ -138,6 +138,8 @@ pub enum Item {
     UnfiredPot,
     /// Of copper. The other `Vessel` is a block.
     Bucket,
+    /// A bucket with a squonk in it, which has dissolved.
+    BucketOfTears,
     /// Of copper, to shear sheep with.
     Shears,
     /// Of tame deer.
@@ -237,6 +239,7 @@ impl Item {
             Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,
+            Item::BucketOfTears,
             Item::Shears,
             Item::Charcoal,
             Item::Coal,

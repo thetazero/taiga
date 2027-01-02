@@ -215,6 +215,7 @@ const _: fn(Sim) = |sim| {
         heard: _,
         // It works that out by itself.
         drifted: _,
+        tears: _,
         populations: _,
         // The server says these to everyone.
         to_say: _,
@@ -727,6 +728,7 @@ impl News {
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
         (seen.entities.animals, seen.animals.flocks, seen.noises) =
             (self.animals.all().into(), self.flocks, self.noises);
+        seen.around.shed_tears(&seen.entities.animals);
         seen.moved.learn(self.swung);
     }
 }
