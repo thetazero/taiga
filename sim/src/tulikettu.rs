@@ -63,7 +63,7 @@ impl Turn<'_> {
         let Some(follower) = follower.filter(|_| fox.hears_any(&others).is_none()) else {
             return self.tick_prey(fox, &others);
         };
-        fox.fear = (fox.fear - TICK).max(0.0);
+        fox.fear = (fox.fear - fox.since_it_decided()).max(0.0);
         (fox.asleep, fox.doing, fox.is_idle, fox.skipped) = (false, None, false, 0);
         let speed = keeps_ahead(follower.pos.distance(fox.pos), fox.speed());
         if speed > 0.0 {

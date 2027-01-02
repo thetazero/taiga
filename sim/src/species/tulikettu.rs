@@ -24,6 +24,8 @@ pub(super) const SPECIES: Species = Species {
     wary: 1.0,
     keen: 1.0,
     sleeps: Sleeps::ByDay,
+    // Or the sky would stay lit for as long as everyone sleeps.
+    dozes: false,
     cries: Some(Sound::Yelp),
     endures: f32::INFINITY,
     stands: f32::NEG_INFINITY,
