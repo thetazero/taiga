@@ -36,6 +36,8 @@ const COMMITS: f32 = 6.0;
 /// too far off for them to get at her.
 const TURNS_AWAY: [f32; 2] = [5.0, 10.0];
 const AWAY_BY: f32 = 0.9;
+/// For how many seconds she runs after someone at most: long enough to catch up with who runs away on foot.
+const LASTS: f32 = 7.0;
 /// How far she runs on past them, in blocks.
 const PAST: f32 = 7.0;
 /// How far apart their feet are in height at most for her back to get at someone, in blocks.
@@ -54,6 +56,8 @@ pub(crate) struct Charge {
     way: Vec3,
     /// How many seconds she still runs.
     left: f32,
+    /// How many seconds she runs at most from now on, however far off they still are.
+    lasts: f32,
     /// Whether she can't turn anymore.
     committed: bool,
     /// For how many seconds something has been in her way.
@@ -65,11 +69,17 @@ pub(crate) struct Charge {
 impl Charge {
     fn new() -> Self {
         let left = (RUN_UP[1] + PAST) / SPEED;
-        Self { scrapes: SCRAPES, way: Vec3::ZERO, left, committed: false, stuck: 0.0, met: Vec::new() }
+        Self { scrapes: SCRAPES, way: Vec3::ZERO, left, lasts: LASTS, committed: false, stuck: 0.0, met: Vec::new() }
     }
 
     fn runs(&self) -> bool {
         self.scrapes <= 0.0
+    }
+
+    /// Whether she still runs after another tick.
+    fn goes_on(&mut self) -> bool {
+        (self.left, self.lasts) = (self.left - TICK, self.lasts - TICK);
+        self.left > 0.0 && self.lasts > 0.0
     }
 
     /// Turn to someone who's that way, or away from them if they crouch.
@@ -130,6 +140,7 @@ impl Turn<'_> {
             return self.charge_on(sow, charge, at);
         }
         let Some(target) = target else {
+            sow.until_attack = sow.until_attack.max(0.0);
             // At night, as long as she has her stick, she's afraid of nobody.
             return self.tick_prey(sow, if is_out { &[] } else { feared });
         };
@@ -137,9 +148,13 @@ impl Turn<'_> {
         let to = (target.pos - sow.pos).with_y(0.0);
         let is_clear = self.world.has_clear_run(sow.pos, target.pos);
         let rested = sow.until_attack <= 0.0;
+        if !is_clear || to.length() >= RUN_UP[0] {
+            // Only the time that she's been backing off counts.
+            sow.until_attack = sow.until_attack.max(0.0);
+        }
         if rested && is_clear && charges_from(to.length(), -sow.until_attack) {
             sow.route = None;
-            sow.anger_at(target.who, target.pos, SCRAPES + Charge::new().left);
+            sow.anger_at(target.who, target.pos, SCRAPES + LASTS);
             sow.charge = Some(Charge::new());
             self.make_noise(Sound::Grunt, sow.middle());
             sow.step(&self.world, Vec3::ZERO, false);
@@ -183,7 +198,7 @@ impl Turn<'_> {
             let crouches = at.as_player().is_some_and(|id| self.has_legs_closed(id));
             charge.aim(to, crouches);
         }
-        charge.left -= TICK;
+        let goes_on = charge.goes_on();
         let (walked, before) = (sow.walked, sow.pos);
         sow.step(&self.world, charge.way * SPEED, true);
         self.hear_steps_of(sow, walked);
@@ -195,7 +210,7 @@ impl Turn<'_> {
         if hit_something {
             self.make_noise(Sound::Strike, sow.middle());
         }
-        if hit_something || charge.left <= 0.0 {
+        if hit_something || !goes_on {
             sow.until_attack = if hit_something { DAZED } else { RESTS };
             sow.foe = None;
         } else {
@@ -277,6 +292,26 @@ mod tests {
     fn she_takes_a_run_up_unless_she_cant() {
         assert_eq!([3.0, 9.0, 30.0].map(|far| charges_from(far, 0.0)), [false, true, false]);
         assert!(charges_from(3.0, TRIES + 1.0));
+    }
+
+    #[test]
+    fn she_takes_a_run_up_after_she_was_alone_for_long() {
+        let mut sim = beside(40.0);
+        assert!(!ticks(&mut sim, TRIES + 2.0, |sim| sim.entities.animals[0].charge.is_some()));
+        let sow = sim.entities.animals[0].pos;
+        sim.entities.me.player.pos = sow + Vec3::X * 3.0;
+        assert!(!ticks(&mut sim, 0.5, |sim| sim.entities.animals[0].charge.is_some()));
+    }
+
+    #[test]
+    fn she_gives_up_on_who_stays_out_of_reach() {
+        let mut charge = Charge::new();
+        let ran = std::iter::repeat_with(|| {
+            charge.aim(Vec3::X * 12.0, false);
+            charge.goes_on()
+        });
+        let ran = ran.take(1000).take_while(|&goes_on| goes_on).count() as f32 * TICK;
+        assert!((ran - LASTS).abs() < 0.1, "{ran}");
     }
 
     #[test]
