@@ -21,8 +21,8 @@ pub(super) const SPECIES: Species = Species {
     jumps: TWO_BLOCKS,
     goes_on: false,
     wary: 0.5,
-    // It doesn't go looking for anyone, but minds whoever comes near.
-    keen: 1.0,
+    // It doesn't go after anyone, but minds whoever is near, unless they sneak by.
+    keen: 2.0,
     sleeps: Sleeps::ByDay,
     dozes: false,
     fights: Fights::Always,

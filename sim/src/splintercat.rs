@@ -369,7 +369,7 @@ impl Turn<'_> {
         if leap.hit {
             let (least, most) = BETWEEN_TREES;
             cat.until_fell = DAZED + self.animals.random.between(least, most);
-            cat.stunt = Some(Stunt::Dazed(DAZED));
+            (cat.stunt, cat.asleep) = (Some(Stunt::Dazed(DAZED)), true);
         }
     }
 
@@ -448,7 +448,8 @@ mod tests {
 
     #[test]
     fn honey_calms_it_for_half_a_day() {
-        let ticks = std::iter::successors(Some(1.0), |food| Some(digests(*food))).take_while(|food| *food > CALM).count();
+        let ticks =
+            std::iter::successors(Some(1.0), |food| Some(digests(*food))).take_while(|food| *food > CALM).count();
         assert!((ticks as f32 * TICK / CALM_FOR - 1.0).abs() < 0.1, "{ticks}");
         assert_eq!(digests(0.8), 0.8);
     }
@@ -478,7 +479,10 @@ mod tests {
             for (y, z) in (0..4).flat_map(|y| (-6..=6).map(move |z| (y, z))) {
                 sim.world.set(top + IVec3::new(2, y, z), wall);
             }
-            assert_eq!(ticks(&mut sim, 3.0, |sim| is_hurt(sim)), gets_through, "{wall:?}");
+            // That takes all its force: who is a bit behind them isn't hurt.
+            assert_eq!(ticks(&mut sim, 3.0, |sim| is_dazed(sim)), gets_through, "{wall:?}");
+            let stands = (0..4).all(|y| sim.world.at(top + IVec3::new(2, y, 0)) == Some(wall));
+            assert_eq!((stands, is_hurt(&sim)), (!gets_through, false), "{wall:?}");
         }
     }
 
@@ -494,6 +498,7 @@ mod tests {
 
     #[test]
     fn it_minds_nobody_by_day_or_once_it_had_honey() {
+        assert!(ticks(&mut beside(5.0).0, 3.0, |sim| leaps(sim)));
         let (mut sim, _) = beside(5.0);
         sim.time += DAY / 2.0;
         assert!(!ticks(&mut sim, 3.0, |sim| leaps(sim)));
