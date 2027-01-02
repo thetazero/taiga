@@ -43,7 +43,9 @@ const CLIMB_OUT: f32 = 2.5;
 /// How far over their feet a ledge can be that someone in the air pulls themselves up onto, in blocks. With a jump, that's two
 /// blocks with some snow on them, but never three. And how fast they get up there.
 const LEDGE: f32 = 1.25;
-const PULLS_UP: f32 = 2.5;
+const PULLS_UP: f32 = 3.2;
+/// From how far below the edge on they slow down, so that they step onto it, and don't fly over it and land.
+const SLOWS_BELOW: f32 = 0.5;
 
 /// How far into a fire's cell they can be without being burned.
 const FIRE_EDGE: f32 = 0.2;
@@ -461,8 +463,8 @@ impl Player {
                 _ => -SINK_SPEED,
             };
             self.velocity.y += (target - self.velocity.y) * eases(WATER_DRAG);
-        } else if ledge.is_some() && self.velocity.y < PULLS_UP {
-            let target = PULLS_UP * load::speed(self.load + self.pull);
+        } else if let Some((rise, _)) = ledge.filter(|_| self.velocity.y < PULLS_UP) {
+            let target = pulls_up(rise) * load::speed(self.load + self.pull);
             self.velocity.y += (target - self.velocity.y) * eases(GRIP);
         } else {
             // Out of loose snow, they first have to get up to where it holds them.
@@ -771,6 +773,11 @@ impl Player {
     }
 }
 
+/// How fast someone pulls themselves up onto a ledge that's still this far over their feet.
+fn pulls_up(rise: f32) -> f32 {
+    PULLS_UP * (rise / SLOWS_BELOW).clamp(0.4, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -804,6 +811,12 @@ mod tests {
             fall_damage(player.fell)
         });
         hurts.fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn who_gets_onto_a_ledge_slows_down_but_never_stops() {
+        assert_eq!(pulls_up(1.0), PULLS_UP);
+        assert!(pulls_up(0.25) < PULLS_UP && pulls_up(0.125) > 1.0);
     }
 
     #[test]

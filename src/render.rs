@@ -8,6 +8,7 @@ use crate::cover;
 use crate::debug::{self, Debug};
 use crate::dragons;
 use crate::far::{self, Far};
+use crate::feel::{self, Feel};
 use crate::flames;
 use crate::flow::{self, Flow};
 use crate::friends;
@@ -148,6 +149,8 @@ impl Medium {
 }
 
 pub struct Camera {
+    /// How what happens moves the view.
+    felt: feel::View,
     /// It goes on past the seam of the world, or patterns that go by where they are, like clouds, would change there.
     pub eye: Vec3,
     from: Viewpoint,
@@ -234,6 +237,7 @@ impl Camera {
         let clouds = here.clouds * under;
         let sky = Sky::at(sim.world.aurora(), sim.time + f64::from(t * TICK), clouds);
         Self {
+            felt: feel::View::default(),
             eye,
             medium,
             daylight: sky.light
@@ -285,7 +289,7 @@ impl Camera {
             ]
             .concat(),
             lids: boats::lids(sim, seen_from, t),
-            hand: if playing && view.is_first() { hand::paint(sim, lights, wider, t) } else { Vec::new() },
+            hand: Vec::new(),
             from: view,
         }
     }
@@ -305,12 +309,13 @@ impl Camera {
     /// From the world to the screen.
     fn view(&self, field_of_view: f32, aspect: f32) -> View {
         // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
-        let projection =
-            glam::camera::rh::proj::directx::perspective_infinite_reverse(field_of_view.to_radians(), aspect, 0.05);
-        let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.from.direction, Vec3::Y);
+        let field_of_view = self.felt.widened(field_of_view).to_radians();
+        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(field_of_view, aspect, 0.05);
+        let turn = self.felt.turned() * glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.from.direction, Vec3::Y);
+        let from_eye = projection * turn * self.felt.sunk();
         View {
-            view_proj: projection * turn * Mat4::from_translation(-self.eye),
-            from_eye: projection * turn,
+            view_proj: from_eye * Mat4::from_translation(-self.eye),
+            from_eye,
             unproject: (projection * turn).inverse(),
         }
     }
@@ -548,6 +553,7 @@ pub struct Renderer {
     lights: Lights,
     pub settings: Settings,
     pub glow: Glow,
+    pub feel: Feel,
     far: Far<Option<FarTile>>,
     cover: cover::Around,
     /// Where chunks give way to the far view, in blocks from the eye.
@@ -630,6 +636,7 @@ impl Renderer {
             lights: Lights::default(),
             settings: Settings::default(),
             glow: Glow::default(),
+            feel: Feel::default(),
             far: Far::new(land.clone()),
             cover: cover::Around::default(),
             near_distance: 0.0,
@@ -661,6 +668,7 @@ impl Renderer {
         self.log = LogReader::default();
         self.breaking.clear();
         self.glow = Glow::default();
+        self.feel = Feel::default();
         // Meshes of the old world that are still being made go nowhere.
         self.meshes = start_meshing();
     }
@@ -701,6 +709,7 @@ impl Renderer {
     pub fn update(&mut self, sim: &Sim, passed: f32) {
         let (world, player) = (&sim.world, &sim.entities.me.player);
         self.here = going_on(self.here, player.pos);
+        self.feel.pass(sim, passed);
         let here = ChunkPos::containing(self.here);
         // Others are loaded for what's in them, not to be seen.
         let low = self.settings.low_graphics();
@@ -920,6 +929,13 @@ impl Renderer {
         let mut camera =
             Camera::of_player(sim, lights, flow, self.here, field_of_view, perspective, t, playing, self.size);
         camera.cold.glow = self.glow.shown;
+        if playing {
+            camera.felt = self.feel.view();
+            camera.items.extend(self.feel.bits(|at| lights.at(at)));
+            if camera.from.is_first() {
+                camera.hand = hand::paint(sim, lights, &self.feel, camera.from.wider, t);
+            }
+        }
         let View { from_eye, .. } = camera.view(field_of_view, self.aspect());
         let eye = camera.from.eye;
         let mut creatures = std::mem::take(&mut camera.creatures);
@@ -952,6 +968,11 @@ impl Renderer {
     ) {
         let told = self.told(sim);
         self.debug.frames.count(Instant::now());
+        let mut over = hud::Painter::new(self.size);
+        if matches!(screen, Some(hud::Screen::Playing)) {
+            let tall = (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
+            self.feel.paint(&mut over, sim, tall, camera.from.is_first());
+        }
         let (debug, lists_players, card) = (self.debug, self.lists_players, self.graphics.card.clone());
         if let Some(hud::Screen::Map(map)) = screen
             && map.is_torus()
@@ -964,6 +985,7 @@ impl Renderer {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
             let mut out = debug::paint(debug, &card, sim, screen, size, view, camera.from.raw_eye, &camera.hitboxes);
+            out.extend(over.out);
             out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
             if lists_players {
                 let mut ui = hud::Painter::new(size);

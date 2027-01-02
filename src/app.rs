@@ -1493,7 +1493,15 @@ impl App {
             self.client.act(Action::Look { right: laps::turn(trial.options.walks, passed), up: 0.0 });
         }
         let input = self.input();
-        self.client.frame(input, in_menu, passed, |sim| self.audio.play(sim));
+        let paused = in_menu && self.client.can_pause();
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.feel.paused = paused;
+        }
+        let mut feel = self.screen.as_mut().map(|screen| &mut screen.renderer.feel);
+        self.client.frame(input, in_menu, passed, |sim| {
+            self.audio.play(sim);
+            feel.iter_mut().for_each(|feel| feel.hear(sim));
+        });
         self.lap(Some(Part::Client));
         // Once it's put up, it's written on.
         if let Some(at) = self.client.take_new_sign().filter(|&at| self.client.is_writable(at)) {
@@ -1555,6 +1563,7 @@ impl App {
                 screen.renderer.prepare_map(&self.client);
             }
             screen.draw(&mut self.client, &mut self.mode, &mut self.audio, &self.chat, passed);
+            self.audio.sound(screen.renderer.feel.sounds.drain(..));
             screen.window.request_redraw();
             if let Some(trial) = self.trial.as_mut().filter(|_| self.is_playing) {
                 let gpu = screen.renderer.gpu_times.iter().flat_map(GpuTimes::take).collect();

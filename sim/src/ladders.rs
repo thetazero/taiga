@@ -30,6 +30,8 @@ pub struct Hold {
     pub firm: f32,
     /// Whether there's no ladder, and it's with a climbing pick in each hand. Then `top` is right ahead of them.
     pub picks: bool,
+    /// Whether it's the edge of a ledge that they pull themselves up onto.
+    pub ledge: bool,
     /// How far they've got on a face since they took hold of it, in any direction, but less again on the way down. Hands and
     /// feet go by that.
     pub climbed: f32,
@@ -57,6 +59,7 @@ impl Hold {
                 on,
                 firm: (firm + step).min(1.0),
                 picks,
+                ledge: false,
                 climbed: before.map_or(0.0, |hold| hold.climbed),
             }),
             None => before.map(|hold| Self { firm: firm - step, ..hold }).filter(|hold| hold.firm > 0.0),
@@ -115,8 +118,12 @@ impl Player {
         });
         let face = || self.face(world).filter(|_| self.hangs(world)).map(|on| (self.top_of_face(world, on), on));
         let edge = ledge.map(|(up, on)| (self.pos + on.as_vec3() * (WIDTH / 2.0) + Vec3::Y * up, on));
+        let is_ledge = at.is_none() && edge.is_some();
         let (at, picks) = at.or(edge).map_or_else(|| (face(), true), |at| (Some(at), false));
         self.hold = Hold::next(self.hold, at, picks);
+        if let Some(hold) = self.hold.as_mut().filter(|_| is_ledge) {
+            hold.ledge = true;
+        }
         if let Some(hold) = self.hold.as_mut().filter(|hold| hold.picks) {
             hold.climbed += further(self.entity.moved());
         }

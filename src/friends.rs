@@ -12,7 +12,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::heading::{self, angle};
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
-use taiga_sim::{Block, Item, OFF_HAND, Point, Sim, Sled, Someone, TICK};
+use taiga_sim::{Block, Item, OFF_HAND, Point, Sim, Sled, Someone, TICK, Tool};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
@@ -55,6 +55,8 @@ const IN_SNOW: f32 = 0.03;
 const HOLDS: f32 = 0.6;
 const HOLDS_UP: f32 = 1.25;
 const STRIKES: f32 = 1.4;
+/// How far to each side they swing a sword, in radians.
+const SLASHES: f32 = 1.3;
 const THROWS: f32 = 2.6;
 /// How far the arm is raised to hold up a shield, and how far to the middle.
 const GUARDS: f32 = 1.3;
@@ -155,6 +157,11 @@ impl Pose {
             guards[i] = up;
             arms[i] = mix(arms[i], GUARDS, up);
             inwards[i] = mix(inwards[i], GUARDS_INWARDS, up);
+        }
+        if who.inventory.held().and_then(Item::tool) == Some(Tool::Sword) {
+            // Across, from the outside in.
+            let swing = hands.swing(t);
+            inwards[0] -= (swing.sqrt() * PI).cos() * hand::struck(swing) * SLASHES;
         }
         let mut pos = player.drawn_at(t).raw();
         let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
@@ -569,7 +576,7 @@ mod tests {
     fn hands_and_feet_are_on_the_ladder() {
         for on in FLAT_SIDES {
             let wall = Vec3::new(3.5, 9.0, 7.5) + on.as_vec3() * 0.5;
-            let hold = Hold { top: wall.into(), on, firm: 1.0, picks: false, climbed: 0.0 };
+            let hold = Hold { top: wall.into(), on, firm: 1.0, picks: false, ledge: false, climbed: 0.0 };
             for feet in (0..160).map(|i| 5.0 + i as f32 / 40.0) {
                 let mut pose = Pose { pos: Vec3::new(3.3, feet, 7.6), ..Pose::STANDS };
                 pose.climb(&hold, 2.0, Vec3::ZERO, [0.0; 2]);

@@ -1,6 +1,7 @@
 //! The player's arms, and what's in their hands.
 
 use crate::climbing;
+use crate::feel::{Blow, Feel};
 use crate::figure;
 use crate::fishing;
 use crate::held::{self, Held, Pose};
@@ -24,7 +25,7 @@ const READY: Vec3 = Vec3::new(-0.3, 0.05, -1.0);
 /// Which way a spear points, at rest and as it stabs, and how far that goes.
 const SPEAR: Vec3 = Vec3::new(-0.3, 0.6, -0.75);
 const STAB: Vec3 = Vec3::new(-0.45, 0.2, -1.0);
-const STAB_REACH: f32 = 0.4;
+const STAB_REACH: f32 = 0.6;
 
 /// How far the hand is moved to shoot, how a bow is turned, at rest and then, in degrees around the way it
 /// points and then up and left, and how much of the draw that takes.
@@ -53,6 +54,10 @@ const CLIMBS_UP: f32 = 1.9;
 const CLIMBS_AWAY: f32 = 0.6;
 /// How far from the middle of the ladder they are, in blocks, which is less than others see, or they'd be out of view.
 const CLIMBS_APART: f32 = 0.13;
+/// The same for the edge of a ledge.
+const LEDGE_APART: f32 = 0.3;
+/// Where hands are seen on one, at the lowest.
+const LEDGE_SEEN: Vec3 = Vec3::new(0.34, -0.3, -0.75);
 /// The same three with picks, which take more room, and stick out over the hands.
 const PICKS_UP: f32 = 1.7;
 const PICKS_AWAY: f32 = 0.85;
@@ -71,7 +76,7 @@ pub fn struck(swing: f32) -> f32 {
 }
 
 /// `t` (0 to 1) of the way from the last tick to this one. `wider` is as in `in_world`.
-pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, feel: &Feel, wider: f32, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     if !are_seen(sim) {
         return out;
@@ -100,7 +105,8 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
         if is_it { sim.entities.me.hands.guard(t) } else { 0.0 }
     };
     if off_hand.is_some() || eaten.0 > 0.0 || climbs.is_some() {
-        let (sways, rests) = (sways(sim, true, t), if off_hand.is_some() { Vec3::ZERO } else { DOWN });
+        let lags = feel.sways() * Vec3::new(-1.0, 1.0, 1.0);
+        let (sways, rests) = (sways(sim, true, t) + lags, if off_hand.is_some() { Vec3::ZERO } else { DOWN });
         paint_arm(
             &mut out,
             off_hand,
@@ -123,9 +129,11 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     }
     let held = sim.entities.me.inventory.held();
     let aim = if held == Some(Item::Bow) { sim.entities.me.hands.draw(t) } else { sim.entities.me.hands.aim(t) };
-    let (climbs, sways) = (grip(sim, false, wider, t), sways(sim, false, t));
+    let (climbs, sways) = (grip(sim, false, wider, t), sways(sim, false, t) + feel.sways());
+    let blow = feel.blow();
     let moves = Moves {
-        swing: sim.entities.me.hands.swing(t),
+        swing: if blow.is_some() { 0.0 } else { sim.entities.me.hands.swing(t) },
+        blow,
         aim,
         eats: eats(false, held),
         guards: guards(false),
@@ -140,7 +148,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
 /// far it does, 0 to 1. The left one is a mirror image. Those who look away from what they climb don't see it.
 fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let holds = if is_left { sim.entities.me.inventory.off_hand() } else { sim.entities.me.inventory.held() };
-    let hold = sim.entities.me.player.hold.as_ref().filter(|hold| holds.is_none() || hold.picks)?;
+    let hold = sim.entities.me.player.hold.as_ref().filter(|hold| holds.is_none() || hold.picks || hold.ledge)?;
     let faces = (climbing::yaw(hold) - sim.entities.me.player.facing(t)).cos();
     let firm = climbing::smooth(hold.firm) * climbing::smooth(((faces - 0.2) / 0.4).clamp(0.0, 1.0));
     let feet = sim.entities.me.player.drawn_at(t).raw();
@@ -148,10 +156,15 @@ fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let (up, away, apart) =
         if hold.picks { (PICKS_UP, PICKS_AWAY, PICKS_APART) } else { (CLIMBS_UP, CLIMBS_AWAY, CLIMBS_APART) };
     let (up, _) = climbing::hand(hold, feet, yet(sim, t), up, is_left);
+    // On top of the edge, for as long as it takes.
+    let (up, apart) = if hold.ledge { (hold.top.y - feet.y + 0.04, LEDGE_APART) } else { (up, apart) };
     let (on, side) = (hold.on.as_vec3(), if is_left { -1.0 } else { 1.0 });
     let at = climbing::ahead(hold, feet) + on.cross(Vec3::Y) * side * apart + on * -climbing::HAND_OUT;
     let seen = from_eye(sim, Point::from(at.with_y(feet.y + up)) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
-    (firm > 0.0).then(|| (in_view(seen, away), firm))
+    let at = in_view(seen, away);
+    // That's far under them, but it has to be seen that they hold on.
+    let at = if hold.ledge { Vec3::new(LEDGE_SEEN.x, at.y.max(LEDGE_SEEN.y), LEDGE_SEEN.z) } else { at };
+    (firm > 0.0).then_some((at, firm))
 }
 
 /// Where to draw a hand that's seen there. In the middle of the view it's right there, only at least so far `away`, and it doesn't
@@ -246,6 +259,8 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
 #[derive(Clone, Copy, Default)]
 struct Moves {
     swing: f32,
+    /// How it strikes with a weapon, if it does.
+    blow: Option<Blow>,
     /// How far it's raised to throw what's in hand, or a bow is drawn.
     aim: f32,
     /// How far it's raised to the mouth, and how far that bites.
@@ -260,7 +275,7 @@ struct Moves {
 
 /// The right arm, in a sleeve this wide and of this, and what's in its hand.
 fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit: Lit, moves: Moves) {
-    let Moves { swing, aim, eats: (at_mouth, bite), guards, climbs, sways } = moves;
+    let Moves { swing, blow, aim, eats: (at_mouth, bite), guards, climbs, sways } = moves;
     let (hand, turn) = swung(swing);
     // Slowly at first and at last.
     let at_mouth = climbing::smooth(at_mouth);
@@ -278,6 +293,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     // It lets go to hit something.
     let busy = at_mouth.max(struck(swing));
     let hand = climbs.map_or(hand, |(at, firm)| hand.lerp(at, firm * (1.0 - busy)));
+    let hand = blow.map_or(hand, |blow| hand.lerp(blow.hand, blow.much));
     let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));
     let mut add = |wide: f32, from: f32, to: f32, layer: u16| {
@@ -320,6 +336,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
         Held::Long(_) => {
             let flip = Mat3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
             let turn = turn * rotate_y(118.0) * Mat3::from_rotation_z(0.25) * flip;
+            let turn = blow.map_or(turn, |blow| blow.from_rest(turn));
             Pose { turn, at: turn * Vec3::new(0.32, 0.32, 0.0) * 0.62, scale: 0.62 }
         }
         Held::Flat(_) => Pose { turn: turn * rotate_y(-20.0), at: turn * Vec3::new(-0.03, 0.15, -0.03), scale: 0.3 },

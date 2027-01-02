@@ -147,6 +147,11 @@ impl Seen {
         self.sim.forced_weather = forced;
     }
 
+    /// Have the player be where they are in there, for pictures of what they do. In the game, they move here first.
+    pub fn stand_as(&mut self, sim: &Sim) {
+        self.sim.entities.me.player = sim.entities.me.player.clone();
+    }
+
     pub fn new(load_radius: i32) -> Self {
         Self {
             sim: Sim::unknown(load_radius),

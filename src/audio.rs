@@ -242,6 +242,17 @@ impl Audio {
         changes.into_iter().for_each(|change| self.tell(change));
     }
 
+    /// What the player's own game makes, right at their ears: how loud, next to how loud each usually is, and how high.
+    pub fn sound(&mut self, all: impl IntoIterator<Item = (Sound, f32, f32)>) {
+        for (sound, loud, pitch) in all {
+            let variant = self.listener.random.between(0.0, 10_000.0) as usize;
+            let samples = self.library.get(sound, variant);
+            if let Message::Play(play) = all_around(samples, loudness(sound).0 * loud) {
+                self.tell(Message::Play(Play { pitch, ..play }));
+            }
+        }
+    }
+
     /// The player is in another world now.
     pub fn enter(&mut self) {
         self.listener = Listener { count: self.listener.count, ..Listener::new() };

@@ -219,7 +219,7 @@ impl Kind {
     }
 
     /// How much health its bite takes, whoever it bites.
-    pub(crate) fn bite(self) -> f32 {
+    pub fn bite(self) -> f32 {
         self.species().bite.map_or(0.0, |bite| bite.hurts)
     }
 
@@ -1018,7 +1018,7 @@ impl Animal {
         if self.id.is_multiple_of(2) { 1.0 } else { -1.0 }
     }
 
-    pub(crate) fn middle(&self) -> Point {
+    pub fn middle(&self) -> Point {
         self.pos + Vec3::Y * self.size().1 / 2.0
     }
 

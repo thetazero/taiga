@@ -194,12 +194,13 @@ const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
-const CONTROLS: [(&str, &str); 28] = [
+const CONTROLS: [(&str, &str); 29] = [
     ("Mouse", "Look around"),
     ("W A S D", "Walk"),
     ("Left Shift", "Run"),
-    ("Left Alt", "Sidestep where you walk"),
-    ("Ctrl", "Crouch, dive, or get out"),
+    ("A S D + Shift", "Sidestep"),
+    ("C or Ctrl", "Crouch, dive, or get out"),
+    ("Shift + W, C", "Slide"),
     ("Space", "Jump, or swim up"),
     ("Left button", "Dig, hit, or pick up"),
     ("Right button", "Use, place, eat, or name"),
@@ -213,7 +214,7 @@ const CONTROLS: [(&str, &str); 28] = [
     ("Enter", "Say something"),
     ("Tab", "See who's on the server"),
     ("T", "See heat"),
-    ("C", "See currents"),
+    ("B", "See currents"),
     ("G", "See what carries weight"),
     ("V", "Fly, with cheats on"),
     ("/", "Commands, with cheats"),
