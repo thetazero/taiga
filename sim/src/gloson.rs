@@ -132,13 +132,20 @@ impl Turn<'_> {
         let players = || feared.iter().filter(|c| c.as_player().is_some());
         let is_out = sow.rune_stick && is_night(self.time);
         let hunted = sow.hunts;
-        let target = sow.nearest(feared, |c| c.as_player().is_some() && sow.tracks(c, hunted)).filter(|_| is_out);
-        sow.hunts = target.map(|c| c.who);
-        if let Some(charge) = sow.charge.take() {
-            // Whoever she runs at, she still does if she doesn't hear them anymore.
-            let at = target.or_else(|| players().find(|c| Some(c.who) == sow.foe.map(|f| f.who)).copied());
-            return self.charge_on(sow, charge, at);
+        if !is_out && sow.charge.is_none() && sow.foe.take().is_some() {
+            // `blame` has set whom she runs from.
+            (sow.fear, sow.is_idle, sow.skipped) = (sow.fear.max(FLEES), false, 0);
         }
+        // So that she forgets them after a while.
+        self.watch_foe(sow, feared);
+        let noticed = sow.nearest(feared, |c| c.as_player().is_some() && sow.tracks(c, hunted)).filter(|_| is_out);
+        // Whoever she runs at, she still does if she doesn't hear them anymore, and she knows who hurt her.
+        let target = noticed.or_else(|| players().find(|c| Some(c.who) == sow.foe.map(|f| f.who)).copied());
+        sow.hunts = noticed.map(|c| c.who);
+        if let Some(charge) = sow.charge.take() {
+            return self.charge_on(sow, charge, target);
+        }
+        let target = target.filter(|_| is_out);
         let Some(target) = target else {
             sow.until_attack = sow.until_attack.max(0.0);
             // At night, as long as she has her stick, she's afraid of nobody.
@@ -230,7 +237,11 @@ impl Turn<'_> {
         };
         let animals = self.entities.animals.iter().filter(|a| !a.is_dead() && meets(a.pos, a.size().0));
         let mut met: Vec<_> = animals.map(|a| Who::Animal(a.id)).collect();
-        let players = self.entities.me.those_up().filter(|p| meets(p.player.pos, crate::player::WIDTH));
+        let players = self.entities.me.those_up().filter(|p| {
+            // Where they lie, if they're in bed.
+            let body = p.body();
+            meets(body.pos, body.width)
+        });
         met.extend(players.map(|p| Who::Player(p.id)));
         for who in met {
             if charge.met.contains(&who) {
@@ -292,6 +303,43 @@ mod tests {
     fn she_takes_a_run_up_unless_she_cant() {
         assert_eq!([3.0, 9.0, 30.0].map(|far| charges_from(far, 0.0)), [false, true, false]);
         assert!(charges_from(3.0, TRIES + 1.0));
+    }
+
+    #[test]
+    fn who_hurts_her_from_afar_is_charged_at_night_and_run_from_by_day() {
+        for is_day in [false, true] {
+            let mut sim = beside(15.0);
+            sim.time += if is_day { DAY / 2.0 } else { 0.0 };
+            sim.entities.animals[0].asleep = is_day;
+            let (me, at) = (sim.entities.me.id, sim.entities.me.player.pos);
+            sim.entities.animals[0].blame(Some(Who::Player(me)), at);
+            let far = |sim: &Sim| sim.entities.animals[0].pos.distance(at);
+            let before = far(&sim);
+            let charges = ticks(&mut sim, 2.0, |sim| sim.entities.animals[0].charge.is_some());
+            assert_eq!((charges, far(&sim) > before + 2.0), (!is_day, is_day));
+        }
+    }
+
+    #[test]
+    fn she_gets_at_who_sleeps_where_they_lie() {
+        let mut sim = beside(11.0);
+        let at = sim.entities.me.player.pos;
+        let foot = at.floor().as_ivec3();
+        sim.world.set(foot, Block::Bed);
+        sim.world.set(foot - IVec3::Z, Block::BedHead);
+        sim.entities.me.player.pos = at + Vec3::Z * 3.0;
+        sim.go_to_sleep(foot);
+        assert!(sim.entities.me.sleep.is_some());
+        assert!(ticks(&mut sim, 4.0, is_hurt));
+    }
+
+    #[test]
+    fn she_forgets_who_hurt_her() {
+        let mut sim = beside(40.0);
+        let (me, at) = (sim.entities.me.id, sim.entities.me.player.pos);
+        sim.entities.animals[0].anger_at(Who::Player(me), at, 1.0);
+        ticks(&mut sim, 1.5, |_| false);
+        assert!(sim.entities.animals[0].foe.is_none());
     }
 
     #[test]
