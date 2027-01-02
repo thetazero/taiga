@@ -142,10 +142,7 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     let cells = |o: i32| (o - GIANT_REACH).div_euclid(TREE_CELL)..=(o + SIZE + GIANT_REACH).div_euclid(TREE_CELL);
     for cx in cells(ox) {
         for cz in cells(oz) {
-            let is_free = |tree: &Tree| {
-                !mines.iter().any(|mine| mine.has_chimney_at(tree.x, tree.z))
-                    && forge.is_none_or(|forge| !forge.has_gate_at(tree.x, tree.z))
-            };
+            let is_free = |tree: &Tree| !mines.iter().any(|mine| mine.has_chimney_at(tree.x, tree.z));
             for tree in trees(cx, cz).into_iter().filter(is_free) {
                 tree.put_with_cones(seed, &mut |x, y, z, block| {
                     let (x, z) = (x - ox, z - oz);

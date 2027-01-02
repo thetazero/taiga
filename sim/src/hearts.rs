@@ -11,7 +11,6 @@ use crate::noise::hash01;
 use crate::torus::off;
 use crate::{Block, Material, Point, Sim, Sound, World};
 use glam::IVec3;
-use taiga_matter::SIDES;
 
 /// Over this, in degrees, it goes dark, and under this it wakes again. A campfire right next to it does it in a few minutes, and two
 /// sooner.
@@ -67,8 +66,7 @@ impl Sim {
             let [awake, asleep] =
                 if is_ember { [Block::EmberHeart, Block::QuenchedHeart] } else { [Block::PaleHeart, Block::DarkHeart] };
             let was = block == awake;
-            let is_quenched = || SIDES.iter().any(|&side| self.world.at(p + side).is_some_and(Block::quenches));
-            let is = if is_ember { !is_quenched() } else { is_awake(was, self.temperature(p)) };
+            let is = if is_ember { !self.world.is_by_wet(p) } else { is_awake(was, self.temperature(p)) };
             if is != was {
                 self.world.set(p, if is { awake } else { asleep });
                 self.make_noise(Sound::Creak(Material::Stone), p.as_vec3() + 0.5);
@@ -173,6 +171,11 @@ mod tests {
         assert_eq!((wait(&mut sim), sim.world.at(heart)), (0, Some(Block::QuenchedHeart)));
         sim.world.set(heart + IVec3::Y, Block::Air);
         assert!(wait(&mut sim) > 0);
+        // Water around a block will do, too.
+        sim.world.set(heart + IVec3::Y, Block::Slab);
+        sim.world.set_soaked(heart + IVec3::Y, Block::Slab, Some(14));
+        wait(&mut sim);
+        assert_eq!(sim.world.at(heart), Some(Block::QuenchedHeart));
     }
 
     #[test]

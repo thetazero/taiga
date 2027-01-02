@@ -43,13 +43,18 @@ impl World {
     /// A block was put somewhere: if it's lava by something wet, or the other way around, the lava cools.
     pub(crate) fn quench(&mut self, p: IVec3, block: Block) {
         if block.is_lava() {
-            let cools = |p: IVec3| self.at(p).is_some_and(|b| b.quenches() || self.is_soaked_with(p, b));
-            if SIDES.iter().any(|&side| cools(p + side)) {
+            if self.is_by_wet(p) {
                 self.set(p, Block::Obsidian);
             }
         } else if block.quenches() {
             self.cool_beside(p);
         }
+    }
+
+    /// Whether there's something beside a cell that cools lava, maybe water around a block.
+    pub(crate) fn is_by_wet(&self, p: IVec3) -> bool {
+        let cools = |p: IVec3| self.at(p).is_some_and(|b| b.quenches() || self.is_soaked_with(p, b));
+        SIDES.iter().any(|&side| cools(p + side))
     }
 
     /// Have the lava beside a cell cool, as there's something wet in that, maybe around a block.

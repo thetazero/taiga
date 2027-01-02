@@ -42,6 +42,7 @@ pub(super) static KINDS: [Kind; 7] = [
         needed: true,
         more: 2,
         chests: [1, 1],
+        dig: dig_smithy,
         fill: fill_smithy,
         ..kind("smithy", [size(9, 5, 9), size(11, 5, 11)], [0.1, 0.9])
     },
@@ -186,11 +187,10 @@ fn dig_hall(blocks: &mut Blocks, room: &Room) {
 /// Lava comes out of one wall and runs through the floor to the other, with a bridge over it.
 fn dig_lavafall(blocks: &mut Blocks, room: &Room) {
     build(blocks, room);
-    let wide = (room.size * side_of(room.way).abs()).element_sum();
     for off in room.cells(0) {
         let p = room.low + off;
         let at = from_middle(room, p);
-        if at.x.abs() > 1 || (off.y > 0 && at.y.abs() < wide / 2) {
+        if at.x.abs() > 1 {
             continue;
         }
         if off.y == 0 {
@@ -199,7 +199,7 @@ fn dig_lavafall(blocks: &mut Blocks, room: &Room) {
                 blocks.set(p - IVec3::Y, Block::Lava);
             }
         }
-        if at.y == -(wide / 2) {
+        if off.dot(side_of(room.way).abs()) == 0 {
             blocks.set(p, Block::Lava);
         }
     }
@@ -249,11 +249,19 @@ fn dig_island(blocks: &mut Blocks, room: &Room) {
     (2..=FOOT).for_each(|down| blocks.set(pillar - IVec3::Y * down, Block::Obsidian));
 }
 
-/// Two forges, with what they made beside them, and an anvil: a block of obsidian to strike on.
+/// With two forges, which are there before anything else is put into it. Nothing is put on top of them.
+fn dig_smithy(blocks: &mut Blocks, room: &Room) {
+    build(blocks, room);
+    for (side, holds) in [(1, Block::Cast), (-1, Block::Retort)] {
+        let fire = room.middle() + size(2, 0, 2) * side;
+        blocks.forge(fire, -side, holds);
+        blocks.kept.extend(square(fire.xz(), 1).map(|at| IVec3::new(at.x, fire.y + 2, at.y)));
+    }
+}
+
+/// What they made, and an anvil: a block of obsidian to strike on.
 fn fill_smithy(blocks: &mut Blocks, room: &Room) {
     let at = room.middle();
-    blocks.forge(at + size(2, 0, 2), -1, Block::Cast);
-    blocks.forge(at + size(-2, 0, -2), 1, Block::Retort);
     blocks.put(at, Block::Obsidian);
     blocks.put_near(at + size(-3, 0, 2), Block::CopperIngots12);
     blocks.put_near(at + size(3, 0, -2), Block::IronIngots12);
@@ -307,5 +315,43 @@ fn fill_island(blocks: &mut Blocks, room: &Room) {
     blocks.put(middle - way * 2 + aside * 2, Block::ForemansChest);
     for side in [-2, 2] {
         blocks.put(middle + way + aside * side, Block::AshHeap);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forges::STYLE;
+    use taiga_matter::hash::{HashMap, HashSet};
+
+    /// A room of a kind by itself, of this size, going this way.
+    fn made(name: &str, size: IVec3, way: IVec3, seed: u32) -> Blocks {
+        let kind = KINDS.iter().find(|kind| kind.name == name).unwrap();
+        let room = Room { kind, low: IVec3::new(0, 50, 0), size, way, deep: 0.5 };
+        let mut blocks = Blocks { seed, random: Random(seed), all: HashMap::default(), kept: HashSet::default() };
+        room.dig(&mut blocks);
+        room.fill(&mut blocks, &STYLE);
+        blocks
+    }
+
+    #[test]
+    fn lava_falls_down_one_wall_however_wide_the_room_is() {
+        for (wide, way) in (9..=11).flat_map(|wide| WAYS.map(|way| (wide, way))) {
+            let size = if way.x == 0 { size(wide, 7, 13) } else { size(13, 7, wide) };
+            let blocks = made("lavafall", size, way, 1);
+            // Not what's in the floor and the roof.
+            let falls = blocks.all.iter().filter(|(p, b)| b.is_lava() && (50..57).contains(&p.y));
+            assert_eq!(falls.count(), 3 * 7, "{wide} {way}");
+        }
+    }
+
+    #[test]
+    fn a_smithy_keeps_its_chest_and_both_forges() {
+        for seed in 0..200 {
+            let blocks = made("smithy", size(9, 5, 9), IVec3::Z, seed * 1000);
+            let count = |is: fn(Block) -> bool| blocks.all.values().filter(|b| is(**b)).count();
+            let [chests, fires] = [count(Block::is_chest), count(|b| b == Block::Campfire)];
+            assert!(chests == 1 && fires == 2, "{seed}: {chests} {fires}");
+        }
     }
 }

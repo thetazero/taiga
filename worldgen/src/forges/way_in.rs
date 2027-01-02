@@ -7,7 +7,7 @@ use crate::dungeons::links::End;
 use crate::dungeons::rooms::{Door, Walls};
 use crate::generate::{WATER_LEVEL, bare_ground};
 use crate::volcanoes::Volcano;
-use glam::{IVec3, Vec3Swizzles};
+use glam::{IVec2, IVec3, Vec3Swizzles};
 use taiga_matter::Block;
 use taiga_matter::block::WAYS;
 use taiga_matter::noise::Random;
@@ -19,6 +19,7 @@ const IN: i32 = 9;
 const APART: i32 = 12;
 const LONGEST: i32 = 70;
 
+#[derive(Clone, Copy)]
 pub(super) struct WayIn {
     /// Where the passage ends, in the middle of its floor, and the way out from there.
     from: IVec3,
@@ -65,6 +66,13 @@ impl WayIn {
     pub fn space(&self) -> Space {
         let (to, around) = (self.from + self.way * self.end, IVec3::new(3, 1, 3));
         Space { low: self.from.min(to) - around, high: self.from.max(to) + around + IVec3::Y * (HIGH + 2) }
+    }
+
+    /// Whether what grows or lies in a column would be over what it digs out, or hang into that.
+    pub fn is_by(&self, at: IVec2) -> bool {
+        const AWAY: i32 = 2;
+        let Space { low, high } = self.space();
+        at.cmpge(low.xz() - AWAY).all() && at.cmple(high.xz() + AWAY).all()
     }
 
     pub fn build(&self, blocks: &mut Blocks) {

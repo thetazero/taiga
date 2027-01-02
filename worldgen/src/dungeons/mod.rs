@@ -11,12 +11,18 @@ pub(crate) mod links;
 pub(crate) mod rooms;
 
 use crate::blocks::Blocks;
+use crate::{forges, mines};
 pub(crate) use builder::{Plan, Site, Space};
 use glam::{IVec2, IVec3};
 use links::Link;
 use taiga_matter::Block;
 use taiga_matter::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use taiga_matter::hash::HashMap;
+
+/// Whether what grows or lies in a column would be in the way into any dungeon, or float over what's dug out there.
+pub(crate) fn stands_at(seed: u32, x: i32, z: i32) -> bool {
+    mines::stands_at(seed, x, z) || forges::stands_at(seed, x, z)
+}
 
 /// What all dungeons of a kind have in common.
 pub(crate) struct Style {

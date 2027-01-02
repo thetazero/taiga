@@ -17,7 +17,7 @@ use crate::dungeons::builder::pick_rooms;
 use crate::dungeons::{Dungeon, Plan, Site, Style};
 use crate::generate::WATER_LEVEL;
 use crate::volcanoes::{self, LAVA, Volcano};
-use glam::{IVec2, IVec3, Vec3Swizzles};
+use glam::{IVec2, IVec3};
 use std::ops::Deref;
 use std::sync::Arc;
 use taiga_matter::Block;
@@ -49,6 +49,7 @@ static STYLE: Style = Style {
 
 pub struct Forge {
     volcano: Volcano,
+    way_in: WayIn,
     /// Where to stand in front of the gate, and the ember heart.
     pub gate: IVec3,
     pub heart: IVec3,
@@ -80,6 +81,14 @@ pub fn by(seed: u32, x: i32, z: i32) -> Option<(Arc<Vec<Forge>>, usize)> {
     Some((all, i))
 }
 
+/// Whether what grows or lies in a column would be in the way of a gate, or float over what's dug out in front of it.
+pub(crate) fn stands_at(seed: u32, x: i32, z: i32) -> bool {
+    by(seed, x, z).is_some_and(|(all, i)| {
+        let Forge { volcano, way_in, .. } = &all[i];
+        way_in.is_by(volcano.middle + volcano.off(x, z).as_ivec2())
+    })
+}
+
 /// The one in a volcano, if everything has a place the way that it's tried, and one sees the lava from somewhere.
 fn build(seed: u32, volcano: &Volcano, n: i32) -> Option<Forge> {
     let middle = volcano.middle;
@@ -103,7 +112,7 @@ fn build(seed: u32, volcano: &Volcano, n: i32) -> Option<Forge> {
     pit::pour_lavafalls(&mut blocks, volcano);
     plan.fill(&mut blocks);
     let heart = blocks.all.iter().find(|c| *c.1 == Block::EmberHeart).map(|c| *c.0)?;
-    Some(Forge { volcano: volcano.clone(), gate: way_in.gate(), heart, dungeon: Dungeon::new(&plan, blocks) })
+    Some(Forge { volcano: volcano.clone(), way_in, gate: way_in.gate(), heart, dungeon: Dungeon::new(&plan, blocks) })
 }
 
 impl Forge {
@@ -119,17 +128,12 @@ impl Forge {
     pub(crate) fn has_column(&self, at: IVec2) -> bool {
         !self.column(at).is_empty()
     }
-
-    /// Whether a tree there would be in the way of its gate.
-    pub(crate) fn has_gate_at(&self, x: i32, z: i32) -> bool {
-        let gate = self.gate.xz() - self.volcano.middle - self.volcano.off(x, z).as_ivec2();
-        gate.abs().max_element() <= 5
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3Swizzles;
     use taiga_matter::block::WAYS;
 
     #[test]
@@ -188,6 +192,23 @@ mod tests {
             let windows: Vec<_> = forge.find(|b| b == Block::Obsidian).into_iter().filter(is_window).collect();
             let is_by_pit = |p: &IVec3| (p.xz() - middle).as_vec2().length() < forge.volcano.pit + 12.0;
             assert!(!windows.is_empty() && windows.iter().all(is_by_pit), "{middle} {windows:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_grows_or_lies_over_all_that_is_dug_at_its_gate() {
+        for forge in all(1).iter() {
+            let out = (forge.gate.xz() - forge.volcano.middle).signum();
+            // Out to the fires at the corners of the terrace.
+            let fires = forge
+                .find(Block::is_lava)
+                .into_iter()
+                .map(|p| p.xz())
+                .filter(|p| (*p - forge.gate.xz()).dot(out) >= 0 && (*p - forge.volcano.middle).dot(out) > 0);
+            let fires: Vec<_> = fires.collect();
+            assert!(fires.len() == 2 && fires.iter().all(|p| stands_at(1, p.x, p.y)), "{fires:?}");
+            let far = forge.gate.xz() + out.perp() * 9;
+            assert!(!stands_at(1, far.x, far.y));
         }
     }
 
