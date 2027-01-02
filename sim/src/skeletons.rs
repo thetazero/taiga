@@ -32,9 +32,6 @@ const STRIKES_FROM: f32 = 2.2;
 const STEPS_IN: f32 = 2.2;
 /// For how much of the time until a blow comes down it still turns after someone, 0 to 1.
 const AIMS: f32 = 0.6;
-/// For how many seconds it reels when it's hit, and in how many it doesn't again: or hitting fast would keep it from ever striking.
-const REELS: f32 = 0.35;
-const STEADIES: f32 = 3.5;
 /// How close it comes to whom it's after.
 const BESIDE: f32 = 0.8;
 /// How far off a heap of bones hears someone, of how far they're heard. So those who sneak by don't wake it.
@@ -48,11 +45,6 @@ const WAITS: f32 = 8.0;
 /// Whether someone who makes this much noise, in blocks, wakes a heap that's this far off.
 fn wakes(distance: f32, noise: f32) -> bool {
     distance < noise * HEARS
-}
-
-/// Whether it reels, if it's this many seconds until it may again.
-fn reels(until: f32) -> bool {
-    until > STEADIES - REELS
 }
 
 /// Whether a blow lands on what's off by this from the middle of it, once it has stepped in as close as it gets.
@@ -199,11 +191,7 @@ impl Turn<'_> {
         if sinks && skeleton.stands <= 0.0 {
             self.fall_apart(skeleton);
         }
-        skeleton.until_attack = (skeleton.until_attack - TICK).max(0.0);
-        if skeleton.since_hit <= 0.0 && skeleton.until_attack <= 0.0 {
-            (skeleton.until_attack, skeleton.attack) = (STEADIES, None);
-        }
-        if skeleton.stands < TALL || reels(skeleton.until_attack) {
+        if skeleton.stands < TALL || skeleton.staggers() {
             skeleton.step(&self.world, Vec3::ZERO, false);
             return;
         }
@@ -384,13 +372,6 @@ mod tests {
         assert!(!skeleton.fears_fires() && (0.1..0.5).contains(&tall(&skeleton)), "{}", tall(&skeleton));
         skeleton.stands = TALL;
         assert_eq!(tall(&skeleton), TALL);
-    }
-
-    #[test]
-    fn it_does_not_reel_from_each_hit() {
-        assert!(reels(STEADIES) && !reels(STEADIES - REELS - 0.01) && !reels(0.0));
-        let (lasts, ..) = Strike::Pick.times();
-        assert!(STEADIES - REELS > lasts, "there's time for a blow in between");
     }
 
     /// A closed room of stone, with a heap of bones in its middle.
@@ -587,24 +568,33 @@ mod tests {
         assert!(wait(&mut sim, 10.0, |sim| sim.entities.me.player.health < 95.0));
     }
 
-    /// Swinging whenever they can is not enough: they have to step back too.
-    #[test]
-    fn standing_and_swinging_gets_one_hurt() {
+    /// What's left of the player's health and the miner's after they fought for a while with an iron sword. Who is `patient`
+    /// steps aside of its blows, and only hits once those came down.
+    fn fights(patient: bool) -> (f32, f32) {
         let (mut sim, _) = hunted(5.5);
         sim.entities.me.inventory.add(Item::Tool(Tool::Sword, Metal::Iron), 1);
-        for _ in 0..(12.0 / TICK) as u32 {
+        for i in 0..(20.0 / TICK) as u32 {
             (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             let Some(it) = sim.entities.animals.first().filter(|a| !a.is_dead()) else { break };
             let to = it.middle() - (sim.entities.me.player.pos + Vec3::Y * 1.6);
-            (sim.entities.me.player.yaw, sim.entities.me.player.pitch) =
-                (to.x.atan2(-to.z), (to.y / to.length()).asin());
-            sim.tick(&Input { dig: true, ..Input::default() });
+            let (far, open) = (to.with_y(0.0).length(), it.is_open());
+            let strikes = it.attack.is_some() && !open;
+            sim.entities.me.player.look_along(to.normalize());
+            let input = match () {
+                _ if !patient => Input { dig: true, ..Input::default() },
+                _ if strikes => Input { walk: glam::Vec2::X, hop: i % 2 == 0, ..Input::default() },
+                _ if open && far > 2.0 => Input { walk: glam::Vec2::Y, dig: true, ..Input::default() },
+                _ => Input { dig: open, ..Input::default() },
+            };
+            sim.tick(&input);
         }
-        println!(
-            "left {} of theirs, {} of its",
-            sim.entities.me.player.health,
-            sim.entities.animals.first().map_or(0.0, |a| a.health)
-        );
-        assert!((1.0..80.0).contains(&sim.entities.me.player.health), "{}", sim.entities.me.player.health);
+        (sim.entities.me.player.health, sim.entities.animals.first().map_or(0.0, |a| a.health.max(0.0)))
+    }
+
+    #[test]
+    fn stepping_aside_and_waiting_for_an_opening_beats_trading_blows() {
+        let ((trades, _), (waits, left)) = (fights(false), fights(true));
+        assert!((1.0..80.0).contains(&trades), "{trades}");
+        assert!(left <= 0.0 && waits > 90.0, "{waits}, and {left} of its");
     }
 }

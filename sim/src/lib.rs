@@ -93,6 +93,7 @@ pub(crate) mod net;
 mod newcomers;
 pub mod news;
 pub mod opening;
+mod openings;
 pub mod ops;
 mod pace;
 mod paths;
