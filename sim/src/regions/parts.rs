@@ -1,8 +1,9 @@
 //! Each region has a part that's loaded and one that isn't, which are like two regions beside each other: each has its own
 //! food, and its own animals, which are real in the one that's loaded. `Regions::all` has what isn't loaded.
 
-use super::kinds::{FOOD, Food, Goes, KINDS, Layer, layer_of};
+use super::kinds::{FOOD, Food, KINDS, Layer, layer_of};
 use super::reading::Sight;
+use super::real::REAL;
 use super::real::swims;
 use super::{ALL, Region, Regions, SIDE, Shared, beside, herds, regrown, spots, spots_beside};
 use crate::Flat;
@@ -284,7 +285,7 @@ impl Regions {
 
     /// The parts beside a loaded one that a kind gets to, and how long the border is.
     pub(super) fn ways_from(&self, borders: &Borders, kind: usize, region: usize) -> Vec<(Part, u32)> {
-        if KINDS[kind].goes == Goes::Flies {
+        if REAL[kind].flies() {
             let around = self.all[region].around.iter().map(|b| b.0 as usize);
             let out = around.clone().chain([region]).map(|to| (to, false));
             let parts = out.chain(around.map(|to| (to, true)));
@@ -302,7 +303,7 @@ impl Regions {
             // See `Regions::cave_arrivals`.
             return Vec::new();
         }
-        if KINDS[kind].goes != Goes::Flies {
+        if !REAL[kind].flies() {
             let is_its = |to: &(&(usize, usize), &Vec<(usize, usize)>)| self.all[to.0.0].suits(kind);
             let way = |(&(to, from), chunks): (&(usize, usize), &Vec<(usize, usize)>)| {
                 (to, from, chunks.len() as u32, chunks.iter().map(|c| c.0).collect())
@@ -327,7 +328,7 @@ impl Regions {
 
     /// Where in another part one goes from a place in a loaded one: to what isn't loaded, over one of the nearest edges.
     pub(super) fn place_in(&mut self, borders: &Borders, kind: usize, from: usize, to: Part, at: Flat) -> Option<Flat> {
-        let edge = borders.edge.get(&(from, to.0)).filter(|_| !to.1 && KINDS[kind].goes != Goes::Flies);
+        let edge = borders.edge.get(&(from, to.0)).filter(|_| !to.1 && !REAL[kind].flies());
         let Some(edge) = edge else { return self.nearest_in(kind, to, at) };
         let mut out: Vec<_> = edge.iter().map(|chunks| chunks.1).collect();
         out.sort_unstable();

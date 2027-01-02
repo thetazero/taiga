@@ -9,6 +9,7 @@ use crate::noise::Random;
 use crate::paths::Aim;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
+use crate::species::Moves;
 use crate::{Block, Flat, Land, Point, Setting, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec3};
 use taiga_chunks::lookup::Lookup;
@@ -53,16 +54,12 @@ const LEAP_FAILS: f32 = 1.5;
 
 impl Kind {
     pub fn swims(self) -> bool {
-        matches!(self, Kind::Perch | Kind::Pike | Kind::Salmon)
+        matches!(self.species().moves, Moves::Swims { .. })
     }
 
     /// How fast a fish swims that isn't after or away from something, in blocks per second.
     fn cruises(self) -> f32 {
-        match self {
-            Kind::Pike => 0.7,
-            Kind::Salmon => 1.4,
-            _ => 0.9,
-        }
+        if let Moves::Swims { cruises } = self.species().moves { cruises } else { 0.0 }
     }
 }
 

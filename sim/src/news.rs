@@ -636,6 +636,8 @@ const SUMMARIES: usize = 4;
 /// How exact a client elsewhere knows how long flames last, a part of a second, and how the player is, of 100.
 const FLAME_STEPS: f32 = 8.0;
 pub(crate) const VITALS_STEPS: f32 = 32.0;
+/// The same for how long they haven't breathed, in seconds.
+const BREATH_STEPS: f32 = 2.0;
 /// The same for how much fuel is in an engine, in seconds.
 const ENGINE_STEP: f32 = 30.0;
 
@@ -671,6 +673,7 @@ impl News {
             for v in [&mut vitals.warmth, &mut vitals.food] {
                 *v = part(*v, VITALS_STEPS);
             }
+            vitals.without_air = part(vitals.without_air, BREATH_STEPS);
         }
         self.others.iter_mut().for_each(Look::thin);
     }

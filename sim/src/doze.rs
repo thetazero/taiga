@@ -4,7 +4,7 @@
 //! Those that doze come first in `Entities::animals`. They're put aside for most ticks, so that nothing goes over them, and are
 //! there again in each that has a `Job` that goes over all of them, and between ticks.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::Animal;
 use crate::players::Crowd;
 use crate::ranks::Sorts;
 use crate::{Entities, Sim, jobs};
@@ -15,9 +15,7 @@ const NEAR: f32 = 32.0;
 impl Animal {
     /// Whether it stays where it is while everyone sleeps, if the nearest player is this far away.
     fn may_doze(&self, far: f32, time: f64) -> bool {
-        // They may be out to get someone, or warm or cool what's around them.
-        let is_wild =
-            !self.life.is_kept() && !matches!(self.kind, Kind::IceDragon | Kind::FrostWalker | Kind::Skeleton);
+        let is_wild = !self.life.is_kept() && self.kind.species().dozes;
         let is_busy = self.fear > 0.0 || self.flight.is_some();
         far > NEAR && is_wild && !is_busy && !self.is_dead() && !self.is_after_players(time)
     }
@@ -86,6 +84,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::Kind;
     use crate::{Block, DAY, TICK_RATE, made};
     use glam::{IVec3, Vec3};
 

@@ -6,7 +6,7 @@
 
 use super::fares::Fares;
 use super::herds::Herd;
-use super::kinds::{self, FOOD, Food, Goes, KINDS, Layer, hunts, layer_of};
+use super::kinds::{self, FOOD, Food, KINDS, Layer, hunts, layer_of};
 use super::{CHUNKS, Region, Regions, STEPS, chunk, herds, hibernates, index, most};
 use crate::Flat;
 use crate::animals::Kind;
@@ -16,6 +16,7 @@ use crate::forage::Plant;
 use crate::hash::HashMap;
 use crate::newcomers::{Body, Place, split};
 use crate::ranks::Sorts;
+use crate::species::Away;
 use crate::ways::MOST;
 use glam::Vec2;
 use std::sync::LazyLock;
@@ -24,35 +25,35 @@ use std::sync::LazyLock;
 static GAME: LazyLock<Vec<usize>> =
     LazyLock::new(|| (0..KINDS.len()).filter(|k| REAL[*k].is_hunted_by(Kind::IceDragon)).collect());
 
-/// Which kind each of `KINDS` is.
-pub(crate) const REAL: [Kind; KINDS.len()] = [
-    Kind::Deer,
-    Kind::Hare,
-    Kind::Wolf,
-    Kind::Bear,
-    Kind::Beaver,
-    Kind::Rat,
-    Kind::Chipmunk,
-    Kind::Grouse,
-    Kind::Jay,
-    Kind::GreatTit,
-    Kind::Warbler,
-    Kind::Chaffinch,
-    Kind::Robin,
-    Kind::Owl,
-    Kind::Eagle,
-    Kind::Goose,
-    Kind::Perch,
-    Kind::Pike,
-    Kind::Salmon,
-    Kind::Bat,
-    Kind::Beetle,
-    Kind::Salamander,
-    Kind::CaveSpider,
-    Kind::Squirrel,
-    Kind::Sheep,
-    Kind::Moose,
-];
+/// Which kind each of `KINDS` is: all that are numbers far from players.
+pub(crate) const REAL: [Kind; NUMBERS] = {
+    let (mut real, mut i) = ([Kind::Hare; NUMBERS], 0);
+    while i < Kind::ALL.len() {
+        if let Some(number) = number(Kind::ALL[i]) {
+            real[number] = Kind::ALL[i];
+        }
+        i += 1;
+    }
+    real
+};
+
+/// How many there are.
+const NUMBERS: usize = numbers_before(Kind::ALL.len());
+
+const fn is_number(kind: Kind) -> bool {
+    matches!(kind.species().away, Away::Numbers(_))
+}
+
+/// How many of the first so many of all kinds are numbers.
+const fn numbers_before(end: usize) -> usize {
+    let (mut count, mut i) = (0, 0);
+    while i < end {
+        count += is_number(Kind::ALL[i]) as usize;
+        i += 1;
+    }
+    count
+}
+
 /// Of how many that could live in a chunk where one likes it best, how many are where it doesn't like it.
 const PASSING: f32 = 0.01;
 /// How far off one gets to where it can live, in chunks, if it was somewhere else when it became a number.
@@ -60,8 +61,8 @@ const NEAR: i32 = 12;
 /// At how many places a herd comes to loaded land.
 const COMES_AT: usize = 4;
 /// Which of `KINDS` a kind is. Ice dragons and frost walkers aren't among them.
-pub fn number(kind: Kind) -> Option<usize> {
-    REAL.iter().position(|k| *k == kind)
+pub const fn number(kind: Kind) -> Option<usize> {
+    if is_number(kind) { Some(numbers_before(kind as usize)) } else { None }
 }
 
 /// Whether a kind goes in herds, all together: see `herds`.
@@ -81,15 +82,12 @@ pub fn grows_as(plant: Option<Plant>) -> Food {
     }
 }
 
-/// How much an ice dragon needs in a day, in kcal: a deer lasts it for over two days, and a bear for five.
-const DRAGON_NEEDS: f32 = 6670.0;
-
-/// How many kcal are in an ice dragon that has just hatched. It's as big as a bear, but far lighter, as it flies.
-const HATCHED_DRAGON: f32 = 8890.0;
-
 /// How many kcal are in one of a kind, to whatever catches it.
 pub fn kcal_in(kind: Kind) -> f32 {
-    number(kind).map_or(if kind == Kind::IceDragon { HATCHED_DRAGON } else { 0.0 }, |k| KINDS[k].kcal)
+    match &kind.species().away {
+        Away::Numbers(numbers) => numbers.kcal,
+        Away::AsTheyAre { kcal, .. } => *kcal,
+    }
 }
 
 /// How many kcal are in the biggest that a kind hunts.
@@ -105,8 +103,10 @@ pub(crate) fn grows_at_most(kind: Kind) -> f32 {
 
 /// How many kcal one of a kind needs in a day.
 pub fn needs(kind: Kind) -> f32 {
-    let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;
-    number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
+    match &kind.species().away {
+        Away::Numbers(numbers) => numbers.dies * numbers.kcal / numbers.keeps,
+        Away::AsTheyAre { needs, .. } => *needs,
+    }
 }
 
 /// How many kcal one of a kind gets out of each in what it eats that isn't an animal.
@@ -166,7 +166,7 @@ pub(super) fn matters(kind: usize, food: &(Food, f32)) -> f32 {
 }
 
 pub(super) fn swims(kind: usize) -> bool {
-    KINDS[kind].goes == Goes::Swims
+    REAL[kind].swims()
 }
 
 /// How much a kind likes a chunk that it can be in, of the one that it likes best, if there can be this much of each food.
@@ -738,7 +738,7 @@ mod tests {
     #[test]
     fn each_of_the_numbers_is_a_kind() {
         for (kind, real) in KINDS.iter().zip(REAL) {
-            assert!(real.name().ends_with(kind.name), "{} {real:?}", kind.name);
+            assert!(real.name().ends_with(kind.saved_as), "{} {real:?}", kind.saved_as);
         }
     }
 

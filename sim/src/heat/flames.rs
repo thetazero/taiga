@@ -116,10 +116,6 @@ fn fade(hits: &mut Hits) {
 
 /// How much of the heat that a block's face gets goes into it. The rest goes to the air in front.
 fn goes_into(world: &World, p: IVec3, snow: bool) -> f32 {
-    // It goes in at their mouth, and doesn't get out again.
-    if world.at(p).is_some_and(Block::heats_through) {
-        return 1.0;
-    }
     let there = world.at(p).map(|block| world.around(p, block).unwrap_or(block));
     goes_into_of(there.and_then(material).filter(|_| !snow))
 }
@@ -302,7 +298,7 @@ mod tests {
 
     #[test]
     fn all_that_is_radiated_gets_somewhere_once() {
-        for wall in [Block::Stone, Block::Clay, Block::Window] {
+        for wall in [Block::Stone, Block::Clay, Block::Cast, Block::Window] {
             let (mut world, fire, mut heat) = lit();
             for c in cells(-3, 4).filter(|c| c.abs().max_element() == 3) {
                 world.set(fire + c, wall);

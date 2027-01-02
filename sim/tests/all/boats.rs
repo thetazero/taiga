@@ -334,7 +334,7 @@ fn heavy_ones_sit_lower_and_sink_without_losing_anything() {
     wait(&mut sim, 30.0);
     assert!(!sim.entities.me.player.seated && sim.entities.boats[0].water >= 1.0);
     assert!(sim.entities.boats[0].pos.y < loaded - 1.0, "it sank");
-    let lying: u32 = sim.entities.drops.iter().filter(|d| d.item == LOG).map(|d| d.batch.count).sum();
+    let lying: u32 = sim.entities.drops.iter().filter(|d| d.item() == LOG).map(|d| d.count()).sum();
     assert!(lying + sim.entities.me.inventory.count(LOG) > 200 + 5, "{lying}");
 }
 
@@ -635,7 +635,7 @@ fn rats_swim_to_food_in_a_moored_boat_and_leave_the_shore_whole() {
     cells(1..=16, 0..2).into_iter().for_each(|p| sim.world.set(p, Block::Air));
     sim.entities.animals[0].food = 0.3;
     let left = |sim: &Sim| match &sim.entities.boats[0].sections[2].room[0] {
-        Some(Fitting::Crate(loaded)) => loaded.stored.as_ref().map_or(0, |s| s.pile.count()),
+        Some(Fitting::Crate(loaded)) => loaded.stored.as_ref().map_or(0, |s| s.count()),
         _ => unreachable!("nobody took it out"),
     };
     for _ in 0..90 {
