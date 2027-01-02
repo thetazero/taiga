@@ -157,8 +157,10 @@ taiga_chunks::saved! {
     /// How much there is of a stat. `of` is empty if it isn't counted by anything.
     Counted { stat: Name, of: Name, count: f64, }
 
+    /// In older saves, the food that isn't fresh is in `old`, for all slots together.
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
-    Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, }
+    /// In older saves, one of several torches can be `worn`. `old` is what of its food isn't fresh.
+    Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, old: Vec<Batch>, }
     /// Or bait on a fishing rod, which may be fresh.
     OldFood { item: Name, rot: f32, count: u32, }
     Waypoint { at: IVec2, sign: Name, name: String, public: bool, }
@@ -181,6 +183,7 @@ taiga_chunks::saved! {
         item: Name,
         batches: Vec<Batch>,
         room: Option<f32>,
+        /// Only of older saves: how often those that had been used were.
         worn: Vec<u32>,
         smoked: f32,
         dried: f32,
@@ -194,7 +197,8 @@ taiga_chunks::saved! {
         from_ore: bool,
         smelted: u32,
     }
-    Batch { rot: f32, count: u32, }
+    /// `worn` and `bait` are of each.
+    Batch { rot: f32, count: u32, worn: u32, bait: Option<OldFood>, }
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
     /// On which table, and in which slot. If it's a candle, `left` is how long it can still burn, in seconds.
     Laid { at: IVec3, slot: u32, stored: Stored, left: Option<f32>, lit: bool, }
@@ -231,7 +235,8 @@ taiga_chunks::saved! {
     Section { width: u32, hull: Option<Name>, room: Vec<Option<Fitting>>, }
     /// A seat or a crate.
     Fitting { seat: bool, loaded: Option<Loaded>, }
-    Dropped { item: Name, rot: f32, count: u32, pos: DVec3, age: f32, worn: u32, points: Option<Vec3>, }
+    Dropped { item: Name, rot: f32, count: u32, pos: DVec3, age: f32, worn: u32, points: Option<Vec3>,
+        bait: Option<OldFood>, }
     Heat {
         section: IVec3,
         temperatures: Vec<u32>,
@@ -391,7 +396,6 @@ impl Save {
     /// All of it as text, in no order, to compare it.
     pub fn lines(&self) -> Vec<String> {
         let mut rest = self.state.clone();
-        rest.inventory.old.sort_by(|a, b| a.item.cmp(&b.item).then(a.rot.total_cmp(&b.rot)));
         (rest.caught_up, rest.caught_up_at) = Default::default();
         let mut lines = Vec::new();
         macro_rules! list {

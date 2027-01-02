@@ -11,7 +11,8 @@
 //!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
-use super::kinds::{DEER, Food, GOOSE, SHEEP, eats, layer_of};
+use super::kinds::{Food, GOOSE, eats, layer_of};
+use super::real::REAL;
 use super::{CHUNKS, KINDS, NONE_LEFT, Regions, SIDE, STEPS, YEAR_DAYS, chunk, index, warmth};
 use crate::DAY;
 use crate::Flat;
@@ -21,64 +22,24 @@ use glam::Vec2;
 use std::collections::VecDeque;
 
 /// How a kind goes in herds.
-struct Habits {
-    kind: usize,
+pub(crate) struct Habits {
     /// How many regions from its summer place a herd goes at most, how much warmer than at the start of the world it has to
     /// be for it to stop before that, in degrees, how many regions it goes in a day, and on which days of the year it
     /// leaves.
-    long: usize,
-    warm: Option<f32>,
-    a_day: usize,
-    leaves: usize,
-    returns: usize,
+    pub long: usize,
+    pub warm: Option<f32>,
+    pub a_day: usize,
+    pub leaves: usize,
+    pub returns: usize,
     /// Above how many a herd splits, and below how many two that meet become one.
-    splits: f32,
-    merges: f32,
+    pub splits: f32,
+    pub merges: f32,
     /// How many chunks that it can live in there are for each herd in a new world.
-    room: u32,
+    pub room: u32,
     /// Whether it only lives on mountain meadows: see `Fits::meadow`.
-    high: bool,
+    pub high: bool,
 }
 
-const ALL_HABITS: [Habits; 3] = [
-    Habits {
-        kind: DEER,
-        long: 10,
-        warm: None,
-        a_day: 2,
-        leaves: 5,
-        returns: 19,
-        splits: 50.0,
-        // Well below half of that, or those that just split would become one again.
-        merges: 10.0,
-        room: 5100,
-        high: false,
-    },
-    Habits {
-        kind: GOOSE,
-        long: 100,
-        warm: Some(12.0),
-        a_day: 16,
-        leaves: 5,
-        returns: 19,
-        splits: 100.0,
-        merges: 15.0,
-        room: 4100,
-        high: false,
-    },
-    Habits {
-        kind: SHEEP,
-        long: 0,
-        warm: None,
-        a_day: 1,
-        leaves: 5,
-        returns: 19,
-        splits: 24.0,
-        merges: 5.0,
-        room: 800,
-        high: true,
-    },
-];
 /// How good the meadows are, on average, in a region where a herd that keeps to them lives, and in a chunk it goes to.
 const HOME: f32 = 0.1;
 const SPOT: f32 = 0.5;
@@ -100,11 +61,16 @@ const FLEES: usize = 6;
 
 /// Whether a kind only lives in herds.
 pub(super) fn is_in_herds(kind: usize) -> bool {
-    ALL_HABITS.iter().any(|h| h.kind == kind)
+    REAL[kind].species().herds.is_some()
+}
+
+/// All that do.
+fn in_herds() -> impl Iterator<Item = usize> {
+    (0..KINDS.len()).filter(|&kind| is_in_herds(kind))
 }
 
 fn habits(kind: usize) -> &'static Habits {
-    ALL_HABITS.iter().find(|h| h.kind == kind).expect("it goes in herds")
+    REAL[kind].species().herds.as_ref().expect("it goes in herds")
 }
 
 #[derive(Clone)]
@@ -157,8 +123,8 @@ impl Regions {
     /// The same, but only those of some kinds, as many more herds as it takes for the animals that are missing, and
     /// without counting them.
     pub(super) fn add_herds_of(&mut self, some: impl Fn(usize) -> bool) {
-        for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0 && some(h.kind)) {
-            let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
+        for kind in in_herds().filter(|&kind| KINDS[kind].starts > 0.0 && some(kind)) {
+            let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(kind, i)).collect();
             let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
             // None come to loaded land: all of a herd would be there at once.
             let places: Vec<_> = places.into_iter().filter(|&i| self.all[i].out() > 0).collect();
@@ -166,12 +132,12 @@ impl Regions {
                 continue;
             }
             // Not by how many herds there are: those of a new world soon split.
-            let its = self.herds.iter().filter(|h| h.kind == habits.kind);
+            let its = self.herds.iter().filter(|h| h.kind == kind);
             let there: f32 = its.map(|h| h.size + h.here as f32).sum();
-            let missing = (chunks / habits.room) as f32 - there / KINDS[habits.kind].starts;
+            let missing = (chunks / habits(kind).room) as f32 - there / KINDS[kind].starts;
             for _ in 0..missing.round() as u32 {
                 let at = places[(self.random.next() * places.len() as f32) as usize];
-                self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
+                self.add_herd(kind, at as u32, KINDS[kind].starts);
                 self.keep_off_loaded_land(self.herds.len() - 1);
             }
         }
@@ -633,7 +599,7 @@ impl Regions {
     /// unless others of them are real.
     pub(super) fn count_herds(&mut self) {
         self.herds.retain(|h| h.size >= NONE_LEFT || h.here > 0);
-        self.all.iter_mut().for_each(|r| ALL_HABITS.iter().for_each(|h| r.set_count(h.kind, 0.0)));
+        self.all.iter_mut().for_each(|r| in_herds().for_each(|kind| r.set_count(kind, 0.0)));
         for herd in &self.herds {
             let here = &mut self.all[herd.at()];
             here.set_count(herd.kind, here.count(herd.kind) + herd.size);
@@ -671,11 +637,11 @@ impl Regions {
     }
 }
 
-const _: () = assert!(CHUNKS / SIDE > 40 && KINDS.len() > SHEEP);
+const _: () = assert!(CHUNKS / SIDE > 40);
 
 #[cfg(test)]
 mod tests {
-    use super::super::kinds::WOLF;
+    use super::super::kinds::{DEER, SHEEP, WOLF};
     use super::super::*;
     use super::*;
     use crate::regions::GOOD_LAND;

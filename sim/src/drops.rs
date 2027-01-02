@@ -1,13 +1,13 @@
 //! Items that lie in the world. They fall, float unless they're spears, ride up on snow, and are picked up by walking to them.
 
 use crate::body::GAP;
-use crate::food::Batch;
+use crate::inventory::put_out;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::HEIGHT;
 use crate::players::{Person, PlayerId};
 use crate::water::FULL;
-use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, TICK, Turn, World, is_entity};
+use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, Stack, TICK, Turn, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -35,11 +35,7 @@ const MAX_SPEED: f32 = 40.0;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
     pub entity: Entity,
-    pub item: Item,
-    /// How many, and how bad they've gone.
-    pub batch: Batch,
-    /// How often it has been used, if it's a tool or a torch. Tools are never several, and of torches, only one has.
-    pub(crate) worn: u32,
+    pub stack: Stack,
     /// Which way its tip points, if it's a spear or an arrow that's flying, sinking or stuck in the ground.
     pub points: Option<Vec3>,
     /// Whether it was thrown or shot and hasn't hit anything yet.
@@ -84,16 +80,14 @@ impl World {
 }
 
 impl Drop {
-    pub(crate) fn at(item: Item, batch: Batch, pos: impl Into<Point>) -> Self {
+    pub(crate) fn at(stack: Stack, pos: impl Into<Point>) -> Self {
         let pos = pos.into();
         // So that each is turned differently.
         let bits = pos.raw().to_array().map(|c| c.to_bits() as i32);
         let yaw = hash01(0xD09 ^ bits[1] as u32, bits[0], bits[2]) * std::f32::consts::TAU;
         Self {
             entity: Entity { yaw, ..Entity::at(pos) },
-            item,
-            batch,
-            worn: 0,
+            stack,
             points: None,
             flying: false,
             thrown_by: None,
@@ -113,7 +107,7 @@ impl Drop {
         self.age += TICK;
         self.come_out(world);
         let cell = self.pos.floor().as_ivec3();
-        let sinks = self.item.is_spear();
+        let sinks = self.item().is_spear();
         if sinks && world.is_in_water(self.pos) {
             self.sink(world.current(self.pos));
         } else if !sinks && world.has_water(cell) {
@@ -157,13 +151,21 @@ impl Drop {
         }
     }
 
+    pub fn item(&self) -> Item {
+        self.stack.item()
+    }
+
+    pub fn count(&self) -> u32 {
+        self.stack.count()
+    }
+
     pub(crate) fn is_at_rest(&self) -> bool {
         self.pos.distance(self.previous_pos) < 0.001
     }
 
     /// Whether it's food that has come to rest.
     pub(crate) fn is_food(&self) -> bool {
-        self.item.is_food() && self.is_at_rest()
+        self.item().is_food() && self.is_at_rest()
     }
 
     pub(crate) fn cell(&self) -> IVec3 {
@@ -177,10 +179,7 @@ impl Drop {
 
     /// Whether another can be in one heap with it.
     fn goes_with(&self, other: &Drop) -> bool {
-        self.item == other.item
-            && !self.item.is_single()
-            && self.batch.is_like(other.batch)
-            && self.worn + other.worn == 0
+        self.stack.joins(&other.stack)
             && self.points.is_none()
             && other.points.is_none()
             && self.is_at_rest()
@@ -188,28 +187,46 @@ impl Drop {
             && self.pos.distance(other.pos) < HEAP
     }
 
-    pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
-        self.batch.spoil(self.item, temperature, dt);
-        if self.item.is_food() && self.batch.rot >= 1.0 {
-            self.item = self.item.gone_bad();
-            self.batch.rot = 0.0;
+    /// Returns what has gone bad, unless that's all there is.
+    pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) -> Vec<Stack> {
+        self.stack.spoil(temperature, dt);
+        let mut bad = self.stack.take_bad();
+        if self.stack.is_empty()
+            && let Some(all) = bad.pop()
+        {
+            self.stack = all;
         }
+        bad
     }
 }
 
 impl Turn<'_> {
     /// One of what's lying there is gone.
     pub(crate) fn lose_drop(&mut self, i: usize) {
-        self.entities.drops[i].batch.count -= 1;
-        if self.entities.drops[i].batch.count == 0 {
+        self.entities.drops[i].stack.take(1);
+        if self.entities.drops[i].stack.is_empty() {
             self.entities.drops.remove(i);
         }
     }
 
-    /// Have an item come out of a point in the world.
-    pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: impl Into<Point>) {
+    /// Have new items come out of a point in the world.
+    pub(crate) fn drop_item(&mut self, item: Item, count: u32, from: impl Into<Point>) {
         let from = from.into();
-        self.drop_worn(item, batch, 0, from);
+        Stack::all(item, count).into_iter().for_each(|stack| self.drop_stack(stack, from));
+    }
+
+    /// The same, for what may not be new. Nothing comes out if it's empty.
+    pub(crate) fn drop_stack(&mut self, stack: Stack, from: impl Into<Point>) {
+        if stack.is_empty() {
+            return;
+        }
+        let from = from.into();
+        let n = self.entities.drops.len() as i32;
+        let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
+        let aside = Vec3::new(random(0), 0.0, random(1));
+        let mut drop = Drop::at(stack, from + aside * 0.2);
+        drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
+        self.entities.drops.push(drop);
     }
 }
 
@@ -235,12 +252,8 @@ impl Sim {
 
     /// Have as much as that of what's in a slot come out of a point in the world.
     fn drop_slot(&mut self, slot: usize, most: u32, from: impl Into<Point>) {
-        let from = from.into();
-        let Some((item, batches, worn)) = self.entities.me.inventory.take_from(slot, most) else { return };
-        // It goes out.
-        let item = item.put_out();
-        for batch in batches {
-            self.turn().drop_worn(item, batch, worn, from);
+        if let Some(stack) = self.entities.me.inventory.take_from(slot, most) {
+            self.turn().drop_stack(put_out(stack), from);
         }
     }
 
@@ -257,53 +270,16 @@ impl Turn<'_> {
         let mut carried = std::mem::take(&mut self.entities.me.inventory);
         carried.douse_torches();
         let from = self.entities.me.player.pos + Vec3::Y * 0.5;
-        for (item, batch) in carried.take_spilled() {
-            self.drop_item(item, batch, from);
-        }
-        for (item, batch) in carried.take_all_bait() {
-            self.drop_item(item, batch, from);
-        }
-        let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
-        for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
-            if item.is_food() {
-                for batch in carried.take_food(item, count) {
-                    self.drop_item(item, batch, from);
-                }
-            } else {
-                self.drop_worn(item, Batch { rot: 0.0, count }, worn, from);
-            }
-        }
-    }
-
-    /// Have items come out of a point in the world, of tools and torches that may have been used. Of several, one has.
-    pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: impl Into<Point>) {
-        let from = from.into();
-        if item.is_single() && batch.count > 1 {
-            // Each by itself.
-            for i in 0..batch.count {
-                self.drop_worn(item, Batch { count: 1, ..batch }, if i == 0 { worn } else { 0 }, from);
-            }
-            return;
-        }
-        if batch.count == 0 {
-            return;
-        }
-        let n = self.entities.drops.len() as i32;
-        let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
-        let aside = Vec3::new(random(0), 0.0, random(1));
-        let mut drop = Drop::at(item, batch, from + aside * 0.2);
-        drop.worn = worn;
-        drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
-        self.entities.drops.push(drop);
+        carried.take_all().into_iter().for_each(|stack| self.drop_stack(stack, from));
     }
 }
 
 impl Sim {
     pub(crate) fn tick_drops(&mut self) {
         self.each(|sim| {
-            for (item, batch) in sim.entities.me.inventory.take_spilled() {
+            for stack in sim.entities.me.inventory.take_spilled() {
                 let at = sim.entities.me.player.pos + Vec3::Y * 0.5;
-                sim.turn().drop_item(item, batch, at);
+                sim.turn().drop_stack(stack, at);
             }
         });
         self.tick_flying();
@@ -317,9 +293,7 @@ impl Sim {
         self.entities.drops.retain(|drop| drop.age < LASTS);
         self.each_up(|sim| {
             let Person { player, inventory, .. } = &mut *sim.entities.me;
-            sim.entities
-                .drops
-                .retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
+            sim.entities.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.stack.clone())));
         });
     }
 
@@ -331,8 +305,8 @@ impl Sim {
                 .landed
                 .then(|| (0..self.entities.drops.len()).find(|&j| j != i && self.entities.drops[j].goes_with(new)));
             if let Some(heap) = heap.flatten() {
-                let (batch, age) = (self.entities.drops[i].batch, self.entities.drops[i].age);
-                self.entities.drops[heap].batch.merge(batch);
+                let (stack, age) = (self.entities.drops[i].stack.clone(), self.entities.drops[i].age);
+                self.entities.drops[heap].stack.add(stack);
                 // It lasts as long as the newest of it.
                 self.entities.drops[heap].age = self.entities.drops[heap].age.min(age);
                 self.entities.drops.remove(i);
@@ -340,5 +314,18 @@ impl Sim {
                 i += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_lies_there_where_there_is_none() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.turn().drop_item(Item::Stick, 0, Vec3::ZERO);
+        sim.turn().drop_stack(Stack::new(Item::Bone, 0), Vec3::ZERO);
+        assert!(sim.entities.drops.is_empty());
     }
 }

@@ -152,15 +152,7 @@ fn animals(item: Item) -> Vec<Kind> {
 }
 
 fn layers(of: EggOf) -> Vec<Kind> {
-    match of {
-        EggOf::Songbird => Kind::SONGBIRDS.to_vec(),
-        EggOf::Jay => vec![Kind::Jay],
-        EggOf::Grouse => vec![Kind::Grouse],
-        EggOf::Goose => vec![Kind::Goose],
-        EggOf::Owl => vec![Kind::Owl],
-        EggOf::Eagle => vec![Kind::Eagle],
-        EggOf::Dragon => vec![Kind::IceDragon],
-    }
+    Kind::ALL.into_iter().filter(|kind| kind.egg() == Some(Item::Egg(of))).collect()
 }
 
 /// Whether sowing something else gives it.

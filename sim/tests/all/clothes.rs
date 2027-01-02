@@ -137,7 +137,7 @@ fn clothes_in_hand_are_put_on_and_saved_and_dropped() {
     sim.respawn();
     assert!(
         !sim.entities.me.inventory.wears(Item::LeatherCoat)
-            && sim.entities.drops.iter().any(|d| d.item == Item::LeatherCoat)
+            && sim.entities.drops.iter().any(|d| d.item() == Item::LeatherCoat)
     );
 }
 

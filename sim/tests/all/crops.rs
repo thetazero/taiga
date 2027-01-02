@@ -124,7 +124,7 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         assert_eq!(sim.world.at(p), Some(Block::Air));
         let young = berry.bush(Bush::Young);
         assert!(
-            sim.entities.drops.iter().any(|d| d.item == Item::Block(young))
+            sim.entities.drops.iter().any(|d| d.item() == Item::Block(young))
                 || sim.entities.me.inventory.count(Item::Block(young)) == 1
         );
         sim.entities.drops.clear();

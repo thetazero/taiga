@@ -16,9 +16,10 @@ use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
 use taiga_sim::climate::year_and_day;
-use taiga_sim::food::{Batch, Stored};
+use taiga_sim::food::Stored;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
+use taiga_sim::vitals::BREATH;
 use taiga_sim::{
     ALL_SLOTS, ARMOR, Animal, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
     Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
@@ -128,7 +129,11 @@ pub const YELLOW: Color = [255, 214, 110, 255];
 pub const RED: Color = [240, 90, 75, 255];
 pub const ORANGE: Color = [240, 160, 70, 255];
 pub const GREEN: Color = [130, 190, 90, 255];
+/// Of bubbles.
+const AIR: Color = [130, 195, 235, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
+/// Over what has to rest before it can be used again.
+const RESTS: Color = [235, 240, 245, 120];
 
 /// How long it takes a sleeper's eyes to fall shut, in seconds of the game, which go by fast.
 const SHUT: f32 = 24.0;
@@ -378,10 +383,11 @@ pub fn paint(
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
+        if let Some((i, left)) = sim.shield_rests() {
+            rests(&mut ui, layout.slot(i), left);
+        }
     }
-    if let Some((block, stored)) = stored {
-        describe_stored(&mut ui, &layout, block, stored);
-    }
+    let stored_top = stored.map(|(block, stored)| describe_stored(&mut ui, &layout, block, stored));
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.died_of()
         && !matches!(screen, Screen::Menu(_))
@@ -408,6 +414,18 @@ pub fn paint(
         Screen::Command(command) => command.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
+    }
+    if has_body && !is_covered && !matches!(screen, Screen::Map(_) | Screen::Menu(_)) && sim.entities.me.death.is_none()
+    {
+        let hotbar = layout.slot(0).y;
+        let bottom = match stored_top {
+            // Between the hotbar and the rest of the inventory.
+            _ if open.is_some() => hotbar - 4.0,
+            Some(top) => top - 3.0,
+            // Over the name of what's held.
+            None => hotbar - 17.0,
+        };
+        breath(&mut ui, &layout, bottom, sim.entities.me.vitals.without_air);
     }
     ui.out
 }
@@ -739,6 +757,36 @@ fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     weight(ui, sim, top + bars.len() as f32 * 13.0);
 }
 
+/// How many bubbles a full breath is, and how far apart they are.
+const BUBBLES: f32 = 10.0;
+const BUBBLE: f32 = 11.0;
+
+/// How many bubbles are left of a breath after so many seconds without air. None once there's nothing to worry about. The last
+/// one goes as they start to drown.
+fn bubbles(without_air: f32) -> Option<u32> {
+    (without_air > 0.0).then(|| ((1.0 - without_air / BREATH).max(0.0) * BUBBLES).ceil() as u32)
+}
+
+/// What's left of the player's breath, over the hotbar, down to `bottom`.
+fn breath(ui: &mut Painter, layout: &Layout, bottom: f32, without_air: f32) {
+    let Some(left) = bubbles(without_air) else { return };
+    let size = Vec2::new(BUBBLES * BUBBLE + 5.0, 14.0);
+    let middle = layout.slot(0).x + HOTBAR as f32 * SLOT / 2.0;
+    let at = Vec2::new((middle - size.x / 2.0).round(), bottom - size.y);
+    ui.boxed(at, size, None, SHADE);
+    for i in 0..left {
+        let at = at + Vec2::new(3.0 + i as f32 * BUBBLE, 3.0);
+        // A ring without its corners, and a glint in it.
+        for (x, y, w, h) in [(2.0, 0.0, 4.0, 1.0), (2.0, 7.0, 4.0, 1.0), (0.0, 2.0, 1.0, 4.0), (7.0, 2.0, 1.0, 4.0)] {
+            ui.rect(at.x + x, at.y + y, w, h, AIR);
+        }
+        for (x, y) in [(1.0, 1.0), (6.0, 1.0), (1.0, 6.0), (6.0, 6.0)] {
+            ui.rect(at.x + x, at.y + y, 1.0, 1.0, AIR);
+        }
+        ui.rect(at.x + 2.0, at.y + 2.0, 2.0, 2.0, WHITE);
+    }
+}
+
 /// How what the player rides is doing, in the top right under the time, where nothing else goes.
 fn describe_mount(ui: &mut Painter, sim: &Sim, mount: &Animal) {
     let name = sim.name_of(mount).map_or_else(|| feats::capital(mount.kind.name()), String::from);
@@ -913,27 +961,26 @@ fn bar(ui: &mut Painter, at: Vec2, filled: f32, color: Color) {
 }
 
 /// How wide the rows for food of each age are.
-fn ages_width(ages: &[Batch]) -> f32 {
-    let text = |b: &Batch| b.count.to_string().len() as f32 * LETTER;
+fn ages_width(ages: &[(u32, f32)]) -> f32 {
+    let text = |(count, _): &(u32, f32)| count.to_string().len() as f32 * LETTER;
     ages.iter().map(|b| AGE_BAR.x + 6.0 + text(b)).fold(0.0, f32::max)
 }
 
 /// A row for food of each age: how fresh it is, and how many there are.
-fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
-    for (row, batch) in ages.iter().enumerate() {
+fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[(u32, f32)]) {
+    for (row, &(count, rot)) in ages.iter().enumerate() {
         let at = at + Vec2::Y * AGE * row as f32;
-        let left = 1.0 - batch.rot;
+        let left = 1.0 - rot;
         bar(ui, at + Vec2::Y, left, how_good(left));
-        let color = if batch.rot >= 1.0 { RED } else { WHITE };
-        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &batch.count.to_string(), color);
+        let color = if rot >= 1.0 { RED } else { WHITE };
+        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &count.to_string(), color);
     }
 }
 
 /// What's in a crate, a cast, a mill, a retort or a pot, or on a rack, above the hotbar.
-fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
+fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) -> f32 {
     // Tools wear, and only food goes bad.
-    let worn = stored.wear();
-    let ages = if stored.item.goes_bad() { stored.pile.batches() } else { worn.batches() };
+    let ages = &stored.ages()[..];
     let becoming = match block {
         Block::Rack => stored.becoming(),
         Block::Cast | Block::Retort | Block::PotOfWater => stored.heating(block),
@@ -944,7 +991,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     let charcoal = stored.has_charcoal().filter(|_| block == Block::Cast).map(|has| (Item::Charcoal, has));
     let bars: Vec<_> = charcoal.into_iter().chain(becoming).collect();
     let molten = if stored.molten().is_some() { "molten " } else { "" };
-    let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
+    let title = format!("{} {molten}{}", stored.count(), stored.item().name());
     let left = 30.0;
     let holds = block.is_crate().then(|| (self::title(block), filled(stored.weight(), block.capacity())));
     let holds_wide = holds.as_ref().map_or(0, |(name, (filled, _))| name.len() + 2 + filled.len());
@@ -958,8 +1005,9 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.text(at.x + 6.0, at.y + 6.0, &name, WHITE);
         ui.text(at.x + size.x - 6.0 - filled.len() as f32 * LETTER, at.y + 6.0, &filled, color);
     }
+    let top = at.y;
     let at = at + Vec2::Y * down;
-    ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item, [255; 3]);
+    ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item(), [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
     paint_ages(ui, at + Vec2::new(left, 22.0), ages);
     for (i, (item, along)) in bars.into_iter().enumerate() {
@@ -967,6 +1015,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
         ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
         bar(ui, row + Vec2::new(left, 4.0), along, WHITE);
     }
+    top
 }
 
 /// What's in a slot.
@@ -977,13 +1026,13 @@ fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     let Some((item, count)) = inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
     let condition = inventory.condition_in(slot);
-    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot(item)));
-    if let Some((bait, batch)) = inventory.bait(slot) {
+    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot_in(slot)));
+    if let Some(bait) = inventory.bait(slot) {
         // Where a rod's picture is empty.
-        ui.item(at + Vec2::splat(1.0), 11.0, bait, stale(batch.rot));
-        amount(ui, Vec2::new(at.x, at.y + 10.0), batch.count, WHITE);
+        ui.item(at + Vec2::splat(1.0), 11.0, bait.item, stale(bait.rot));
+        amount(ui, Vec2::new(at.x, at.y + 10.0), bait.count, WHITE);
     }
-    let rot = inventory.rot(item);
+    let rot = inventory.rot_in(slot);
     let freshness = (rot >= FRESH).then_some(1.0 - rot);
     if let Some(left) = condition.filter(|&left| left < 1.0).or(freshness) {
         ui.rect(at.x + 3.0, at.y + 19.0, 18.0, 3.0, [0, 0, 0, 200]);
@@ -1051,6 +1100,13 @@ fn slot(ui: &mut Painter, seen: &Inventory, layout: &Layout, i: usize, open: Opt
         ui.item(at + Vec2::new(3.0, 1.0), 18.0, usual, [75; 3]);
     }
     stack(ui, seen, at, i);
+}
+
+/// What's in a slot can't be used yet: a light cover over it, which goes down as less of that is left, 0 to 1.
+fn rests(ui: &mut Painter, slot: Vec2, left: f32) {
+    let all = SLOT - 2.0;
+    let high = (all * left).ceil();
+    ui.rect(slot.x, slot.y + all - high, all, high, RESTS);
 }
 
 fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Open>, name_held: bool) {
@@ -1123,15 +1179,14 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = seen.at(i)
     {
-        let holder = seen.chest().filter(|_| i >= CHEST_FROM).unwrap_or(seen);
         // What's on a fishing rod.
         let bait = seen.bait(i);
-        let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
+        let on_it = bait.map(|b| b.item.name()).or((item == Item::FishingRod).then_some("click it with bait"));
         let fills = fills(item);
         let likes = if let Item::Block(block) = item { block.likes() } else { None };
         let second = on_it.or(likes).map(|text| (text, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
-        let bait = bait.map(|b| b.1);
-        let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
+        let bait = bait.map(|b| (b.count, b.rot));
+        let ages = if bait.is_some() { bait.as_slice() } else { seen.ages_in(i) };
         let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));
         let width = (letters as f32 * LETTER).max(ages_width(ages));
         let top = if second.is_some() { 32.0 } else { 19.0 };
@@ -1168,6 +1223,14 @@ mod tests {
     #[test]
     fn time_is_counted_down_in_minutes_and_seconds() {
         assert_eq!([600, 599, 65, 9].map(countdown), ["10:00", "9:59", "1:05", "0:09"]);
+    }
+
+    #[test]
+    fn bubbles_show_what_is_left_of_a_breath() {
+        assert_eq!(
+            [0.0, 0.1, BREATH / 2.0, BREATH - 0.1, BREATH].map(bubbles),
+            [None, Some(10), Some(5), Some(1), Some(0)]
+        );
     }
 
     #[test]

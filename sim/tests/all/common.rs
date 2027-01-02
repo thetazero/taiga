@@ -93,7 +93,7 @@ pub fn clear_year(sim: &Sim) -> f64 {
 /// Fetch everything that lies around.
 pub fn fetch(sim: &mut Sim) {
     for drop in std::mem::take(&mut sim.entities.drops) {
-        sim.entities.me.inventory.add(drop.item, drop.batch.count);
+        sim.entities.me.inventory.add(drop.item(), drop.count());
     }
 }
 

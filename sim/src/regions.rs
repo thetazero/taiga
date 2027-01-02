@@ -43,7 +43,8 @@ pub mod record;
 mod shared;
 mod squares;
 
-pub use kinds::{FOODS, KINDS, Kind, Layer};
+pub(crate) use kinds::KINDS;
+pub use kinds::{FOODS, Layer};
 pub use shared::Shared;
 
 use crate::background::spawn_in;
@@ -59,8 +60,9 @@ use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{BEAVER, FOOD, Food, Goes, HUNTERS, SALMON, eats, hunts, layer_of, lives_on, meals};
+use kinds::{BEAVER, FOOD, Food, HUNTERS, SALMON, eats, hunts, layer_of, lives_on, meals};
 use lie::{Fits, Survey};
+use real::REAL;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -762,7 +764,7 @@ fn fish_from_land(all: &mut Shared, ate: bool) {
         let waters = std::mem::take(&mut all[i].waters);
         let size = all[i].out() as f32;
         let share = size / (size + waters.iter().map(|&w| all[w as usize].out() as f32).sum::<f32>()).max(1.0);
-        for fish in (0..KINDS.len()).filter(|k| KINDS[*k].goes == Goes::Swims) {
+        for fish in (0..KINDS.len()).filter(|k| REAL[*k].swims()) {
             let there: f32 = waters.iter().map(|&w| all[w as usize].has[FOOD + fish]).sum();
             if ate {
                 let left = 1.0 - (all[i].was[fish] - all[i].has[FOOD + fish]) / there.max(1e-6);
@@ -838,7 +840,7 @@ impl Region {
 
     /// Where a kind can go from here, and how many chunks long the border is.
     fn ways(&self, kind: usize) -> &[(u32, u32)] {
-        if KINDS[kind].goes == Goes::Flies { &self.around } else { &self.beside }
+        if REAL[kind].flies() { &self.around } else { &self.beside }
     }
 
     /// Who leaves for better regions in a step, as where from, where to, what and how many, given how good all are.
@@ -869,7 +871,7 @@ impl Region {
 
     /// Some freeze in a step, if it's this warm here.
     fn freeze(&mut self, temperature: f32, tally: &mut Tally) {
-        for (k, kind) in real::REAL.iter().enumerate() {
+        for (k, kind) in REAL.iter().enumerate() {
             let froze = if self.suits(k) { self.count(k) * kind.freezes(temperature, STEP) } else { 0.0 };
             self.set_count(k, self.count(k) - froze);
             tally.froze[k] += f64::from(froze);
@@ -1047,19 +1049,19 @@ fn is_winter(time: f64) -> bool {
 
 /// Whether a kind hibernates now, if it's `winter`. All of them do: they don't eat, aren't hunted, and stay where they are.
 fn hibernates(kind: usize, winter: bool) -> bool {
-    winter && real::REAL[kind].hibernates()
+    winter && REAL[kind].hibernates()
 }
 
 /// How many times as much food as where it's warm a kind uses up if it's this warm outdoors: more in the cold, and less while
 /// it hibernates, as real ones do.
 fn burns(kind: usize, outdoors: f32, winter: bool) -> f32 {
-    let real = real::REAL[kind];
+    let real = REAL[kind];
     real.burns(real.feels_away(outdoors)) * hibernation_uses(kind, winter)
 }
 
 /// How much of what it needs awake a kind uses up now, if it's `winter`: all of it, unless it hibernates.
 fn hibernation_uses(kind: usize, winter: bool) -> f32 {
-    real::REAL[kind].species().hibernates.as_ref().filter(|_| winter).map_or(1.0, |h| h.uses)
+    REAL[kind].species().hibernates.as_ref().filter(|_| winter).map_or(1.0, |h| h.uses)
 }
 
 /// How much of a food source grows back in a step, where things grow this well.

@@ -43,6 +43,11 @@ pub(crate) const HUNTS_FROM: f32 = 0.5;
 pub(crate) const PECKISH: f32 = 0.85;
 /// With less than this, it also hunts what it can't finish, and no longer heals.
 const FAMISHED: f32 = 0.25;
+/// With less than this, players are told that a tame one is starving. One that just had young, or was just born, has more.
+const STARVING: f32 = 0.2;
+/// Once it has this much again, they're told if it's starving another time. It's more than a few bites over `STARVING`, or
+/// they'd hear it all the time of one that finds just enough to live.
+const RECOVERED: f32 = 0.25;
 /// Animals that don't hunt only heal with more food in them than this. With less, they're glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
 /// How many wolves share what one catches, as far as it knows.
@@ -181,6 +186,22 @@ impl Animal {
             (self.food <= 0.0).then_some(Hazard::Hunger)
         }
     }
+
+    /// Whether it has so little food in it, if it's tame, that players are told of it along with one that's starving.
+    fn runs_low(&self) -> bool {
+        self.life.tame && !self.is_dead() && self.food < RECOVERED
+    }
+}
+
+/// Which players have to be told of now, as they're starving: each once, until it has eaten well over that. Those of a herd
+/// run out of food soon after each other, so with the first come all that are nearly there.
+pub(crate) fn start_starving(all: &mut [Animal]) -> impl Iterator<Item = &Animal> {
+    all.iter_mut().for_each(|a| a.told_starving &= a.runs_low());
+    let starts = all.iter().any(|a| a.runs_low() && a.food < STARVING && !a.told_starving);
+    all.iter_mut().filter(move |a| starts && a.runs_low() && !a.told_starving).map(|a| {
+        a.told_starving = true;
+        &*a
+    })
 }
 
 /// What's around the animals.
@@ -688,6 +709,38 @@ mod tests {
         assert!(deliver(&mut all).is_none(), "she got thin");
         (all[0].food, all[0].life.tame) = (0.9, false);
         assert!(deliver(&mut all).is_none(), "she's wild again");
+    }
+
+    #[test]
+    fn a_herd_that_runs_out_of_food_together_is_told_of_once() {
+        let tame = Life { tame: true, ..Life::default() };
+        let mut herd: Vec<_> = (0..12).map(|i| one(Kind::Deer, 0.21 + 0.003 * i as f32, tame)).collect();
+        let told: Vec<_> = (0..40)
+            .map(|_| {
+                herd.iter_mut().for_each(|deer| deer.food -= 0.0024);
+                start_starving(&mut herd).count()
+            })
+            .filter(|&told| told > 0)
+            .collect();
+        assert_eq!(told, [12]);
+    }
+
+    #[test]
+    fn neither_a_mother_nor_her_newborn_is_called_starving_before_she_had_time_to_eat() {
+        for kind in Kind::ALL.into_iter().filter(|k| k.is_tamable() && k.nests().is_none()) {
+            let young = &kind.species().young;
+            let tame = |id, mother, age| Life { id, mother, age, tame: true, ..Life::default() };
+            // She had it as soon as she was fat enough.
+            let mut all = [
+                one(kind, young.fat - young.costs, tame(1, 0, Life::default().age)),
+                one(kind, kind.born_with(), tame(2, 1, 0.0)),
+            ];
+            let mut e = Ecology::on(made::land(1));
+            for _ in 0..4 {
+                e.live(&mut all, &around(), SUMMER);
+                assert_eq!(start_starving(&mut all).count(), 0, "{kind:?}");
+            }
+        }
     }
 
     #[test]

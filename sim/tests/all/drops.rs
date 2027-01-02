@@ -58,7 +58,7 @@ fn items_lie_in_heaps() {
         break_planks(&mut sim, feet);
     }
     assert!(sim.entities.drops.len() < 5, "{}", sim.entities.drops.len());
-    assert_eq!(sim.entities.drops.iter().map(|d| d.batch.count).sum::<u32>(), 8);
+    assert_eq!(sim.entities.drops.iter().map(|d| d.count()).sum::<u32>(), 8);
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn items_are_saved() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
     let loaded = common::load(&sim.save(), 3).unwrap();
-    let all = |sim: &Sim| sim.entities.drops.iter().map(|d| (d.item, d.batch, d.pos)).collect::<Vec<_>>();
+    let all = |sim: &Sim| sim.entities.drops.iter().map(|d| (d.stack.clone(), d.pos)).collect::<Vec<_>>();
     assert_eq!(all(&loaded), all(&sim));
 }
 
@@ -125,10 +125,9 @@ fn items_are_saved() {
 fn food_goes_bad_where_it_lies() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
-    sim.entities.drops[0].item = RAW_MEAT;
-    sim.entities.drops[0].batch.rot = 0.9999;
+    sim.entities.drops[0].stack = taiga_sim::Stack::new(RAW_MEAT, 1).aged(0.9999);
     run(&mut sim, 600, Input::default());
-    assert_eq!(sim.entities.drops[0].item, Item::Rotten);
+    assert_eq!(sim.entities.drops[0].item(), Item::Rotten);
 }
 
 #[test]
@@ -157,7 +156,7 @@ fn what_you_carried_drops_where_you_died() {
     run(&mut sim, 120, Input::default());
     assert_eq!(sim.entities.drops.len(), 4);
     for drop in &sim.entities.drops {
-        assert!((drop.pos - died).with_y(0.0).length() < 1.5, "{:?} at {}", drop.item, drop.pos);
+        assert!((drop.pos - died).with_y(0.0).length() < 1.5, "{:?} at {}", drop.item(), drop.pos);
     }
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
@@ -183,9 +182,9 @@ fn items_are_gone_after_five_minutes() {
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     run(&mut sim, 90 * 60, Input::default());
-    assert_eq!(sim.entities.drops.iter().filter(|d| d.item == PLANKS).count(), 1);
+    assert_eq!(sim.entities.drops.iter().filter(|d| d.item() == PLANKS).count(), 1);
     run(&mut sim, 20 * 60, Input::default());
-    assert_eq!(sim.entities.drops.iter().filter(|d| d.item == PLANKS).count(), 0);
+    assert_eq!(sim.entities.drops.iter().filter(|d| d.item() == PLANKS).count(), 0);
 }
 
 #[test]
@@ -195,5 +194,5 @@ fn items_wait_where_the_player_is_not() {
     let far = sim.entities.me.player.pos + Vec3::X * 2000.0;
     sim.entities.drops[0].pos = far;
     run(&mut sim, 310 * 60, Input::default());
-    assert!(sim.entities.drops.iter().any(|d| d.item == PLANKS));
+    assert!(sim.entities.drops.iter().any(|d| d.item() == PLANKS));
 }

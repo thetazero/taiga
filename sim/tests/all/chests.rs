@@ -94,12 +94,12 @@ fn a_chest_keeps_what_is_in_it_as_it_was_until_it_is_emptied() {
     sim.entities.me.inventory.wear(Item::Hatchet, 7);
     sim.entities.me.inventory.add(BERRIES, 10);
     sim.entities.me.inventory.spoil(15.0, 500.0);
-    sim.entities.me.inventory.add(LIT_TORCH, 2);
+    sim.entities.me.inventory.add(LIT_TORCH, 1);
     let (worn, rot) = (sim.entities.me.inventory.condition_in(0), sim.entities.me.inventory.rot(BERRIES));
     assert!(rot > 0.1);
     (0..3).for_each(|slot| send(&mut sim, slot));
     // It goes out.
-    assert_eq!(in_chest(&sim, p, 2), Some((TORCH, 2)));
+    assert_eq!(in_chest(&sim, p, 2), Some((TORCH, 1)));
     let mut sim = common::load(&sim.save(), 2).expect("it loads");
     let items = &sim.chests[&p].items;
     assert_eq!((items.condition_in(0), items.slots()[1]), (worn, Some((BERRIES, 10))));

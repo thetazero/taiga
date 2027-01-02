@@ -83,7 +83,7 @@ fn each_sings_only_its_own_song_and_waits_for_its_own_kind() {
             let Sound::Song(song) = noise.sound else { continue };
             let sings = |a: &&Animal| a.pos.distance(noise.at) < 0.5;
             assert!(sim.entities.animals.iter().filter(sings).any(|a| a.kind == song.kind));
-            let i = Kind::SONGBIRDS.iter().position(|k| *k == song.kind).unwrap();
+            let i = Kind::songbirds().position(|kind| kind == song.kind).unwrap();
             let now = tick as f32 / TICK_RATE;
             let (then, there) = last[i];
             // If it hears the other.

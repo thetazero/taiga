@@ -781,7 +781,7 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     sim.time = time;
     settle(&mut sim);
     let count = |kind| sim.entities.animals.iter().filter(|a| a.kind == kind).count();
-    println!("{kind:?}: {:?}", Kind::SONGBIRDS.map(|k| (k.name(), count(k))));
+    println!("{kind:?}: {:?}", Kind::songbirds().map(|k| (k.name(), count(k))).collect::<Vec<_>>());
     record(library, &mut sim, 20.0, WOODS, |sim, tick| {
         let on = walks && (0..(WOODS / 3.0 / TICK) as i32).contains(&(tick - (10.0 / TICK) as i32));
         let walk = if on { Vec2::Y } else { Vec2::ZERO };
