@@ -3,6 +3,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::death::Hazard;
+use crate::newcomers::Body;
 use crate::players::Person;
 use crate::young::Life;
 use crate::{Entity, Player, PlayerId, Point, Sim, Whereabouts};
@@ -213,13 +214,13 @@ impl Sim {
         }
     }
 
-    /// Have a grown wild animal appear where the player is, whatever is there.
+    /// Have a grown, well fed wild animal appear where the player is, whatever is there.
     pub(crate) fn spawn(&mut self, kind: Kind) {
+        let Body { life, food, .. } = Body::usual(kind, &mut self.animals.random);
         // Some never age.
-        let ages = kind.species().lives.is_finite();
-        let life = if ages { Life::grown(kind, &mut self.animals.random) } else { Life::default() };
+        let life = if kind.species().lives.is_finite() { life } else { Life::default() };
         let mut animal = Animal::at(kind, self.entities.me.player.pos);
-        (animal.life, animal.health) = (life, life.health(kind));
+        (animal.life, animal.health, animal.food) = (life, life.health(kind), food);
         self.entities.animals.push(animal);
     }
 
@@ -360,6 +361,7 @@ mod tests {
             let whole = animal.life.health(kind);
             assert!(animal.kind == kind && !animal.is_young() && !animal.life.tame && animal.formed() == 1.0);
             assert!(whole.is_finite() && animal.health == whole && animal.life.age.is_finite(), "{kind:?}");
+            assert!(animal.food > 0.5, "a hungry {kind:?}");
             assert!(animal.pos.distance(sim.entities.me.player.pos) < 0.1, "{kind:?}");
             // Also fish on land live on from there.
             sim.tick(&crate::Input::default());
