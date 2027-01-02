@@ -422,7 +422,7 @@ impl Sim {
     }
 
     /// What the player is looking at. `water` is whether that can be water, rather than what's in it.
-    fn look(&self, reach: f32, water: bool) -> Option<Target> {
+    pub(crate) fn look(&self, reach: f32, water: bool) -> Option<Target> {
         let (eye, dir) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         for Step { mut front, pos, .. } in march(eye, dir, reach) {
             let block = self.world.at(pos)?;

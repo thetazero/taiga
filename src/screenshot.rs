@@ -600,6 +600,8 @@ impl Options {
                         "command" => Screen::Command(Command::of("/weather s", false, Names::default())),
                         // By an op, whom it can be about.
                         "ops" => Screen::Command(Command::of("/", true, Names::default())),
+                        // By someone with cheats.
+                        "spawn" => Screen::Command(Command::of("/spawn s", false, Names::default())),
                         "teleport" => {
                             let known = ["Aino", "Bo", "Mikko", "Mira", "Zoë"].map(String::from).into();
                             Screen::Command(Command::of("/tp Zoë ", true, Names { known, ..Names::default() }))

@@ -886,6 +886,10 @@ impl Server {
         }
         let known = self.known();
         match order {
+            Order::Spawn => {
+                let kind = ops::kind(who)?;
+                self.sim.as_player(player, |sim| sim.spawn(kind)).unwrap_or(Ok(()))?;
+            }
             Order::Teleport => {
                 let (who, to) = ops::pair(who, player, &known)?;
                 if who.id == to.id {
